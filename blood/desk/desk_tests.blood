@@ -206,6 +206,10 @@ test "a script plays two takes and searches them" {
             open takes
             wait-for window
             see 2 takes
+            clipboard something else
+            press-keys ctrl+opt+shift+c
+            menu Copy
+            wait-for clipboard hello from the desk within 500
             click Search everything you said
             type nothing like it
             unseen hello from the desk
@@ -232,8 +236,8 @@ test "a script plays two takes and searches them" {
                 if at <= wall_ms() { d.tick(rig.hands) }
                 std.sys.Clock.sleep(std.time.millis(20))
             } else { assert (d.next_due() ?? std.i64.MAX) > wall_ms() + 1000 }
-            assert failures(s) == ["wait-for stored 3 within 20: still idle, 2 stored"]
-            assert s.lines.len() == 26
+            assert failures(s) == ["press-keys ctrl+opt+shift+c: no keyboard to press", "wait-for stored 3 within 20: still idle, 2 stored"]
+            assert s.lines.len() == 30
             assert d.quits
             assert d.app.history.count() == 2
             assert rig.field() == "hello from the desk hello from the desk "
@@ -247,6 +251,7 @@ test "a line that is no step is named" {
     assert (try read_steps("press\nhop\n")).err() == .Some(BadStep { line: "hop" })
     assert (try read_steps("open nowhere")).is_err()
     assert (try read_steps("wait-for stored")).is_err()
+    assert (try read_steps("press-keys ctrl+f5")).is_err()
 }
 
 test "Undo Last Take in the menu takes back what was pasted, once the field shows it selected" {

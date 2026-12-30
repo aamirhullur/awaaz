@@ -57,6 +57,31 @@ pub fn KeyPost.post(k: KeyPost) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
     true
 }
 
+/// The left modifier keys: the key's code, its flag, and the bit that says it is the left one.
+priv const MODIFIER_KEYS: [(u16, u64, u64); 4] = [(59, FLAG_CONTROL, 0x1), (58, FLAG_OPTION, 0x20), (56, FLAG_SHIFT, 0x2), (55, FLAG_COMMAND, 0x8)]
+
+/// Puts the modifier keys of `flags` down one after another, or lifts them, as a hand does. The flags the keyboard has while they are down.
+pub fn hold_modifiers(flags: u64, is_down: bool) -> u64 needs { awaaz.appkit.Objc, Ax, Keys } {
+    let all: u64 = 0
+    for (_, flag, side) in MODIFIER_KEYS { if flags & flag != 0 { all |= flag | side } }
+    let held: u64 = if is_down { 0 } else { all }
+    for (code, flag, side) in MODIFIER_KEYS {
+        if flags & flag == 0 { continue }
+        held ^= flag | side
+        let _ = KeyPost { code, flags: held, is_down, user_data: 0 }.post()
+    }
+    all
+}
+
+/// Presses a key with modifiers and lets go of all of them, through the whole system.
+pub fn press_combo(code: u16, flags: u64) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
+    let held = hold_modifiers(flags, true)
+    let down = KeyPost { code, flags: held, is_down: true, user_data: 0 }.post()
+    let up = KeyPost { code, flags: held, is_down: false, user_data: 0 }.post()
+    let _ = hold_modifiers(flags, false)
+    down && up
+}
+
 priv fn key_event(k: KeyPost) -> Option<awaaz.appkit.Obj> needs { Ax, Keys } {
     let .Some(source) = Ax.adopt(Keys.source(HID_SYSTEM_STATE)) else { return .None }
     // ADR 0004 D87

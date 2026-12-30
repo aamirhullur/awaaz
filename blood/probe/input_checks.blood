@@ -57,6 +57,23 @@ priv const KEY_F15: u16 = 113
 priv const RIGHT_OPTION: u16 = 61
 priv const RIGHT_OPTION_FLAGS: u64 = 0x8_0040
 
+/// The C key, which the app's own shortcut is on.
+priv const KEY_C: u16 = 8
+
+/// Whether the press and the release of a combination come, the modifiers played as keys or only told in the flags.
+priv fn combo_comes(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64, plays_modifiers: bool) -> (bool, bool) needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys,
+} {
+    let held = if plays_modifiers { awaaz.input.hold_modifiers(flags, true) } else { flags }
+    let _ = awaaz.input.KeyPost { code, flags: held, is_down: true, user_data: 0 }.post()
+    let down = wait_for(pipe, awaaz.input.EVENT_COMBO_DOWN, 1.5)
+    let _ = awaaz.input.KeyPost { code, flags: held, is_down: false, user_data: 0 }.post()
+    let up = wait_for(pipe, awaaz.input.EVENT_COMBO_UP, 1.5)
+    if plays_modifiers { let _ = awaaz.input.hold_modifiers(flags, false) }
+    (down.is_some(), up.is_some())
+}
+
+/// The modifiers are keys to a hand. Those told only in the flags are tried too, to know what macOS makes of them.
 priv fn check_combo() -> Outcome needs {
     awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys, awaaz.input.Carbon,
 } {
@@ -64,17 +81,20 @@ priv fn check_combo() -> Outcome needs {
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
     let .Some(combos) = awaaz.input.Combos.open(pipe) else { return failed("no event handler") }
     let flags = awaaz.input.FLAG_CONTROL | awaaz.input.FLAG_OPTION | awaaz.input.FLAG_SHIFT
-    let registered = combos.register(5, KEY_F15.to_i64(), flags)
+    let registered = combos.register(5, KEY_F15.to_i64(), flags) && combos.register(6, KEY_C.to_i64(), flags)
     let result = if !registered {
         failed("the system refused the combo")
     } else if !awaaz.input.is_trusted() {
         failed("$NO_ACCESS; registered, but no key can be posted")
     } else {
-        let _ = awaaz.input.KeyPost { code: KEY_F15, flags, is_down: true, user_data: 0 }.post()
-        let down = wait_for(pipe, awaaz.input.EVENT_COMBO_DOWN, 3.0)
-        let _ = awaaz.input.KeyPost { code: KEY_F15, flags, is_down: false, user_data: 0 }.post()
-        let up = wait_for(pipe, awaaz.input.EVENT_COMBO_UP, 3.0)
-        outcome(down.is_some() && up.is_some(), "down ${down.is_some()}, up ${up.is_some()}")
+        let told: Vec<str> = []
+        let is_heard = true
+        for (name, code, plays) in [("C as a hand", KEY_C, true), ("C by flags", KEY_C, false), ("F15 as a hand", KEY_F15, true), ("F15 by flags", KEY_F15, false)] {
+            let (down, up) = combo_comes(pipe, code, flags, plays)
+            told.push("$name: down $down, up $up")
+            if plays && !(down && up) { is_heard = false }
+        }
+        outcome(is_heard, std.text.join(told, "; "))
     }
     awaaz.input.Combos.close(move combos)
     result

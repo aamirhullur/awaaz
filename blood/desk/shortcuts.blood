@@ -17,6 +17,8 @@ pub service KeySide {
     fn alert(title: str, message: Option<str>, buttons: [str]) -> i64
     /// Stops listening for the push-to-talk key.
     fn stop_key()
+    /// Presses a combination on the Mac's keyboard, for a script; false where there is none.
+    fn press(keys: awaaz.hotkey.Shortcut) -> bool
     /// What the key types with nothing held, in capitals; empty when it types nothing.
     fn printed(key_code: i64) -> str
     fn app_is_active() -> bool

@@ -11,6 +11,8 @@
 ///     takes <n>                         puts n takes of the last days into the store, one of them very long
 ///     meetings <n> <lines>              puts n meetings that are over into the store, the newest of so many paragraphs; words <n>   n words
 ///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
+///     press-keys <keys>                 a letter with modifiers, as for key, on the Mac's own keyboard: whatever listens for it anywhere hears it
+///     clipboard <text>                  puts the text on the clipboard of the run
 ///     type <text>                       into the field that has the caret
 ///     scroll <points>                   under the middle of the page, down when positive
 ///     see <text> | unseen <text>        whether the front window shows it, waiting 3 s for it
@@ -25,6 +27,7 @@
 ///     call <bundle id>|over              an app takes the microphone, or the last one lets it go, in a run without the Mac's own tracks
 ///     card <name>                       a click on the card under the menu bar item, waiting 3 s for it
 ///     wait-for card|no-card             whether one is up
+///     wait-for clipboard <words>        the clipboard of the run holds this
 ///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
 ///     quit
 namespace awaaz.desk
@@ -47,6 +50,7 @@ pub enum Awaited {
     Card(bool)
     /// No meeting is under way, and one ended since the start.
     Sorted
+    Clipboard(str)
     /// The words so far hold this.
     Text(str)
 }
@@ -68,6 +72,8 @@ pub enum StepAct {
     Meetings { count: u64, lines: u64 }
     Words(u64)
     Key { code: u32, mods: u32 }
+    PressKeys(awaaz.hotkey.Shortcut)
+    Clipboard(str)
     Type(str)
     Scroll(f32)
     See { text: str, is_there: bool }
@@ -136,6 +142,8 @@ fn act_of(line: str) -> Option<StepAct> {
         "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
         "close" => .Some(.Close)
         "type" => .Some(.Type(rest))
+        "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
+        "press-keys" => .Some(.PressKeys(combination(rest)?))
         "press-at" | "point" | "drag" => {
             let at: Vec<f32> = []
             for part in rest.split(" ") { at.push((try std.num.parse_i64(part)).ok()?.to_f32()) }
@@ -247,6 +255,15 @@ fn key_of(text: str) -> Option<(u32, u32)> {
     .Some((code, mods))
 }
 
+/// A letter where an American keyboard has it.
+fn combination(text: str) -> Option<awaaz.hotkey.Shortcut> {
+    let (letter, mods) = key_of(text)?
+    let flags: u64 = 0
+    for (bit, flag) in [(1u32, awaaz.hotkey.FLAG_COMMAND), (2u32, awaaz.hotkey.FLAG_SHIFT), (4u32, awaaz.hotkey.FLAG_OPTION), (8u32, awaaz.hotkey.FLAG_CONTROL)] { if mods & bit != 0 { flags |= flag } }
+    for (key_code, name) in US_LETTERS { if name.lower().byte(0).to_u32() == letter { return .Some(awaaz.hotkey.Shortcut { key_code, flags }) } }
+    .None
+}
+
 fn awaited(line: str) -> Option<Awaited> {
     let (word, rest) = cut(line)
     match word {
@@ -262,6 +279,7 @@ fn awaited(line: str) -> Option<Awaited> {
         "card" => .Some(.Card(true))
         "no-card" => .Some(.Card(false))
         "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
+        "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
         "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
         _ => .None
     }
@@ -336,7 +354,7 @@ fn Desk.phase_name(d: Desk) -> str { match d.app.activity { .Idle => "idle", .Li
 
 pub fn Desk.model_ready(d: Desk) -> bool { d.app.english_model == .Some(.Ready) }
 
-fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool {
+fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool needs { awaaz.insert.Pasteboard } {
     match what {
         .Idle => d.app.activity is .Idle
         .Listening => d.app.activity is .Listening
@@ -349,6 +367,7 @@ fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool {
         .Recording => d.app.meetings.is_recording()
         .Card(is_up) => d.cards.up is .Some(_) == is_up
         .Sorted => d.app.meetings.phase is .Idle && d.meeting.ended > 0
+        .Clipboard(words) => text_of(awaaz.insert.Pasteboard.contents()).contains(words)
         .Text(words) => {
             let all: Vec<str> = []
             for w in d.takes.preview.text.words { all.push(w.text.clone()) }
@@ -417,6 +436,15 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
                 s.answered(false, left)
                 return .None
             }
+        }
+        .PressKeys(keys) => {
+            let is_pressed = KeySide.press(keys)
+            s.answered(is_pressed, if is_pressed { "" } else { "no keyboard to press" })
+            return .None
+        }
+        .Clipboard(text) => if (try awaaz.insert.Pasteboard.write(awaaz.insert.PasteboardContents.plain(text))) is .Err(_) {
+            s.answered(false, "the clipboard took nothing")
+            return .None
         }
         .Key { code, mods } => return .Some(.Key { code, mods })
         .Scroll(by) => return .Some(.Scroll(by))

@@ -14,7 +14,8 @@ priv struct EventSpec { class: u32, kind: u32 }
 
 pub extern service Carbon {
     @c_symbol("awaaz_input_combo") priv fn callback() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
-    priv fn target() -> u64 = "GetApplicationEventTarget"
+    /// The dispatcher, as the KeyboardShortcuts package has it: it hears the event before the application's own handlers.
+    priv fn target() -> u64 = "GetEventDispatcherTarget"
     priv fn install(target: u64, f: std.ffi.CFn<fn(u64, u64, u64) -> i32>, count: u64, @ptr specs: [EventSpec], context: u64, mut out: u64) -> i32 = "InstallEventHandler"
     priv fn remove(handler: u64) -> i32 = "RemoveEventHandler"
     priv fn register(code: u32, modifiers: u32, move id: HotKeyId, target: u64, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"

@@ -118,7 +118,7 @@ priv fn PretendMac.replace_selected(mut p: PretendMac, text: str) {
 }
 priv const PLAIN_TEXT: str = "public.utf8-plain-text"
 
-priv fn text_of(contents: awaaz.insert.PasteboardContents) -> str {
+fn text_of(contents: awaaz.insert.PasteboardContents) -> str {
     for item in contents.items {
         for one in item.types { if one.kind == PLAIN_TEXT { return std.text.from_utf8_lossy(one.data) } }
     }
@@ -171,6 +171,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { keys == awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND } }
     fn record_keys(on: bool, lets_tab_by: bool) { noted(m, "record keys $on") }
     fn stop_key() { noted(m, "stop key") }
+    fn press(keys: awaaz.hotkey.Shortcut) -> bool { false }
     fn printed(key_code: i64) -> str { us_letter(key_code) }
     fn menu_keys() -> Vec<awaaz.appkit.MenuKey> { std.sync.Shared.with_mutex(m, { mut p => p.menu.clone() }) }
     fn beep() { noted(m, "beep") }
