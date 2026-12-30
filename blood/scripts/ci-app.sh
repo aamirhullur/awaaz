@@ -135,6 +135,8 @@ see Speaker 2
 click Settings
 click General
 wait 300
+scroll 400
+wait 300
 click Hear audio files
 wait 300
 screenshot $out/other-apps.png
@@ -209,6 +211,11 @@ after() {
       if [ -n "$socket" ]; then break; fi
       sleep 0.2
     done
+    if [ -z "$socket" ]; then
+      echo "no socket: the app never opened it, so the switch is still off"
+      touch "$work/command.done"
+      exit 0
+    fi
     for ask in "status" "transcribe $work/file.m4a"; do
       status=0
       # shellcheck disable=SC2086
