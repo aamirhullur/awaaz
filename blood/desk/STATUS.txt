@@ -186,7 +186,6 @@ LEFT OUT
     quitting waits for it.
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
   - An app's name in Settings is its file's name, where Swift asks macOS for the name it shows.
-  - App icons on the Mac.
   - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
   - The screen and a call's window are read, and pages read the store, on the loop's own thread.
   - The flags --e2e-now, --e2e-export and --e2e-carry.

@@ -46,6 +46,8 @@ pub service Outside {
     fn option_held() -> bool
     /// The name of an app on this Mac.
     fn app_name(bundle_id: str) -> Option<str>
+    /// Where an app on this Mac is.
+    fn app_path(bundle_id: str) -> Option<str>
     /// What the pipe said that the loop does not know: a key combo, an app that came to the front, a watched field, or the carry's.
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard>
     /// Has VoiceOver say it.
@@ -211,6 +213,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn microphones() -> Vec<awaaz.audio.AudioDevice> { [] }
     fn option_held() -> bool { false }
     fn app_name(bundle_id: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.installed.get_cloned_str(bundle_id) }) }
+    fn app_path(bundle_id: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => if p.installed.get_cloned_str(bundle_id) is .Some(name) { .Some("/Applications/$name.app") } else { .None } }) }
 
     fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } { 1 }
     fn current_time(player: u64) -> f64 { 0.0 }

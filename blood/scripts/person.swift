@@ -127,7 +127,7 @@ let modifiers: [String: (CGKeyCode, UInt64)] = [
     "ropt": (61, 0x80040), "opt": (58, 0x80020), "cmd": (55, 0x100008), "rcmd": (54, 0x100010), "ctrl": (59, 0x40001), "shift": (56, 0x20002),
 ]
 let keys: [String: CGKeyCode] = [
-    "escape": 53, "return": 36, "tab": 48, "space": 49, "delete": 51, "a": 0, "c": 8, "k": 40, "j": 38, "n": 45, "q": 12, "v": 9, "w": 13, "y": 16, "z": 6, "f5": 96, "comma": 43,
+    "escape": 53, "return": 36, "tab": 48, "space": 49, "delete": 51, "a": 0, "c": 8, "k": 40, "j": 38, "n": 45, "q": 12, "v": 9, "right": 124, "w": 13, "y": 16, "z": 6, "f5": 96, "comma": 43,
 ]
 let source = CGEventSource(stateID: .hidSystemState)
 

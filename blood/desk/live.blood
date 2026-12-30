@@ -237,6 +237,7 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     fn app_name(bundle_id: str) -> Option<str> {
         .Some(app_title(awaaz.appkit.app_path(bundle_id)?))
     }
+    fn app_path(bundle_id: str) -> Option<str> { awaaz.appkit.app_path(bundle_id) }
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> {
         match event.kind {
             awaaz.input.EVENT_COMBO_DOWN if event.tag == HOTKEY_ID => s.tell_key(.Combo { is_down: true, at: event.at, seen_ns: event.seen_ns })

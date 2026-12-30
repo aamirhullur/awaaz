@@ -155,6 +155,8 @@ done
 find "$data" -maxdepth 3 | head -20
 sleep 20
 part "Setup: try it"
+person click-at 512 253
+sleep 0.5
 dictate "Hold a key and say it." try-listening
 person see "say it" 15
 sleep 2
@@ -216,6 +218,41 @@ shot shortcut-asks
 sleep 1
 shot shortcut-recorded
 "$work/person" texts
+
+part "The dictation key is changed in Settings"
+person click "right option"
+sleep 0.5
+"$work/person" down rcmd
+sleep 0.3
+shot dictate-key-held
+"$work/person" up rcmd
+person see "right command"
+shot dictate-key-changed
+part "Holding the key instead of tapping it, in another app"
+person right-of "Tap to start and stop" 565
+sleep 1
+shot holds
+open -a TextEdit
+sleep 2
+"$work/person" tap right
+"$work/person" down rcmd
+sleep 1
+say -v Samantha "The picnic starts at noon near the lake." &
+sleep 1.2
+shot pill-while-held
+wait
+sleep 0.6
+"$work/person" up rcmd
+sleep 0.4
+shot pill-after
+sleep 4
+shot held-landed
+"$work/person" tap cmd+a
+"$work/person" tap cmd+c
+sleep 0.5
+wrote="$(pbpaste | head -c 500)"
+echo "  TextEdit has: $wrote"
+check "the held take is in TextEdit" grep -qi "picnic starts at noon" <<< "$wrote"
 
 part "Quit from the menu"
 person click "Blood"

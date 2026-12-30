@@ -82,7 +82,7 @@ pub fn Desk.toggle_panel(mut d: Desk, item: Option<awaaz.core.Rect>, visible: aw
 pub fn declare_panel(d: Desk, mut sh: ui.app.Shell<WinId, Msg>) {
     let p: view PanelState = d.meeting.panel
     sh.window_with(.Meeting, PANEL_TITLE, ui.app.WindowSpec {
-        kind: .OverlayHud { size: p.size(), origin: .Some(p.at), visible: p.is_open, ignores_mouse: false }, screen_share_private: !d.app.stored.pill_in_screenshots, capacity: 1024
+        kind: .OverlayHud { size: p.size(), origin: .Some(p.at), visible: p.is_open, ignores_mouse: false }, screen_share_private: d.hides_from_screenshots(), capacity: 1024
     })
 }
 

@@ -149,7 +149,7 @@ pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) 
     let at = d.panel.origin
     sh.window_with(.Pill, PILL_WINDOW, ui.app.WindowSpec {
         kind: .OverlayHud { size: awaaz.screens.window_size(d.takes.preview.card_width), origin: .Some(ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }), visible: d.panel.is_visible, ignores_mouse: false }
-        theme, screen_share_private: !d.app.stored.pill_in_screenshots
+        theme, screen_share_private: d.hides_from_screenshots()
     })
     if d.made.main || d.window_open { declare_main(d, mut sh, theme) }
     if d.made.onboarding || d.onboarding_open {

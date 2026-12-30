@@ -1,0 +1,39 @@
+namespace awaaz.desk
+
+test "an app on the pages has its icon, one that is not on this Mac the plain square, and each is asked for once" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let steps = read_steps("say $speech\npress\nwait 600\nrelease\nwait-for stored 1\nwait-for idle")?
+        let rig = Rig.new(root)?
+        std.sync.Shared.with_mutex(rig.mac, { mut m =>
+            m.installed.insert("com.example.notes", "Notes")
+        })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let s = Script.new(steps, std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            assert d.icons.paths.is_empty()
+            d.open_page(rig.hands, .Takes)
+            d.settle(rig.hands)
+            assert d.window_open
+            assert d.app.history.rows.len() == 1
+            // The pretend Mac's takes name no app.
+            d.app.history.rows[0].app_bundle_id = .Some("com.example.notes")
+            d.icons_known = IconsKnown {}
+            d.settle(rig.hands)
+            assert d.icons.paths.get_cloned("com.example.notes") == .Some("/Applications/Notes.app")
+            d.settings.apps.boxes.push(awaaz.screens.ListedApp { key: "gone", bundle_id: "com.example.gone", name: "Gone", note: .None, is_installed: false })
+            d.settle(rig.hands)
+            assert d.icons.paths.get_cloned("com.example.gone") == .Some("")
+            assert !d.hides_from_screenshots()
+            d.release()
+        }
+        rig.release()
+    }
+}

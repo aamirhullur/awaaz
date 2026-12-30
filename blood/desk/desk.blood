@@ -134,6 +134,7 @@ pub struct Desk {
     mark_ends_ms: Option<i64> = .None
     player_ms: Option<i64> = .None
     opened_page: Option<awaaz.app.Page> = .None
+    icons_known: IconsKnown = IconsKnown {}
 }
 
 /// All the loop's work uses, over the Mac or over a pretend one.
@@ -172,7 +173,7 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
     let summary = awaaz.screens.today_summary(state.history, state.vocabulary, now)
     let store_path = place.directory.clone()
     let d = Desk {
-        app: state, takes, icons, place, models, version, model_source, look: awaaz.look.Look { dark: is_dark }, privacy: awaaz.screens.PrivacyPage { store_path }
+        app: state, takes, icons, place, models, version, model_source, look: awaaz.look.Look { dark: is_dark }, privacy: awaaz.screens.PrivacyPage { store_path, pill_is_capturable: state.flavor == .Dev }
         welcome: awaaz.models.OnboardingModel.new(hotkey), summary, playback: awaaz.audio.AudioPlayback.new()
     }
     d.panel.placement = placement
@@ -408,6 +409,7 @@ pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     if !d.window_open { d.opened_page = .None }
     d.follow_welcome()
     d.follow_today()
+    d.follow_icons()
     d.follow_calendar(hands)
     d.hear_outsiders(hands)
     d.show_facts(hands)

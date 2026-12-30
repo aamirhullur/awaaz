@@ -130,7 +130,7 @@ pub fn declare_card(d: Desk, mut sh: ui.app.Shell<WinId, Msg>) {
         origin = ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }
     }
     sh.window_with(.Card, CARD_TITLE, ui.app.WindowSpec {
-        kind: .OverlayHud { size, origin: .Some(origin), visible: d.cards.up is .Some(_), ignores_mouse: false }, screen_share_private: !d.app.stored.pill_in_screenshots, capacity: 512
+        kind: .OverlayHud { size, origin: .Some(origin), visible: d.cards.up is .Some(_), ignores_mouse: false }, screen_share_private: d.hides_from_screenshots(), capacity: 512
     })
 }
 
@@ -138,7 +138,7 @@ fn draw_card(d: Desk, mut v: ui.View<Msg>) {
     let .Some(up) = d.cards.up else { return }
     v.scope("card", |move m: awaaz.screens.CardMsg| -> Msg { .Card(move m) }) { mut v =>
         awaaz.screens.card_view(d.look, mut v, up.content, |ids: [str]| -> str {
-            for id in ids { if d.icons.paths.get_cloned(id) is .Some(path) { return path } }
+            for id in ids { if d.icons.paths.get_cloned(id) is .Some(path) && !path.is_empty() { return path } }
             ""
         })
     }

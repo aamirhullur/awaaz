@@ -99,10 +99,18 @@ jobs:
             !${{ runner.temp }}/out/Awaaz-Blood.zip
   # The app as a person has it: opened from its folder, used by what the screen says. Only an app that came through is offered for download.
   person:
+    # On the macOS the app is for, whose build is the download, and on the one before, which has a Mac sooner.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: macos-latest, name: person }
+          - { mac: xcode-27, name: person-27 }
+    name: ${{ matrix.name }}
     concurrency:
-      group: blood-person-${{ github.ref }}
+      group: blood-${{ matrix.name }}-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: macos-latest
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,9 +129,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: blood-person
+          name: blood-${{ matrix.name }}
           path: ${{ runner.temp }}/out/person
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ success() && matrix.name == 'person-27' }}
         with:
           name: Awaaz-Blood
           path: ${{ runner.temp }}/out/Awaaz-Blood.zip
