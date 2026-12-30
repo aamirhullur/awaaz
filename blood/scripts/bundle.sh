@@ -43,9 +43,9 @@ fi
 codesign --force --sign - --identifier "$bundle_id.command" --timestamp=none "$contents/Helpers/awaaz"
 codesign --force --sign - --identifier "$bundle_id" --timestamp=none "$app"
 codesign --verify --strict --verbose=1 "$app"
-# With no app open it must find this app's socket path by itself and say that nobody answers there (3), not that it has none (2).
+# In /tmp, since a socket path may have 104 bytes. With no app open it must find this app's socket path by itself and say that nobody answers there (3), not that it has none (2).
 status=0
-HOME="$(mktemp -d)" "$contents/Helpers/awaaz" status || status=$?
+HOME="$(mktemp -d /tmp/home.XXXXXX)" "$contents/Helpers/awaaz" status || status=$?
 [ "$status" -eq 3 ] || { echo "the awaaz command left with $status" >&2; exit 1; }
 du -sh "$app"
 echo "$app"
