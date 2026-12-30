@@ -86,7 +86,9 @@ fn ListBench.frame(mut b: ListBench) {
     let _ = b.scene.step_with(b.shown, mut b.shell, ui.OutlineText {}, draw_list)
 }
 
-priv fn draw_list(s: ListsShown, mut v: ui.View<SnapMsg>) {
+priv fn draw_list(s: ListsShown, mut v: ui.View<SnapMsg>) { v.col("window", ui.Box.fill()) { mut v => draw_list_page(s, mut v) } }
+
+priv fn draw_list_page(s: ListsShown, mut v: ui.View<SnapMsg>) {
     let l = awaaz.look.Look.LIGHT
     match s.page {
         .Today => v.scope("today", |move _: TodayMsg| -> SnapMsg { .Ignored }) { mut v => today_page(l, mut v, s.today, s.history, s.summary, s.icons, s.width) }
@@ -95,7 +97,6 @@ priv fn draw_list(s: ListsShown, mut v: ui.View<SnapMsg>) {
     }
 }
 
-//LOOK
 fn ListBench.look(mut b: ListBench) -> ListLook {
     let look = match b.shown.page {
         .Today => today_list_seen(mut b.shown.today, b.shown.history, b.shown.summary, b.scene)
@@ -105,7 +106,6 @@ fn ListBench.look(mut b: ListBench) -> ListLook {
     if look.turn is .Some(turn) { let _ = b.scene.eph.scroll_by(turn.list, turn.by, turn.most, 0) }
     look
 }
-//END
 
 priv fn frames_of(mut b: std.perf.Bencher, move shown: ListsShown) -> u64 {
     let s = ListBench.new(move shown)

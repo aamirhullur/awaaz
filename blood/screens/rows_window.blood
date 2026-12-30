@@ -26,6 +26,9 @@ pub enum RowWish {
     /// As little as shows the row with this key.
     Show(u64)
     Center(u64)
+    /// What `Show` becomes once it is known which side the row is on.
+    Top(u64)
+    Bottom(u64)
     /// The last row at the bottom.
     Last
     /// The end of all that scrolls.
@@ -137,7 +140,8 @@ fn RowsWindow.look<Msg>(mut w: RowsWindow, scene: view ui.Scene<Msg>, list: ui.I
     w.count = count
     if w.wish is .Some(wish) {
         w.tries += 1
-        let place = w.place(tops, wish, scrolled, most, row)
+        let (sided, place) = w.place(tops, wish, scrolled, most, row)
+        w.wish = .Some(sided)
         to = std.num.max(std.num.min(place ?? scrolled, most), 0.0)
         // Guessed rows are drawn on the way, and their real heights move the place.
         let is_there = (to - scrolled).abs() < 1.0 && !is_new
@@ -159,20 +163,22 @@ fn RowsWindow.look<Msg>(mut w: RowsWindow, scene: view ui.Scene<Msg>, list: ui.I
     out
 }
 
-fn RowsWindow.place(w: RowsWindow, tops: [f32], wish: RowWish, scrolled: f32, most: f32, row: |u64| -> RowGuess) -> Option<f32> {
+fn RowsWindow.place(w: RowsWindow, tops: [f32], wish: RowWish, scrolled: f32, most: f32, row: |u64| -> RowGuess) -> (RowWish, Option<f32>) {
     let count = tops.len() - 1
     let wanted: u64 = match wish {
-        .End => return .Some(most)
-        .Last => return .Some(w.lead + tops[count] - w.view)
-        .Show(key) | .Center(key) => key
+        .End => return (wish, .Some(most))
+        .Last => return (wish, .Some(w.lead + tops[count] - w.view))
+        .Show(key) | .Center(key) | .Top(key) | .Bottom(key) => key
     }
     for i in 0..count {
         if row(i).key != wanted { continue }
         let (top, bottom) = (w.lead + tops[i], w.lead + tops[i + 1])
-        if wish is .Center(_) { return .Some((top + bottom - w.view) / 2.0) }
-        return .Some(if top < scrolled { top } else if bottom > scrolled + w.view { bottom - w.view } else { scrolled })
+        if wish is .Center(_) { return (wish, .Some((top + bottom - w.view) / 2.0)) }
+        if wish is .Top(_) || wish is .Show(_) && top < scrolled { return (.Top(wanted), .Some(top)) }
+        if wish is .Bottom(_) || bottom > scrolled + w.view { return (.Bottom(wanted), .Some(bottom - w.view)) }
+        return (wish, .Some(scrolled))
     }
-    .None
+    (wish, .None)
 }
 
 /// About how many lines `bytes` of text take, and no more than `most`.

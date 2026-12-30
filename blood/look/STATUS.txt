@@ -77,11 +77,19 @@ LEFT OUT
   - PageHeaderTests, all four: page_header does not wrap a long title or subtitle, and has no TitleFirst.frames. TraceDrawingTests compares two Mac drawings.
   - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn.
     Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
-  - Takes: Shift with an arrow key, the right-click menu, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark,
+  - Takes: the right-click menu, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark,
     and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second. A search does not scroll the list to its top.
   - Takes draws only the rows in view (takes_rows.blood). The host scrolls: it calls takes_list_seen with the list's place each frame and does what the ListTurn says.
     A frame, blood bench -k bench_takes, x86-64, no GPU: 300 takes 0.34 ms (4.87 with all rows), 2,000 takes 0.76 ms (38.0).
-    Today, Dictionary and Meetings still draw every row.
+  - Today, Dictionary, Meetings and an open meeting draw only the rows in view too (rows_window.blood). Each turn the host calls today_list_seen, dictionary_list_seen,
+    meetings_list_seen or takes_list_seen, does what ListLook.turn says and reads older meetings when it says wants_older.
+    A frame before and after, blood bench screens -k bench_lists in snap's work folder, x86-64, -O3, no GPU, median: 2,000 words 26.7 to 0.46 ms, 500 meetings 25.0 to 0.22,
+    300 takes on Today 6.5 to 1.5, a transcript of 3,000 paragraphs 40.4 to 0.26, its first frame 39.7 to 0.26.
+    84 pictures of these pages and Takes (both sizes, light and dark) are the same before and after, pixel for pixel. With 50 or more meetings, or 60 found lines, the old pages overflowed
+    the engine's text measure cache and drew wrong widths and cuts; those differ, and the new ones are right.
+  - Different from Swift in these lists: a jump moves at once, where Swift animates it, and may show one frame at the old place. The height of a row not yet drawn is a guess, put right a
+    frame later without moving what is read. VoiceOver sees only the rows drawn. A rename popover goes while its paragraph is far away. Shift with an arrow after cmd-click drops the other picks.
+  - Not ported: aVoiceRenamedWhileResultsShowKeepsTheJump. The tests of a found line use other text than Swift's fixture, and the one of a recording's new lines adds them one at a time.
   - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps every title, and at that size the row of
     buttons reaches into the gutter.
 
@@ -100,10 +108,10 @@ THE PILL (screens/pill_*.blood, mini_pill.blood, snap_pill.blood; the window's c
   Tests left out: LayoutCollisionTests, MotionStripTests, everyFrameIsTheWholeTextsLastLines and the other scripts of PreviewTailTests, TraceDrawingTests.
   PillEdgeTests watches Pill.size, not pixels.
   NOT RUN on a Mac: set_pill_window and all of the pill's drawing there. A film under Reduce Motion was not looked at; tests cover its sizes and its leaving.
-  - Today: the app scrolls to a take (TodayWish.ScrollTo), clears TodayPage.copied after a second and makes the summary again every minute.
+  - Today: a pick scrolls to its take by itself (today_list_seen); TodayWish.ScrollTo needs nothing from the app. The app clears TodayPage.copied after a second and makes the summary again every minute.
   - Dictionary: the filter, sort and right-click menus (wishes; the app shows them and sends back Filter, Sort, Edit or Remove). The app sets search_focused, places the sheet and
     dims what is behind it. Without a store the update does nothing and the page is not dimmed. A failed undo is ignored where Swift logs it.
-  - Both: animations, help tags, and the caret and selected text of a focused field. Every row is drawn. Row keys, double click, and Enter and Escape in the sheet are wired but
+  - Both: animations, help tags, and the caret and selected text of a focused field. Row keys, double click, and Enter and Escape in the sheet are wired but
     no test sends real input.
   - Dictionary's row lines are half strength on every row; Swift's pictures show full ones on some rows. The line for now on Today can be a pixel wider or narrower.
 THE MEETINGS PAGE
@@ -115,8 +123,6 @@ THE MEETINGS PAGE
     ours: the popover over the page.
   A box does not grow past a fixed one it is in: the popover's anchor is POPOVER_ROOM tall, or its ground has no height and is not drawn.
   LEFT OUT
-  - Scrolling: to scroll_request, to the end of a recording when it opens, and after new lines. The engine has no effect for it, so MeetingsFeatureTests' scroll cases are not ported.
-    The app has to send LoadOlder when the end of the list shows. Every row is drawn, not only those in view.
   - Tooltips, fades, selecting words of a paragraph, and the 4 points a name's click reaches above and below it.
   - The popover is drawn in the window: no arrow, it does not turn upward near the bottom (the scroll view cuts it), and its field's text is not selected.
   - A failure to start is one line where Swift allows two.
@@ -142,7 +148,7 @@ THE MENU BAR'S PANEL AND CARDS (screens/meeting_*.blood, menu_cards, drop_card, 
   A wheel has no end, so LinesList takes 150 ms without one as rest.
   Pictures: snap meeting-<name of the Swift picture>, 35 of them, light and dark, looked at beside Swift's. meeting-panel-unheard has no Swift picture.
 
-  Tests: 247 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
+  Tests: 257 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
 
   Pictures that differ: the phone and the marked flag are outlines, not filled. The half point lines beside "Your dictation, not kept" and over the buttons show, where Swift's
     one pixel picture drops them. Meet names that just overflow stand 3 points higher. The wifi and battery beside the item are thinner.

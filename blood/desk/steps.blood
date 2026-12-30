@@ -9,6 +9,7 @@
 ///     press-at <x> <y> [clicks] | point <x> <y> | drag <x> <y> <x> <y>   in points from the window's corner
 ///     resize <width> <height>           the front window, in points
 ///     takes <n>                         puts n takes of the last days into the store, one of them very long
+///     meetings <n> <lines>              puts n meetings that are over into the store, the newest of so many paragraphs; words <n>   n words
 ///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
 ///     type <text>                       into the field that has the caret
 ///     scroll <points>                   under the middle of the page, down when positive
@@ -60,6 +61,8 @@ pub enum StepAct {
     Pointer { at: Aim, clicks: u64, hold: Hold }
     Resize { w: f32, h: f32 }
     Takes(u64)
+    Meetings { count: u64, lines: u64 }
+    Words(u64)
     Key { code: u32, mods: u32 }
     Type(str)
     Scroll(f32)
@@ -142,6 +145,11 @@ fn act_of(line: str) -> Option<StepAct> {
             .Some(.Resize { w: (try std.num.parse_i64(w)).ok()?.to_f32(), h: (try std.num.parse_i64(h)).ok()?.to_f32() })
         }
         "takes" => .Some(.Takes((try std.num.parse_u64(rest)).ok()?))
+        "words" => .Some(.Words((try std.num.parse_u64(rest)).ok()?))
+        "meetings" => {
+            let (count, lines) = cut(rest)
+            .Some(.Meetings { count: (try std.num.parse_u64(count)).ok()?, lines: (try std.num.parse_u64(lines)).ok()? })
+        }
         "click" | "right-click" | "cmd-click" | "shift-click" | "double-click" => {
             let name = rest.clone()
             let nth: u64 = 1
@@ -386,12 +394,12 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         // `read_steps` made pointer steps of it.
         .Drag { .. } => {}
         .Resize { w, h } => return .Some(.Resize { w, h })
-        .Takes(n) => {
+        .Takes(_) | .Meetings { .. } | .Words(_) => {
             if !(d.app.store is .Open { .. }) {
                 if waited_ms >= WITHIN_MS { s.answered(false, "the store is not open") }
                 return .None
             }
-            let left = d.make_takes(hands, n)
+            let left = d.make(hands, s.steps[s.at].act)
             if !left.is_empty() {
                 s.answered(false, left)
                 return .None
@@ -467,5 +475,49 @@ fn Desk.make_takes(mut d: Desk, hands: Hands, n: u64) -> str needs { DeskHost } 
         d.app.history.reload(s, now)
     }
     d.today_is_stale = true
+    wrong
+}
+
+/// Fills the store as the step asks; says what went wrong, or nothing.
+fn Desk.make(mut d: Desk, hands: Hands, act: StepAct) -> str needs { DeskHost } {
+    match act {
+        .Takes(n) => d.make_takes(hands, n)
+        .Meetings { count, lines } => d.make_meetings(hands, count, lines)
+        .Words(n) => d.make_words(hands, n)
+        _ => ""
+    }
+}
+
+/// Meetings nobody held, three hours apart back from now.
+fn Desk.make_meetings(mut d: Desk, hands: Hands, count: u64, lines: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut d =>
+        let .Some(open) = s else { return }
+        for i in 0..count {
+            let at = now - (i.to_i64() * 180 + 60) * 60_000
+            let meeting = awaaz.store.MeetingRecord { id: (try std.Uuid.v4()).ok() ?? std.Uuid.nil(), started_at_ms: at, ended_at_ms: .Some(at + 3_000_000), app_bundle_id: .Some("us.zoom.xos"), app_name: .Some("Zoom"), state: .Ready, locale: "en_US" }
+            let made = try {
+                open.create_meeting(meeting, [])?
+                for k in 0..if i == 0 { lines } else { 1 } {
+                    let text = "Meeting $i, line $k. ${MADE_WORDS[k % MADE_WORDS.len()]}"
+                    let _ = open.append_line(meeting.id, awaaz.store.NewLine { track: if k % 2 == 0 { .You } else { .Call }, start: (k * 10).to_f64(), end: (k * 10 + 8).to_f64(), heard: text.clone(), text })?
+                }
+            }
+            if made is .Err(why) { wrong = "$why" }
+        }
+        d.app.transcripts.reload(s, now)
+    }
+    wrong
+}
+
+fn Desk.make_words(mut d: Desk, hands: Hands, n: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut _d =>
+        let .Some(open) = s else { return }
+        for i in 0..n { if (try open.set_replacement(awaaz.core.Replacement { spoken: "heard word $i", written: "Written $i" }, now - i.to_i64() * 60_000)) is .Err(why) { wrong = "$why" } }
+    }
+    d.reload_dictionary(hands)
     wrong
 }

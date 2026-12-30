@@ -49,6 +49,14 @@ pub fn row_keys(m: awaaz.models.VocabularyModel) -> Vec<str> {
     }
 }
 
+fn key_at(m: awaaz.models.VocabularyModel, at: u64) -> str {
+    match m.shown.tab {
+        .All | .Learned => m.replacement_rows[m.listing.replacements[at]].id()
+        .Snippets => m.snippet_rows[m.listing.snippets[at]].id()
+        .NeverLearn => pair_key(m.never_learn[m.listing.never_learn[at]])
+    }
+}
+
 fn pair_key(pair: awaaz.core.NeverLearnPair) -> str { "${pair.heard}.${pair.written}" }
 
 /// One row, as it is drawn.
@@ -150,12 +158,13 @@ pub fn dictionary_list_seen<Msg>(mut page: DictionaryPage, m: awaaz.models.Vocab
     let rows = list.child("sections").child("list").child("card").child("rows")
     let count = row_count(m)
     let focused = scene.focused()
-    if focused != page.held_by || page.held is .Some(at) && at >= count {
+    let is_held = page.held is .Some(at) && at < count && rows.child(key_at(m, at)).child("row") == focused
+    if focused != page.held_by || page.held is .Some(_) && !is_held {
         page.held_by = focused
         page.held = .None
         if !focused.is_none() {
             let keys = row_keys(m)
-            for i in 0..keys.len() { if rows.child(keys[i]) == focused { page.held = .Some(i) } }
+            for i in 0..keys.len() { if rows.child(keys[i]).child("row") == focused { page.held = .Some(i) } }
         }
     }
     page.rows.look(scene, list, rows, count, { i => word_guess(i) }, { _ => Option<ui.Id>.None })

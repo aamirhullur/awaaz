@@ -21,6 +21,10 @@ STATE
   pill, the meeting panel, the Meetings page during a call and the first three welcome steps were looked at, most in one of light and dark.
       BLOOD_CC=<wgpu-clang> python3 -I scripts/snap_build.py <work> <Blood checkout> deskshot
       <work>/deskshot <empty folder> <steps file> light|dark [new]
+  Long lists were tried there with 2,000 words and 205 meetings, the newest of 3,000 paragraphs (steps `words` and `meetings`): the
+  older meetings came at the end of the list, a found line opened in its place, and Delete and Return reached
+  a word scrolled out of view. The jump from Today to a take was not tried there, only in screens' tests.
+  In a work folder `blood test desk/` fails the test of the late cutter: its fixture is found from blood/ only.
   deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
   takes awaaz.desk.main for an entry and refuses its layers.
   macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
@@ -154,7 +158,7 @@ LEFT OUT
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
   - The language list has English only, and the speech rows spin: nobody asks for the speech model's state.
   - The menu for Never mute offers only the app in front. The browsers for call rules are a fixed list.
-  - Scrolling to a take from Today; app icons on the Mac.
+  - App icons on the Mac.
   - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
   - The screen and a call's window are read, and pages read the store, on the loop's own thread.
   - The flags --e2e-now, --e2e-export and --e2e-carry.
