@@ -53,6 +53,10 @@ import Testing
         }
     }
 
+    static func saveOnceFree(_ id: UUID, in store: TakeStore) throws {
+        while try !save(id, in: store) {}
+    }
+
     static func loseRow(_ id: UUID, in store: TakeStore) throws -> Bool {
         try unlessBusy {
             try store.queue.write { db in
@@ -102,7 +106,8 @@ import Testing
             switch Int.random(in: 0..<10, using: &dice) {
             case 0..<3:
                 let id = UUID()
-                if try save(id, in: store) { kept.append(id) }
+                try saveOnceFree(id, in: store)
+                kept.append(id)
             case 3..<5 where !kept.isEmpty:
                 let at = Int.random(in: 0..<kept.count, using: &dice)
                 let id = kept[at]
@@ -112,7 +117,8 @@ import Testing
                 if try loseRow(kept[at], in: store) { gone.append(kept.remove(at: at)) }
             case 6..<8 where !gone.isEmpty:
                 let at = Int.random(in: max(0, gone.count - 2)..<gone.count, using: &dice)
-                if try save(gone[at], in: store) { kept.append(gone.remove(at: at)) }
+                try saveOnceFree(gone[at], in: store)
+                kept.append(gone.remove(at: at))
             case 8:
                 _ = try save(UUID(), daysAgo: 9_000, in: store)
             default:
