@@ -1096,9 +1096,9 @@ From the welcome step, so the model downloads while the person grants permission
 
 ### D186. Speech download only where its row shows
 
-Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.speechDownloadLocale, OnboardingModel.startSpeechDownload)
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.speechDownloadsStarted, OnboardingModel.startSpeechDownload), `Sources/Awaaz/Permissions/PermissionsModel.swift` (PermissionsModel.speechFailures)
 
-Starts the download for the chosen language once, in the background; it carries on through the later steps. Another language chosen in Settings while the window is open starts its own, so the row never says Downloading for a language nothing downloads. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
+Starts the download for the chosen language once, in the background; it carries on through the later steps. Another language chosen in Settings while the window is open starts its own. Which downloads started and which failed are both kept by language: kept as one, a failed language left and chosen again said Downloading for good, with no button. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
 
 ### D187. Step transition reads travel live from model
 

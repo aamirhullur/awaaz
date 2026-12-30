@@ -43,7 +43,7 @@ extension OffscreenUI {
             }
         }
 
-        @Test func anotherLanguageClearsTheFailure() async throws {
+        @Test func anotherLanguageDoesNotShowTheFailure() async throws {
             var settings = UIWorld.settings
             settings.locale = Self.french
             try await UIWorld.run(settings: settings) { world in
@@ -129,6 +129,36 @@ extension OffscreenUI {
                     await eventually {
                         asked.languages == ["fr_FR", "de_DE"] && Self.offersDownload(model)
                     })
+            }
+        }
+
+        // ADR 0011 D186
+        @Test func aFailedLanguageChosenAgainStillOffersItsDownload() async throws {
+            var settings = UIWorld.settings
+            settings.locale = Self.french
+            try await UIWorld.run(settings: settings) { world in
+                let permissions = world.appState.permissions
+                permissions.show(
+                    microphone: .granted, accessibility: .granted, speech: .notInstalled,
+                    supportedLocales: UIWorld.locales, globeKey: .doNothing)
+                permissions.speechModels = .init(
+                    install: { locale throws(RecognitionError) in
+                        throw .installFailed(locale, "offline")
+                    },
+                    status: { $0 == Self.german ? .installed : .notInstalled },
+                    supportedLocales: { UIWorld.locales })
+                let model = OnboardingModel(appState: world.appState)
+                model.flow = OnboardingFlow(mode: .firstLaunch, step: .permissions)
+                await model.refresh()
+                #expect(await eventually { Self.offersDownload(model) })
+                world.appState.settings.locale = Self.german
+                await permissions.refresh()
+                await model.refresh()
+                #expect(permissions.speech == .installed)
+                world.appState.settings.locale = Self.french
+                await permissions.refresh()
+                await model.refresh()
+                #expect(Self.offersDownload(model))
             }
         }
 

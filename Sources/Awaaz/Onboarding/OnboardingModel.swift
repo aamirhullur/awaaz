@@ -17,7 +17,7 @@ final class OnboardingModel {
     @ObservationIgnored private var arrivedAt = Date.distantFuture
     let recorder = HotkeyRecorderModel()
     // ADR 0011 D186
-    private var speechDownloadLocale: Locale?
+    private var speechDownloadsStarted: Set<Locale> = []
 
     init(appState: AppState) {
         self.appState = appState
@@ -49,7 +49,7 @@ final class OnboardingModel {
 
     func begin(launch: OnboardingLaunch?) {
         flow = OnboardingFlow.start(launch: launch, completed: Self.isCompleted)
-        speechDownloadLocale = nil
+        speechDownloadsStarted = []
         // ADR 0011 D185
         if !flow.isSample {
             appState.startEnglishDownload()
@@ -166,7 +166,7 @@ final class OnboardingModel {
         case .notInstalled? where !speechDownloadFailed: .downloading
         case .notInstalled?:
             .action("Download", prominent: false) { [self] in
-                speechDownloadLocale = nil
+                speechDownloadsStarted.remove(permissions.locale)
                 startSpeechDownload()
             }
         }
@@ -181,7 +181,7 @@ final class OnboardingModel {
     }
 
     private var startedSpeechDownload: Bool {
-        speechDownloadLocale == permissions.locale
+        speechDownloadsStarted.contains(permissions.locale)
     }
 
     private var speechDownloadFailed: Bool {
@@ -242,7 +242,7 @@ final class OnboardingModel {
         guard !flow.isSample, !startedSpeechDownload, permissions.speech == .notInstalled,
             flow.mode == .firstLaunch || permissions.hearsWithApple
         else { return }
-        speechDownloadLocale = permissions.locale
+        speechDownloadsStarted.insert(permissions.locale)
         Task {
             await permissions.installSpeechAssets()
             await appState.refreshPermissions()
