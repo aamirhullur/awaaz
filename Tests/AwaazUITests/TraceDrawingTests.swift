@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import Observation
 import QuartzCore
 import SwiftUI
 import Testing
@@ -28,12 +29,18 @@ extension OffscreenUI {
             }
         }
 
+        @Observable
+        final class Drawn {
+            var points: [LevelHistory.Point] = []
+        }
+
         private struct Clocked: View {
-            let points: [LevelHistory.Point]
+            let drawn: Drawn
             let color: Color
             let width: CGFloat
 
             var body: some View {
+                let points = drawn.points
                 Canvas { context, size in
                     context.clip(
                         to: Path(CGRect(x: 0, y: -1, width: size.width, height: size.height + 2)))
@@ -79,18 +86,22 @@ extension OffscreenUI {
                     film.show(
                         levels, color: Self.resolved(Self.color(look), appearance), width: width,
                         at: now, clock: clock)
-                    for moment in moments {
-                        let clocked = Clocked(
-                            points: levels.points(
-                                at: now.addingTimeInterval(moment), springs: true),
-                            color: Self.color(look), width: width)
-                        let old = try #require(
-                            Offscreen.host(
-                                clocked, size: .fixed(Self.size), appearance: appearance
-                            ) {
-                                Offscreen.draw($0, scale: scale)
-                                    .cgImage(forProposedRect: nil, context: nil, hints: nil)
-                            })
+                    let drawn = Drawn()
+                    let clocked = Clocked(drawn: drawn, color: Self.color(look), width: width)
+                    let olds = Offscreen.host(
+                        clocked, size: .fixed(Self.size), appearance: appearance
+                    ) { host in
+                        moments.map { moment in
+                            drawn.points = levels.points(
+                                at: now.addingTimeInterval(moment), springs: true)
+                            RunLoop.main.run(until: Date())
+                            host.layoutSubtreeIfNeeded()
+                            return Offscreen.draw(host, scale: scale)
+                                .cgImage(forProposedRect: nil, context: nil, hints: nil)
+                        }
+                    }
+                    for (moment, image) in zip(moments, olds) {
+                        let old = try #require(image)
                         let new = try #require(
                             film.frame(at: clock + moment + TraceLineView.handOver))
                         let gap = Self.gap(old, new)

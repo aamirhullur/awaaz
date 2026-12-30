@@ -24,7 +24,7 @@ extension TakeStore {
             let rows = try Row.fetchCursor(
                 db,
                 sql: """
-                    SELECT startedAt, finalText, receipt IS NOT NULL AS hasReceipt
+                    SELECT startedAt, finalText, receipt IS NOT NULL AS hasReceipt, cancelled
                     FROM takes WHERE startedAt >= ? AND startedAt < ?
                     """,
                 arguments: bounds)
@@ -33,7 +33,9 @@ extension TakeStore {
                 let started = Date(timeIntervalSinceReferenceDate: row["startedAt"])
                 stats.words += TakeStats.wordCount(text)
                 stats.takesByHour[calendar.component(.hour, from: started)] += 1
-                if TakeStats.didNotLand(finalText: text, hasReceipt: row["hasReceipt"]) {
+                if TakeStats.didNotLand(
+                    finalText: text, hasReceipt: row["hasReceipt"], cancelled: row["cancelled"])
+                {
                     stats.notLanded += 1
                 }
             }

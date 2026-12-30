@@ -16,10 +16,13 @@ on:
       - "script/e2e.sh"
       - "script/e2e-front-app.swift"
       - "script/e2e-paths.sh"
+      - "script/e2e-selftest.sh"
       - "script/e2e-verdict.py"
       - ".github/workflows/e2e.yml"
       - ".github/e2e-expected-skips.tsv"
+  # ADR 0014 D147
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "Sources/**"
       - "Resources/**"
@@ -32,6 +35,7 @@ on:
       - "script/e2e.sh"
       - "script/e2e-front-app.swift"
       - "script/e2e-paths.sh"
+      - "script/e2e-selftest.sh"
       - "script/e2e-verdict.py"
       - ".github/workflows/e2e.yml"
       - ".github/e2e-expected-skips.tsv"
@@ -46,9 +50,18 @@ permissions:
   contents: read
 
 jobs:
+  # ADR 0014 D146
+  turn:
+    if: ${{ github.event_name == 'workflow_dispatch' && (startsWith(github.ref_name, 'bench/') || startsWith(github.ref_name, 'red/')) }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/bench-turn.yml
+
   e2e:
+    needs: turn
     # ADR 0014 D1
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && needs.turn.result != 'failure' && needs.turn.result != 'cancelled' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')) }}
     # ADR 0013 D343
     runs-on: xcode-27
     timeout-minutes: 45
@@ -57,6 +70,9 @@ jobs:
       AWAAZ_SIGN_IDENTITY: "-"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ADR 0014 D144
+      - name: E2E script self-test
+        run: script/e2e-selftest.sh
       - name: Toolchain
         id: toolchain
         run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"

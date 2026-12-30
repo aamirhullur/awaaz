@@ -86,16 +86,20 @@ import Testing
             let blank = take(" \n\u{00A0}", at: at(day: 2, 12), landed: false)
             let landed = take("pasted", at: at(day: 2, 13))
             let pastedAgain = take("pasted later", at: at(day: 2, 14), landed: false)
-            for take in [missed, blank, landed, pastedAgain] {
+            var cancelled = take("never meant to paste", at: at(day: 2, 15), landed: false)
+            cancelled.cancelled = true
+            for take in [missed, blank, landed, pastedAgain, cancelled] {
                 try store.save(take, audioData: nil)
             }
             try store.update(id: pastedAgain.id, receipt: Receipt(appName: "Notes", text: "x"))
             let stats = try store.stats(from: week.start, to: week.end, calendar: calendar)
-            #expect(stats.takes == 4)
+            #expect(stats.takes == 5)
             #expect(stats.notLanded == 1)
-            #expect(!TakeStats.didNotLand(finalText: " \n", hasReceipt: false))
-            #expect(TakeStats.didNotLand(finalText: "a", hasReceipt: false))
-            #expect(!TakeStats.didNotLand(finalText: "a", hasReceipt: true))
+            #expect(
+                !TakeStats.didNotLand(finalText: " \n", hasReceipt: false, cancelled: false))
+            #expect(TakeStats.didNotLand(finalText: "a", hasReceipt: false, cancelled: false))
+            #expect(!TakeStats.didNotLand(finalText: "a", hasReceipt: true, cancelled: false))
+            #expect(!TakeStats.didNotLand(finalText: "a", hasReceipt: false, cancelled: true))
         }
     }
 

@@ -6,8 +6,10 @@ public enum TakeEvent: Sendable, Equatable {
     case contextRead(TakeContext, TakeMode)
     /// The push-to-talk key was released.
     case hotkeyUp
-    /// Escape was pressed while the take was in flight.
+    /// The person cancelled the take: nothing is pasted, and it is saved when words were heard.
     case escape
+    /// The take was never meant or never ended: it goes with nothing pasted or saved.
+    case discard
     /// The recognizer produced text; `volatile` may still change.
     case transcript(committed: String, volatile: String)
     /// The recognizer flushed and this is the whole raw transcript.

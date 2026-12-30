@@ -253,6 +253,12 @@ enum Migrations {
                 table.add(column: "clueWords", .text)
             }
         }
+        // ADR 0007 D126
+        migrator.registerMigration("v19", foreignKeyChecks: .immediate) { db in
+            try db.alter(table: "takes") { table in
+                table.add(column: "cancelled", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 }
