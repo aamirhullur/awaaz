@@ -97,8 +97,33 @@ jobs:
           path: |
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/Awaaz-Blood.zip
+  # The app as a person has it: opened from its folder, used by what the screen says. Only an app that came through is offered for download.
+  person:
+    concurrency:
+      group: blood-person-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: blood/scripts/ci-setup.sh
+      - name: Restore speaker models
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/awaaz-models
+          key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
+      - name: Use the app
+        timeout-minutes: 30
+        run: blood/scripts/ci-person.sh "$RUNNER_TEMP/out/person" "$HOME/awaaz-models/speaker-diarization"
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        run: blood/scripts/ci-print.sh "$RUNNER_TEMP"/out/person/*.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
+        with:
+          name: blood-person
+          path: ${{ runner.temp }}/out/person
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Awaaz-Blood
           path: ${{ runner.temp }}/out/Awaaz-Blood.zip

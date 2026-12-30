@@ -98,3 +98,46 @@ test "an end to end run opens a store of its own and opens it again" {
         assert again.store.takes(10, .None)?.len() == 1
     }
 }
+
+test "a Mac that refuses an enclave key still keeps a history, and opens it again" {
+    provide { Machine, NoCustody, awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = StorePlace.new(.Dev, dir.path(), "/nowhere", .None, false)
+        let take = said("kept")?
+        {
+            let opened = place.open(true)?
+            defer opened.release()
+            assert opened.custody == .File
+            opened.store.save(take, .None)?
+        }
+        let opened = place.open(true)?
+        defer opened.release()
+        assert opened.custody == .File
+        assert opened.store.takes(10, .None)?.len() == 1
+    }
+}
+
+test "a history sealed by the enclave gets no other key" {
+    provide { Machine, NoCustody, awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = StorePlace.new(.Dev, dir.path(), "/nowhere", .None, false)
+        let _ = prepare_store(place.directory, true)?
+        write_in(place.directory, awaaz.store.SEALED_KEY_NAME)?
+        match move (try place.open(true)) {
+            .Ok(opened) => {
+                opened.release()
+                assert false
+            }
+            .Err(why) => assert why == .Custody { why: .EnclaveUnavailable }
+        }
+    }
+}
+
+test "what a person is told holds no name from the code" {
+    for why in [awaaz.store.TakeStoreError.Closed, .Custody { why: .EnclaveUnavailable }, .Database { code: 5, message: "busy" }, .UnreadableDatabase { path: "/a" }] {
+        let words = why.in_words()
+        assert words.ends_with(".") && !words.contains("{") && !words.contains("Error")
+    }
+}

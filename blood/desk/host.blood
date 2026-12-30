@@ -89,7 +89,7 @@ fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.E
 /// Runs until the desk quits. `follow` starts the threads that wait for their first request, and listens for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
 pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow: || -> bool) needs { LoopHost } {
     let shown = Shown { icon: status_icon(d.app.status()), menu: [] }
-    Surface.show_item(shown.icon, "", "awaaz")
+    Surface.show_item(shown.icon, "Blood", "awaaz in Blood")
     show_menu(mut d, mut shown.menu)
     let is_script = !script.is_over()
     if is_script { script.say("status-item", true, "", script.born_ns) }
@@ -141,6 +141,9 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
             runner.wake_now()
             is_first = false
         }
+        // Without the wake the turn could wait for the next key itself, and a window would have it.
+        let takes_keys = KeySide.take_keys()
+        if takes_keys { runner.wake_now() }
         if !turn(mut runner, mut d, pipe, due_ns, script.rest() is .Working, seen, { (mut d, move m) -> () => d.message_came(hands, move m) }) { break }
         if d.panel.is_visible { Surface.put_pill(d.panel.origin, d.pill.opacity(d.takes.preview).to_f64(), clicks_pass) }
         if moves is .Some(_) {
@@ -208,7 +211,10 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         if changed { runner.invalidate_all() }
         let is_quiet = !changed && events.is_empty() && seen.stirs.with({ n => n.load(.Relaxed) }) == stirs && Surface.events_taken() == taken
         let script_rest = script.rest()
-        if is_quiet && script_rest != .Working && !d.quits && d.may_rest() { rest(mut runner, d, if script_rest is .Until(ms) { .Some(ms) } else { .None }) }
+        if takes_keys && is_quiet && !d.quits && (script_rest is .Working || !d.may_rest()) {
+            // The turns do not wait then, so this does, for as long as they would have.
+            Surface.rest(.Some(FRAME_MS))
+        } else if is_quiet && script_rest != .Working && !d.quits && d.may_rest() { rest(mut runner, d, if script_rest is .Until(ms) { .Some(ms) } else { .None }) }
     }
     // What the last turn asked for is waited for below.
     let _ = follow()
@@ -344,7 +350,10 @@ fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { D
             d.app.calendars.read_again()
             d.settle(hands)
         }
-        awaaz.appkit.EVENT_APP_LAUNCHED | awaaz.appkit.EVENT_APP_TERMINATED => d.app_moved(hands, e.kind, e.tag)
+        awaaz.appkit.EVENT_APP_LAUNCHED | awaaz.appkit.EVENT_APP_TERMINATED => {
+            d.app_moved(hands, e.kind, e.tag)
+            d.takes.yields_hotkey = KeySide.other_awaaz_runs()
+        }
         _ => {
             if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.app_moved(hands, e.kind, e.tag) }
             if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED && KeySide.app_is_active() {
@@ -377,6 +386,10 @@ fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, ask: LoopAsk) 
             let took = false
             let is_there = runner.with_window(window) { mut w => took = w.screenshot(path) }
             (took, if took { path.clone() } else if is_there { "the window has no frame" } else { "the window is not open" })
+        }
+        .Front => {
+            Surface.bring_forward()
+            (true, "")
         }
         .Panel => {
             d.item_clicked(0)

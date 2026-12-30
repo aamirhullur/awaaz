@@ -41,6 +41,7 @@ pub fn encryption_detail(store: awaaz.app.StoreState) -> str {
         .Open { custody } => match custody {
             .Enclave => "the Secure Enclave"
             .Keychain => "the keychain"
+            .File => "a file only your account can read"
             .Ephemeral => "a throwaway file (an end-to-end test run)"
         }
         _ => "the Secure Enclave or the keychain"

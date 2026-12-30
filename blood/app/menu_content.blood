@@ -100,7 +100,7 @@ pub fn MenuContent.of(s: AppState, facts: MenuFacts, width: (str) -> f64) -> Men
         m.add("Preview: Next State (debug)", .NextPreview)
         m.divide()
     }
-    m.add_with("Quit awaaz", .Quit, |mut a| { a.key = "q" })
+    m.add_with(if s.flavor == .Dev { "Quit Awaaz-Blood" } else { "Quit awaaz" }, .Quit, |mut a| { a.key = "q" })
     m
 }
 

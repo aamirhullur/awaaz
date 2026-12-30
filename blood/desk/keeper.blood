@@ -144,7 +144,7 @@ fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> ne
     match request {
         .Open { .. } => .None
         .Save { record, recording } => {
-            let result: Result<(), str> = match try s.save_file(record, recording) { .Ok(_) => .Ok(()), .Err(why) => .Err("$why") }
+            let result: Result<(), str> = match try s.save_file(record, recording) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.in_words()) }
             .Some(.Saved { take: record.id, result })
         }
         .Receipt { take, receipt, landing } => {

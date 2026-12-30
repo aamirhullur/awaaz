@@ -32,18 +32,8 @@ priv fn made_key() -> u64 needs { Security } fails { awaaz.store.EnclaveError } 
 
 /// This Mac's Secure Enclave.
 pub layer SecureEnclave: awaaz.store.Enclave needs { awaaz.appkit.Objc, SecuritySys } {
-    /// Every Mac Awaaz runs on is Apple silicon, whose enclave is always there; a virtual machine's is not, so one key is asked for.
-    fn is_available() -> bool {
-        let pool = awaaz.appkit.Objc.pool_push()
-        defer awaaz.appkit.Objc.pool_pop(pool)
-        match try made_key() {
-            .Ok(key) => {
-                SecuritySys.release(key)
-                true
-            }
-            .Err(_) => false
-        }
-    }
+    /// Every Mac Awaaz runs on is Apple silicon, whose enclave is always there. macOS may still refuse the app, and a virtual machine has none; `create_key` says why then.
+    fn is_available() -> bool { true }
     fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } {
         let pool = awaaz.appkit.Objc.pool_push()
         defer awaaz.appkit.Objc.pool_pop(pool)

@@ -8,9 +8,6 @@ pub const EVENT_RECORDED_FLAGS: u32 = 113
 
 pub extern service RecordSys {
     @objc_class("NSEvent") priv fn ns_event() -> awaaz.appkit.Class
-    @objc("addLocalMonitorForEventsMatchingMask:handler:") priv fn add_local(c: awaaz.appkit.Class, mask: u64, handler: objc.ObjcBlock<fn(u64) -> u64>) -> Option<awaaz.appkit.Obj>
-    @objc("removeMonitor:") priv fn remove(c: awaaz.appkit.Class, monitor: awaaz.appkit.Obj)
-    @objc_block("repeatable") priv fn local_handler(f: u64 -> u64) -> objc.ObjcBlock<fn(u64) -> u64>
     @objc("type") priv fn kind(e: awaaz.appkit.Obj) -> u64
     @objc("keyCode") priv fn code(e: awaaz.appkit.Obj) -> u16
     @objc("isARepeat") priv fn is_repeat(e: awaaz.appkit.Obj) -> bool
@@ -29,26 +26,24 @@ pub extern service RecordSys {
 priv const KEYS_AND_FLAGS: u64 = 0x400 | 0x1000
 priv const NS_KEY_DOWN: u64 = 10
 
-/// Starts to take the keys of the app's own windows; give what it answers to `stop_recording`. Main thread only.
+/// Takes the keys that wait for the app's own windows before a window gets them, and tells each through the pipe. Main thread only, before each turn of the windows.
+/// AppKit's local monitors do not serve: they hear what goes through `sendEvent:`, and Blood's windows take their keys before it.
 /// With `lets_tab_by`, Tab alone still goes to the window, which moves the focus on.
-pub fn start_recording(pipe: awaaz.appkit.EventPipe, lets_tab_by: bool) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, RecordSys, objc.BlockRuntime, std.Unsafe } {
-    let fd = pipe.write_fd
-    let handler = RecordSys.local_handler({ event => if tell_recorded(fd, event) && lets_tab_by { event } else { 0u64 } })
-    let monitor = RecordSys.add_local(RecordSys.ns_event(), KEYS_AND_FLAGS, handler)
-    objc.block_release(move handler)
-    if monitor is .Some(m) { .Some(awaaz.appkit.Objc.retain(m)) } else { .None }
-}
-
-pub fn stop_recording(monitor: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, RecordSys } {
-    RecordSys.remove(RecordSys.ns_event(), monitor)
-    awaaz.appkit.Objc.release(monitor)
+pub fn take_recorded(pipe: awaaz.appkit.EventPipe, lets_tab_by: bool) needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, RecordSys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    while awaaz.appkit.take_event(KEYS_AND_FLAGS) is .Some(e) {
+        if tell_recorded(pipe.write_fd, e) && lets_tab_by {
+            awaaz.appkit.put_back_event(e)
+            return
+        }
+    }
 }
 
 priv const TAB: u16 = 48
 
 /// Whether it was Tab with nothing held.
-priv fn tell_recorded(fd: i32, event: u64) -> bool needs { awaaz.appkit.PipeSys, RecordSys, std.Unsafe } {
-    let e = awaaz.appkit.Obj.at(event) ?? return false
+priv fn tell_recorded(fd: i32, e: awaaz.appkit.Obj) -> bool needs { awaaz.appkit.PipeSys, RecordSys } {
     let is_key = RecordSys.kind(e) == NS_KEY_DOWN
     if is_key && RecordSys.is_repeat(e) { return false }
     let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event {

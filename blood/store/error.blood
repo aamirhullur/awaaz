@@ -43,6 +43,25 @@ pub fn TakeStoreError.is_busy(e: TakeStoreError) -> bool {
     e is .Database { code, .. } && code == awaaz.db.BUSY
 }
 
+/// What a person is told; the log has the error itself.
+pub fn TakeStoreError.in_words(e: TakeStoreError) -> str {
+    match e {
+        .NotFound { .. } => "that take is gone."
+        .NoAudio { .. } => "that take has no recording."
+        .MeetingNotFound { .. } => "that meeting is gone."
+        .MeetingNotSorting { .. } | .MeetingNotRecording { .. } | .LiveSpeakersOutdated { .. } => "that meeting has already ended."
+        .SpeakerNotFound { .. } | .LineNotFound { .. } => "that part of the meeting is gone."
+        .InvalidMeetingTime => "the meeting's date or time is not valid."
+        .UnreadableDatabase { .. } => "it does not open with this Mac's key."
+        .CorruptRow { .. } | .InvalidWord => "an entry in it is damaged."
+        .Closed => "it is closed."
+        .Database { .. } => "its database gave an error."
+        .File { code, .. } => if code == std.os.ENOSPC { "the disk is full." } else { "a file of it could not be read or written." }
+        .Sealed { .. } => "a recording in it could not be opened."
+        .Custody { .. } => "its key could not be read or made."
+    }
+}
+
 pub fn file_error(e: std.sys.IoError) -> TakeStoreError {
     TakeStoreError.File { path: e.path.clone(), code: io_code(e.kind) }
 }

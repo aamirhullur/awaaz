@@ -140,7 +140,7 @@ test "a recording is counted from when the menu opened, and stopped from it" {
 
 test "each flavor has its own switches, checked while they are on" {
     for (flavor, lines) in [
-        (AppFlavor.Prod, "[x] Show Pill in Screenshots, --, Quit awaaz"), (AppFlavor.Dev, "[x] Paste Takes, --, Quit awaaz")
+        (AppFlavor.Prod, "[x] Show Pill in Screenshots, --, Quit awaaz"), (AppFlavor.Dev, "[x] Paste Takes, --, Quit Awaaz-Blood")
         (AppFlavor.Unbundled, "[x] Paste Takes, --, [x] Show Pill in Screenshots, --, Quit awaaz")
     ] {
         let s = open_app()

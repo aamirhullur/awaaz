@@ -13,6 +13,8 @@
 ///     meetings <n> <lines>              puts n meetings that are over into the store, the newest of so many paragraphs; words <n>   n words
 ///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
 ///     press-keys <keys>                 a letter with modifiers, as for key, on the Mac's own keyboard: whatever listens for it anywhere hears it
+///     modifier down|up left|right cmd|opt|ctrl|shift   one modifier key of the Mac's own keyboard
+///     front                             brings the app forward, so that the Mac's keyboard types into it
 ///     clipboard <text>                  puts the text on the clipboard of the run
 ///     type <text>                       into the field that has the caret
 ///     scroll <points>                   under the middle of the page, down when positive
@@ -78,6 +80,8 @@ pub enum StepAct {
     Words(u64)
     Key { code: u32, mods: u32 }
     PressKeys(awaaz.hotkey.Shortcut)
+    Modifier { key: ModifierPress, is_down: bool }
+    Front
     Clipboard(str)
     Type(str)
     Scroll(f32)
@@ -150,6 +154,8 @@ fn act_of(line: str) -> Option<StepAct> {
         "welcome" => .Some(.Welcome)
         "type" => .Some(.Type(rest))
         "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
+        "modifier" => modifier_step(rest)
+        "front" => .Some(.Front)
         "press-keys" => .Some(.PressKeys(combination(rest)?))
         "press-at" | "point" | "drag" => {
             let at: Vec<f32> = []
@@ -262,6 +268,22 @@ fn key_of(text: str) -> Option<(u32, u32)> {
     .Some((code, mods))
 }
 
+/// The modifier keys with their codes and the bits of their sides, left then right.
+const MODIFIER_PRESSES: [(str, ModifierPress, ModifierPress); 4] = [
+    ("cmd", ModifierPress { code: 55, flags: 0x10_0008 }, ModifierPress { code: 54, flags: 0x10_0010 }),
+    ("opt", ModifierPress { code: 58, flags: 0x8_0020 }, ModifierPress { code: 61, flags: 0x8_0040 }),
+    ("ctrl", ModifierPress { code: 59, flags: 0x4_0001 }, ModifierPress { code: 62, flags: 0x4_2000 }),
+    ("shift", ModifierPress { code: 56, flags: 0x2_0002 }, ModifierPress { code: 60, flags: 0x2_0004 }),
+]
+
+fn modifier_step(text: str) -> Option<StepAct> {
+    let (way, key) = cut(text)
+    let (side, name) = cut(key)
+    if way != "down" && way != "up" || side != "left" && side != "right" { return .None }
+    for (known, left, right) in MODIFIER_PRESSES { if known == name { return .Some(.Modifier { key: if side == "left" { left } else { right }, is_down: way == "down" }) } }
+    .None
+}
+
 /// A letter where an American keyboard has it.
 fn combination(text: str) -> Option<awaaz.hotkey.Shortcut> {
     let (letter, mods) = key_of(text)?
@@ -321,6 +343,7 @@ pub struct Script {
 @derive(Eq, Show)
 pub enum LoopAsk {
     Screenshot { path: str, window: WinId }
+    Front
     Menu(str)
     /// A click on the menu bar item.
     Panel
@@ -465,6 +488,12 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
             s.answered(is_pressed, if is_pressed { "" } else { "no keyboard to press" })
             return .None
         }
+        .Modifier { key, is_down } => {
+            let is_moved = KeySide.move_modifier(key, is_down)
+            s.answered(is_moved, if is_moved { "" } else { "no keyboard to press" })
+            return .None
+        }
+        .Front => return .Some(.Front)
         .Clipboard(text) => if (try awaaz.insert.Pasteboard.write(awaaz.insert.PasteboardContents.plain(text))) is .Err(_) {
             s.answered(false, "the clipboard took nothing")
             return .None

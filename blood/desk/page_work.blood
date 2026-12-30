@@ -97,7 +97,7 @@ fn Desk.paste_again(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } 
     d.with_store(hands) { s, mut _d =>
         match try s.take(id) {
             .Ok(take) => if take is .Some(t) { found = .Ok(.Some(awaaz.take.StoredText { text: t.final_text.clone(), mode: t.mode })) }
-            .Err(why) => { found = .Err("$why") }
+            .Err(why) => { found = .Err(why.in_words()) }
         }
     }
     d.carry_out(hands, d.takes.paste_again(id, move found, wall_ms()))

@@ -116,6 +116,19 @@ pub layer KeyCustody.InEnclave(move directory: str): KeyCustody needs { Enclave,
     }
 }
 
+/// The key itself, in a file open to the owner only.
+pub const PLAIN_KEY_NAME: str = "data.key"
+
+/// Keeps the DataKey in a file of `directory` that only the owner may read, for a Mac that gives this app no enclave key: macOS refuses one to an app signed for nobody. FileVault is what guards it at rest.
+pub layer KeyCustody.InFile(move directory: str): KeyCustody needs { std.sys.Fs, std.sys.Random } {
+    fn load_or_create() -> DataKey fails { KeyCustodyError } {
+        if read_if_present(std.path.join(directory, PLAIN_KEY_NAME))? is .Some(data) { return DataKey.from_data(data)? }
+        let fresh = new_key()?
+        write_new(directory, PLAIN_KEY_NAME, fresh.bytes)?
+        fresh
+    }
+}
+
 // ADR 0007 D40
 priv fn wrapping_file(directory: str) -> SealedFile needs { Enclave, std.sys.Fs, std.sys.Random } fails { KeyCustodyError } {
     let stored = read_if_present(std.path.join(directory, ENCLAVE_KEY_NAME))?

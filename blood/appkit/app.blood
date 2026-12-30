@@ -43,6 +43,7 @@ pub extern service AppSys {
     @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
     @objc("localizedName") priv fn localized_name(o: Obj) -> Option<Obj>
     @objc("processIdentifier") priv fn pid(o: Obj) -> i32
+    @objc("terminate") priv fn terminate_other(o: Obj) -> bool
     @objc("isTerminated") priv fn is_terminated(o: Obj) -> bool
     @objc("activateFromApplication:options:") priv fn activate_from(o: Obj, from: Obj, options: u64) -> bool
     @objc("activateWithOptions:") priv fn activate_with(o: Obj, options: u64) -> bool
@@ -70,6 +71,7 @@ pub extern service AppSys {
     @objc("currentEvent") priv fn current_event(app: Obj) -> Option<Obj>
     @objc("timestamp") priv fn event_time(e: Obj) -> f64
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
+    @objc("postEvent:atStart:") priv fn post_event(app: Obj, e: Obj, first: bool)
     @objc("sendEvent:") priv fn send_event(app: Obj, e: Obj)
     @objc("finishLaunching") priv fn finish_launching(app: Obj)
     @objc_class("NSProcessInfo") priv fn ns_process_info() -> Class
@@ -131,6 +133,14 @@ pub fn rest_app(seconds: Option<f64>) needs { Objc, AppSys } {
     let until = if seconds is .Some(s) { AppSys.date_in(AppSys.ns_date(), s) } else { AppSys.distant_future(AppSys.ns_date()) }
     let _ = AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), false)
 }
+
+/// Takes the next waiting event of the kinds in `mask`, waiting for none, and keeps it from every window.
+pub fn take_event(mask: u64) -> Option<Obj> needs { Objc, AppSys } {
+    AppSys.next_event(app(), mask, AppSys.date_in(AppSys.ns_date(), 0.0), ns("kCFRunLoopDefaultMode"), true)
+}
+
+/// Gives an event taken with `take_event` to the windows after all, before every other.
+pub fn put_back_event(e: Obj) needs { AppSys } { AppSys.post_event(app(), e, true) }
 
 /// The event the application took last, to compare and never to call.
 @derive(Copy, Eq)
@@ -249,6 +259,14 @@ pub fn own_app_path(bundle_id: str) -> Option<str> needs { Objc, AppSys } {
     let own = AppSys.main_bundle(AppSys.ns_bundle())
     if text_or_none(AppSys.bundle_id(own)) == .Some(bundle_id.clone()) { return text_or_none(AppSys.bundle_path(own)) }
     app_path(bundle_id)
+}
+
+/// Asks another app to quit, as its own Quit does. False when it is gone or refuses.
+pub fn quit_other(pid: i32) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(other) = AppSys.app_with_pid(AppSys.ns_running_application(), pid) else { return false }
+    AppSys.terminate_other(other)
 }
 
 /// Brings another app to the front, handing it this app's turn when this app is active, as macOS

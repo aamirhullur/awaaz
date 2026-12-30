@@ -178,7 +178,7 @@ const MODEL_URL: str = "AWAAZ_MODEL_URL"
 
 priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs, std.Log, awaaz.core.Defaults, awaaz.appkit.Objc, awaaz.appkit.AppSys } {
     let support = std.path.join(std.sys.Env.var("HOME") ?? "/", "Library/Application Support")
-    let place = awaaz.app.StorePlace.new(.Dev, support, "/tmp", run.root, false)
+    let place = awaaz.app.StorePlace.new(.Dev, support, std.path.join(support, SUPPORT_FOLDER), run.root, false)
     if run.root is .None { place.directory = std.path.join(support, SUPPORT_FOLDER) }
     let folder = match run.models { .Some(given) => given.clone(), .None => std.path.join(place.directory, awaaz.parakeet.MODELS_FOLDER) }
     let has_models = (try std.sys.Fs.exists(std.path.join(folder, awaaz.parakeet.VOCAB_FILE))).ok() ?? false
@@ -307,6 +307,7 @@ priv fn drive(mut d: Desk, hands: Hands, mut later: Later, pipe: awaaz.appkit.Ev
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
     if !open_loop(mut runner, mut d, pipe) { return false }
+    if run.root is .None && !may_open_beside() { return true }
     let _ = awaaz.appkit.set_activation_policy(if run.root is .None && d.app.stored.shows_in_dock { .Regular } else { .Accessory })
     let bar = Bar.open(pipe, run.root is .None)
     let is_on = provide { LiveSurface(bar) } { drive_over(mut runner, mut d, hands, mut later, pipe, wav, mut script, run, args) }

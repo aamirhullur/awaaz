@@ -7,6 +7,8 @@ pub enum Custody {
     Keychain
     // ADR 0007 D7
     Enclave
+    /// A file only the owner may read, where macOS gives the app no enclave key.
+    File
     // ADR 0013 D23
     /// The key of an end-to-end run, in its folder.
     Ephemeral
@@ -77,14 +79,32 @@ pub fn StorePlace.open(place: StorePlace, sweeps_scratch: bool) -> Opened needs 
             }
         }
     }
-    let key = match enclave_key(directory) { .Ok(key) => key, .Err(why) => fail .Custody { why: why.clone() } }
+    let (key, custody) = local_key(directory)?
     let store = awaaz.store.TakeStore.open_with(directory, key, sweeps_scratch)?
-    std.Log.info("store opened with enclave custody at $directory")
-    Opened { store: move store, custody: .Enclave, key }
+    std.Log.info("store opened with $custody custody at $directory")
+    Opened { store: move store, custody, key }
 }
 
 fn keychain_key() -> Result<awaaz.store.DataKey, awaaz.store.KeyCustodyError> needs { awaaz.store.KeychainItems, std.sys.Clock, std.sys.Random } {
     provide { awaaz.store.KeyCustody.Keychain } { try awaaz.store.KeyCustody.load_or_create() }
+}
+
+/// The enclave's key, or one in a file when the enclave refuses and nothing here is sealed with it yet. A folder keeps the custody it began with.
+fn local_key(directory: str) -> (awaaz.store.DataKey, Custody) needs { awaaz.store.Enclave, std.sys.Fs, std.sys.Random, std.Log } fails { awaaz.store.TakeStoreError } {
+    if !(std.sys.Fs.exists(std.path.join(directory, awaaz.store.PLAIN_KEY_NAME)) ?? false) {
+        match enclave_key(directory) {
+            .Ok(key) => { return (key, .Enclave) }
+            .Err(why) => {
+                if std.sys.Fs.exists(std.path.join(directory, awaaz.store.SEALED_KEY_NAME)) ?? true { fail .Custody { why: why.clone() } }
+                std.Log.error("no enclave key, so the key goes into a file: $why")
+            }
+        }
+    }
+    match file_key(directory) { .Ok(key) => (key, .File), .Err(why) => fail .Custody { why: why.clone() } }
+}
+
+fn file_key(directory: str) -> Result<awaaz.store.DataKey, awaaz.store.KeyCustodyError> needs { std.sys.Fs, std.sys.Random } {
+    provide { awaaz.store.KeyCustody.InFile(directory.clone()) } { try awaaz.store.KeyCustody.load_or_create() }
 }
 
 fn enclave_key(directory: str) -> Result<awaaz.store.DataKey, awaaz.store.KeyCustodyError> needs { awaaz.store.Enclave, std.sys.Fs, std.sys.Random } {
@@ -140,7 +160,7 @@ pub enum StoreState {
     Failed { message: str }
 }
 
-pub fn StoreState.failed(why: awaaz.store.TakeStoreError) -> StoreState { .Failed { message: "History is unavailable: $why" } }
+pub fn StoreState.failed(why: awaaz.store.TakeStoreError) -> StoreState { .Failed { message: "History is unavailable: ${why.in_words()}" } }
 pub fn StoreState.is_open(s: StoreState) -> bool { s is .Open { .. } }
 
 // ADR 0012 D74

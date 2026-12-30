@@ -1,18 +1,24 @@
 /// The Mac's side of the shortcuts and of the recording of a key. Checked for macOS; nothing here runs on Linux.
 namespace awaaz.desk
 
+@derive(Copy)
+struct Recording { on: bool = false, lets_tab_by: bool = false }
+
 /// `plays_key` leaves the person's own keys alone in a run nobody watches.
 pub layer LiveKeySide(s: view MacSide, pipe: awaaz.appkit.EventPipe, plays_key: bool): KeySide needs { MacCalls, awaaz.appkit.AlertSys, awaaz.input.RecordSys, awaaz.input.Keys } {
-    let monitor: std.sync.Mutex<Option<awaaz.appkit.Obj>> = std.sync.Mutex.new(Option<awaaz.appkit.Obj>.None)
+    let recording: std.sync.Mutex<Recording> = std.sync.Mutex.new(Recording {})
 
     fn register(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) -> bool { plays_key || s.register_combo(combo_id(name), keys) }
     fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { !plays_key && awaaz.input.is_held(keys) }
     fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { awaaz.input.is_taken_by_system(keys) }
-    fn record_keys(on: bool, lets_tab_by: bool) {
-        if monitor.with({ mut m => std.mem.replace(mut m, .None) }) is .Some(old) { awaaz.input.stop_recording(old) }
-        if !on { return }
-        let started = awaaz.input.start_recording(pipe, lets_tab_by)
-        monitor.with({ mut m => m = started })
+    fn record_keys(on: bool, lets_tab_by: bool) { recording.with({ mut r => r = Recording { on, lets_tab_by } }) }
+    fn take_keys() -> bool {
+        let Recording { on, lets_tab_by } = recording.with({ r => r })
+        if on { awaaz.input.take_recorded(pipe, lets_tab_by) }
+        on
+    }
+    fn move_modifier(key: ModifierPress, is_down: bool) -> bool {
+        awaaz.input.KeyPost { code: key.code, flags: if is_down { key.flags } else { 0 }, is_down, user_data: 0 }.post()
     }
     fn stop_key() { s.drop_key() }
     fn press(keys: awaaz.hotkey.Shortcut) -> bool { awaaz.input.press_combo(keys.key_code.to_u16(), keys.flags) }
@@ -29,5 +35,25 @@ pub layer LiveKeySide(s: view MacSide, pipe: awaaz.appkit.EventPipe, plays_key: 
         }
         awaaz.appkit.alert(title, message, buttons)
     }
+    // A run nobody watches plays its own key.
+    fn other_awaaz_runs() -> bool { !plays_key && swift_apps().len() > 0 }
     fn app_is_active() -> bool { awaaz.appkit.app_is_active() }
+}
+
+/// The Swift app, as people have it and as it is while it is worked on.
+priv fn swift_apps() -> Vec<awaaz.appkit.RunningApp> needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    let out = awaaz.appkit.apps_with_bundle("com.razah.awaaz")
+    for one in awaaz.appkit.apps_with_bundle("com.razah.awaaz.dev") { out.push(one.clone()) }
+    out
+}
+
+/// Asks to quit the Swift app when it is open; false when the person would rather keep it, and this app leaves.
+pub fn may_open_beside() -> bool needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.AlertSys, objc.BlockRuntime, std.Log } {
+    let others = swift_apps()
+    if others.is_empty() { return true }
+    awaaz.appkit.activate_app()
+    let answer = awaaz.appkit.alert("Your normal Awaaz is open", .Some("Both listen for the same key, so only one can run at a time. This is the Blood version. Its takes and settings are its own, and yours stay as they are."), ["Quit Normal Awaaz", "Keep Normal Awaaz"])
+    if answer != 0 { return false }
+    for one in others { if !awaaz.appkit.quit_other(one.pid) { std.Log.error("the other Awaaz did not quit") } }
+    true
 }

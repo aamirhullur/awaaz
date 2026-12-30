@@ -158,7 +158,7 @@ pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>
             .Ok([at_pointer(ui.engine.EV_MOVE, 0, Aim { x: size.w * 0.6, y: size.h * 0.6 }), Stroke { kind: ui.engine.EV_SCROLL, b: (-by * 16.0).to_i32() }])
         }
         .See { text, is_there, .. } => if shows(scene, text) == is_there { .Ok([]) } else { .Err(if is_there { "it is not there" } else { "it is still there" }) }
-        .Screenshot { .. } | .Menu(_) | .Panel => .Err("not in a window")
+        .Screenshot { .. } | .Menu(_) | .Panel | .Front => .Err("not in a window")
     }
 }
 

@@ -202,3 +202,16 @@ test "a different enclave key cannot open the sealed key" {
         assert (try from_enclave(folder)) is .Err(.File { .. })
     }
 }
+
+test "a key kept in a file is made once, and only the owner reads it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let first = provide { KeyCustody.InFile(folder.clone()) } { KeyCustody.load_or_create()? }
+        let again = provide { KeyCustody.InFile(folder.clone()) } { KeyCustody.load_or_create()? }
+        assert first == again
+        assert names_in(folder)? == ["data.key"]
+        assert std.sys.Fs.stat(std.path.join(folder, PLAIN_KEY_NAME))?.mode.to_u32() & 0o7777 == 0o600
+    }
+}

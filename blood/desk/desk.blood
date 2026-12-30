@@ -182,6 +182,8 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
 /// Starts what `AppState.launch` asks for. The windows and the menu bar item are there already.
 pub fn Desk.launch(mut d: Desk, hands: Hands, arguments: [str]) needs { DeskHost } {
     d.app.launch(arguments, wall_ms())
+    // The two hear the same key, and both would write.
+    d.takes.yields_hotkey = KeySide.other_awaaz_runs()
     d.app.windows_ready(arguments)
     d.settle(hands)
 }

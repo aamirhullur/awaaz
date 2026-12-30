@@ -11,6 +11,10 @@ pub service KeySide {
     /// Takes the keys of the app's own windows, which come as `EVENT_RECORDED_KEY` and `EVENT_RECORDED_FLAGS`.
     /// `lets_tab_by` leaves Tab alone to the window as well.
     fn record_keys(on: bool, lets_tab_by: bool)
+    /// Takes what is pressed for `record_keys`, before a window of the app gets it; false while nothing is recorded.
+    fn take_keys() -> bool
+    /// Puts one modifier key down or lets it go on the Mac's keyboard, for a script; false where there is none.
+    fn move_modifier(key: ModifierPress, is_down: bool) -> bool
     fn menu_keys() -> Vec<awaaz.appkit.MenuKey>
     fn beep()
     /// Shows a warning over the window and waits: the place of the button pressed. With no buttons macOS puts its OK there.
@@ -22,7 +26,13 @@ pub service KeySide {
     /// What the key types with nothing held, in capitals; empty when it types nothing.
     fn printed(key_code: i64) -> str
     fn app_is_active() -> bool
+    /// Whether the Swift app is open.
+    fn other_awaaz_runs() -> bool
 }
+
+/// A modifier key as a keyboard sends it: its code, and its flags with the bit of its side.
+@derive(Copy, Eq, Show)
+pub struct ModifierPress { pub code: u16, pub flags: u64 }
 
 @derive(Copy, Eq, Show)
 enum KeyField { Dictate, Welcome, Shortcut(awaaz.hotkey.ShortcutName) }

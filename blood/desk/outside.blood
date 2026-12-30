@@ -68,6 +68,8 @@ pub struct PretendMac {
     /// What was asked of the system, such as "open x-apple...".
     pub asked: Vec<str> = []
     pub starts_at_login: bool = false
+    /// The Swift app is open.
+    pub other_runs: bool = false
     /// The folder an export goes to; `.None` cancels it.
     pub export_folder: Option<str> = .None
     pub playing_apps: Vec<awaaz.audio.PlayingApp> = []
@@ -170,6 +172,8 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.held == .Some(keys) }) }
     fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { keys == awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND } }
     fn record_keys(on: bool, lets_tab_by: bool) { noted(m, "record keys $on") }
+    fn take_keys() -> bool { false }
+    fn move_modifier(key: ModifierPress, is_down: bool) -> bool { false }
     fn stop_key() { noted(m, "stop key") }
     fn press(keys: awaaz.hotkey.Shortcut) -> bool { false }
     fn printed(key_code: i64) -> str { us_letter(key_code) }
@@ -183,6 +187,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
             p.answer
         })
     }
+    fn other_awaaz_runs() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.other_runs }) }
     fn app_is_active() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.is_active }) }
     fn watch_keys(watched: bool, read: u64) {}
     fn start_carry() {}
