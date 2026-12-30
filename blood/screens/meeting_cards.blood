@@ -34,6 +34,29 @@ priv fn stand_in_icon(mut c: ui.canvas.Ctx, side: f32) {
 const KEEP_WIDTH: f32 = 48.0
 const STOP_WIDTH: f32 = 46.0
 
+priv const ASK_RESERVED: f32 = KEEP_WIDTH + awaaz.look.Meeting.CARD_BUTTON_GAP + awaaz.look.Meeting.CLOSE_SIZE
+
+/// How wide the texts of a card are beside `reserved` points of buttons.
+priv fn card_room(reserved: f32) -> f32 { awaaz.look.Meeting.ASK_WIDTH - 2.0 * awaaz.look.Meeting.PADDING - awaaz.look.Meeting.ASK_ICON_SIZE - 3.0 * awaaz.look.Meeting.CARD_GAP - reserved }
+
+/// How tall `card_view` draws a card, for its window.
+pub fn card_height<Msg>(mut v: ui.View<Msg>, content: CardContent) -> f32 {
+    let (title, detail, reserved) = match content {
+        .Ask { ask, .. } => (ask.title(), ask.detail(), ASK_RESERVED)
+        .Keeping { title, .. } => (title.clone(), CallAsk.PROMISE.clone(), STOP_WIDTH)
+        .Saved(saved) => {
+            let lines: f32 = if saved.reason() is .Some(_) { 2.0 } else { 1.0 }
+            let words = awaaz.look.Meeting.TITLE.line() + lines * (awaaz.look.Meeting.CARD_TEXT_GAP + awaaz.look.Meeting.CARD_DETAIL.line())
+            return awaaz.look.Meeting.PADDING + words + awaaz.look.Meeting.CARD_PADDING_BOTTOM
+        }
+    }
+    let room = card_room(reserved)
+    let titles = std.num.min(broken(mut v, title, awaaz.look.Meeting.TITLE, room).len(), 2).to_f32()
+    let details = broken(mut v, detail, awaaz.look.Meeting.CARD_DETAIL, room).len().to_f32()
+    let words = titles * awaaz.look.Meeting.TITLE.line() + awaaz.look.Meeting.CARD_TEXT_GAP + details * awaaz.look.Meeting.CARD_DETAIL.line()
+    awaaz.look.Meeting.PADDING + std.num.max(words, awaaz.look.Meeting.ASK_ICON_SIZE) + awaaz.look.Meeting.CARD_PADDING_BOTTOM
+}
+
 // ADR 0011 D387
 /// An icon, two texts and what `controls` draws, which is `reserved` wide.
 priv fn call_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, icon: str, title: str, detail: str, reserved: f32, controls: |mut ui.View<CardMsg>| -> ()) {
@@ -42,7 +65,7 @@ priv fn call_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, icon: str, title:
     meeting_surface(l, mut v, "card", .Fixed(awaaz.look.Meeting.ASK_WIDTH), awaaz.look.Meeting.RADIUS, pad) { mut v =>
         v.row("row", ui.Box { gap: awaaz.look.Meeting.CARD_GAP, align: .Center }) { mut v =>
             card_icon(l, mut v, icon)
-            let room = awaaz.look.Meeting.ASK_WIDTH - 2.0 * side - awaaz.look.Meeting.ASK_ICON_SIZE - 3.0 * awaaz.look.Meeting.CARD_GAP - reserved
+            let room = card_room(reserved)
             let shown_title = two_lines(mut v, title, awaaz.look.Meeting.TITLE, room)
             let shown_detail = stacked(broken(mut v, detail, awaaz.look.Meeting.CARD_DETAIL, room))
             v.col("words", ui.Box { gap: awaaz.look.Meeting.CARD_TEXT_GAP }) { mut v =>
@@ -56,7 +79,7 @@ priv fn call_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, icon: str, title:
 
 /// Asks whether to keep a call. `icon` is the path of the app the call is known by, empty for none.
 pub fn ask_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, ask: CallAsk, icon: str) {
-    call_card(l, mut v, icon, ask.title(), ask.detail(), KEEP_WIDTH + awaaz.look.Meeting.CARD_BUTTON_GAP + awaaz.look.Meeting.CLOSE_SIZE) { mut v =>
+    call_card(l, mut v, icon, ask.title(), ask.detail(), ASK_RESERVED) { mut v =>
         l.button(mut v, "keep", "Keep", awaaz.look.ButtonSpec { kind: .Primary, small: true }, .Keep)
         v.describe_label("Keep. ${ask.keep_hint()}")
         // ADR 0017 D56

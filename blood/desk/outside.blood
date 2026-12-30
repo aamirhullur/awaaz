@@ -26,6 +26,8 @@ pub service Outside {
     fn ask_permissions()
     /// Has macOS ask for one of them, or opens its pane.
     fn ask_microphone()
+    /// `EVENT_CALENDAR_ANSWERED` says when the person answered.
+    fn ask_calendar()
     fn ask_accessibility()
     fn open_url(url: str)
     fn show_in_finder(path: str)
@@ -88,6 +90,9 @@ pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone()
 
 priv fn noted(m: std.sync.Shared<std.sync.Mutex<PretendMac>>, what: str) { std.sync.Shared.with_mutex(m, { mut p => p.asked.push(what.clone()) }) }
 
+/// The apps that are open and can hold a call.
+const PRETEND_CALLERS: [(str, str); 2] = [("com.example.parley", "Parley"), ("us.zoom.xos", "zoom.us")]
+
 priv const PRETEND_PID: i32 = 1
 priv const PRETEND_FIELD: awaaz.insert.FieldRef = awaaz.insert.FieldRef { pid: PRETEND_PID, id: 1 }
 
@@ -121,7 +126,11 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
     fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
-    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> { [] }
+    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> {
+        let open: Vec<awaaz.models.OpenApp> = []
+        for (id, _) in PRETEND_CALLERS { open.push(awaaz.models.OpenApp { pid: open.len().to_i32() + 100, bundle_id: id.clone(), policy: .Regular }) }
+        awaaz.models.CallApp.users(apps, open, { app => .Some(PRETEND_CALLERS[(app.pid - 100).to_u64()].1.clone()) })
+    }
     fn app_of(pid: i32) -> Option<awaaz.models.FrontApp> { .None }
     fn front_app() -> Option<awaaz.models.FrontApp> { .None }
     fn on_speakers() -> bool { false }
@@ -154,6 +163,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn permissions() -> awaaz.models.Permissions { std.sync.Shared.with_mutex(m, { mut p => p.permissions.clone() }) }
     fn ask_permissions() { noted(m, "ask permissions") }
     fn ask_microphone() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.microphone = .Granted }) }
+    fn ask_calendar() { noted(m, "ask calendar") }
     fn ask_accessibility() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.accessibility = .Granted }) }
     fn open_url(url: str) { noted(m, "open $url") }
     fn show_in_finder(path: str) { noted(m, "show $path") }

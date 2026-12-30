@@ -1,0 +1,94 @@
+/// EventKit's numbers and values as the app's: Swift's SystemCalendar without its calls.
+namespace awaaz.desk
+
+// ADR 0017 D29
+pub fn access_of(permission: awaaz.appkit.CalendarPermission) -> awaaz.models.CalendarAccess { match permission { .Undecided => .Undecided, .Granted => .Granted, .AddOnly => .AddOnly, .Denied => .Denied } }
+
+// ADR 0017 D66
+/// From `EKSourceType`.
+pub fn account_kind(source: i64, title: str) -> awaaz.models.CalendarAccount.Kind { match source { 0 => .OnMyMac, 3 => .ICloud, 2 => if title == "iCloud" { .ICloud } else { .Other }, _ => .Other } }
+
+// ADR 0017 D60
+pub fn account_of(source: awaaz.appkit.SourceFact, move calendars: Vec<awaaz.models.CalendarAccount.Listed>) -> awaaz.models.CalendarAccount {
+    let kind = account_kind(source.kind, source.title)
+    awaaz.models.CalendarAccount { id: source.id.clone(), name: if kind == .OnMyMac { "On My Mac" } else { source.title.clone() }, kind, calendars }
+}
+
+/// SwiftUI's gray, for a calendar without a color yet.
+const NO_COLOR: u32 = 0x8E8E93
+
+pub fn listed_of(c: awaaz.appkit.CalendarFact) -> awaaz.models.CalendarAccount.Listed { awaaz.models.CalendarAccount.Listed { id: c.id.clone(), name: c.title.clone(), color: c.color ?? NO_COLOR } }
+
+/// From `EKCalendarType`: 3 is a subscription and 4 the birthdays.
+// ADR 0017 D26
+pub fn origin_of(calendar: Option<awaaz.appkit.CalendarFact>, default_calendar: Option<str>) -> awaaz.meetings.CalendarEvent.Origin {
+    let .Some(c) = calendar else { return awaaz.meetings.CalendarEvent.Origin { allows_changes: false } }
+    awaaz.meetings.CalendarEvent.Origin { is_subscribed: c.kind == 3 || c.kind == 4, allows_changes: c.allows_changes, is_default: default_calendar == .Some(c.id.clone()), is_local: c.kind == 0 }
+}
+
+// ADR 0017 D60
+/// The accounts with a calendar that can name a call.
+pub fn accounts_of(sources: [awaaz.appkit.SourceFact], calendars: [awaaz.appkit.CalendarFact]) -> Vec<awaaz.models.CalendarAccount> {
+    let out: Vec<awaaz.models.CalendarAccount> = []
+    for source in sources {
+        let listed: Vec<awaaz.models.CalendarAccount.Listed> = []
+        for c in calendars { if c.source == .Some(source.id.clone()) && origin_of(.Some(c.clone()), .None).can_name_calls() { listed.push(listed_of(c)) } }
+        if listed.is_empty() { continue }
+        listed.sort_by { a, b => awaaz.meetings.standard_compare(a.name, b.name) }
+        out.push(account_of(source, move listed))
+    }
+    awaaz.models.CalendarAccount.sort(mut out)
+    out
+}
+
+// ADR 0017 D26
+/// From `EKParticipantStatus`. Who `organizes` said yes, unless they said no.
+pub fn response_of(status: i64, organizes: bool) -> awaaz.meetings.CalendarEvent.Response {
+    let answer: awaaz.meetings.CalendarEvent.Response = match status { 2 | 6 | 7 => .Accepted, 4 => .Tentative, 3 | 5 => .Declined, _ => .Unanswered }
+    if organizes && answer != .Declined { .Accepted } else { answer }
+}
+
+const MAILTO: str = "mailto:"
+
+fn email_in(url: str) -> Option<str> {
+    if url.len() < MAILTO.len() || url[0..MAILTO.len()].lower() != MAILTO { return .None }
+    let out = ""
+    if (try std.enc.push_percent_decode(mut out, url[MAILTO.len()..url.len()])) is .Err(_) { return .None }
+    .Some(out)
+}
+
+pub fn attendee_of(g: awaaz.appkit.GuestFact, organizes: bool) -> awaaz.meetings.CalendarEvent.Attendee {
+    // From `EKParticipantType`.
+    // ADR 0017 D55
+    let kind: awaaz.meetings.CalendarEvent.Kind = match g.kind { 1 => .Person, 2 | 3 => .Room, 4 => .Group, _ => .Unknown }
+    awaaz.meetings.CalendarEvent.Attendee.new(g.name.clone(), email_in(g.url), awaaz.meetings.CalendarEvent.Part { kind, is_you: g.is_you, response: response_of(g.status, organizes) })
+}
+
+// ADR 0017 D61
+/// One order for the guests, however EventKit hands them.
+pub fn order_guests(mut guests: Vec<awaaz.meetings.CalendarEvent.Attendee>) {
+    guests.sort_by { a, b =>
+        let names = awaaz.meetings.standard_compare(a.name ?? a.email ?? "", b.name ?? b.email ?? "")
+        if names != .Equal { names } else { (a.email ?? "").cmp(b.email ?? "") }
+    }
+}
+
+pub fn event_of(e: awaaz.appkit.EventFact, default_calendar: Option<str>) -> awaaz.meetings.CalendarEvent {
+    let attendees: Vec<awaaz.meetings.CalendarEvent.Attendee> = []
+    let organizer: Option<str> = if e.organizer is .Some(who) { .Some(who.url.clone()) } else { .None }
+    let is_listed = false
+    for g in e.guests {
+        let organizes = organizer == .Some(g.url.clone())
+        is_listed = is_listed || organizes
+        attendees.push(attendee_of(g, organizes))
+    }
+    if e.organizer is .Some(who) && !is_listed { attendees.push(attendee_of(who, true)) }
+    order_guests(mut attendees)
+    awaaz.meetings.CalendarEvent {
+        title: e.title.clone(), start_ms: e.start_ms, end_ms: e.end_ms, origin: origin_of(e.calendar, default_calendar), is_all_day: e.is_all_day
+        // 3 is `EKEventStatus.canceled`, 1 is `EKEventAvailability.free`.
+        is_canceled: e.status == 3, is_free: e.availability == 1, attendees, external_id: e.external_id.clone()
+        calendar_id: if e.calendar is .Some(c) { .Some(c.id.clone()) } else { .None }
+        services: awaaz.meetings.CalendarEvent.services_in(e.location, e.url, e.notes)
+    }
+}

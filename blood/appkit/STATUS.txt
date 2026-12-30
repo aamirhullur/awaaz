@@ -28,6 +28,8 @@ PORTED
   LaunchAtLogin                  login_item, launches_at_login, set_launch_at_login.
   UserDefaults                   Defaults; GlobeKeyUsage reads and sets AppleFnUsageType.
   PermissionStatus and its asks  microphone, Accessibility, calendar. Answers come as events.
+  SystemCalendar                 event_store.blood: calendar_sources, calendars, calendar_events; hold_calendar
+                                 and SystemWatch's calendar stand for StoreWatch. IR only. desk maps the values.
   NSWorkspace, NSScreen, NSSound front_app, apps_with_bundle, watch_system, screens, play_sound, ...
   spell checker                  spelling_guesses, spelling_knows.
   pasteboard                     Pasteboard (awaaz.live answers the insert service with it).
@@ -35,11 +37,10 @@ NOT PORTED
   PresencePolicyTests' case on SettingsGeneralSection's notes: it needs the page.
   E2EMode's answers for launch at login, the export folder and the icons: the caller's.
   DrawnAppIconTests: they need the drawn pages.
-  SystemCalendar's reading of events and its StoreWatch; only the permission is here.
   MenuBar's cards, panels and MeetingMenu: views and logic for the UI agents.
 THREADS
   MenuSys, TargetSys, AppSys, SpellSys, WindowSys, PlayerSys, PanelSys, IconSys and RingSys are main thread only and are not `shareable`, so a
-  worker cannot be given them. FrontSys, PasteboardSys, DefaultsSys, PermissionSys may cross.
+  worker cannot be given them. FrontSys, PasteboardSys, DefaultsSys, PermissionSys and EventSys may cross.
 KEPT ON PURPOSE
   An EventTarget and ask_calendar's EKEventStore are never released: AppKit may still call them.
 SPEED

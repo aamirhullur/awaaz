@@ -70,6 +70,8 @@ pub struct MenuCards {
     priv menu_is_open: bool = false
 }
 
+pub fn MenuCards.new() -> MenuCards { MenuCards {} }
+
 /// Shows, takes back or holds the ask the watcher has.
 pub fn MenuCards.follow_watcher(mut c: MenuCards, watcher: awaaz.models.CallWatcher, now_ms: i64) {
     if watcher.asking != c.waiting { c.waiting = .None }

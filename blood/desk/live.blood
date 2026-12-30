@@ -218,6 +218,7 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
         if !(awaaz.appkit.accessibility_permission() is .Granted) { let _ = awaaz.appkit.ask_accessibility() }
     }
     fn ask_microphone() { awaaz.appkit.ask_microphone(s.pipe) }
+    fn ask_calendar() { awaaz.appkit.ask_calendar(s.pipe) }
     fn ask_accessibility() { let _ = awaaz.appkit.ask_accessibility() }
     fn open_url(url: str) { let _ = awaaz.appkit.open_url(url) }
     fn show_in_finder(path: str) { awaaz.appkit.reveal_in_finder(path) }

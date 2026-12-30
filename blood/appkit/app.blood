@@ -263,6 +263,8 @@ pub struct SystemWatch {
     terminated: bool = false
     sleeps: bool = false
     screens: bool = false
+    /// `EVENT_CALENDAR_CHANGED`, which comes only while a store is held: `hold_calendar`.
+    calendar: bool = false
 }
 
 /// Has `target` post `EVENT_APP_*`, `EVENT_WILL_SLEEP`, `EVENT_DID_WAKE` and
@@ -279,6 +281,7 @@ pub fn watch_system(target: EventTarget, w: SystemWatch) needs { Objc, AppSys } 
         observe(center, me, c"awaazSleeps:", "NSWorkspaceWillSleepNotification")
         observe(center, me, c"awaazWakes:", "NSWorkspaceDidWakeNotification")
     }
+    if w.calendar { observe(AppSys.default_center(AppSys.ns_notification_center()), me, c"awaazCalendar:", "EKEventStoreChangedNotification") }
     if w.screens {
         observe(AppSys.default_center(AppSys.ns_notification_center()), me, c"awaazScreens:", "NSApplicationDidChangeScreenParametersNotification")
     }

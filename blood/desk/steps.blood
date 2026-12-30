@@ -16,11 +16,14 @@
 ///     menu <title>                      a line of the menu bar item's menu, chosen through AppKit
 ///     choose <title>                    a line of the menu a page just opened
 ///     pause | resume
-///     screenshot <file.png> [pill|welcome|meeting]
+///     screenshot <file.png> [pill|welcome|meeting|card]
 ///     wait <ms>
 ///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
 ///     meeting hear call|you <file.wav>  what one track of the next meetings hears
 ///     meeting start|stop|pause|resume|mark|panel   panel opens or closes the one under the menu bar item
+///     call <bundle id>|over              an app takes the microphone, or the last one lets it go, in a run without the Mac's own tracks
+///     card <name>                       a click on the card under the menu bar item, waiting 3 s for it
+///     wait-for card|no-card             whether one is up
 ///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
 ///     quit
 namespace awaaz.desk
@@ -40,6 +43,7 @@ pub enum Awaited {
     /// Lines of the meeting stored.
     Lines(u64)
     Recording
+    Card(bool)
     /// No meeting is under way, and one ended since the start.
     Sorted
     /// The words so far hold this.
@@ -71,6 +75,9 @@ pub enum StepAct {
     Screenshot { path: str, window: WinId }
     MeetingHear { track: awaaz.meetings.Track, path: str }
     Meeting(MeetingAct)
+    /// The app on the microphone.
+    Call(Option<str>)
+    Card(str)
     Wait(i64)
     WaitFor { what: Awaited, within_ms: i64 }
     Quit
@@ -165,8 +172,10 @@ fn act_of(line: str) -> Option<StepAct> {
         "screenshot" => {
             let (path, window) = cut(rest)
             if path.is_empty() { return .None }
-            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "welcome" => .Onboarding, "meeting" => .Meeting, _ => return .None } })
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "welcome" => .Onboarding, "meeting" => .Meeting, "card" => .Card, _ => return .None } })
         }
+        "call" => if rest.is_empty() { .None } else { .Some(.Call(if rest == "over" { .None } else { .Some(rest) })) }
+        "card" => if rest.is_empty() { .None } else { .Some(.Card(rest)) }
         "meeting" => {
             let (what, after) = cut(rest)
             match what {
@@ -242,6 +251,8 @@ fn awaited(line: str) -> Option<Awaited> {
         "lines" => .Some(.Lines((try std.num.parse_u64(rest)).ok()?))
         "recording" => .Some(.Recording)
         "sorted" => .Some(.Sorted)
+        "card" => .Some(.Card(true))
+        "no-card" => .Some(.Card(false))
         "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
         "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
         _ => .None
@@ -281,6 +292,7 @@ pub enum LoopAsk {
     Panel
     /// This, `Type` and `See` are asked in every turn until they can be done or `gives_up`.
     Click { name: str, nth: u64, how: ClickHow, gives_up: bool }
+    Card { name: str, gives_up: bool }
     Pointer { at: Aim, clicks: u64, hold: Hold }
     Resize { w: f32, h: f32 }
     Key { code: u32, mods: u32 }
@@ -327,6 +339,7 @@ fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool {
         .Stored(n) => d.stored >= n
         .Lines(n) => d.app.meetings.lines_stored >= n
         .Recording => d.app.meetings.is_recording()
+        .Card(is_up) => d.cards.up is .Some(_) == is_up
         .Sorted => d.app.meetings.phase is .Idle && d.meeting.ended > 0
         .Text(words) => {
             let all: Vec<str> = []
@@ -420,6 +433,12 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
             s.answered(is_read, if is_read { "" } else { "not a WAV file, or this run records the Mac's own sound" })
             return .None
         }
+        .Call(app) => {
+            let on: Vec<str> = if app is .Some(id) { [id] } else { [] }
+            d.track_told(.Uses { found: awaaz.audio.AudioUse { recording: on.clone(), playing: on } })
+            d.settle(hands)
+        }
+        .Card(name) => return .Some(.Card { name, gives_up })
         .Meeting(.Panel) => return .Some(.Panel)
         // The store opens on its own thread, and a call needs it.
         .Meeting(.Start) => {

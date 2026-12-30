@@ -72,6 +72,8 @@ pub fn Desk.toggle_panel(mut d: Desk, item: Option<awaaz.core.Rect>, visible: aw
     }
     if !d.app.meetings.is_recording() || !(d.app.activity is .Idle) { return }
     d.meeting.panel.is_open = true
+    // ADR 0017 D56
+    d.cards.menu.end_notice()
     d.meeting.panel.view = awaaz.screens.MeetingPanel {}
     d.follow_panel()
     d.meeting.panel.at = panel_origin(d.meeting.panel.size(), item, visible)

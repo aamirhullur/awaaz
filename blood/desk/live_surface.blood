@@ -21,7 +21,7 @@ pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.Men
 /// Once the application is there.
 pub fn Bar.open(pipe: awaaz.appkit.EventPipe, opens_menus: bool) -> Bar needs { BarCalls } {
     let target = awaaz.appkit.EventTarget.new(pipe)
-    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, sleeps: true, screens: true })
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, sleeps: true, screens: true, calendar: true })
     Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus, taken: std.sync.Mutex.new(Taken { last: awaaz.appkit.last_event() }) }
 }
 
@@ -46,6 +46,8 @@ pub layer LiveSurface(b: view Bar): Surface needs { BarCalls } {
         let spot = b.item.with({ mut i => i.spot() })
         if spot is .Some(at) { .Some(awaaz.core.Rect { x: at.button.origin.x, y: at.button.origin.y, width: at.button.size.width, height: at.button.size.height }) } else { .None }
     }
+    fn item_edge() -> Option<f64> { if b.item.with({ mut i => i.spot() }) is .Some(at) { .Some(at.window.origin.x + at.window.size.width) } else { .None } }
+    fn light_item(on: bool) { b.item.with({ mut i => i.highlight(on) }) }
     fn choose(index: i64) { b.item.with({ mut i => i.choose(index) }) }
     fn line_width(text: str) -> f64 { awaaz.appkit.menu_line_width(text) }
     fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool {

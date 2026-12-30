@@ -1,0 +1,45 @@
+/// `CalendarReads` over EventKit. Checked for macOS; it does not run on Linux.
+namespace awaaz.desk
+
+pub bundle CalendarCalls = { awaaz.appkit.Objc, awaaz.appkit.EventSys, awaaz.appkit.PermissionSys, awaaz.appkit.PipeSys }
+
+layer LiveCalendar(): CalendarReads needs { CalendarCalls } {
+    /// The store that is held while changes are listened for.
+    let held: std.sync.Mutex<Option<awaaz.appkit.Obj>> = std.sync.Mutex.new(Option<awaaz.appkit.Obj>.None)
+
+    fn access() -> awaaz.models.CalendarAccess { access_of(awaaz.appkit.calendar_permission()) }
+    fn events(from_ms: i64, to_ms: i64, off: Set<str>) -> Vec<awaaz.meetings.CalendarEvent> {
+        let found = awaaz.appkit.calendar_events(from_ms, to_ms, off)
+        let out: Vec<awaaz.meetings.CalendarEvent> = []
+        for e in found.events { out.push(event_of(e, found.default_calendar)) }
+        out
+    }
+    fn accounts() -> Vec<awaaz.models.CalendarAccount> { accounts_of(awaaz.appkit.calendar_sources(), awaaz.appkit.calendars()) }
+    // ADR 0017 D63
+    fn follow(on: bool) {
+        held.with({ mut h =>
+            if on && h is .None { h = .Some(awaaz.appkit.hold_calendar()) }
+            if !on && h is .Some(store) {
+                awaaz.appkit.let_calendar_go(store)
+                h = .None
+            }
+        })
+    }
+}
+
+priv linear struct LiveCalendarJob { seat: CalendarSeat, pipe: awaaz.appkit.EventPipe }
+
+priv fn LiveCalendarJob.release(move j: LiveCalendarJob) {
+    let LiveCalendarJob { seat, .. } = move j
+    seat.release()
+}
+
+priv fn read_live(move j: LiveCalendarJob) needs { CalendarCalls } {
+    provide { LiveCalendar(), PipeWaking(j.pipe.write_fd, EVENT_BESIDE) } { run_calendar(j.seat) }
+    j.release()
+}
+
+pub fn start_live_calendar(hands: Hands, pipe: awaaz.appkit.EventPipe) -> Option<std.sys.Thread<()>> needs { CalendarCalls, std.sys.Threads } {
+    let .Some(seat) = move hands.take_calendar() else { return .None }
+    spawned(std.sys.Thread.spawn(LiveCalendarJob { seat, pipe }, { move j => read_live(move j) }), { move j => j.release() })
+}

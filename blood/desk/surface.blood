@@ -13,6 +13,10 @@ pub service Surface {
     fn click_menu()
     /// Where the item is, with `y` up; none when it is not on the screen.
     fn item_frame() -> Option<awaaz.core.Rect>
+    /// The right edge of the item's window, which stays while the item changes its width.
+    fn item_edge() -> Option<f64>
+    /// Lights the item as an open menu does.
+    fn light_item(on: bool)
     /// Chooses the entry at an index of the item's menu, as a click would.
     fn choose(index: i64)
     /// How wide a line is in the menu's font.
@@ -41,6 +45,8 @@ pub layer PretendSurface(pipe: awaaz.appkit.EventPipe): Surface needs { awaaz.ap
     fn attach_menu(attached: bool) {}
     fn click_menu() {}
     fn item_frame() -> Option<awaaz.core.Rect> { .None }
+    fn item_edge() -> Option<f64> { .None }
+    fn light_item(on: bool) {}
     fn set_menu(entries: [awaaz.appkit.MenuEntry]) { menu.with({ mut m => m = entries.to_vec() }) }
     fn choose(index: i64) {
         let id: Option<i32> = menu.with({ m => if index.to_u64() < m.len() && m[index.to_u64()] is .Action(action) { .Some(action.id) } else { .None } })
