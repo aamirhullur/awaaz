@@ -1,0 +1,153 @@
+/// The cards that hang under the menu bar item: the one that asks about a call, the one that says it is kept, and the one that says it was saved.
+/// `awaaz.screens.MenuCards` decides; this gives it what happened, does what it wishes and keeps the card's window.
+namespace awaaz.desk
+
+/// What waits for the item to stand where the card hangs from.
+priv enum CardNews {
+    Kept { call: awaaz.meetings.CallWatch.Call, event: Option<str> }
+    Saved(awaaz.models.SavedMeeting)
+}
+
+/// The card in the window.
+@derive(Eq)
+struct HungCard { id: u64, content: awaaz.screens.CardContent, spot: awaaz.screens.CardSpot, height: f32 }
+
+pub struct CardDesk {
+    priv menu: awaaz.screens.MenuCards = awaaz.screens.MenuCards.new()
+    up: Option<HungCard> = .None
+    priv news: Vec<CardNews> = []
+    /// Whether the item is lit as the thing the card hangs from.
+    pub is_lit: bool = false
+    priv looked_ms: i64 = 0
+}
+
+pub const CARD_TITLE: str = "Awaaz Card"
+/// Taller than any card. Until its words are measured the window has this height, clear below the card.
+const TALLEST_CARD: f32 = 120.0
+/// How often the pointer and the item are looked at while a card is up.
+const CARD_LOOK_MS: i64 = 100
+
+fn HungCard.rect(h: HungCard) -> awaaz.screens.CardRect {
+    let width = if h.content is .Saved(_) { awaaz.look.Meeting.CARD_WIDTH } else { awaaz.look.Meeting.ASK_WIDTH }
+    h.spot.rest(width.to_f64(), h.height.to_f64())
+}
+
+/// Where a card would hang: under the item, at `button`, on the screen that `around` is of.
+pub fn card_spot(button: Option<awaaz.screens.CardRect>, around: Around) -> awaaz.screens.CardSpot {
+    let v = around.screen.visible
+    let display: u32 = 0
+    if around.screen.name.starts_with("display ") { display = ((try std.num.parse_u64(around.screen.name["display ".len()..around.screen.name.len()])).ok() ?? 0).to_u32() }
+    awaaz.screens.CardSpot { item: button, visible: awaaz.screens.CardRect { x: v.x, y: v.y, w: v.width, h: v.height }, display }
+}
+
+/// Whether `follow_cards` has something to do.
+pub fn Desk.wants_cards(d: Desk) -> bool {
+    !d.cards.news.is_empty() || d.cards.up is .Some(_) || d.app.call_watcher.asking is .Some(_) || !d.cards.menu.card.steps.is_empty() || !d.cards.menu.wishes.is_empty()
+}
+
+/// Shows, moves and takes back the card, and carries out what the person said to it. The loop calls it after the menu bar item was brought to now. True when another card is up, or none.
+pub fn Desk.follow_cards(mut d: Desk, hands: Hands, spot: awaaz.screens.CardSpot, pointer: awaaz.core.Point) -> bool needs { DeskHost } {
+    let now = wall_ms()
+    let before: Option<u64> = if d.cards.up is .Some(up) { .Some(up.id) } else { .None }
+    d.cards.looked_ms = now
+    d.cards.menu.card.spot = .Some(spot)
+    d.cards.menu.meeting_moved(d.app.meetings.phase)
+    // ADR 0017 D56
+    if !d.app.meetings.is_recording() { d.cards.menu.end_notice() }
+    if d.cards.up.clone() is .Some(up) {
+        let at = up.rect()
+        let is_on = pointer.x >= at.x && pointer.x < at.right() && pointer.y >= at.y && pointer.y < at.top()
+        if up.spot != spot { d.cards.menu.item_moved(is_on, now) } else { d.cards.menu.card.pointer(up.id, is_on, now) }
+    }
+    for one in std.mem.take(mut d.cards.news) {
+        match one {
+            .Kept { call, event } => d.cards.menu.kept(call, event, now)
+            .Saved(meeting) => d.cards.menu.saved(meeting, d.app.meetings.phase, now)
+        }
+    }
+    loop {
+        d.step_card()
+        let wishes = std.mem.take(mut d.cards.menu.wishes)
+        let is_quiet = wishes.is_empty()
+        for wish in wishes { d.grant_card(hands, wish) }
+        if !is_quiet { d.settle(hands) }
+        d.cards.menu.follow_watcher(d.app.call_watcher, now)
+        if d.cards.menu.wishes.is_empty() && d.cards.menu.card.steps.is_empty() { break }
+    }
+    let after: Option<u64> = if d.cards.up is .Some(up) { .Some(up.id) } else { .None }
+    before != after
+}
+
+priv fn Desk.step_card(mut d: Desk) {
+    let steps = std.mem.take(mut d.cards.menu.card.steps)
+    for step in move steps {
+        match move step {
+            .Hang { id, content, spot } => d.cards.up = .Some(HungCard { id, content, spot, height: TALLEST_CARD })
+            .Move { id, spot } => if d.cards.up.clone() is .Some(up) && up.id == id { d.cards.up = .Some(HungCard { spot, ..up }) }
+            .Lift { id } | .Vanish { id } => {
+                if d.cards.up is .Some(up) && up.id == id { d.cards.up = .None }
+                d.cards.menu.card.lifted(id)
+            }
+            .Highlight { on } => d.cards.is_lit = on
+            .Watch { .. } => {}
+        }
+    }
+}
+
+priv fn Desk.grant_card(mut d: Desk, hands: Hands, wish: awaaz.screens.CardWish) needs { DeskHost } {
+    let now = wall_ms()
+    match wish {
+        .Answer { call, answer } => match answer {
+            .Keep => d.app.keep_call(call, now)
+            .NotNow => d.app.refuse_call(call, now)
+        }
+        .StopKeeping(call) => d.app.stop_keeping(call, now)
+        .OpenMeeting(id) => {
+            d.meetings_did(hands, .Open(id))
+            d.app.open_window(.Meetings)
+        }
+        .Announce(text) => Outside.announce(text)
+    }
+}
+
+/// The call watcher started a call by its rule.
+fn Desk.call_kept(mut d: Desk, call: awaaz.meetings.CallWatch.Call, event: Option<str>) { d.cards.news.push(.Kept { call: call.clone(), event: event.clone() }) }
+fn Desk.call_saved(mut d: Desk, meeting: awaaz.models.SavedMeeting) { d.cards.news.push(.Saved(meeting.clone())) }
+
+fn Desk.cards_due(d: Desk) -> Option<i64> {
+    if d.cards.up is .None { return .None }
+    .Some(std.num.min(d.cards.looked_ms + CARD_LOOK_MS, d.cards.menu.next_due() ?? std.i64.MAX))
+}
+
+fn Desk.item_menu_moved(mut d: Desk, is_open: bool) { if is_open { d.cards.menu.menu_opened() } else { d.cards.menu.menu_closed() } }
+
+pub fn declare_card(d: Desk, mut sh: ui.app.Shell<WinId, Msg>) {
+    let size = ui.Size { w: awaaz.look.Meeting.ASK_WIDTH, h: TALLEST_CARD }
+    let origin = ui.app.Point { x: 0.0, y: 0.0 }
+    if d.cards.up is .Some(up) {
+        let at = up.rect()
+        size = ui.Size { w: at.w.to_f32(), h: at.h.to_f32() }
+        origin = ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }
+    }
+    sh.window_with(.Card, CARD_TITLE, ui.app.WindowSpec {
+        kind: .OverlayHud { size, origin: .Some(origin), visible: d.cards.up is .Some(_), ignores_mouse: false }, screen_share_private: !d.app.stored.pill_in_screenshots, capacity: 512
+    })
+}
+
+fn draw_card(d: Desk, mut v: ui.View<Msg>) {
+    let .Some(up) = d.cards.up else { return }
+    v.scope("card", |move m: awaaz.screens.CardMsg| -> Msg { .Card(move m) }) { mut v =>
+        awaaz.screens.card_view(d.look, mut v, up.content, |ids: [str]| -> str {
+            for id in ids { if d.icons.paths.get_cloned(id) is .Some(path) { return path } }
+            ""
+        })
+    }
+}
+
+/// The card's height, which only a window can measure; told after its draw. True when it is another.
+fn Desk.card_measured(mut d: Desk, height: f32) -> bool {
+    let .Some(up) = d.cards.up.clone() else { return false }
+    if height <= 0.0 || up.height == height { return false }
+    d.cards.up = .Some(HungCard { height, ..up })
+    true
+}

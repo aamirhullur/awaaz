@@ -84,6 +84,7 @@ linear struct Rig {
     wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>
     /// What the next take hears.
     heard: std.sync.Shared<std.sync.Mutex<str>>
+    calendar: std.sync.Shared<std.sync.Mutex<PretendCalendar>>
     hands: Hands
     crew: Crew
 }
@@ -108,14 +109,18 @@ fn Rig.with_voices(root: str, start_voices: (move VoicesSeat, i32) -> Option<std
     let heard = std.sync.Shared.new_mutex<str>("hello from the desk")
     crew.add(start_scripted_engine(move hear_seat, heard.share(), pipe.write_fd))
     crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-    Rig { pipe, mac, wav, heard, hands: Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper, Aids.new(pipe.write_fd)), crew }
+    let hands = Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper, Aids.new(pipe.write_fd))
+    let calendar = std.sync.Shared.new_mutex(PretendCalendar.new())
+    crew.add(start_pretend_calendar(hands, calendar.share(), pipe.write_fd))
+    Rig { pipe, mac, wav, heard, calendar, hands, crew }
 }
 
 fn Rig.release(move r: Rig) needs { Machine } {
-    let Rig { pipe, mac, wav, heard, hands, crew } = move r
+    let Rig { pipe, mac, wav, heard, calendar, hands, crew } = move r
     hands.close()
     crew.join()
     hands.release()
+    std.sync.Shared.release_mutex(move calendar)
     std.sync.Shared.release_mutex(move heard)
     std.sync.Shared.release_mutex(move wav)
     std.sync.Shared.release_mutex(move mac)

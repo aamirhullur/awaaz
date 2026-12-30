@@ -62,7 +62,7 @@ priv layer ErrorLog: std.Log needs { std.sys.Stdio } {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, std.Unsafe, Own, ui.WindowHost
-        awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
+        awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys, awaaz.appkit.EventSys
         awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys, awaaz.appkit.AlertSys, awaaz.appkit.SpellSys, awaaz.appkit.AnnounceSys, awaaz.cuts_mac.CutsMl
         awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
         awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys, std.tasks.PoolTasks
@@ -75,7 +75,7 @@ pub fn main() -> u8 {
 /// All the program needs of the machine.
 bundle Mac = {
     std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.tasks.Tasks, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
-    awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
+    awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys, awaaz.appkit.EventSys
     awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys, awaaz.appkit.AlertSys, awaaz.appkit.SpellSys, awaaz.appkit.AnnounceSys, awaaz.cuts_mac.CutsMl
     awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
     awaaz.defaults.mac.PreferencesSys, awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.insert.OwnWrites
@@ -215,7 +215,8 @@ priv linear struct Later {
 }
 
 /// Starts each thread that has something to do now. A call's two start together, for quitting waits for both.
-priv fn Later.follow(mut l: Later, hands: Hands, run: Run, wake_fd: i32) needs { Mac } {
+priv fn Later.follow(mut l: Later, hands: Hands, run: Run, pipe: awaaz.appkit.EventPipe) needs { Mac } {
+    let wake_fd = pipe.write_fd
     if l.tracks is .Some(_) && hands.meeting.tracks.is_wanted() {
         if move std.mem.replace(mut l.tracks, .None) is .Some(seat) {
             l.crew.add(if hands.meeting.files is .Some(files) { start_wav_tracks(move seat, files.share(), wake_fd) } else { start_live_tracks(move seat, Own.getpid(), wake_fd) })
@@ -225,6 +226,10 @@ priv fn Later.follow(mut l: Later, hands: Hands, run: Run, wake_fd: i32) needs {
         }
     }
     if hands.aids.cutter.waits() { if move hands.aids.cutter.take_seat() is .Some(seat) { l.crew.add(start_live_cutter(move seat)) } }
+    if hands.waits_for_calendar() {
+        // One run by a script asks nothing of the person's calendar.
+        l.crew.add(if run.root is .Some(_) { start_pretend_calendar(hands, std.sync.Shared.new_mutex(PretendCalendar.new()), pipe.write_fd) } else { start_live_calendar(hands, pipe) })
+    }
     if hands.waits_to_download() { l.crew.add(start_downloads(hands, awaaz.download.ARCHIVE_TOOL, wake_fd)) }
     if l.door is .Some(_) && hands.wants_door() { if move std.mem.replace(mut l.door, .None) is .Some(job) { l.crew.add(start_door(move job)) } }
 }
@@ -313,7 +318,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
         let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
         provide { Pretend(mac), PretendReading(mac) } {
             run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec() }, || -> bool {
-                later.follow(hands, run, pipe.write_fd)
+                later.follow(hands, run, pipe)
                 true
             })
         }
@@ -350,7 +355,7 @@ priv fn run_over_mac(
         awaaz.live.LiveAccessibility(fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveKeySide(side, pipe, run.plays_key), LiveOutside(side, run.root, run.plays_key, ears)
     } {
         run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool {
-            later.follow(hands, run, pipe.write_fd)
+            later.follow(hands, run, pipe)
             side.follow_key()
         })
     }

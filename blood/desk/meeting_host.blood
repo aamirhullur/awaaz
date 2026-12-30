@@ -245,7 +245,7 @@ fn Desk.settle_meeting(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
         if effects.is_empty() && wants.is_empty() && !d.moves_piece(hands) { break }
         did = true
         for effect in move effects { d.do_record(hands, move effect) }
-        for want in wants { d.do_watch(want) }
+        for want in wants { d.do_watch(hands, want) }
         if d.meeting.call_start.clone() is .Some(start) && !(d.app.meetings.phase is .Starting { .. }) {
             d.meeting.call_start = .None
             d.app.call_watcher.started(start.call, start.event, start.by_rule, d.app.meetings.is_recording(), wall_ms())
@@ -318,8 +318,7 @@ fn Desk.do_record(mut d: Desk, hands: Hands, move effect: awaaz.record.RecordEff
         // ADR 0001 D75
         .CallEnding => if d.takes.line.meeting_ending(line_ns(wall_ms())) is .Some(request) { d.outsider_gives_way(hands, request, .Cancelled) }
         .CallHeard => d.takes.line.meeting_ended()
-        // The calendar is not read yet, as without the person's leave.
-        .ReadCalendar { ticket, .. } => d.with_recorder({ mut r, now => r.calendar_read(ticket, [], now) })
+        .ReadCalendar { ticket, from_ms, to_ms } => hands.ask_calendar(.Events { who: .Meeting(ticket), from_ms, to_ms, off: d.app.stored.main.calendars_off.clone() })
         .ReadWindow { ticket, app } => d.slow.push(.ReadCall(ticket, app))
         // Unknown, as where macOS does not tell: the call is then unheard once its zeros lasted.
         .CheckGrant { ticket } => d.with_recorder({ mut r, _now => r.grant_checked(ticket, .None) })
@@ -334,7 +333,10 @@ fn Desk.do_record(mut d: Desk, hands: Hands, move effect: awaaz.record.RecordEff
             d.meeting.ended += 1
             d.app.meeting_ended()
         }
-        .Saved { meeting } => d.meeting.saved.push(meeting)
+        .Saved { meeting } => {
+            d.call_saved(meeting)
+            d.meeting.saved.push(meeting)
+        }
     }
 }
 
@@ -361,18 +363,17 @@ fn Desk.read_call(mut d: Desk, ticket: u64, app: Option<str>) needs { DeskHost }
     d.with_recorder({ mut r, now => { let _ = r.window_read(ticket, awaaz.words.ScreenWords.from_text(text), now) } })
 }
 
-fn Desk.do_watch(mut d: Desk, want: awaaz.models.CallWatcher.Want) needs { DeskHost } {
+fn Desk.do_watch(mut d: Desk, hands: Hands, want: awaaz.models.CallWatcher.Want) needs { DeskHost } {
     let now = wall_ms()
     match want {
         .Probe { bundle_id, .. } => d.app.call_watcher.probed(bundle_id, MeetingSide.is_browser(bundle_id), now)
         .ReadTab { bundle_id, pid, ticket } => d.app.call_watcher.tab_read(bundle_id, ticket, awaaz.insert.LandingFinding.site(pid), now)
-        .ReadCalendar { bundle_id, ticket, .. } => d.app.call_watcher.calendar_read(bundle_id, ticket, [])
+        .ReadCalendar { bundle_id, ticket, from_ms, to_ms } => hands.ask_calendar(.Events { who: .Caller { bundle_id: bundle_id.clone(), ticket }, from_ms, to_ms, off: d.app.stored.main.calendars_off.clone() })
         .Start { call, event, by_rule } => {
             d.meeting.call_start = .Some(CallStart { call: call.clone(), event: event.clone(), by_rule })
             d.with_recorder({ mut r, now => { let _ = r.start(.Found { app: call.bundle_id.clone(), name: call.app_name.clone() }, now) } })
         }
-        // The card that says a call is recorded by its rule comes with the menu's cards.
-        .Kept { .. } => {}
+        .Kept { call, event } => d.call_kept(call, event)
     }
 }
 

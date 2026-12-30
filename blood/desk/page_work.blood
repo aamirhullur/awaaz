@@ -344,7 +344,7 @@ pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Meet
             .Stop => d.app.stop_recording()
         }
         .OpenMicrophoneSettings => Outside.open_url(awaaz.appkit.MICROPHONE_SETTINGS_URL)
-        .OpenCalendarSettings => Outside.open_url(awaaz.models.CalendarModel.PRIVACY_SETTINGS)
+        .OpenCalendarSettings => d.app.open_calendar_settings()
         .CopyText(text) => {
             d.copy_text(text)
             d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)

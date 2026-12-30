@@ -133,6 +133,7 @@ pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>
             if how == .Double { for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] { out.push(at_pointer(kind, 0, at)) } }
             .Ok(out)
         }
+        .Card { name, gives_up } => strokes_of(scene, .Click { name: name.clone(), nth: 1, how: .Left, gives_up })
         .Pointer { at, clicks, hold } => {
             let out: Vec<Stroke> = [at_pointer(ui.engine.EV_MOVE, 0, at)]
             for _ in 0..clicks { for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] { out.push(at_pointer(kind, 0, at)) } }

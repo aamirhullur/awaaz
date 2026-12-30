@@ -2,7 +2,7 @@
 namespace awaaz.desk
 
 @derive(Copy, Eq, Show)
-pub enum WinId { Main, Pill, Onboarding, Meeting }
+pub enum WinId { Main, Pill, Onboarding, Meeting, Card }
 
 pub enum Msg {
     /// The pipe holds something.
@@ -26,6 +26,7 @@ pub enum Msg {
     CloseWindow
     MenuChosen(i32)
     Meeting(awaaz.screens.PanelMsg)
+    Card(awaaz.screens.CardMsg)
     MainClosed
     MainChanged(f32)
     OnboardingClosed
@@ -124,6 +125,7 @@ pub fn draw_window(id: WinId, d: Desk, mut v: ui.View<Msg>) {
         .Pill => v.scope("pill", |move m: awaaz.screens.PillMsg| -> Msg { .Pill(m) }) { mut v => awaaz.screens.pill_view(d.look, mut v, d.pill, d.takes.preview) }
         .Onboarding => v.scope("onboarding", |move m: awaaz.screens.OnboardingMsg| -> Msg { .Onboarding(move m) }) { mut v => awaaz.screens.onboarding_page(d.look, mut v, d.welcome_page, d.welcome) }
         .Meeting => draw_panel(d, mut v)
+        .Card => draw_card(d, mut v)
     }
 }
 
@@ -132,12 +134,13 @@ pub const PILL_WINDOW: str = "awaaz pill"
 
 /// The windows that were shown since the start. One stays from then on, hidden while it is closed, so that it keeps its place and size.
 @derive(Copy)
-pub struct WindowsMade { main: bool = false, onboarding: bool = false, meeting: bool = false }
+pub struct WindowsMade { main: bool = false, onboarding: bool = false, meeting: bool = false, card: bool = false }
 
 fn Desk.note_windows(mut d: Desk) {
     d.made.main = d.made.main || d.window_open
     d.made.onboarding = d.made.onboarding || d.onboarding_open
     d.made.meeting = d.made.meeting || d.meeting.panel.is_open
+    d.made.card = d.made.card || d.cards.up is .Some(_)
 }
 
 /// The pill's window is there from the start, hidden: the first take shows it at once, and it keeps the pipe watched. The others are made when they are first shown, for each costs megabytes.
@@ -154,6 +157,7 @@ pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) 
         sh.on_close(.OnboardingClosed)
     }
     if d.made.meeting || d.meeting.panel.is_open { declare_panel(d, mut sh) }
+    if d.made.card || d.cards.up is .Some(_) { declare_card(d, mut sh) }
     sh.on_quit(.QuitAsked)
     sh.fd(wake_fd, .Woke)
 }
@@ -198,6 +202,8 @@ pub fn Desk.did(mut d: Desk, hands: Hands, move msg: Msg) needs { DeskHost } {
         .CloseWindow => d.close_window()
         .MenuChosen(id) => d.menu_did(hands, id)
         .Meeting(told) => d.panel_did(hands, told)
+        // `follow_cards` carries out what it wishes.
+        .Card(told) => d.cards.menu.pressed(told)
         .MainClosed => d.close_window()
         .MainChanged(width) => if width > 0.0 { d.width = width }
         .OnboardingClosed => d.onboarding_open = false

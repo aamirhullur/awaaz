@@ -13,6 +13,10 @@ STATE
   meetings, each switch, a take that takes the recognizer from a file, a file that is stuck); the
   English model downloaded from a file:// source with a script in place of aa; old takes pruned at
   launch, on time and at quit.
+  A call that is asked about on a card, kept, stopped, saved and opened, and the next one kept by its
+  rule; the card's place, and what takes it away. The calendar over a pretend one: Swift's
+  SystemCalendarTests, an event that names the card and the stored meeting, calendars that are off, the
+  person asked, and Settings that follows it while it is shown.
   38 cases of the learning from fixes (Swift's TakeCoordinatorLearningTests, see below), a word fixed in
   the pretend field and learned with the real watcher on its thread; a take cut by a scripted model on
   the cutter's thread, one it was late for, and one without a model.
@@ -23,7 +27,7 @@ STATE
       <work>/deskshot <empty folder> <steps file> light|dark [new]
   deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
   takes awaaz.desk.main for an entry and refuses its layers.
-  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
+  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, live_calendar.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
   THEY HAVE NEVER BEEN LINKED OR RUN.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -83,6 +87,9 @@ FILES
   meeting_voices.blood  the thread of the voices     meeting_wav.blood   two files as the tracks
   meeting_panel.blood   the panel's window, and the item's minutes
   meeting_live.blood    the Mac's side of all that, and the thread that watches who uses the microphone
+  cards.blood      the card under the item: what it shows, its place, its times and its clicks
+  calendar.blood   the calendar's thread, what the loop asks it, and the pretend calendar; calendar_facts.blood
+                   turns EventKit's values into the app's, live_calendar.blood is macOS's
   key_capture.blood  HotkeyCapture: what a recorder makes of the keys pressed
   shortcuts.blood  the global shortcuts and the recording of keys; live_keys.blood is macOS's half
   beside.blood     what Hands holds for the next three
@@ -148,10 +155,17 @@ LEFT OUT
     whatAFixLearnedIsKeptOnItsTake. awaaz.take has the ones about the fallback, the kept words, the
     dictionary's changes, the snippet and the undo of a take. A put back's paste lands at the end
     of the pretend field, not where the word was. RealCutModelTests is not ported.
-  - Of meetings: the calendar (EventKit), so no title, people or names; the names on Google Meet's
-    page; the check whether system audio is allowed, which answers that it is not known; the cards
-    that ask about a call and say it was kept or saved, so a call starts itself only by its rule; the
-    panel's opening motion, its highlight and its place when the item moves.
+  - Of meetings: the names on Google Meet's page; the check whether system audio is allowed, which
+    answers that it is not known; the panel's opening motion, its highlight and its place when the
+    item moves.
+  - Of the cards: the motion with which one drops and lifts. The item's place and the pointer are read
+    every 100 ms while a card is up, where Swift hears of them. The item's menu holds the loop on
+    macOS, so a card goes once the menu is closed, not as it opens. AskCardTests and SavedCardTests are
+    ported by their parts in screens; cards_tests.blood has the whole way, not each of their cases.
+  - Of the calendar: a run with --e2e has a pretend one without access. Access is asked for on the
+    loop's thread, where Swift asks off the main one (ADR 0012 D65), since a block's runtime does not cross to a
+    thread. aHeldCalendarReadHoldsNoPoolThread has no counterpart: there is no pool, and every read
+    is on the calendar's own thread. The fade of an account that arrives is not drawn.
     Swift cancels a speaker step under way; here the step ends first and its result is dropped, and
     quitting waits for it.
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
@@ -166,6 +180,9 @@ TO CHECK ON A MAC
     and that the field waits again after it; that the main menu's items are read.
   - Contents/Helpers/awaaz of the bundle: bundle.sh runs it once and wants "not running" (3). On Linux the
     same file in the same folders finds the socket's path by the Info.plist above it.
+  - The card's panel: that it takes clicks without the keys, hangs under the item and lights it.
+  - The calendar: the grant's prompt and its answer, the reads from the calendar's thread, the colors,
+    and that EKEventStoreChangedNotification comes while Settings shows the card.
   - Recording: that the keys come to the local monitor and not to the window, and that the tap rests.
   - Settings: that Add App lists the apps that play now, and that Choose Other App... shows /Applications and
     lets only apps be picked. Core Audio and the frameworks of an app nobody listed are read on the loop.
