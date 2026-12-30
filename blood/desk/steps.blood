@@ -3,6 +3,7 @@
 ///     press | release | escape          the push-to-talk key, past its decoder
 ///     say <file.wav>                    what the microphone hears in the next takes
 ///     open [page] | page <page> | close the main window
+///     welcome                           opens the welcome window as on a first launch
 ///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows, waiting 3 s for it; #2 is the second of that name
 ///     right-click <name> [#2]
 ///     cmd-click <name> [#2] | shift-click <name> [#2] | double-click <name> [#2]
@@ -27,6 +28,7 @@
 ///     call <bundle id>|over              an app takes the microphone, or the last one lets it go, in a run without the Mac's own tracks
 ///     card <name>                       a click on the card under the menu bar item, waiting 3 s for it
 ///     wait-for card|no-card             whether one is up
+///     wait-for file <path>              something beside the run has made this file
 ///     wait-for clipboard <words>        the clipboard of the run holds this
 ///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
 ///     quit
@@ -50,6 +52,7 @@ pub enum Awaited {
     Card(bool)
     /// No meeting is under way, and one ended since the start.
     Sorted
+    File(str)
     Clipboard(str)
     /// The words so far hold this.
     Text(str)
@@ -64,6 +67,7 @@ pub enum StepAct {
     Open(Option<awaaz.app.Page>)
     Page(awaaz.app.Page)
     Close
+    Welcome
     Click { name: str, nth: u64, how: ClickHow }
     Drag { from: Aim, to: Aim }
     Pointer { at: Aim, clicks: u64, hold: Hold }
@@ -141,6 +145,7 @@ fn act_of(line: str) -> Option<StepAct> {
         "open" => if rest.is_empty() { .Some(.Open(.None)) } else { .Some(.Open(.Some(awaaz.app.Page.from_raw(rest)?))) }
         "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
         "close" => .Some(.Close)
+        "welcome" => .Some(.Welcome)
         "type" => .Some(.Type(rest))
         "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
         "press-keys" => .Some(.PressKeys(combination(rest)?))
@@ -279,6 +284,7 @@ fn awaited(line: str) -> Option<Awaited> {
         "card" => .Some(.Card(true))
         "no-card" => .Some(.Card(false))
         "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
+        "file" => if rest.is_empty() { .None } else { .Some(.File(rest)) }
         "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
         "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
         _ => .None
@@ -354,7 +360,7 @@ fn Desk.phase_name(d: Desk) -> str { match d.app.activity { .Idle => "idle", .Li
 
 pub fn Desk.model_ready(d: Desk) -> bool { d.app.english_model == .Some(.Ready) }
 
-fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool needs { awaaz.insert.Pasteboard } {
+fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool needs { awaaz.insert.Pasteboard, std.sys.Fs } {
     match what {
         .Idle => d.app.activity is .Idle
         .Listening => d.app.activity is .Listening
@@ -367,6 +373,7 @@ fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool needs { awaaz.inse
         .Recording => d.app.meetings.is_recording()
         .Card(is_up) => d.cards.up is .Some(_) == is_up
         .Sorted => d.app.meetings.phase is .Idle && d.meeting.ended > 0
+        .File(path) => (try std.sys.Fs.exists(path)).ok() ?? false
         .Clipboard(words) => text_of(awaaz.insert.Pasteboard.contents()).contains(words)
         .Text(words) => {
             let all: Vec<str> = []
@@ -420,6 +427,7 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         }
         .Page(page) => d.show_page(hands, page)
         .Close => d.window_open = false
+        .Welcome => d.show_welcome(hands)
         .Type(text) => return .Some(.Type { text, gives_up })
         .Click { name, nth, how } => return .Some(.Click { name, nth, how, gives_up })
         .Pointer { at, clicks, hold } => return .Some(.Pointer { at, clicks, hold })

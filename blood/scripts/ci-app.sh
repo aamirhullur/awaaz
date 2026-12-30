@@ -78,12 +78,56 @@ wait 700
 screenshot $out/meetings.png
 quit
 S
-status=0
-"$app" --e2e "$work/run" --e2e-models "$models" --e2e-steps "$work/steps" > "$out/app.jsonl" 2> "$out/app.err" &
-pid=$!
-( sleep 40; screencapture -x "$out/screen.png" ) &
-wait "$pid" || status=$?
-echo "exit $status" | tee -a "$out/app.jsonl"
-cat "$out/app.jsonl"
-head -c 6000 "$out/app.err"
-exit "$status"
+# The shortcut is pressed on the Mac's own keyboard and reaches the app through the system. Its text goes to the Mac's clipboard.
+cat > "$work/shortcut.steps" <<S
+wait-for model within 180000
+say $work/one.wav
+press
+wait 5000
+release
+wait-for stored 1 within 30000
+wait 1500
+clipboard something else
+wait-for clipboard something else
+press-keys ctrl+opt+shift+c
+wait-for clipboard Could we move within 5000
+wait 300
+screenshot $out/shortcut-pill.png pill
+quit
+S
+
+failed=0
+# One run of the app: its name, its script, its flags. One that fails or hangs stops no other.
+play() {
+  local name="$1" steps="$2" status=0
+  shift 2
+  echo "=== $name"
+  "$app" --e2e "$work/$name" --e2e-steps "$steps" "$@" > "$out/$name.jsonl" 2> "$out/$name.err" &
+  local pid=$!
+  # What it leaves behind must not hold the job's output open.
+  ( sleep 270; kill -9 "$pid" ) > /dev/null 2>&1 &
+  local watchdog=$!
+  wait "$pid" || status=$?
+  kill "$watchdog" 2> /dev/null || true
+  cat "$out/$name.jsonl"
+  head -c 6000 "$out/$name.err"
+  echo "=== $name: exit $status, $(grep -c '"ok":false' "$out/$name.jsonl" || true) failed"
+  if [ "$status" -ne 0 ]; then failed=1; fi
+}
+
+# Waits until a run has said this, 200 seconds at most.
+after() {
+  for _ in $(seq 1000); do
+    if grep -qF "$2" "$out/$1.jsonl" 2> /dev/null; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+
+( if after app '"step":"click Dictionary"'; then screencapture -x "$out/screen.png"; fi ) > /dev/null 2>&1 &
+play app "$work/steps" --e2e-models "$models"
+play shortcut "$work/shortcut.steps" --e2e-models "$models" --e2e-reads-focus --e2e-real-key
+echo "the Mac's clipboard: $(pbpaste | head -c 300)"
+echo "=== every step that failed"
+grep -H '"ok":false' "$out"/*.jsonl || echo none
+exit "$failed"
