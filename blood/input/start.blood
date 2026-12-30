@@ -52,19 +52,6 @@ priv fn element_at(p: awaaz.core.Point) -> Option<awaaz.appkit.Obj> needs { Ax }
     elsewhere(hit)
 }
 
-/// For the probe: what the hit test answers at a point, its code, the process and the role.
-pub fn told_at(p: awaaz.core.Point) -> str needs { awaaz.appkit.Objc, Ax } {
-    let pool = awaaz.appkit.Objc.pool_push()
-    defer awaaz.appkit.Objc.pool_pop(pool)
-    let .Some(system) = Ax.adopt(Ax.system_wide()) else { return "no system element" }
-    let _ = Ax.set_timeout(system, TIMEOUT)
-    let raw: u64 = 0
-    let code = Ax.at_position(system, p.x.to_f32(), p.y.to_f32(), mut raw)
-    if code != AX_SUCCESS { return "code $code" }
-    let .Some(hit) = Ax.adopt(raw) else { return "nothing" }
-    "process ${owner(hit) ?? 0}, ${text(hit, "AXRole") ?? "no role"}, box ${frame(hit)}"
-}
-
 // ADR 0005 D255
 priv fn elsewhere(hit: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { Ax } {
     if Ax.is_main_thread() != 0 { return .Some(hit) }
