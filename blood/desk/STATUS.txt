@@ -36,7 +36,7 @@ STATE
   over that strip and drags the window. The first run on a Mac had no tool bar and no inset; this has not run there yet.
   macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, live_calendar.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
   They were linked and run once on GitHub's Mac (macOS 26.7) by scripts/ci-app.sh: two takes, the pages, a call. The real
-  field, clipboard and shortcuts (--e2e-reads-focus --e2e-real-key), the speaker models and the awaaz command are in that
+  field, clipboard and shortcuts (--e2e-reads-focus --e2e-real-key --e2e-shortcuts), the speaker models and the awaaz command are in that
   script since then and have not run yet.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -126,6 +126,9 @@ RULES LEARNED
     Desk.next_due, a window's own deadline or a script has one. Runner.next alone looks every 16 ms once two
     windows are open, so the loop rests before it, after a whole turn in which nothing happened. What shows
     something that no event tells must say so in next_due, or in Desk.may_rest while it must be watched.
+  - A script keeps the loop awake, so nothing it waits for shows that a resting loop wakes. `rest-for` does: the loop
+    rests, and fails when only the end of the time woke it. Surface.rest leaves the event in AppKit's queue, and the
+    turn after it takes it and gives it to sendEvent:, which is how a shortcut's event gets to the dispatcher.
   - The pill's window is made at the start and the others when they are first shown; they stay from then
     on, hidden while closed. A window made late is slower to come the first time (94 ms for 27 on Linux).
   - main.blood's Later starts the threads of the tracks, the voices, the cutter, the download and the
@@ -149,7 +152,7 @@ DIFFERENT FROM THE SWIFT APP
 LEFT OUT
   - Of the shortcut recorder: a click beside the field that hits no control leaves it waiting, where the
     package ends it at each mouse up outside. A key held down does not beep again. An end-to-end run
-    registers no shortcut and shows no alert.
+    registers no shortcut without --e2e-shortcuts --e2e-real-key, and shows no alert.
   - Apple's speech model, so every language but English. Sources/AwaazSpeech hears through SpeechAnalyzer,
     SpeechTranscriber and AssetInventory of the Speech framework: Swift actors and structs, fed with an
     AsyncStream and read as an AsyncSequence, with async functions throughout, so no C or Objective-C entry

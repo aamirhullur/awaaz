@@ -73,6 +73,24 @@ priv fn combo_comes(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64, plays_m
     (down.is_some(), up.is_some())
 }
 
+/// How long after its press a combination comes to an app that rests as the desk's loop does: it waits for an event, leaves it, then takes it. About 3 s means that only the end of a wait brought it.
+priv fn combo_wakes_rest(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64) -> Option<u64> needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys,
+} {
+    let events = Vec.new<awaaz.appkit.Event>()
+    let _ = pipe.drain(mut events)
+    let start = awaaz.appkit.uptime_ns()
+    if !awaaz.input.press_combo(code, flags) { return .None }
+    while awaaz.appkit.uptime_ns() < start + 2_000_000_000 {
+        awaaz.appkit.rest_app(.Some(3.0))
+        awaaz.appkit.pump_app(0.0)
+        events.clear()
+        let _ = pipe.drain(mut events)
+        for e in events { if e.kind == awaaz.input.EVENT_COMBO_DOWN { return .Some((awaaz.appkit.uptime_ns() - start) / 1000) } }
+    }
+    .None
+}
+
 /// The modifiers are keys to a hand. Those told only in the flags are tried too, to know what macOS makes of them.
 priv fn check_combo() -> Outcome needs {
     awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys, awaaz.input.Carbon,
@@ -94,7 +112,9 @@ priv fn check_combo() -> Outcome needs {
             told.push("$name: down $down, up $up")
             if plays && !(down && up) { is_heard = false }
         }
-        outcome(is_heard, std.text.join(told, "; "))
+        let rested = combo_wakes_rest(pipe, KEY_C, flags)
+        told.push("C while the app rests: ${if rested is .Some(us) { "down after $us us" } else { "never" }}")
+        outcome(is_heard && rested is .Some(_), std.text.join(told, "; "))
     }
     awaaz.input.Combos.close(move combos)
     result

@@ -28,6 +28,7 @@
 ///     call <bundle id>|over              an app takes the microphone, or the last one lets it go, in a run without the Mac's own tracks
 ///     card <name>                       a click on the card under the menu bar item, waiting 3 s for it
 ///     wait-for card|no-card             whether one is up
+///     rest-for <as wait-for>            the same, with the loop at rest meanwhile as when no script plays: what comes has to wake it
 ///     wait-for file <path>              something beside the run has made this file
 ///     wait-for clipboard <words>        the clipboard of the run holds this
 ///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
@@ -92,7 +93,8 @@ pub enum StepAct {
     Call(Option<str>)
     Card(str)
     Wait(i64)
-    WaitFor { what: Awaited, within_ms: i64 }
+    /// `rests` when only an event may wake the loop.
+    WaitFor { what: Awaited, within_ms: i64, rests: bool }
     Quit
 }
 
@@ -215,14 +217,14 @@ fn act_of(line: str) -> Option<StepAct> {
             }
         }
         "wait" => .Some(.Wait((try std.num.parse_i64(rest)).ok()?))
-        "wait-for" => {
+        "wait-for" | "rest-for" => {
             let within = WITHIN_MS
             let what = rest.clone()
             if (try rest.split_once(" within ")) is .Ok(found) {
                 within = (try std.num.parse_i64(found.after.trim())).ok()?
                 what = found.before.trim().clone()
             }
-            .Some(.WaitFor { what: awaited(what)?, within_ms: within })
+            .Some(.WaitFor { what: awaited(what)?, within_ms: within, rests: word == "rest-for" })
         }
         "quit" => .Some(.Quit)
         _ => .None
@@ -338,6 +340,19 @@ const SEE_WITHIN_MS: i64 = 3000
 pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
 pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
 pub fn Script.is_over(s: Script) -> bool { s.left() == 0 }
+
+/// How long the loop may rest: not at all while a step wants its turns, and a step's own time while it waits at rest.
+@derive(Copy, Eq, Show)
+pub enum ScriptRest { Working, Until(i64), Over }
+
+pub fn Script.rest(s: Script) -> ScriptRest needs { std.sys.Clock } {
+    if s.is_over() { return .Over }
+    if s.steps[s.at].act is .WaitFor { rests: true, within_ms, .. } && s.began_ns is .Some(began) {
+        let left = within_ms - ((std.sys.Clock.now() - began) / 1_000_000).to_i64()
+        if left > 0 { return .Until(left) }
+    }
+    .Working
+}
 
 /// Says something that is no step, such as the first frame.
 pub fn Script.say(mut s: Script, step: str, ok: bool, value: str, since_ns: u64) needs { std.sys.Clock } {
@@ -494,7 +509,8 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         }
         .Meeting(act) => d.play_meeting(hands, act)
         .Wait(ms) => if waited_ms < ms { return .None }
-        .WaitFor { what, within_ms } => if !d.has(what, main_drawn) {
+        // The end of a rest is a turn too, which would bring what the rest slept through.
+        .WaitFor { what, within_ms, rests } => if rests && waited_ms >= within_ms || !d.has(what, main_drawn) {
             if waited_ms >= within_ms { s.answered(false, "still ${d.phase_name()}, ${d.stored} stored${d.meeting_line()}") }
             return .None
         }

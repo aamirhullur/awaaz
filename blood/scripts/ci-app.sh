@@ -162,7 +162,7 @@ wait 1500
 clipboard something else
 wait-for clipboard something else
 press-keys ctrl+opt+shift+c
-wait-for clipboard Could we move within 5000
+rest-for clipboard Could we move within 5000
 wait 300
 screenshot $out/shortcut-pill.png pill
 quit
@@ -218,7 +218,7 @@ after() {
 ) > "$out/command.txt" 2>&1 &
 play app "$work/steps" --e2e-models "$models" ${speakers:+--e2e-speaker-models "$speakers"}
 play welcome "$work/welcome.steps"
-play shortcut "$work/shortcut.steps" --e2e-models "$models" --e2e-reads-focus --e2e-real-key
+play shortcut "$work/shortcut.steps" --e2e-models "$models" --e2e-reads-focus --e2e-real-key --e2e-shortcuts
 echo "the Mac's clipboard: $(pbpaste | head -c 300)"
 echo "=== the awaaz command"
 cat "$out/command.txt"

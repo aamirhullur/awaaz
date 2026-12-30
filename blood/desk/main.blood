@@ -16,6 +16,7 @@
 ///     --e2e-speaker-models <folder>        sorts the voices of meetings with the models in it
 ///     --e2e-reads-focus                    pastes into the field in front, with the Mac's clipboard; without it the text goes to a field of the program's own, and to landings.txt
 ///     --e2e-real-key                       the push-to-talk key works beside the script
+///     --e2e-shortcuts                      the global shortcuts are taken too, with --e2e-real-key
 ///     --e2e-hold-to-talk                   a tap of the key does not start a take, in a folder used for the first time
 ///     --e2e-appearance dark|light
 ///

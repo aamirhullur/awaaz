@@ -26,6 +26,12 @@ pub fn e2e_models_directory(root: str) -> str { std.path.join(root, "models") }
 /// What the fake recognizer hears.
 pub fn e2e_heard(arguments: [str]) -> str { argument_after(arguments, "--e2e-heard") ?? "hello from the end to end harness" }
 
+/// A run that takes the global shortcuts all the same, on a Mac nobody works at.
+pub fn e2e_hears_shortcuts(arguments: [str]) -> bool {
+    for one in arguments { if one == "--e2e-shortcuts" { return true } }
+    false
+}
+
 // ADR 0013 D31
 /// The moment the fixture is built around.
 pub fn e2e_now(arguments: [str], now_ms: i64) -> i64 {

@@ -141,7 +141,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
             runner.wake_now()
             is_first = false
         }
-        if !turn(mut runner, mut d, pipe, due_ns, !script.is_over(), seen, { (mut d, move m) -> () => d.message_came(hands, move m) }) { break }
+        if !turn(mut runner, mut d, pipe, due_ns, script.rest() is .Working, seen, { (mut d, move m) -> () => d.message_came(hands, move m) }) { break }
         if d.panel.is_visible { Surface.put_pill(d.panel.origin, d.pill.opacity(d.takes.preview).to_f64(), clicks_pass) }
         if moves is .Some(_) {
             runner.invalidate(.Pill)
@@ -207,7 +207,8 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         }
         if changed { runner.invalidate_all() }
         let is_quiet = !changed && events.is_empty() && seen.stirs.with({ n => n.load(.Relaxed) }) == stirs && Surface.events_taken() == taken
-        if is_quiet && script.is_over() && !d.quits && d.may_rest() { rest(mut runner, d) }
+        let script_rest = script.rest()
+        if is_quiet && script_rest != .Working && !d.quits && d.may_rest() { rest(mut runner, d, if script_rest is .Until(ms) { .Some(ms) } else { .None }) }
     }
     // What the last turn asked for is waited for below.
     let _ = follow()
@@ -220,9 +221,10 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
 /// Whether nothing on the screen follows the pointer or moves by itself: then only an event or a time in `next_due` can change the desk.
 pub fn Desk.may_rest(d: Desk) -> bool { !d.panel.is_visible && d.next_frame_ms() is .None && d.field_wish is .None }
 
-/// Waits for the next event or the next time something is due, after a turn in which nothing happened. The runner by itself looks every 16 ms once two windows are there.
-fn rest(mut runner: ui.app.Runner<WinId, Msg>, d: Desk) needs { LoopHost } {
-    let most: Option<i64> = if d.next_due() is .Some(at) { .Some(std.num.max(at - wall_ms(), 0)) } else { .None }
+/// Waits for the next event or the next time something is due, `most_ms` at most, after a turn in which nothing happened. The runner by itself looks every 16 ms once two windows are there.
+fn rest(mut runner: ui.app.Runner<WinId, Msg>, d: Desk, most_ms: Option<i64>) needs { LoopHost } {
+    let most = most_ms
+    if d.next_due() is .Some(at) { most = .Some(std.num.min(most ?? std.i64.MAX, std.num.max(at - wall_ms(), 0))) }
     runner.sample_clock()
     for id in [WinId.Pill, WinId.Main, WinId.Onboarding, WinId.Meeting, WinId.Card] {
         let .Some(ix) = runner.find_slot(id) else { continue }

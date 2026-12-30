@@ -119,7 +119,13 @@ pub fn AppState.launch(mut s: AppState, arguments: [str], now_ms: i64) {
     s.wants.push(.AllowPillCapture { on: s.stored.pill_in_screenshots })
     s.wants.push(.StartHotkey)
     // ADR 0013 D14
-    if s.is_e2e { return }
+    if s.is_e2e {
+        if e2e_hears_shortcuts(arguments) {
+            s.wants.push(.StartUndoShortcut)
+            s.wants.push(.StartCopyShortcut)
+        }
+        return
+    }
     s.wants.push(.StartMicrophoneReadiness)
     s.wants.push(.StartMutingOtherAudio)
     s.wants.push(.StartUndoShortcut)

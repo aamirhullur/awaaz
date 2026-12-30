@@ -64,6 +64,17 @@ test "an end to end run touches neither the microphone nor the permissions" {
     let wants = taken(mut s)
     assert wants.contains(Effect.StartHotkey)
     assert !wants.contains(Effect.StartMicrophoneReadiness) && !wants.contains(Effect.ReadPermissions)
+    assert !wants.contains(Effect.StartUndoShortcut) && !wants.contains(Effect.StartCopyShortcut)
+}
+
+test "an end to end run takes the shortcuts only when it is told to" {
+    let start = a_start()
+    start.is_e2e = true
+    let s = AppState.new(Stored {}, start, NOON)
+    s.launch(["--e2e", "/tmp/run", "--e2e-shortcuts"], NOON)
+    let wants = taken(mut s)
+    assert wants.contains(Effect.StartUndoShortcut) && wants.contains(Effect.StartCopyShortcut)
+    assert !wants.contains(Effect.StartMicrophoneReadiness)
 }
 
 test "a headless launch does its job and opens nothing" {

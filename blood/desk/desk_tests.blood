@@ -252,6 +252,20 @@ test "a line that is no step is named" {
     assert (try read_steps("open nowhere")).is_err()
     assert (try read_steps("wait-for stored")).is_err()
     assert (try read_steps("press-keys ctrl+f5")).is_err()
+    assert read_steps("rest-for clipboard two words within 50")?[0].act == .WaitFor { what: .Clipboard("two words"), within_ms: 50, rests: true }
+}
+
+test "the loop rests through a step that waits at rest, and through no other" {
+    provide { std.sys.Clock.Live } {
+        let s = Script.new(read_steps("rest-for idle within 60000\nwait-for idle")?, 0)
+        assert s.rest() == .Working
+        s.began_ns = .Some(std.sys.Clock.now())
+        assert s.rest() is .Until(ms) && ms > 50_000 && ms <= 60_000
+        s.at = 1
+        assert s.rest() == .Working
+        s.at = 2
+        assert s.rest() == .Over
+    }
 }
 
 test "Undo Last Take in the menu takes back what was pasted, once the field shows it selected" {
