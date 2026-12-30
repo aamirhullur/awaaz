@@ -1996,7 +1996,7 @@ Since ADR 0014 D123 only the maintainer runs `script/e2e.sh`, at a terminal, so 
 
 Where: `.github/workflows/e2e.yml` (on)
 
-The whole suite runs on every pull request and every push to main that changes the app, its resources, the E2E tests, the package, the scripts that build and run it, or the expected skips. It is free on the public repo and runs beside the CI test job. A smoke subset would save less than it seems: the suite itself took 208 to 344 s of a 10 to 14 minute job (2026-12-07), and building the app and the test target take the rest whatever runs. Pushes to main also save the build the PRs restore. Docs-only and other script changes skip it. A paths filter and a required check do not mix: a PR the filter skips never reports the check, so a branch rule that requires E2E would block it forever; make the check required only after the filter is gone.
+The whole suite runs on every pull request labeled `e2e` (ADR 0014 D147) and every push to main that changes the app, its resources, the E2E tests, the package, the scripts that build and run it, or the expected skips. It is free on the public repo and runs beside the CI test job. A smoke subset would save less than it seems: the suite itself took 208 to 344 s of a 10 to 14 minute job (2026-12-07), and building the app and the test target take the rest whatever runs. Pushes to main also save the build the PRs restore. Docs-only and other script changes skip it. A paths filter and a required check do not mix: a PR the filter skips never reports the check, so a branch rule that requires E2E would block it forever; make the check required only after the filter is gone.
 
 ### D347. The runner run lists the skips it expects
 

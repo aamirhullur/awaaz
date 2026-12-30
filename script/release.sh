@@ -10,7 +10,15 @@ TARGET="/Applications/Awaaz.app"
 source "$ROOT_DIR/script/person-only.sh"
 person_only "quits Awaaz and replaces $TARGET with a new build"
 # ADR 0014 D139
-MISSING="$("$ROOT_DIR/script/github-checks.py" --missing)" || MISSING="tests thread address"
+MISSING="$("$ROOT_DIR/script/github-checks.py" --missing)" || MISSING="tests thread address e2e"
+# ADR 0014 D147
+if [[ " $MISSING " == *" e2e "* ]]; then
+  if [ "${AWAAZ_SKIP_E2E:-0}" != "1" ]; then
+    echo "stopped, nothing changed: GitHub has not passed the end-to-end tests on this code. Wait for main's E2E run or start one with: gh workflow run E2E --ref <branch>. AWAAZ_SKIP_E2E=1 installs without them." >&2
+    exit 1
+  fi
+  echo "warning: AWAAZ_SKIP_E2E=1, installing without the end-to-end tests" >&2
+fi
 # ADR 0014 D119
 read -r -p "This quits Awaaz and replaces $TARGET with a new build. Type yes to go on: " answer
 if [ "$answer" != "yes" ]; then
