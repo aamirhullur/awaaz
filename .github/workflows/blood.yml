@@ -99,7 +99,7 @@ jobs:
             !${{ runner.temp }}/out/Awaaz-Blood.zip
   # The app as a person has it: opened from its folder, used by what the screen says. Only an app that came through is offered for download.
   person:
-    # On the macOS the app is for, whose build is the download, and on the one before, which has a Mac sooner.
+    # On the macOS the app is for, and on the one before, which has a Mac sooner.
     strategy:
       fail-fast: false
       matrix:
@@ -132,9 +132,9 @@ jobs:
           name: blood-${{ matrix.name }}
           path: ${{ runner.temp }}/out/person
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ success() && matrix.name == 'person-27' }}
         with:
-          name: Awaaz-Blood
+          # Each job uploads the app it used; a Mac with macOS 27 can take hours to come.
+          name: Awaaz-Blood${{ matrix.name == 'person' && '-from-macos-26' || '' }}
           path: ${{ runner.temp }}/out/Awaaz-Blood.zip
           retention-days: 90
   # Both sides on one Mac, which has to be the macOS 27 one: the Swift app builds nowhere else.
