@@ -11,6 +11,21 @@ import Testing
 @testable import Awaaz
 @testable import AwaazAudio
 
+// ADR 0013 D100
+nonisolated final class HostTime: Sendable {
+    private let ticks: Mutex<UInt64>
+
+    init(seconds: Double) {
+        ticks = Mutex(AVAudioTime.hostTime(forSeconds: seconds))
+    }
+
+    var now: UInt64 { ticks.withLock { $0 } }
+
+    func pass(_ seconds: Double) {
+        ticks.withLock { $0 += AVAudioTime.hostTime(forSeconds: seconds) }
+    }
+}
+
 // ADR 0003 D70
 nonisolated final class PluggedMicrophone: CaptureSource {
     private nonisolated struct State {
@@ -20,12 +35,14 @@ nonisolated final class PluggedMicrophone: CaptureSource {
     }
 
     let device: AudioDevice
+    private let time: HostTime
     private let state = Mutex(State())
     // ADR 0003 D232
     private let stopGate: DispatchSemaphore?
 
-    init(_ device: AudioDevice, holdsStop: Bool = false) {
+    init(_ device: AudioDevice, time: HostTime, holdsStop: Bool = false) {
         self.device = device
+        self.time = time
         stopGate = holdsStop ? DispatchSemaphore(value: 0) : nil
     }
 
@@ -53,13 +70,21 @@ nonisolated final class PluggedMicrophone: CaptureSource {
     }
 
     func speak(seconds: Double = 1) {
-        for buffer in ToneCapture.tone(seconds: seconds) {
-            state.withLock { $0.sink }?(buffer)
+        for tone in ToneCapture.tone(seconds: seconds) {
+            let heard = CapturedBuffer(
+                buffer: tone.buffer, time: AVAudioTime(hostTime: time.now), level: tone.level)
+            state.withLock { $0.sink }?(heard)
+            time.pass(0.1)
         }
     }
 
     func leave() {
         state.withLock { $0.ended }?(.gone)
+    }
+
+    // ADR 0003 D234
+    func changeRate() {
+        state.withLock { $0.ended }?(.formatChanged)
     }
 }
 
@@ -68,7 +93,10 @@ nonisolated final class PluggedCapture: AudioCapturing {
     private let real: MicrophoneCapture
     private let first: AudioDevice?
 
-    init(_ microphones: [PluggedMicrophone], tail: ReleaseTail) {
+    init(
+        _ microphones: [PluggedMicrophone], tail: ReleaseTail, stopLimit: DispatchTimeInterval,
+        clock: TestClock, time: HostTime
+    ) {
         first = microphones.first?.device
         real = MicrophoneCapture(
             open: { device throws(CaptureError) in
@@ -78,12 +106,9 @@ nonisolated final class PluggedCapture: AudioCapturing {
                 return found
             },
             bridge: { _ in nil }, authorization: { .authorized },
-            next: { _, left in
-                microphones.map(\.device).first { !left.contains($0.uid) }
-            }, tail: { _ in tail })
+            next: { _, left in microphones.map(\.device).first { !left.contains($0.uid) } },
+            tail: { _ in tail }, stopLimit: stopLimit, clock: clock, hostTime: { time.now })
     }
-
-    var failure: CaptureError? { real.failure }
 
     func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
         try await real.start(device: first)
@@ -97,10 +122,11 @@ nonisolated final class PluggedCapture: AudioCapturing {
 
     func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
-        moved: @escaping @Sendable (AudioDevice) -> Void
+        changed: @escaping @Sendable (CaptureChange) -> Void
     ) async throws -> AsyncStream<CapturedBuffer> {
         try await real.start(
-            device: first, pressed: pressed, preRoll: preRoll, priority: priority, moved: moved)
+            device: first, pressed: pressed, preRoll: preRoll, priority: priority,
+            changed: changed)
     }
 
     func stop() async -> CaptureSummary? {
@@ -117,6 +143,10 @@ nonisolated struct NothingFocused: FocusReading {
 // ADR 0001 D81
 @MainActor @Suite struct MicrophoneLossTakeTests {
     static let inserted = PreviewPhase.error("The microphone went away. Your words are inserted.")
+    // ADR 0001 D82
+    static let insertedInPart = PreviewPhase.error(
+        "The microphone went away. What was heard is inserted.")
+    static let missed = PreviewPhase.error("Some words were not heard. The rest is inserted.")
     static let copied = PreviewPhase.error("The microphone went away. Your words are copied.")
 
     final class Dictations {
@@ -135,6 +165,9 @@ nonisolated struct NothingFocused: FocusReading {
         let store: TakeStore
         let pastes: PasteLog
         let dictations: Dictations
+        // ADR 0013 D100
+        let clock: TestClock
+        let time: HostTime
 
         func stored() -> [TakeRecord] { (try? store.takes(limit: 10)) ?? [] }
     }
@@ -142,7 +175,8 @@ nonisolated struct NothingFocused: FocusReading {
     func withRig(
         laptopPlugged: Bool = false, tail: ReleaseTail = .fixed(.zero),
         focus: any FocusReading = FakeFocus(), stopsHang: Bool = false,
-        finishHangs: Bool = false, _ body: (Rig) async throws -> Void
+        finishHangs: Bool = false, says: [String] = ["hello there", "and again"],
+        _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-microphone-loss-tests-\(UUID().uuidString)")
@@ -154,16 +188,18 @@ nonisolated struct NothingFocused: FocusReading {
             try FileManager.default.createDirectory(
                 at: StoreOpener.scratchDirectory(in: store.directory),
                 withIntermediateDirectories: true)
+            let captureClock = TestClock()
+            defer { captureClock.stop() }
+            let time = HostTime(seconds: 1000)
             let desk = PluggedMicrophone(
                 AudioDevice(
                     id: 21, uid: "desk", name: "Desk Microphone", isDefault: true, transport: .usb),
-                holdsStop: stopsHang)
+                time: time, holdsStop: stopsHang)
             let laptop = PluggedMicrophone(
                 AudioDevice(
                     id: 3, uid: "laptop", name: "Laptop Microphone", isDefault: false,
-                    transport: .builtIn))
-            let recognizer = FakeRecognizer(
-                takes: ["hello there", "and again"], finishHangs: finishHangs)
+                    transport: .builtIn), time: time)
+            let recognizer = FakeRecognizer(takes: says, finishHangs: finishHangs)
             let otherAudio = FakeOtherAudio()
             let pastes = PasteLog()
             let key = PostedHotkey(hotkey: HotkeyTakeTests.hotkey)
@@ -171,7 +207,10 @@ nonisolated struct NothingFocused: FocusReading {
             defer { clock.stop() }
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
-            parts.capture = PluggedCapture(laptopPlugged ? [desk, laptop] : [desk], tail: tail)
+            parts.capture = PluggedCapture(
+                laptopPlugged ? [desk, laptop] : [desk], tail: tail,
+                stopLimit: stopsHang ? MicrophoneCapture.stopLimit : .seconds(60),
+                clock: captureClock, time: time)
             parts.recognizer = recognizer
             parts.otherAudio = otherAudio
             parts.focus = focus
@@ -208,7 +247,7 @@ nonisolated struct NothingFocused: FocusReading {
                 Rig(
                     coordinator: coordinator, preview: preview, key: key, desk: desk,
                     laptop: laptop, recognizer: recognizer, otherAudio: otherAudio, store: store,
-                    pastes: pastes, dictations: dictations))
+                    pastes: pastes, dictations: dictations, clock: captureClock, time: time))
             // ADR 0013 D234
             #expect(await eventually { !coordinator.hasTakeInFlight })
         }
@@ -290,7 +329,8 @@ nonisolated struct NothingFocused: FocusReading {
             rig.desk.speak()
             rig.coordinator.hotkeyEvent(.up)
             rig.desk.leave()
-            try #require(await eventually { rig.stored().count == 1 })
+            try #require(await eventually { !rig.desk.isRunning })
+            try #require(await rig.clock.run { rig.stored().count == 1 })
             #expect(rig.preview.phase == .inserted)
             #expect(rig.pastes.strokes == 1)
             #expect(rig.stored().first?.microphone == "Desk Microphone")
@@ -409,6 +449,117 @@ nonisolated struct NothingFocused: FocusReading {
             try #require(await eventually { rig.stored().count == 1 })
             #expect(await eventually { rig.preview.phase == Self.inserted })
             #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    // ADR 0001 D81
+    @Test(arguments: [PostedHotkey.escapeKeyCode, PostedHotkey.otherKeyCode])
+    func aKeyTypedAfterALossDoesNotCancelATakeThatWaitsForTheRecognizer(
+        keyCode: Int64
+    ) async throws {
+        try await withRig(finishHangs: true) { rig in
+            defer { rig.recognizer.endSlowFinishes() }
+            rig.key.press(at: 0)
+            try #require(await eventually { rig.desk.isRunning })
+            rig.desk.speak()
+            rig.key.release(at: 2)
+            try #require(await eventually { rig.recognizer.finishesWaiting == 1 })
+            rig.key.press(at: 10)
+            try #require(await eventually { rig.desk.starts == 2 && rig.desk.isRunning })
+            rig.desk.speak()
+            rig.desk.leave()
+            #expect(await eventually { rig.preview.phase == .finalizing })
+            rig.key.key(keyCode, at: 12)
+            rig.key.release(at: 13)
+            try #require(await eventually { rig.key.appReadEveryPress })
+            #expect(rig.recognizer.sessionsStarted == 1)
+            rig.recognizer.endSlowFinishes()
+            try #require(await eventually { rig.stored().count == 2 })
+            #expect(await eventually { rig.preview.phase == Self.inserted })
+            #expect(rig.pastes.strokes == 2)
+        }
+    }
+
+    // ADR 0003 D234
+    @Test func aNextMicrophoneThatStaysSilentEndsTheTakeAndThePillSaysSo() async throws {
+        try await withRig(laptopPlugged: true) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.preview.deviceName == "Laptop Microphone" })
+            rig.time.pass(4)
+            #expect(await rig.clock.run(budget: .seconds(30)) { !rig.laptop.isRunning })
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(await eventually { rig.preview.phase == Self.insertedInPart })
+            #expect(rig.pastes.strokes == 1)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+        }
+    }
+
+    // ADR 0001 D82
+    @Test func aReleaseWithNoMicrophoneHearingSaysThatWordsWereMissed() async throws {
+        try await withRig(laptopPlugged: true) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.laptop.isRunning })
+            rig.time.pass(2)
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(rig.preview.phase == Self.missed)
+            #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    @Test func aGapBeforeTheLastMicrophoneLeavesIsStillTold() async throws {
+        try await withRig(laptopPlugged: true) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.preview.deviceName == "Laptop Microphone" })
+            rig.time.pass(2)
+            rig.laptop.speak()
+            rig.laptop.leave()
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(await eventually { rig.preview.phase == Self.insertedInPart })
+            #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    // ADR 0003 D234
+    @Test(arguments: [
+        (0.6, "Nothing heard"), (3.0, "The microphone fell silent. Nothing was heard."),
+    ])
+    func aRateChangeWithNothingSaidDoesNotSayTheMicrophoneWentAway(
+        silence: Double, caption: String
+    ) async throws {
+        try await withRig(says: [""]) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.changeRate()
+            try #require(await eventually { rig.desk.starts == 2 && rig.desk.isRunning })
+            rig.time.pass(silence)
+            rig.desk.speak()
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(rig.preview.phase.caption(rawMode: false) == caption)
+            #expect(rig.stored().isEmpty)
+        }
+    }
+
+    @Test func missedWordsWithNoTextFieldAreToldAndTheRestIsCopied() async throws {
+        try await withRig(laptopPlugged: true, focus: NothingFocused()) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.laptop.isRunning })
+            rig.time.pass(2)
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(
+                rig.preview.phase == .error("Some words were not heard. The rest is copied."))
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.pastes.texts.last?.lowercased().contains("hello there") == true)
         }
     }
 
