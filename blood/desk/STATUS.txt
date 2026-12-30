@@ -85,10 +85,11 @@ FILES
   menu.blood       the menu bar item's menu        pill_work.blood  the pill's place and its drag
   keeper.blood     the store's thread: opening, saving, receipts, housekeeping, export of everything,
                    what a meeting reads and writes
-  ear.blood        the microphone's thread          threads.blood  the threads without a Mac
+  ear.blood        the microphone's thread, which also tells the engine that the key was let go, after the sound before it
+  threads.blood    the threads without a Mac
   outside.blood    the service for the rest of the Mac, and the pretend Mac; live.blood is macOS's
   surface.blood    the menu bar, pop-up menus and the pill's panel; live_surface.blood is macOS's
-  models.blood     loading and warming the CoreML models, and lending them to the hearing thread
+  models.blood     loading the CoreML models, warming the whole-take one, and lending them to the hearing thread, which warms the live one
   meeting_host.blood    MeetingHost: does what awaaz.record.MeetingRecorder and CallWatcher ask for. The
                         session is AppState's and is lent to the recorder around each call of it.
   meeting_tracks.blood  the thread of the two tracks; a start has a run number, and answers of an

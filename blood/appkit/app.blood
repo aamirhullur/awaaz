@@ -62,6 +62,7 @@ pub extern service AppSys {
     priv fn beep() = "NSBeep"
 
     @objc("mainBundle") priv fn main_bundle(c: Class) -> Obj
+    @objc("bundlePath") priv fn bundle_path(b: Obj) -> Option<Obj>
 
     @objc_class("NSDate") priv fn ns_date() -> Class
     @objc("dateWithTimeIntervalSinceNow:") priv fn date_in(c: Class, seconds: f64) -> Obj
@@ -238,6 +239,16 @@ pub fn app_path(bundle_id: str) -> Option<str> needs { Objc, AppSys } {
     defer Objc.pool_pop(pool)
     let .Some(url) = AppSys.app_url(workspace(), ns(bundle_id)) else { return .None }
     text_or_none(AppSys.path(url))
+}
+
+/// The path of this app when it runs from the bundle `bundle_id`, else of the installed one. A start asks this: to find an app by its identifier, macOS
+/// reads its register of apps from disk, and may name another copy.
+pub fn own_app_path(bundle_id: str) -> Option<str> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let own = AppSys.main_bundle(AppSys.ns_bundle())
+    if text_or_none(AppSys.bundle_id(own)) == .Some(bundle_id.clone()) { return text_or_none(AppSys.bundle_path(own)) }
+    app_path(bundle_id)
 }
 
 /// Brings another app to the front, handing it this app's turn when this app is active, as macOS

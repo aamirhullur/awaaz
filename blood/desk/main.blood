@@ -183,7 +183,7 @@ priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs, std.L
     let has_models = (try std.sys.Fs.exists(std.path.join(folder, awaaz.parakeet.VOCAB_FILE))).ok() ?? false
     // ADR 0014 D12
     let downloaded = std.path.join(place.directory, "models")
-    let contents = if awaaz.appkit.app_path(BUNDLE_ID) is .Some(app) { std.path.join(app, "Contents") } else { "" }
+    let contents = if awaaz.appkit.own_app_path(BUNDLE_ID) is .Some(app) { std.path.join(app, "Contents") } else { "" }
     let english: awaaz.parakeet.ModelLocation = if has_models { .Downloaded { path: folder } } else if run.models is .Some(_) { .Missing } else { awaaz.download.locate_english(std.path.join(contents, "Resources"), downloaded) }
     let named = std.sys.Env.var(MODEL_URL)
     // An end-to-end run asks nothing of the network by itself.
@@ -202,7 +202,7 @@ priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs, std.L
 /// The speaker models: those an end-to-end run was given, or those in the app.
 priv fn speaker_models(run: Run) -> Option<str> needs { std.sys.Fs, awaaz.appkit.Objc, awaaz.appkit.AppSys } {
     if run.root is .Some(_) { return run.speaker_models.clone() }
-    let app = awaaz.appkit.app_path(BUNDLE_ID) ?? return .None
+    let app = awaaz.appkit.own_app_path(BUNDLE_ID) ?? return .None
     awaaz.speakers.SpeakerModels.bundled(std.path.join(app, "Contents/Resources"))
 }
 

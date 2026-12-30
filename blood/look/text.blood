@@ -19,8 +19,12 @@ pub struct Face { face: u8, family: str, weight: u8 }
 /// What `register_faces` registers, for a program that opens its windows later.
 pub fn faces() -> Vec<Face> {
     let family = if std.os.target_os() == MAC { "SF Mono" } else { "JetBrains Mono" }
-    let all = [Face { face: MONO, family: family.clone(), weight: 0 }, Face { face: MONO_MEDIUM, family: family.clone(), weight: 1 }, Face { face: MONO_SEMIBOLD, family, weight: 2 }]
-    if std.os.target_os() != MAC { all.push(Face { face: DISPLAY_SEMIBOLD, family: "Inter Display", weight: 2 }) }
+    let all = [Face { face: MONO_MEDIUM, family: family.clone(), weight: 1 }, Face { face: MONO_SEMIBOLD, family: family.clone(), weight: 2 }]
+    // The Mac draws MONO with ui.FACE_MONO, and each family is looked for in all its fonts, once a window.
+    if std.os.target_os() != MAC {
+        all.push(Face { face: MONO, family, weight: 0 })
+        all.push(Face { face: DISPLAY_SEMIBOLD, family: "Inter Display", weight: 2 })
+    }
     all
 }
 
