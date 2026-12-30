@@ -21,12 +21,18 @@ ditto -c -k --keepParent "$work/built/Awaaz-Blood.app" "$out/../Awaaz-Blood.zip"
 mkdir -p "$HOME/Applications"
 ditto -x -k "$out/../Awaaz-Blood.zip" "$HOME/Applications"
 app="$HOME/Applications/Awaaz-Blood.app"
+wants="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt "${wants%%.*}" ]; then
+  echo "this Mac's macOS is older than the app asks for, so this copy asks for less"
+  plutil -replace LSMinimumSystemVersion -string 26.0 "$app/Contents/Info.plist"
+  codesign --force --sign - --identifier "$id" --timestamp=none "$app"
+fi
 swiftc -O "$here/scripts/person.swift" -o "$work/person" || exit 1
 
 failed=0
 number=0
 part() { echo; echo "=== $1"; }
-person() { "$work/person" "$@" || { failed=$((failed + 1)); echo "  ^ $*"; return 1; }; }
+person() { "$work/person" "$@" 2> /dev/null || { failed=$((failed + 1)); echo "  ^ $*"; return 1; }; }
 shot() {
   number=$((number + 1))
   screencapture -x -m "$out/$(printf '%02d' "$number")-$1.png"
@@ -53,7 +59,11 @@ dictate() {
 part "The Mac"
 sw_vers -productVersion
 csrutil status || true
-SwitchAudioSource -a 2>&1 | head || true
+# The Mac has no microphone: what one program plays into this device, another hears from it.
+brew install --quiet blackhole-2ch switchaudio-osx 2>&1 | tail -3
+sudo killall coreaudiod
+sleep 4
+SwitchAudioSource -a || true
 SwitchAudioSource -t input -s "BlackHole 2ch" 2>&1 || true
 SwitchAudioSource -t output -s "BlackHole 2ch" 2>&1 || true
 osascript -e "set volume output volume 100" 2>&1 || true
@@ -64,6 +74,7 @@ part "First start, opened as a person opens it"
 start
 check "it runs" runs
 shot start
+runs || exit 1
 person see "Set up" 15
 person click "Set up"
 person see "Two permissions"
@@ -83,7 +94,7 @@ fi
 shot key
 
 part "Setup: another key"
-person click "Use another key" || "$work/person" texts
+person click "Choose another key"
 sleep 0.5
 person see "press keys" 5
 shot key-asks
@@ -96,7 +107,7 @@ sleep 1
 shot key-recorded
 "$work/person" texts
 part "Setup: back to Right Option"
-person click "Use another key"
+person click "Choose another key"
 sleep 0.5
 "$work/person" down ropt
 sleep 0.4
@@ -133,12 +144,13 @@ grep -h "store opened\|enclave" "$out"/app-*.err
 part "Into another app"
 open -a TextEdit
 sleep 4
-osascript -e 'tell application "TextEdit" to make new document' -e 'tell application "TextEdit" to activate' 2>&1
-sleep 2
 dictate "Could we move the review to Thursday morning instead?" textedit-listening
 sleep 5
 shot textedit
-wrote="$(osascript -e 'tell application "TextEdit" to get text of document 1' 2>&1)"
+"$work/person" tap cmd+a
+"$work/person" tap cmd+c
+sleep 0.5
+wrote="$(pbpaste | head -c 500)"
 echo "  TextEdit has: $wrote"
 check "the words are in TextEdit" grep -qi "review to thursday" <<< "$wrote"
 
