@@ -1,0 +1,15 @@
+namespace awaaz.look
+
+fn families(there: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in mac_faces({ path => there.contains(path) }) { out.push(f.family.clone()) }
+    out
+}
+
+test "the Mac's monospaced weights come from the files that are there" {
+    let whole: Vec<str> = ["$TERMINAL_FONTS/SF-Mono-Medium.otf", "$TERMINAL_FONTS/SF-Mono-Semibold.otf"]
+    assert families(["$TERMINAL_FONTS/SF-Mono-Medium.otf", "$TERMINAL_FONTS/SF-Mono-Semibold.otf", SYSTEM_MONO.clone()]) == whole
+    assert families(["$TERMINAL_FONTS/SFMono-Medium.otf", SYSTEM_MONO.clone()]) == ["$TERMINAL_FONTS/SFMono-Medium.otf", SYSTEM_MONO.clone()]
+    assert families([SYSTEM_MONO.clone()]) == [SYSTEM_MONO.clone(), SYSTEM_MONO.clone()]
+    assert families([]) == ["SF Mono", "SF Mono"]
+}

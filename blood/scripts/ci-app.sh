@@ -23,6 +23,8 @@ fi
 "$here/scripts/bundle.sh" "$work" --opt 3 2>&1 | tail -30 | tee "$out/bundle.txt"
 app="$work/Awaaz-Blood.app/Contents/MacOS/Awaaz-Blood"
 ls -l "$app" | tee -a "$out/bundle.txt"
+echo "=== where look/text.blood looks for the monospaced weights"
+ls /System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts /System/Library/Fonts/SFNSMono.ttf 2>&1 | head -30 || true
 say -v Samantha -o "$work/one.wav" --data-format=LEI16@16000 "Could we move the review to Thursday morning instead?"
 say -v Samantha -o "$work/file.m4a" "The spare key is under the blue flower pot."
 say -v Samantha -o "$work/two.wav" --data-format=LEI16@16000 "Remember to water the ferns before the weekend."

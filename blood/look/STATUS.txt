@@ -70,7 +70,9 @@ CHECKED
   blood test screens/ also has the Today and Dictionary messages: add, edit, remove, undo, search, tab, filter, sort, paste again, copy.
   snap: today, today-dev, today-prod, today-empty, today-pasteAgain, dictionary-all, -learned, -snippets, -neverLearn, addWord-empty, -filled, -taken, addSnippet, editWord and
   removeAllLearned drawn in light and dark (pages at both sizes) and measured by compare.py; most, not all, looked at beside Swift's.
-  macOS: blood build screens/ --target macos-arm64 --emit ir. NOT RUN on a Mac: system_symbol, the Mac's fonts, and real app icons.
+  macOS: blood build screens/ --target macos-arm64 --emit ir. NOT RUN on a Mac: real app icons.
+  The Mac's medium and semibold monospaced weights are read from Terminal's files (faces() in text.blood), else from SFNSMono.ttf, whose
+  weight ui cannot choose. ci-app.sh prints which are there; the pictures of the first runs drew these two in the proportional font.
 
 LEFT OUT
   - SidebarTests.onlyTheGroupHoldingThePageShowsItSelected: the two lists are one here, so there is no selection of each. every page has exactly one row covers it.

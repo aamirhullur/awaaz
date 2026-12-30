@@ -11,19 +11,40 @@ const DISPLAY_FROM: f32 = 19.0
 
 const MAC: u8 = 1
 
-/// Gives a window the monospaced weights the system faces lack. Call it once, just after opening the window.
-pub fn register_faces(mut window: ui.Window) needs { ui.WindowHost } { for f in faces() { let _ = window.font(f.face, f.family, f.weight) } }
+/// Gives a window the monospaced weights the system faces lack. Call it once, just after opening the window. `exists` is as for `faces`.
+pub fn register_faces(mut window: ui.Window, exists: |str| -> bool) needs { ui.WindowHost } { for f in faces(exists) { let _ = window.font(f.face, f.family, f.weight) } }
 
+/// `family` is a font's family, or the path of its file, which holds one weight.
+@derive(Eq, Show)
 pub struct Face { face: u8, family: str, weight: u8 }
 
-/// What `register_faces` registers, for a program that opens its windows later.
-pub fn faces() -> Vec<Face> {
-    let family = if std.os.target_os() == MAC { "SF Mono" } else { "JetBrains Mono" }
-    let all = [Face { face: MONO_MEDIUM, family: family.clone(), weight: 1 }, Face { face: MONO_SEMIBOLD, family: family.clone(), weight: 2 }]
-    // The Mac draws MONO with ui.FACE_MONO, and each family is looked for in all its fonts, once a window.
-    if std.os.target_os() != MAC {
-        all.push(Face { face: MONO, family, weight: 0 })
-        all.push(Face { face: DISPLAY_SEMIBOLD, family: "Inter Display", weight: 2 })
+/// What `register_faces` registers, for a program that opens its windows later. `exists` tells whether a file is there.
+pub fn faces(exists: |str| -> bool) -> Vec<Face> {
+    if std.os.target_os() == MAC { return mac_faces(exists) }
+    let family = "JetBrains Mono"
+    [
+        Face { face: MONO_MEDIUM, family: family.clone(), weight: 1 }, Face { face: MONO_SEMIBOLD, family: family.clone(), weight: 2 }
+        Face { face: MONO, family: family.clone(), weight: 0 }, Face { face: DISPLAY_SEMIBOLD, family: "Inter Display", weight: 2 }
+    ]
+}
+
+/// macOS installs no family "SF Mono". Terminal carries its weights as files of their own.
+const TERMINAL_FONTS: str = "/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts"
+/// The system's own monospaced font in all weights. ui takes a file's first, so it is right in its widths and not in its weight.
+const SYSTEM_MONO: str = "/System/Library/Fonts/SFNSMono.ttf"
+
+/// The Mac draws MONO with ui.FACE_MONO, the system's font, for which ui has one weight only. A face that is not found would be drawn in the proportional one.
+fn mac_faces(exists: |str| -> bool) -> Vec<Face> {
+    let all: Vec<Face> = []
+    for (face, name, weight) in [(MONO_MEDIUM, "Medium", 1u8), (MONO_SEMIBOLD, "Semibold", 2u8)] {
+        let found = "SF Mono"
+        for path in ["$TERMINAL_FONTS/SF-Mono-$name.otf", "$TERMINAL_FONTS/SFMono-$name.otf", SYSTEM_MONO.clone()] {
+            if exists(path) {
+                found = path.clone()
+                break
+            }
+        }
+        all.push(Face { face, family: found, weight })
     }
     all
 }

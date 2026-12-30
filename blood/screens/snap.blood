@@ -49,7 +49,7 @@ fn snap(name: str, dark: bool, width: u64, height: u64, out: str) -> Option<str>
 
 fn render(name: str, w: World, width: u64, height: u64, out: str) -> Option<str> needs { std.sys.Fs, ui.WindowHost } {
     let window = ui.Window.open(width.to_f32(), height.to_f32(), "snap", w.look.theme(), ui.SurfaceMode.Headless { scale: .Scale1x })
-    awaaz.look.register_faces(mut window)
+    awaaz.look.register_faces(mut window, { path => (try std.sys.Fs.exists(path)).ok() ?? false })
     let scene = ui.Scene.open<SnapMsg>(256, width.to_f32(), height.to_f32())
     for _ in 0..FRAMES {
         scene.invalidate()

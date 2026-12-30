@@ -142,7 +142,7 @@ fn snap_pill(name: str, dark: bool, width: u64, height: u64, out: str) -> Option
     let look = awaaz.look.Look { dark }
     let (w, h) = (width.to_f32(), height.to_f32())
     let window = ui.Window.open(w, h, "snap", look.theme(), ui.SurfaceMode.Headless { scale: .Scale1x })
-    awaaz.look.register_faces(mut window)
+    awaaz.look.register_faces(mut window, { path => (try std.sys.Fs.exists(path)).ok() ?? false })
     let scene = ui.Scene.open<SnapMsg>(256, w, h)
     let sheet: Vec<u8> = []
     if name == "miniPill-recording" || name == "miniPill-ready" || name == "miniPill-paused" {

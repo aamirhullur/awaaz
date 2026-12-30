@@ -19,14 +19,14 @@ const EVERY_STEP_MS: i64 = 4
 const FRAME_MS: i64 = 8
 
 /// Makes the application and its windows, all hidden. The caller may ask AppKit things after it, and has to say how the app stands in the Dock: the loop opens it as a regular one, whatever LSUIElement says.
-pub fn open_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.EventPipe) -> bool needs { ui.WindowHost } {
+pub fn open_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.EventPipe) -> bool needs { ui.WindowHost, std.sys.Fs } {
     runner.set_quit_policy(.Explicit)
     runner.wake_now()
     let seen = Seen.new()
     let is_on = turn(mut runner, mut d, pipe, .None, false, seen, { (mut _d, move _m) -> () => })
     seen.release()
     // For the windows made later too.
-    for f in awaaz.look.faces() { runner.font(f.face, f.family, f.weight) }
+    for f in awaaz.look.faces({ path => (try std.sys.Fs.exists(path)).ok() ?? false }) { runner.font(f.face, f.family, f.weight) }
     is_on
 }
 
