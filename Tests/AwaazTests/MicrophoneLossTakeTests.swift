@@ -589,6 +589,30 @@ nonisolated struct NothingFocused: FocusReading {
     }
 
     // ADR 0001 D83
+    @Test func escapeWhileNoMicrophoneHearsSavesTheWordsBefore() async throws {
+        try await withRig(laptopPlugged: true) { rig in
+            rig.key.press(at: 0)
+            try #require(await eventually { rig.desk.isRunning })
+            rig.desk.speak()
+            try #require(await eventually { rig.recognizer.fed > 5 })
+            rig.desk.leave()
+            try #require(await eventually { rig.laptop.isRunning })
+            rig.time.pass(2)
+            rig.key.key(PostedHotkey.escapeKeyCode, at: 3)
+            rig.key.release(at: 4)
+            try #require(await eventually { rig.stored().count == 1 })
+            let take = try #require(rig.stored().first)
+            #expect(take.cancelled)
+            #expect(take.rawText == "hello there")
+            #expect(try recording(of: take, in: rig).count > 14_000)
+            #expect(rig.preview.phase == .idle)
+            #expect(rig.pastes.texts.isEmpty)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(await eventually { !rig.laptop.isRunning })
+        }
+    }
+
+    // ADR 0001 D83
     @Test func aLossJustAfterEscapeStillSavesTheTake() async throws {
         try await withRig(tail: .fixed(.milliseconds(450))) { rig in
             rig.key.press(at: 0)
@@ -598,8 +622,9 @@ nonisolated struct NothingFocused: FocusReading {
             rig.key.key(PostedHotkey.escapeKeyCode, at: 2)
             try #require(await eventually { rig.preview.phase == .idle })
             rig.desk.leave()
+            try #require(await eventually { !rig.desk.isRunning })
             rig.key.release(at: 3)
-            try #require(await eventually { rig.stored().count == 1 })
+            try #require(await rig.clock.run { rig.stored().count == 1 })
             let take = try #require(rig.stored().first)
             #expect(take.cancelled)
             #expect(take.rawText == "hello there")
