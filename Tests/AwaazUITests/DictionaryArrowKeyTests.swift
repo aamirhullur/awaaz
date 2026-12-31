@@ -76,7 +76,7 @@ extension OffscreenUI {
 
         private static func rowIDs(_ model: VocabularyModel) -> [String] {
             switch model.tab {
-            case .neverLearn: model.shownNeverLearn.map { NeverLearnTable.Line(pair: $0).id }
+            case .neverLearn: model.shownNeverLearn.map { NeverLearnLine(pair: $0).id }
             case .snippets: model.shownSnippets.map(\.id)
             default: model.shownReplacements.map(\.id)
             }

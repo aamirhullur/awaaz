@@ -6,7 +6,6 @@ import SwiftUI
 struct DictionaryPage: View {
     @Environment(AppState.self) private var appState
     @State private var wordSheet: DictionaryWordSheet.Request?
-    @State private var refusal: String?
     @State private var removingAllLearned: RemoveAllLearnedQuestion?
     @State private var removeAllIsShort = false
 
@@ -39,7 +38,7 @@ struct DictionaryPage: View {
             DictionaryWordSheet(
                 request: request,
                 rows: request.kind == .snippet ? model.snippetRows : model.replacementRows,
-                save: apply)
+                save: model.apply)
         }
         // ADR 0009 D56
         .onAppear {
@@ -51,12 +50,10 @@ struct DictionaryPage: View {
     private var sections: some View {
         VStack(alignment: .leading, spacing: Brand.Window.cardGap) {
             DictionaryLearnStrip(summary: model.learnSummary) { latest in
-                refusal = nil
                 appState.coordinator.learning.undoLearned(spoken: latest.heard)
             }
             DictionaryTabBar(
-                selection: Binding(get: { model.tab }, set: { model.tab = $0 }),
-                count: { model.tabCounts[$0] ?? 0 }
+                selection: Bindable(model).tab, count: { model.tabCounts[$0] ?? 0 }
             ) {
                 if model.tab.showsReplacements {
                     removeAllLearnedButton
@@ -68,7 +65,7 @@ struct DictionaryPage: View {
                 removeAllIsShort = short
             }
             tabContent
-            if let error = refusal ?? model.error {
+            if let error = model.error {
                 Text(error)
                     .font(Brand.Font.historyMeta)
                     .foregroundStyle(Brand.Color.danger)
@@ -80,17 +77,16 @@ struct DictionaryPage: View {
     @ViewBuilder private var tabContent: some View {
         switch model.tab {
         case .all, .learned:
-            DictionaryTable(
-                title: "Replacements", heardTitle: "Heard", writtenTitle: "Written as",
-                rows: model.shownReplacements, footnote: replacementsFootnote,
-                showsHistory: true, identifier: "dictionary.replacements",
-                emptyTitle: emptyTitle, emptyMessage: emptyMessage,
+            DictionaryList(
+                title: "Replacements", footnote: replacementsFootnote,
+                columns: .init(heard: "Heard", written: "Written as", trailing: "Source"),
+                items: model.shownReplacements, identifier: "dictionary.replacements",
+                emptyTitle: emptyTitle, emptyMessage: emptyMessage, line: replacementLine,
                 edit: { row in wordSheet = .init(kind: .replacement, row: row) },
                 remove: { row in
-                    apply(
-                        (try? DictionaryRows.replacementEdits(from: row, to: nil, among: [])) ?? [])
+                    model.apply(DictionaryRows.removal(of: row, neverLearn: row.isLearned))
                 },
-                reveal: { model.scrollRequest = $0 })
+                reveal: reveal)
             if let lead = DictionaryRows.healthLead(model.health) {
                 LearnHealthLine(
                     lead: lead, counts: DictionaryLearnSummary.otherCounts(model.health)
@@ -105,28 +101,57 @@ struct DictionaryPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, Brand.Spacing.xxs)
         case .snippets:
-            DictionaryTable(
-                title: "Snippets", heardTitle: "Say", writtenTitle: "Expands to",
-                rows: model.shownSnippets, footnote: nil, readsWords: false,
-                identifier: "dictionary.snippets",
+            DictionaryList(
+                title: "Snippets", columns: .init(heard: "Say", written: "Expands to"),
+                items: model.shownSnippets, identifier: "dictionary.snippets",
                 emptyTitle: model.isSearching ? "No matches" : "No snippets yet",
-                emptyMessage: !model.isSearching
-                    ? "Say a few words and awaaz types a longer text in their place."
-                    : "Nothing said or expanded matches.",
+                emptyMessage: model.isSearching
+                    ? "Nothing said or expanded matches."
+                    : "Say a few words and awaaz types a longer text in their place.",
+                line: { row in
+                    .init(
+                        key: row.id, heard: row.heard, written: row.written,
+                        removalHelp: "Remove it from the dictionary")
+                },
                 edit: { row in wordSheet = .init(kind: .snippet, row: row) },
-                remove: { row in
-                    apply((try? DictionaryRows.snippetEdits(from: row, to: nil, among: [])) ?? [])
-                },
-                reveal: { model.scrollRequest = $0 })
+                remove: { row in model.apply([.removeSnippet(trigger: row.heard)]) },
+                reveal: reveal)
         case .neverLearn:
-            NeverLearnTable(
-                pairs: model.shownNeverLearn,
-                remove: { pair in
-                    refusal = nil
-                    model.removeNeverLearn(pair)
+            // ADR 0009 D61
+            DictionaryList(
+                title: "Never learn",
+                footnote: "Adding the pair yourself, here or with Always write as, takes it off.",
+                columns: .init(heard: "Heard", written: "Never change to", trailing: "Why"),
+                items: model.shownNeverLearn.map(NeverLearnLine.init),
+                identifier: "dictionary.neverLearn", emptyTitle: "Nothing on Never learn",
+                emptyMessage: "A learned word you remove, or undo twice, waits here.",
+                line: { item in
+                    .init(
+                        key: "\(item.pair.heard).\(item.pair.written)", heard: item.pair.heard,
+                        written: item.pair.written,
+                        trailing: .init(text: DictionaryRows.why(item.pair)),
+                        removalHelp: "Remove the pair, so it can be learned again")
                 },
-                reveal: { model.scrollRequest = $0 })
+                remove: { item in model.removeNeverLearn(item.pair) },
+                reveal: reveal)
         }
+    }
+
+    private func replacementLine(_ row: DictionaryRow) -> DictionaryListRow.Line {
+        let source = DictionaryRows.source(row) ?? ""
+        return .init(
+            key: row.id, heard: row.isWord ? nil : row.heard, written: row.written,
+            trailing: .init(
+                text: source,
+                help: DictionaryRows.fired(row).map { "\(source). \($0)." } ?? source,
+                emphasized: row.isLearned),
+            removalTitle: row.isLearned ? "Remove and Never Learn" : "Remove",
+            removalHelp: row.isLearned
+                ? "Remove it, and never learn this pair again" : "Remove it from the dictionary")
+    }
+
+    private func reveal(_ row: String) {
+        model.scrollRequest = row
     }
 
     // ADR 0011 D211
@@ -153,7 +178,6 @@ struct DictionaryPage: View {
             item: $removingAllLearned,
             confirmation: { Self.removeAllLearnedConfirmation(learnedCount: $0.learnedCount) }
         ) { _ in
-            refusal = nil
             model.tab = .all
             model.removeAllLearned()
         }
@@ -199,9 +223,11 @@ struct DictionaryPage: View {
     private var model: VocabularyModel {
         appState.vocabulary
     }
+}
 
-    private func apply(_ edits: [DictionaryRows.Edit]) {
-        refusal = nil
-        model.apply(edits)
-    }
+struct NeverLearnLine: Identifiable {
+    let pair: NeverLearnPair
+
+    // ADR 0011 D204
+    var id: String { "\(pair.heard)\n\(pair.written)" }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum DictionaryFilter: Hashable, CaseIterable {
+enum DictionaryFilter: String, CaseIterable {
     case all
     case words
     case replacements
@@ -12,15 +12,6 @@ enum DictionaryFilter: Hashable, CaseIterable {
         case .words: row.isWord
         case .replacements: !row.isWord
         case .unused: row.history?.firedCount == 0
-        }
-    }
-
-    var accessibilityKey: String {
-        switch self {
-        case .all: "all"
-        case .words: "words"
-        case .replacements: "replacements"
-        case .unused: "unused"
         }
     }
 

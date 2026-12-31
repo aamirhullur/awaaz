@@ -287,7 +287,7 @@ extension HotkeyTakeTests {
         }
         try await withRig { rig in
             rig.vocabulary.store = rig.store
-            rig.vocabulary.setSnippet(trigger: "hello there", text: "my secret address")
+            rig.vocabulary.apply([.setSnippet(trigger: "hello there", text: "my secret address")])
             let remote = try await rig.coordinator.hear(
                 audio: file, locale: Self.english, shaped: true
             ) { _ in }.get()

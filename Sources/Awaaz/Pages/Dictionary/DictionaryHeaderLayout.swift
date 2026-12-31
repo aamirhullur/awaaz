@@ -5,8 +5,8 @@ struct DictionaryHeaderLayout: Layout {
     private static let gap = Brand.Spacing.sm
     private static let titleGap = Brand.Spacing.lg
     private static let rowGap = Brand.Spacing.md
-    let fullSearch: CGFloat
-    let narrowSearch: CGFloat
+    private static let fullSearch = Brand.Window.searchFieldWidth
+    private static let narrowSearch = Brand.Window.searchFieldNarrowWidth
 
     func sizeThatFits(
         proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
@@ -33,28 +33,25 @@ struct DictionaryHeaderLayout: Layout {
         let menus = subviews[1].sizeThatFits(.unspecified)
         let add = subviews[3].sizeThatFits(.unspecified)
         let fixed = title.width + Self.titleGap + menus.width + 2 * Self.gap + add.width
-        let width = width ?? fixed + fullSearch
+        let width = width ?? fixed + Self.fullSearch
         func searchHeight(_ searchWidth: CGFloat) -> CGFloat {
             subviews[2].sizeThatFits(ProposedViewSize(width: searchWidth, height: nil)).height
         }
-        if width >= fixed + narrowSearch {
+        if width >= fixed + Self.narrowSearch {
             let searchWidth =
-                width >= fixed + fullSearch
-                ? fullSearch : narrowSearch
+                width >= fixed + Self.fullSearch ? Self.fullSearch : Self.narrowSearch
             let search = CGSize(width: searchWidth, height: searchHeight(searchWidth))
             let height = max(title.height, menus.height, search.height, add.height)
             let addX = width - add.width
             let searchX = addX - Self.gap - search.width
+            func onFloor(_ size: CGSize, x: CGFloat) -> CGRect {
+                CGRect(origin: CGPoint(x: x, y: height - size.height), size: size)
+            }
             return (
                 CGSize(width: width, height: height),
                 [
-                    CGRect(origin: CGPoint(x: 0, y: height - title.height), size: title),
-                    CGRect(
-                        origin: CGPoint(
-                            x: searchX - Self.gap - menus.width, y: height - menus.height),
-                        size: menus),
-                    CGRect(origin: CGPoint(x: searchX, y: height - search.height), size: search),
-                    CGRect(origin: CGPoint(x: addX, y: height - add.height), size: add),
+                    onFloor(title, x: 0), onFloor(menus, x: searchX - Self.gap - menus.width),
+                    onFloor(search, x: searchX), onFloor(add, x: addX),
                 ]
             )
         }
@@ -63,19 +60,14 @@ struct DictionaryHeaderLayout: Layout {
         let search = CGSize(width: searchWidth, height: searchHeight(searchWidth))
         let rowHeight = max(menus.height, search.height, add.height)
         let rowY = title.height + Self.rowGap
-        func centered(_ height: CGFloat) -> CGFloat {
-            rowY + (rowHeight - height) / 2
+        func centered(_ size: CGSize, x: CGFloat) -> CGRect {
+            CGRect(origin: CGPoint(x: x, y: rowY + (rowHeight - size.height) / 2), size: size)
         }
         return (
             CGSize(width: stacked, height: rowY + rowHeight),
             [
-                CGRect(origin: .zero, size: title),
-                CGRect(origin: CGPoint(x: 0, y: centered(menus.height)), size: menus),
-                CGRect(
-                    origin: CGPoint(x: menus.width + Self.gap, y: centered(search.height)),
-                    size: search),
-                CGRect(
-                    origin: CGPoint(x: stacked - add.width, y: centered(add.height)), size: add),
+                CGRect(origin: .zero, size: title), centered(menus, x: 0),
+                centered(search, x: menus.width + Self.gap), centered(add, x: stacked - add.width),
             ]
         )
     }

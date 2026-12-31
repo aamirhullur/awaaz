@@ -77,7 +77,7 @@ import os
     @Test func anEditIsListedAtOnce() throws {
         try withModel { model, _ in
             model.filter = .words
-            model.addWord("Tidefield")
+            model.apply([.addWord("Tidefield")])
             #expect(model.shownReplacements.map(\.heard) == ["GRDB", "Tidefield"])
             #expect(model.filterCounts[.words] == 2)
             model.removeLearned(spoken: "post grass")

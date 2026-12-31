@@ -7,10 +7,7 @@ struct DictionaryHeader: View {
     let add: () -> Void
 
     var body: some View {
-        DictionaryHeaderLayout(
-            fullSearch: Brand.Window.searchFieldWidth,
-            narrowSearch: Brand.Window.searchFieldNarrowWidth
-        ) {
+        DictionaryHeaderLayout {
             title
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 filterMenu
@@ -48,7 +45,7 @@ struct DictionaryHeader: View {
             choices: DictionaryFilter.allCases.map { filter in
                 .init(
                     title: filter.menuTitle(count: model.filterCounts[filter] ?? 0),
-                    key: filter.accessibilityKey, isOn: filter == inForce,
+                    key: filter.rawValue, isOn: filter == inForce,
                     isSetApart: filter == .unused
                 ) { [model] in
                     model.filter = filter

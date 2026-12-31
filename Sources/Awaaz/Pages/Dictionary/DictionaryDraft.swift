@@ -25,37 +25,26 @@ struct DictionaryDraft: Equatable {
     var heard: String
     var written: String
 
-    init(kind: Kind) {
-        self.kind = kind
-        original = nil
-        heard = ""
-        written = ""
-    }
-
-    init(kind: Kind, editing row: DictionaryRow) {
+    init(kind: Kind, editing row: DictionaryRow? = nil) {
         self.kind = kind
         original = row
-        heard = kind == .replacement && row.isWord ? "" : row.heard
-        written = row.written
+        heard = kind == .replacement && row?.isWord == true ? "" : row?.heard ?? ""
+        written = row?.written ?? ""
     }
 
-    var row: DictionaryRow {
-        let heard = Self.trimmed(heard)
-        let written = Self.trimmed(written)
-        guard kind == .replacement else { return DictionaryRow(heard: heard, written: written) }
+    private var row: DictionaryRow {
+        let row = DictionaryRow(heard: heard, written: written).trimmed
+        guard kind == .replacement else { return row }
         return DictionaryRow(
-            heard: heard.isEmpty ? written : heard, written: written.isEmpty ? heard : written)
+            heard: row.heard.isEmpty ? row.written : row.heard,
+            written: row.written.isEmpty ? row.heard : row.written)
     }
 
     var preview: (heard: String?, written: String)? {
         let row = row
         guard !row.written.isEmpty else { return nil }
-        switch kind {
-        case .replacement:
-            return (row.isWord ? nil : row.heard, row.written)
-        case .snippet:
-            return (row.heard.isEmpty ? nil : row.heard, row.written)
-        }
+        let isAnySpelling = kind == .replacement ? row.isWord : row.heard.isEmpty
+        return (isAnySpelling ? nil : row.heard, row.written)
     }
 
     func edits(among rows: [DictionaryRow]) -> Result<[DictionaryRows.Edit], Problem> {
@@ -73,9 +62,5 @@ struct DictionaryDraft: Equatable {
         } catch {
             return .failure(.taken(error.heard))
         }
-    }
-
-    private static func trimmed(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

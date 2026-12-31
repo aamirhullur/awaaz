@@ -368,7 +368,7 @@ The line under the Dictionary's table counting what else learning from fixes has
 
 ### D61. Adding a pair by hand clears Never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/NeverLearnTable.swift` (NeverLearnTable)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.tabContent)
 
 The Never learn list: the heard and written pairs learning from fixes never turns into a rule again, marked as the Dictionary marks them, and why. Remove takes a pair off, so it can be learned again; adding the pair by hand takes it off too, in the store.
 

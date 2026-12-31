@@ -410,7 +410,7 @@ nonisolated final class CallWindow: AccessibilityReading {
             call.meetings.know(["Velsar Okonji"])
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
-            call.rig.vocabulary.addWord("Benkat")
+            call.rig.vocabulary.apply([.addWord("Benkat")])
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -453,7 +453,7 @@ nonisolated final class CallWindow: AccessibilityReading {
         try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
         { call in
             call.rig.vocabulary.store = call.rig.store
-            call.rig.vocabulary.addWord("Claude")
+            call.rig.vocabulary.apply([.addWord("Claude")])
             lines(call, [0.5])
             try await call.start()
             call.play(through: 5.5)
@@ -603,7 +603,7 @@ nonisolated final class CallWindow: AccessibilityReading {
         try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
         { call in
             call.rig.vocabulary.store = call.rig.store
-            call.rig.vocabulary.addWord("Benkat")
+            call.rig.vocabulary.apply([.addWord("Benkat")])
             call.rig.vocabulary.setReplacement(
                 spoken: "shared the deck", written: "sent the slides")
             twoLines(call)

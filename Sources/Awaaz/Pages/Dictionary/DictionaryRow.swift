@@ -27,6 +27,12 @@ struct DictionaryRow: Identifiable, Hashable {
         (isWord ? "word:" : "replacement:") + heard
     }
 
+    var trimmed: DictionaryRow {
+        DictionaryRow(
+            heard: heard.trimmingCharacters(in: .whitespacesAndNewlines),
+            written: written.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func hasSameSides(as other: DictionaryRow?) -> Bool {
         heard == other?.heard && written == other?.written
     }

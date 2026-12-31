@@ -186,7 +186,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
                 let row = try #require(world.replacements.first { $0.heard == "tide field" })
-                vocabulary.apply(try DictionaryRows.replacementEdits(from: row, to: nil, among: []))
+                vocabulary.apply(DictionaryRows.removal(of: row, neverLearn: row.isLearned))
                 vocabulary.reload()
                 #expect(vocabulary.health.learned == 3)
                 vocabulary.tab = .learned
@@ -233,7 +233,7 @@ extension OffscreenUI {
                 #expect(found.count == rows)
                 #expect(
                     try page.find(
-                        viewWithAccessibilityIdentifier: "dictionary.tab.\(tab.accessibilityKey)"
+                        viewWithAccessibilityIdentifier: "dictionary.tab.\(tab.rawValue)"
                     )
                     .accessibilityLabel().string() == "\(tab.title), \(rows)")
             }
