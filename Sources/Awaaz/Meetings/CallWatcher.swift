@@ -89,10 +89,8 @@ final class CallWatcher {
         var isQuitting = false
         var forget: Task<Void, Never>?
 
-        var isSteady: Bool {
-            guard case .steady = hold else { return false }
-            return kind == .browser || kind == .native
-        }
+        var isSteady: Bool { if case .steady = hold { true } else { false } }
+        var isChecked: Bool { kind == .browser || kind == .native }
 
         var awaitsSchedule: Bool {
             if case .begun = hold, case .unread = schedule { true } else { false }
@@ -134,7 +132,7 @@ final class CallWatcher {
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var watch: CallWatch
-    @ObservationIgnored private var seen = AudioUse()
+    @ObservationIgnored private var seen: AudioUse?
     @ObservationIgnored private var apps: [String: App] = [:]
     @ObservationIgnored private var pending: Start?
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -164,10 +162,11 @@ final class CallWatcher {
         following = Task { [weak self] in
             for await use in changes { self?.saw(use) }
         }
+        let terminated = NSWorkspace.didTerminateApplicationNotification
         let noticed: @Sendable (Notification) -> Void = { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard let id = app?.bundleIdentifier else { return }
-            let quit = note.name == NSWorkspace.didTerminateApplicationNotification
+            let quit = note.name == terminated
             MainActor.assumeIsolated {
                 if quit { self?.quit(id) } else { self?.launched(id) }
             }
@@ -179,6 +178,8 @@ final class CallWatcher {
             parts.workspace.addObserver(forName: name, object: nil, queue: .main, using: noticed)
         }
     }
+
+    private var recording: Set<String> { seen?.recording ?? [] }
 
     // ADR 0011 D387
     var mayAsk: Bool { !meetingRuns() && pending == nil }
@@ -203,7 +204,7 @@ final class CallWatcher {
     // ADR 0017 D40
     func keep(_ call: CallWatch.Call) {
         answered(call, keeps: true)
-        start(call, byRule: false)
+        startOnceAllowed(call, byRule: false)
     }
 
     // ADR 0017 D39
@@ -227,8 +228,8 @@ final class CallWatcher {
 
     // ADR 0017 D39
     private func saw(_ use: AudioUse) {
-        let last = seen
-        guard use.recording != last.recording || use.unheard != last.unheard else { return }
+        guard use.recording != seen?.recording || use.unheard != seen?.unheard else { return }
+        let last = seen ?? AudioUse()
         seen = use
         // ADR 0017 D49
         let retook = last.unheard.subtracting(use.unheard).intersection(use.recording)
@@ -249,13 +250,13 @@ final class CallWatcher {
         }
         evaluate()
         logger.notice(
-            "call watch: \(use.recording.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls"
+            "call watch: \(use.recording.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls, \(self.apps.values.count(where: \.isSteady), privacy: .public) held 2 s"
         )
     }
 
     // ADR 0017 D34
     func quit(_ bundleID: String) {
-        if seen.recording.contains(bundleID) { apps[bundleID]?.isQuitting = true }
+        if recording.contains(bundleID) { apps[bundleID]?.isQuitting = true }
         apps[bundleID]?.letGo()
         apps[bundleID]?.tab = nil
         apps[bundleID]?.forget?.cancel()
@@ -322,13 +323,15 @@ final class CallWatcher {
 
     private func evaluate() {
         let users = CallApp.users(
-            of: seen.recording.filter { apps[$0]?.isQuitting != true }, open: parts.open(),
+            of: recording.filter { apps[$0]?.isQuitting != true }, open: parts.open(),
             name: parts.name)
         for user in users {
             let id = user.app.bundleID
             if apps[id]?.kind == .unchecked {
                 probe(user.app)
-            } else if apps[id]?.kind == .browser, apps[id]?.tab == nil, !seen.unheard.contains(id) {
+            } else if apps[id]?.kind == .browser, apps[id]?.tab == nil,
+                seen?.unheard.contains(id) == false
+            {
                 readTab(of: user.app)
             }
         }
@@ -338,7 +341,7 @@ final class CallWatcher {
                 bundleID: user.app.bundleID, name: user.name, isBrowser: app?.kind == .browser,
                 tab: app?.tab?.service,
                 // ADR 0017 D35
-                isSteady: app?.isSteady == true)
+                isSteady: app?.isSteady == true && app?.isChecked == true)
         }
         act(on: watch.micUsers(micUsers, rules: rules()))
         calls = watch.calls
@@ -355,7 +358,7 @@ final class CallWatcher {
             let found = await isBrowser(app.bundleID, app.pid)
             guard let self else { return }
             apps[app.bundleID]?.kind = found ? .browser : .native
-            guard seen.recording.contains(app.bundleID) else { return }
+            guard recording.contains(app.bundleID) else { return }
             evaluate()
         }
     }
@@ -379,8 +382,9 @@ final class CallWatcher {
             switch decision {
             case .ask(let call):
                 ask(call)
-            case .withdraw:
-                ask(nil)
+                logger.notice("call watch: asks about a call")
+            case .withdraw(let call):
+                if asking == call { ask(nil) }
             case .ended(let call):
                 if asking == call { ask(nil) }
                 if case .held(let held, _)? = pending, held == call {
@@ -388,9 +392,9 @@ final class CallWatcher {
                     act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
                 }
                 graces.removeValue(forKey: call.id)?.cancel()
-                if !seen.recording.contains(call.bundleID) { apps[call.bundleID]?.tab = nil }
+                if !recording.contains(call.bundleID) { apps[call.bundleID]?.tab = nil }
             case .start(let call):
-                start(call, byRule: true)
+                startOnceAllowed(call, byRule: true)
             case .grace(let call):
                 startGrace(of: call)
             case .resume(let call):
@@ -399,12 +403,22 @@ final class CallWatcher {
         }
     }
 
-    private func start(_ call: CallWatch.Call, byRule: Bool) {
+    private func startOnceAllowed(_ call: CallWatch.Call, byRule: Bool) {
         dropReads()
         guard canStart() else {
+            if byRule {
+                logger.notice("call watch: holds a start until the store opens")
+            } else {
+                logger.notice("call watch: holds a kept call until the store opens")
+            }
             pending = .held(call, byRule: byRule)
             return
         }
+        start(call, byRule: byRule)
+    }
+
+    private func start(_ call: CallWatch.Call, byRule: Bool) {
+        logger.notice("call watch: starts a call its rule records")
         pending = .underWay
         // ADR 0017 D56
         let event = byRule ? event(for: call) : nil
