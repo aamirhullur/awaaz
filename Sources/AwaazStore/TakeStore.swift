@@ -28,9 +28,18 @@ public final class TakeStore: Sendable {
     let listed = Mutex(ListedMeetings())
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `startHousekeeping()` then checks the files in it. `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
-    public init(
-        directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true,
-        cutting: (_ file: String, _ size: off_t) -> Int32 = { truncate($0, $1) }
+    public convenience init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true
+    ) throws {
+        try self.init(
+            directory: directory, custody: custody, sweepsAudio: sweepsAudio,
+            cutting: { truncate($0, $1) })
+    }
+
+    // ADR 0007 D108
+    init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool,
+        cutting: (_ file: String, _ size: off_t) -> Int32
     ) throws {
         self.directory = directory
         self.sweepsAudio = sweepsAudio

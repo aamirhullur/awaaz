@@ -24,7 +24,8 @@ extension TakeStore {
         let line = MeetingLineRecord(
             id: 0, track: track, speakerID: speakerID, start: start, end: end, heard: heard,
             text: text)
-        let words = try MeetingLineRecord.data(words)
+        try Self.requireExportable(seconds: [start, end])
+        let words = try MeetingLineRow.data(words)
         return try write(to: meeting) { db -> Int64 in
             if let speakerID { try Self.requireSpeaker(speakerID, of: meeting, db) }
             try Self.insert(line, id: nil, words: words, to: meeting, db)
@@ -104,13 +105,13 @@ extension TakeStore {
     ) throws -> [MeetingRecord] {
         let start = before?.timeIntervalSinceReferenceDate ?? .infinity
         let last = beforeID?.uuidString ?? ""
-        return try SQLRequest<Row>(
+        return try SQLRequest<MeetingRow>(
             literal: """
                 SELECT * FROM meetings
                 WHERE (startedAt, id) < (\(start), \(last)) AND \(holding)
                 ORDER BY startedAt DESC, id DESC LIMIT \(limit)
                 """
-        ).fetchAll(db).map(MeetingRecord.init(row:))
+        ).fetchAll(db).map { try $0.record() }
     }
 
     // ADR 0007 D121
@@ -170,13 +171,13 @@ extension TakeStore {
             guard let meeting = try Self.record(of: id, db) else { return nil }
             return MeetingTranscript(
                 meeting: meeting, speakers: try Self.speakers(of: [id], db)[id] ?? [],
-                lines: try Self.lines(of: id, words: words, db).map(MeetingLineRecord.init(row:)))
+                lines: try Self.lines(of: id, words: words, db).map { try $0.record() })
         }
     }
 
     /// Everything stored for one meeting, as `restore(_:)` takes it back, or nil.
     public func storedMeeting(id: UUID) throws -> StoredMeeting? {
-        let read = try queue.read { db -> (StoredMeeting, [Row])? in
+        let read = try queue.read { db -> (StoredMeeting, [MeetingLineRow])? in
             guard let meeting = try Self.record(of: id, db) else { return nil }
             let stored = StoredMeeting(
                 meeting: meeting, speakers: try Self.speakers(of: [id], db)[id] ?? [], lines: [],
@@ -187,21 +188,19 @@ extension TakeStore {
         }
         guard let (meeting, lines) = read else { return nil }
         var stored = meeting
-        stored.lines = try lines.map(MeetingLineRecord.init(row:))
+        stored.lines = try lines.map { try $0.record() }
         return stored
     }
 
     private static func record(of id: UUID, _ db: Database) throws -> MeetingRecord? {
-        try Row.fetchOne(
-            db, sql: "SELECT * FROM meetings WHERE id = ?", arguments: [id.uuidString]
-        ).map(MeetingRecord.init(row:))
+        try MeetingRow.fetchOne(db, key: id.uuidString)?.record()
     }
 
-    private static func lines(of id: UUID, words: Bool, _ db: Database) throws -> [Row] {
-        try Row.fetchAll(
+    private static func lines(of id: UUID, words: Bool, _ db: Database) throws -> [MeetingLineRow] {
+        try MeetingLineRow.fetchAll(
             db,
             sql: """
-                SELECT \(words ? "*" : MeetingLineRecord.wordless) FROM meeting_lines
+                SELECT \(words ? "*" : MeetingLineRow.wordless) FROM meeting_lines
                 WHERE meetingID = ? ORDER BY startSeconds, id
                 """,
             arguments: [id.uuidString])
@@ -218,16 +217,23 @@ extension TakeStore {
     private func insert(_ stored: StoredMeeting) throws {
         let id = stored.meeting.id
         try Self.requireExportable([stored.meeting.startedAt, stored.meeting.endedAt])
-        let words = try stored.lines.map { try MeetingLineRecord.data($0.words) }
+        try Self.requireExportable(seconds: stored.lines.flatMap { [$0.start, $0.end] })
+        try Self.requireExportable(seconds: stored.marks.flatMap { [$0.start, $0.end] })
+        try stored.bookmarks.forEach(Self.requireBookmark)
+        let words = try stored.lines.map { try MeetingLineRow.data($0.words) }
         try queue.write { db in
-            try stored.meeting.insert(db)
+            try MeetingRow(stored.meeting).insert(db)
             for speaker in stored.speakers {
                 try MeetingSpeakerRow(speaker, meetingID: id).insert(db)
             }
             for (line, words) in zip(stored.lines, words) {
                 try Self.insert(line, id: line.id, words: words, to: id, db)
             }
-            try Self.insert(stored.names, to: id, db)
+            for name in stored.names {
+                try db.execute(
+                    sql: "INSERT INTO meeting_names (meetingID, name, source) VALUES (?, ?, ?)",
+                    arguments: [id.uuidString, name.name, name.source.rawValue])
+            }
             try Self.insert(stored.marks, to: id, db)
             for offset in stored.bookmarks { try Self.insert(bookmark: offset, to: id, db) }
         }
@@ -236,7 +242,6 @@ extension TakeStore {
     private static func insert(
         _ line: MeetingLineRecord, id: Int64?, words: Data?, to meeting: UUID, _ db: Database
     ) throws {
-        try requireExportable(seconds: [line.start, line.end])
         try db.execute(
             literal: """
                 INSERT INTO meeting_lines
@@ -248,19 +253,8 @@ extension TakeStore {
                 """)
     }
 
-    private static func insert(_ names: [MeetingName], to meeting: UUID, _ db: Database) throws {
-        for name in names {
-            try db.execute(
-                literal: """
-                    INSERT OR IGNORE INTO meeting_names (meetingID, name, source)
-                    VALUES (\(meeting.uuidString), \(name.name), \(name.source.rawValue))
-                    """)
-        }
-    }
-
     private static func insert(_ marks: [SpeakingMark], to meeting: UUID, _ db: Database) throws {
         for mark in marks {
-            try requireExportable(seconds: [mark.start, mark.end])
             try db.execute(
                 literal: """
                     INSERT INTO meeting_marks (meetingID, name, startSeconds, endSeconds)
@@ -272,10 +266,13 @@ extension TakeStore {
     private static func insert(
         bookmark offset: TimeInterval, to meeting: UUID, _ db: Database
     ) throws {
-        guard offset.isFinite, offset >= 0 else { throw TakeStoreError.invalidMeetingTime }
         try db.execute(
             sql: "INSERT INTO meeting_bookmarks (meetingID, offsetSeconds) VALUES (?, ?)",
             arguments: [meeting.uuidString, offset])
+    }
+
+    private static func requireBookmark(_ offset: TimeInterval) throws {
+        guard offset.isFinite, offset >= 0 else { throw TakeStoreError.invalidMeetingTime }
     }
 
     private static func requireExportable(
@@ -303,36 +300,45 @@ extension TakeStore {
                     """, db)
             guard !meetings.isEmpty else { return [] }
             let ids = meetings.map(\.id.uuidString)
-            let rows = try SQLRequest<Row>(
+            let rows = try SQLRequest<MeetingLineRow>(
                 literal: """
                     SELECT * FROM meeting_lines WHERE meetingID IN \(ids) AND \(holds)
                     ORDER BY startSeconds, id
                     """
             ).fetchAll(db)
-            let lines = Dictionary(grouping: rows) { $0["meetingID"] as String }
+            let lines = Dictionary(grouping: rows, by: \.meetingID)
             let speakers = try Self.speakers(of: meetings.map(\.id), db)
             return try meetings.map { meeting in
                 MeetingTranscript(
                     meeting: meeting, speakers: speakers[meeting.id] ?? [],
-                    lines: try (lines[meeting.id.uuidString] ?? []).map(
-                        MeetingLineRecord.init(row:)))
+                    lines: try (lines[meeting.id.uuidString] ?? []).map { try $0.record() })
             }
         }
     }
 
     /// Adds names the call showed for `meeting`; a name already there keeps its first source. An unknown meeting throws `meetingNotFound`.
     public func addMeetingNames(_ names: [MeetingName], to meeting: UUID) throws {
-        try write(to: meeting) { db in try Self.insert(names, to: meeting, db) }
+        try write(to: meeting) { db in
+            for name in names {
+                try db.execute(
+                    literal: """
+                        INSERT OR IGNORE INTO meeting_names (meetingID, name, source)
+                        VALUES (\(meeting.uuidString), \(name.name), \(name.source.rawValue))
+                        """)
+            }
+        }
     }
 
     /// Adds spans when Google Meet showed someone speaking in `meeting`; an unknown meeting throws `meetingNotFound`.
     public func addSpeakingMarks(_ marks: [SpeakingMark], to meeting: UUID) throws {
+        try Self.requireExportable(seconds: marks.flatMap { [$0.start, $0.end] })
         try write(to: meeting) { db in try Self.insert(marks, to: meeting, db) }
     }
 
     // ADR 0007 D112
     /// Saves the time of a bookmark in seconds since the meeting began.
     public func addBookmark(at offset: TimeInterval, to meeting: UUID) throws {
+        try Self.requireBookmark(offset)
         try write(to: meeting) { db in try Self.insert(bookmark: offset, to: meeting, db) }
     }
 
@@ -356,6 +362,7 @@ extension TakeStore {
     public func replaceSpeakers(
         of meeting: UUID, with speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
     ) throws {
+        try Self.requireSpeakers(of: lines, in: speakers)
         try write(to: meeting) { db in
             try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
         }
@@ -369,6 +376,7 @@ extension TakeStore {
     public func keepLiveSpeakers(
         of meeting: UUID, reading: Int, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
     ) throws {
+        try Self.requireSpeakers(of: lines, in: speakers)
         try queue.write { db in
             let state = try String.fetchOne(
                 db, sql: "SELECT state FROM meetings WHERE id = ?", arguments: [meeting.uuidString])
@@ -390,6 +398,7 @@ extension TakeStore {
     public func completeSpeakerSorting(
         of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
     ) throws {
+        try Self.requireSpeakers(of: lines, in: speakers)
         try queue.write { db in
             try Self.readyAfterSorting(meeting, db)
             try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
@@ -407,13 +416,18 @@ extension TakeStore {
         guard db.changesCount > 0 else { throw TakeStoreError.meetingNotSorting(meeting) }
     }
 
-    // ADR 0016 D28
-    private static func writeSpeakers(
-        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID], _ db: Database
+    private static func requireSpeakers(
+        of lines: [Int64: UUID], in speakers: [MeetingSpeakerRecord]
     ) throws {
         if let unknown = Set(lines.values).subtracting(speakers.map(\.id)).first {
             throw TakeStoreError.speakerNotFound(unknown)
         }
+    }
+
+    // ADR 0016 D28
+    private static func writeSpeakers(
+        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID], _ db: Database
+    ) throws {
         let rows = speakers.map { MeetingSpeakerRow($0, meetingID: meeting) }
         let stored = try MeetingSpeakerRow.fetchAll(
             db, sql: "SELECT * FROM meeting_speakers WHERE meetingID = ?",
@@ -565,8 +579,14 @@ extension TakeStore {
                 ORDER BY label
                 """,
             arguments: StatementArguments(meetings.map(\.uuidString)))
-        return try Dictionary(grouping: rows) { try UUID(stored: $0.meetingID, as: "meeting id") }
-            .mapValues { rows in try rows.map { try $0.record() } }
+        var speakers: [UUID: [MeetingSpeakerRecord]] = [:]
+        for row in rows {
+            guard let meeting = UUID(uuidString: row.meetingID) else {
+                throw TakeStoreError.corruptRow(id: row.id, reason: "meeting id is not a UUID")
+            }
+            speakers[meeting, default: []].append(try row.record())
+        }
+        return speakers
     }
 
     static func meetingNames(of meeting: UUID, _ db: Database) throws -> [MeetingName] {

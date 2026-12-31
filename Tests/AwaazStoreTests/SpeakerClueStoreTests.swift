@@ -135,7 +135,7 @@ import Testing
                     configuration: TakeStore.configuration(key: key))
                 try Migrations.migrator.migrate(queue, upTo: "v17")
                 try queue.write { db in
-                    try meeting.insert(db)
+                    try MeetingRow(meeting).insert(db)
                     try db.execute(
                         sql: "INSERT INTO meeting_speakers (id, meetingID, label) VALUES (?, ?, 1)",
                         arguments: [speaker.uuidString, meeting.id.uuidString])

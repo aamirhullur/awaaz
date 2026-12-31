@@ -257,6 +257,7 @@ extension TakeStore {
 
     /// The pending fixes made to the takes `ids`, oldest first.
     public func pendingFixes(takes ids: [UUID]) throws -> [PendingFix] {
+        guard !ids.isEmpty else { return [] }
         let list = try Self.list(of: ids)
         return try pendingFixes(where: "takeID IN \(list)")
     }
@@ -302,6 +303,7 @@ extension TakeStore {
 
     /// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.
     public func fixOutcomes(takes ids: [UUID]) throws -> [FixOutcome] {
+        guard !ids.isEmpty else { return [] }
         let list = try Self.list(of: ids)
         return try queue.read { db in
             try SQLRequest<Row>(

@@ -41,8 +41,10 @@ extension TakeStore {
                 name: row["name"], unit: unit, speech: speech,
                 isGiven: row["nameSource"] as String == person)
         }
-        return Dictionary(grouping: voices, by: \.name).compactMap { name, voices in
-            Self.voiceprint(of: name, voices.filter(\.isGiven)) ?? Self.voiceprint(of: name, voices)
+        return Dictionary(grouping: voices, by: \.name).compactMap { name, voices -> Voiceprint? in
+            let given = Self.sameSize(voices.filter(\.isGiven))
+            let isEnough = Self.speech(of: given) >= Self.voiceprintSpeech
+            return Self.voiceprint(of: name, isEnough ? given : Self.sameSize(voices))
         }
         .sorted { $0.name < $1.name }
     }
@@ -54,12 +56,18 @@ extension TakeStore {
         var isGiven: Bool
     }
 
+    private static func sameSize(_ voices: [HeardVoice]) -> [HeardVoice] {
+        voices.filter { $0.unit.count == voices[0].unit.count }
+    }
+
+    private static func speech(of voices: [HeardVoice]) -> Double {
+        voices.reduce(0) { $0 + $1.speech }
+    }
+
     private static func voiceprint(of name: String, _ voices: [HeardVoice]) -> Voiceprint? {
-        let size = voices.first?.unit.count ?? 0
-        let voices = voices.filter { $0.unit.count == size }
-        let speech = voices.reduce(0) { $0 + $1.speech }
-        guard speech >= voiceprintSpeech else { return nil }
-        var sum = Array(repeating: 0.0, count: size)
+        let speech = Self.speech(of: voices)
+        guard let first = voices.first, speech >= voiceprintSpeech else { return nil }
+        var sum = Array(repeating: 0.0, count: first.unit.count)
         for voice in voices {
             for index in sum.indices { sum[index] += voice.unit[index] * voice.speech }
         }

@@ -42,11 +42,6 @@ extension TakeStore {
         return removed
     }
 
-    private struct AudioFile {
-        var take: String
-        var path: String?
-    }
-
     // ADR 0007 D124
     static let mostTakesPerHold = 50
     // ADR 0007 D122
@@ -54,7 +49,7 @@ extension TakeStore {
 
     private func deleteOldestTakes(
         startedBefore cutoff: Double, keeping kept: UUID?
-    ) throws -> [AudioFile] {
+    ) throws -> [(id: String, audio: String?)] {
         // ADR 0007 D124
         try queue.giveWay()
         return try queue.write { db in
@@ -66,22 +61,36 @@ extension TakeStore {
                     """,
                 arguments: [cutoff, kept?.uuidString, Self.mostTakesPerHold])
             let end = ContinuousClock.now + Self.longestHold
-            var gone: [AudioFile] = []
+            var gone: [(id: String, audio: String?)] = []
             for row in oldest where gone.isEmpty || ContinuousClock.now < end {
                 let id: String = row["id"]
                 try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id])
                 try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [id])
-                gone.append(AudioFile(take: id, path: row["audioPath"]))
+                gone.append((id, row["audioPath"]))
             }
             return gone
         }
     }
 
     // ADR 0007 D124
-    private func removeAudio(of gone: [AudioFile]) throws {
+    private func removeAudio(of gone: [(id: String, audio: String?)]) throws {
         guard sweepsAudio else { return }
+        var left = gone[...]
         do {
-            try remove(gone)
+            while !left.isEmpty {
+                queue.waitForOthers()
+                try queue.inTransaction(.immediate) { db in
+                    let end = ContinuousClock.now + Self.longestHold
+                    repeat {
+                        let take = left.removeFirst()
+                        guard let audio = take.audio, try !TakeRow.exists(db, key: take.id) else {
+                            continue
+                        }
+                        unlink(directory.appending(path: audio).path(percentEncoded: false))
+                    } while !left.isEmpty && ContinuousClock.now < end
+                    return .commit
+                }
+            }
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("audio of takes past their keeping left to the sweep")
         }
@@ -109,26 +118,7 @@ extension TakeStore {
         reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> Int {
         guard !queue.isClosing else { throw TakeStoreError.closed }
-        let files = try unclaimed(among: listed, reached: reached).map { name in
-            AudioFile(
-                take: String(name.dropLast(Self.sealedAudioSuffix.count)),
-                path: Self.takesPrefix + name)
-        }
-        let removed = try remove(files, changedBefore: limit, reached: reached)
-        if removed > 0 {
-            Log.store.notice("removed \(removed) sealed audio files no take names")
-        }
-        return removed
-    }
-
-    // ADR 0007 D101
-    // ADR 0007 D124
-    @discardableResult
-    private func remove(
-        _ files: [AudioFile], changedBefore limit: Date? = nil,
-        reached: (HousekeepingPoint) -> Void = { _ in }
-    ) throws -> Int {
-        var left = files[...]
+        var left = try unclaimed(among: listed, reached: reached)[...]
         var removed = 0
         while !left.isEmpty {
             reached(.removing)
@@ -136,18 +126,17 @@ extension TakeStore {
             try queue.inTransaction(.immediate) { db in
                 let end = ContinuousClock.now + Self.longestHold
                 repeat {
-                    let file = left.removeFirst()
-                    guard let relative = file.path, try !TakeRow.exists(db, key: file.take) else {
-                        continue
-                    }
-                    let path = directory.appending(path: relative).path(percentEncoded: false)
+                    let name = left.removeFirst()
+                    let take = String(name.dropLast(Self.sealedAudioSuffix.count))
+                    guard try !TakeRow.exists(db, key: take) else { continue }
+                    let path = directory.appending(path: Self.takesPrefix + name)
+                        .path(percentEncoded: false)
                     if let limit, !Self.wasChanged(path, before: limit) { continue }
                     let code = unlink(path) == 0 ? 0 : errno
                     if code == 0 {
                         removed += 1
                         reached(.removed)
                     } else if code != ENOENT {
-                        let name = String(relative.dropFirst(Self.takesPrefix.count))
                         let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
                         Log.store.error(
                             "sealed audio \(name, privacy: .public) not removed: \(error)")
@@ -155,6 +144,9 @@ extension TakeStore {
                 } while !left.isEmpty && ContinuousClock.now < end
                 return .commit
             }
+        }
+        if removed > 0 {
+            Log.store.notice("removed \(removed) sealed audio files no take names")
         }
         return removed
     }
