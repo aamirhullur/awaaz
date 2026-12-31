@@ -57,8 +57,8 @@ struct CutModel: CutScoring {
         let input = try MLMultiArray(shape: shape, dataType: .int32)
         let mask = try MLMultiArray(shape: shape, dataType: .int32)
         for (position, id) in ids.enumerated() {
-            input[position] = NSNumber(value: id)
-            mask[position] = 1
+            input[[0, NSNumber(value: position)]] = NSNumber(value: id)
+            mask[[0, NSNumber(value: position)]] = 1
         }
         let output = try model.prediction(
             from: MLDictionaryFeatureProvider(dictionary: [
@@ -68,7 +68,7 @@ struct CutModel: CutScoring {
         guard let scores = output.featureValue(for: "p_cut")?.multiArrayValue,
             scores.count == ids.count
         else { throw UnreadableOutput() }
-        return ids.indices.map { scores[$0].floatValue }
+        return ids.indices.map { scores[[0, NSNumber(value: $0)]].floatValue }
     }
 }
 

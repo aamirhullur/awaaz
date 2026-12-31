@@ -10,7 +10,8 @@ public struct AppProfileResolver: Sendable, Equatable {
 
     /// The profile for `bundleID`, or the default when it is nil, empty or unknown.
     public func profile(for bundleID: String?) -> AppProfile {
-        let wanted = (bundleID ?? "").lowercased()
+        guard let bundleID, !bundleID.isEmpty else { return fallback }
+        let wanted = bundleID.lowercased()
         let matches = profiles.compactMap { profile in
             profile.bundleIDs.compactMap { Self.strength(of: $0.lowercased(), for: wanted) }.max()
                 .map { (profile, strength: $0) }

@@ -41,7 +41,7 @@ struct CutTokenizer: Sendable {
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if let pair = try? container.decode([String].self) {
+            if let pair = try? container.decode([String].self), pair.count == 2 {
                 sides = pair
             } else {
                 sides = try container.decode(String.self)
