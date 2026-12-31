@@ -110,8 +110,7 @@ extension E2E {
             try await withApp { app in
                 let fixture = app.fixture
                 let rows = fixture.takes.map(HistoryRow.init)
-                let week = TodaySummary.week(
-                    rows: rows, now: fixture.now, calendar: .current, locale: .autoupdatingCurrent)
+                let week = TodaySummary(rows: rows, now: fixture.now, calendar: .current).week
                 let words = fixture.weekTakes.reduce(0) {
                     $0 + $1.finalText.split(whereSeparator: \.isWhitespace).count
                 }

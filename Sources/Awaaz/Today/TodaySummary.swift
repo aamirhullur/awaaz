@@ -11,9 +11,11 @@ struct TodaySummary: Equatable {
         let tail: String
     }
 
-    struct Figure: Equatable {
+    struct Figure: Equatable, Identifiable {
         let value: String
         let label: String
+
+        var id: String { label }
     }
 
     struct LearnedWord: Equatable, Identifiable {
@@ -29,25 +31,15 @@ struct TodaySummary: Equatable {
         }
     }
 
-    struct Fact: Equatable, Identifiable {
-        let label: String
-        let value: String
-
-        var id: String { label }
-    }
-
     let takes: [HistoryRow]
-    let takeCount: Int
-    let words: Int
-    let speaking: Duration
     let topApp: String?
     // ADR 0011 D304
     let topAppShare: Double
-    let notLanded: Int
     let learned: [LearnedWord]
-    let teachingTakes: Set<HistoryRow.ID>
     let span: TodaySpan
-    let week: [Fact]
+    let week: [Figure]
+    private let stats: TakeStats
+    private let teachingTakes: Set<HistoryRow.ID>
 
     init(
         rows: [HistoryRow], outcomes: [HistoryRow.ID: [FixOutcome]] = [:],
@@ -55,39 +47,29 @@ struct TodaySummary: Equatable {
         weekStats: TakeStats? = nil, now: Date = AppClock.now,
         calendar: Calendar = AppClock.calendar, locale: Locale = .autoupdatingCurrent
     ) {
+        func current(_ read: TakeStats?, or listed: @autoclosure () -> [HistoryRow]) -> TakeStats {
+            if let read, read.covers(now) { return read }
+            return TakeStats(of: listed(), calendar: calendar)
+        }
         let today = rows.filter { calendar.isDate($0.startedAt, inSameDayAs: now) }
         takes = today
-        if let stats = todayStats, stats.covers(now) {
-            takeCount = stats.takes
-            words = stats.words
-            speaking = .milliseconds(stats.durationMs)
-            notLanded = stats.notLanded
-        } else {
-            takeCount = today.count
-            words = today.reduce(0) { $0 + $1.wordCount }
-            speaking = today.reduce(.zero) { $0 + $1.duration }
-            notLanded = today.count { $0.didNotLand }
-        }
+        let day = current(todayStats, or: today)
+        stats = day
 
-        var wordsByApp: [String: (words: Int, takes: Int)] = [:]
-        for row in today {
-            guard let app = row.appName, !app.isEmpty else { continue }
-            wordsByApp[app, default: (0, 0)].words += row.wordCount
-            wordsByApp[app, default: (0, 0)].takes += 1
-        }
-        let top = wordsByApp.max { lhs, rhs in
-            if lhs.value.words != rhs.value.words { return lhs.value.words < rhs.value.words }
-            if lhs.value.takes != rhs.value.takes { return lhs.value.takes < rhs.value.takes }
-            return lhs.key > rhs.key
-        }
+        let named = today.filter { $0.appName?.isEmpty == false }
+        let top = Dictionary(grouping: named, by: \.appLabel)
+            .mapValues { TakeStats(of: $0, calendar: calendar) }
+            .max { lhs, rhs in
+                (lhs.value.words, lhs.value.takes, rhs.key)
+                    < (rhs.value.words, rhs.value.takes, lhs.key)
+            }
         topApp = top?.key
-        topAppShare = words > 0 ? Double(top?.value.words ?? 0) / Double(words) : 0
+        topAppShare = day.words > 0 ? Double(top?.value.words ?? 0) / Double(day.words) : 0
 
-        let ids = Set(today.map(\.id))
         teachingTakes = Set(
-            outcomes.filter { ids.contains($0.key) }
-                .filter { $0.value.contains { $0.kind == .learned || $0.kind == .addedWord } }
-                .keys)
+            outcomes.filter { _, outcomes in
+                outcomes.contains { $0.kind == .learned || $0.kind == .addedWord }
+            }.keys)
         learned =
             records
             .filter { record in
@@ -101,118 +83,94 @@ struct TodaySummary: Equatable {
                     appName: $0.appName)
             }
         span = TodaySpan(rows: today, now: now, calendar: calendar)
-        week = Self.week(
-            rows: rows, stats: weekStats, now: now, calendar: calendar, locale: locale)
+
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)
+        let weekly = current(
+            weekStats,
+            or: rows.filter { row in
+                thisWeek.map { $0.start <= row.startedAt && row.startedAt < $0.end } ?? false
+            })
+        guard weekly.takes > 0 else {
+            week = []
+            return
+        }
+        let busiest = Self.busiestHour(byHour: weekly.takesByHour).map { hour in
+            var style = Date.FormatStyle(locale: locale, calendar: calendar).hour()
+            style.timeZone = calendar.timeZone
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now) ?? now
+            return Figure(value: start.formatted(style), label: "Busiest hour")
+        }
+        week =
+            [
+                Figure(value: weekly.words.formatted(), label: "Words"),
+                Figure(value: weekly.takes.formatted(), label: "Takes"),
+            ] + [busiest].compactMap(\.self)
     }
+
+    var takeCount: Int { stats.takes }
+    var words: Int { stats.words }
+    var notLanded: Int { stats.notLanded }
 
     var isEmpty: Bool {
         takes.isEmpty
     }
 
     var wordsPerMinute: Int? {
-        let minutes = speaking.seconds / 60
-        guard speaking.seconds >= 1 else { return nil }
-        return Int((Double(words) / minutes).rounded())
+        let seconds = Duration.milliseconds(stats.durationMs).seconds
+        guard seconds >= 1 else { return nil }
+        return Int((Double(words) / (seconds / 60)).rounded())
     }
 
     var headline: Headline {
         guard words > 0 else {
             return Headline(lead: "Nothing said yet today", spoken: nil, tail: "")
         }
-        let spoken = Self.count(words, "word", "words")
-        guard let topApp else { return Headline(lead: "Today you said ", spoken: spoken, tail: "") }
         let tail =
-            if words == 1 {
-                ", to \(topApp)"
-            } else if topAppShare >= 1 {
-                ", all of them to \(topApp)"
-            } else if topAppShare > 0.5 {
-                ", most of them to \(topApp)"
-            } else {
-                ", the most to \(topApp)"
+            switch topApp {
+            case nil: ""
+            case let app? where words == 1: ", to \(app)"
+            case let app? where topAppShare >= 1: ", all of them to \(app)"
+            case let app? where topAppShare > 0.5: ", most of them to \(app)"
+            case let app?: ", the most to \(app)"
             }
-        return Headline(lead: "Today you said ", spoken: spoken, tail: tail)
+        return Headline(
+            lead: "Today you said ",
+            spoken: "\(words.formatted()) \(words == 1 ? "word" : "words")",
+            tail: tail)
     }
 
     var figures: [Figure] {
         guard !isEmpty else { return [] }
-        var figures = [
-            Figure(value: takeCount.formatted(), label: takeCount == 1 ? "take" : "takes")
-        ]
-        if let wordsPerMinute {
-            figures.append(Figure(value: wordsPerMinute.formatted(), label: "wpm"))
-        }
-        figures.append(Figure(value: notLanded.formatted(), label: "did not land"))
-        figures.append(
+        let pace = wordsPerMinute.map { Figure(value: $0.formatted(), label: "wpm") }
+        let figures: [Figure?] = [
+            Figure(value: takeCount.formatted(), label: takeCount == 1 ? "take" : "takes"), pace,
+            Figure(value: notLanded.formatted(), label: "did not land"),
             Figure(
                 value: learned.count.formatted(),
-                label: learned.count == 1 ? "word learned" : "words learned"))
-        return figures
+                label: learned.count == 1 ? "word learned" : "words learned"),
+        ]
+        return figures.compactMap(\.self)
     }
 
     func taughtAWord(_ row: HistoryRow) -> Bool {
         teachingTakes.contains(row.id)
     }
 
-    private static func count(_ value: Int, _ one: String, _ many: String) -> String {
-        "\(value.formatted()) \(value == 1 ? one : many)"
-    }
-
-    static func week(
-        rows: [HistoryRow], stats: TakeStats? = nil, now: Date, calendar: Calendar,
-        locale: Locale
-    ) -> [Fact] {
-        let takes: Int
-        let words: Int
-        let hour: Int?
-        if let stats, stats.covers(now) {
-            takes = stats.takes
-            words = stats.words
-            hour = busiestHour(byHour: stats.takesByHour)
-        } else {
-            guard let interval = calendar.dateInterval(of: .weekOfYear, for: now) else {
-                return []
-            }
-            let week = rows.filter {
-                $0.startedAt >= interval.start && $0.startedAt < interval.end
-            }
-            takes = week.count
-            words = week.reduce(0) { $0 + $1.wordCount }
-            hour = busiestHour(of: week, calendar: calendar)
-        }
-        guard takes > 0 else { return [] }
-        var facts = [
-            Fact(label: "Words", value: words.formatted()),
-            Fact(label: "Takes", value: takes.formatted()),
-        ]
-        if let hour {
-            facts.append(
-                Fact(
-                    label: "Busiest hour",
-                    value: hourLabel(hour, on: now, calendar: calendar, locale: locale)))
-        }
-        return facts
-    }
-
-    static func busiestHour(of rows: [HistoryRow], calendar: Calendar) -> Int? {
-        var counts = Array(repeating: 0, count: 24)
-        for row in rows {
-            counts[calendar.component(.hour, from: row.startedAt)] += 1
-        }
-        return busiestHour(byHour: counts)
-    }
-
     static func busiestHour(byHour counts: [Int]) -> Int? {
         guard let most = counts.max(), most > 0 else { return nil }
         return counts.firstIndex(of: most)
     }
+}
 
-    static func hourLabel(_ hour: Int, on day: Date, calendar: Calendar, locale: Locale) -> String {
-        let date =
-            calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
-        var style = Date.FormatStyle(locale: locale, calendar: calendar).hour()
-        style.timeZone = calendar.timeZone
-        return date.formatted(style)
+extension TakeStats {
+    init(of rows: [HistoryRow], calendar: Calendar) {
+        var byHour = Array(repeating: 0, count: 24)
+        for row in rows { byHour[calendar.component(.hour, from: row.startedAt)] += 1 }
+        self.init(
+            from: .distantPast, to: .distantFuture, takes: rows.count,
+            words: rows.reduce(0) { $0 + $1.wordCount },
+            durationMs: rows.reduce(0) { $0 + $1.durationMs }, takesByHour: byHour,
+            notLanded: rows.count(where: \.didNotLand))
     }
 }
 
@@ -231,14 +189,10 @@ struct TodaySpan: Equatable {
         let day = calendar.startOfDay(for: now)
         let usualStart = calendar.date(byAdding: .hour, value: Self.firstHour, to: day) ?? day
         let usualEnd = calendar.date(byAdding: .hour, value: Self.lastHour, to: day) ?? day
-        let starts = rows.map(\.startedAt) + [now]
-        let ends = rows.map { $0.startedAt.addingTimeInterval($0.duration.seconds) } + [now]
-        let first = starts.min() ?? now
-        let last = ends.max() ?? now
-        let firstHourStart = calendar.dateInterval(of: .hour, for: first)?.start ?? first
-        let lastHourEnd = calendar.dateInterval(of: .hour, for: last)?.end ?? last
-        let start = min(usualStart, firstHourStart)
-        let end = max(usualEnd, lastHourEnd)
+        let first = rows.map(\.startedAt).reduce(now, min)
+        let last = rows.map { $0.startedAt + $0.duration.seconds }.reduce(now, max)
+        let start = min(usualStart, calendar.dateInterval(of: .hour, for: first)?.start ?? first)
+        let end = max(usualEnd, calendar.dateInterval(of: .hour, for: last)?.end ?? last)
         let hours = max(1, Int((end.timeIntervalSince(start) / 3600).rounded()))
         let step = max(1, Int((Double(hours) / Double(Self.labelGaps)).rounded(.up)))
         self.start = start
@@ -250,8 +204,6 @@ struct TodaySpan: Equatable {
     }
 
     func fraction(of date: Date) -> CGFloat {
-        let total = end.timeIntervalSince(start)
-        guard total > 0 else { return 0 }
-        return CGFloat(min(max(date.timeIntervalSince(start) / total, 0), 1))
+        CGFloat(min(max(date.timeIntervalSince(start) / end.timeIntervalSince(start), 0), 1))
     }
 }

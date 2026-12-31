@@ -77,8 +77,12 @@ struct TodayTakeRow: View {
                 Label("Did not land", systemImage: Brand.Symbol.notLanded)
                     .labelStyle(NotLandedLabelStyle())
                     .foregroundStyle(Brand.Color.missed)
-                pasteAgainButton
-                    .padding(.leading, Brand.Spacing.xs)
+                if pasteAgainNote == nil {
+                    Button("Paste again", action: pasteAgain)
+                        .buttonStyle(.awaazSmall)
+                        .help("Pastes the text into the app you were in before awaaz")
+                        .padding(.leading, Brand.Spacing.xs)
+                }
             }
         }
         .font(Brand.Today.rowMeta)
@@ -86,45 +90,16 @@ struct TodayTakeRow: View {
         .lineLimit(1)
     }
 
-    @ViewBuilder private var pasteAgainButton: some View {
-        if pasteAgainNote == nil {
-            Button("Paste again", action: pasteAgain)
-                .buttonStyle(.awaazSmall)
-                .help("Pastes the text into the app you were in before awaaz")
-        }
-    }
-
     private var actions: some View {
-        HStack(spacing: Brand.Spacing.xxs) {
-            action(
-                showsCopied ? "Copied" : "Copy",
-                symbol: showsCopied ? Brand.Symbol.copied : Brand.Symbol.copy, perform: copy)
-            action("Open in Takes", symbol: Brand.Symbol.openInTakes, perform: open)
+        HoverToolbar {
+            HoverAction(
+                title: showsCopied ? "Copied" : "Copy",
+                symbol: showsCopied ? Brand.Symbol.copied : Brand.Symbol.copy,
+                transition: .symbolEffect(.replace), perform: copy)
+            HoverAction(
+                title: "Open in Takes", symbol: Brand.Symbol.openInTakes,
+                transition: .symbolEffect(.replace), perform: open)
         }
-        .padding(Brand.Spacing.xxs)
-        .background(
-            Brand.Color.surfaceElevated,
-            in: .rect(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-                .strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth / 2)
-        }
-    }
-
-    private func action(
-        _ title: String, symbol: String, perform: @escaping () -> Void
-    ) -> some View {
-        Button(action: perform) {
-            Image(systemName: symbol)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: Brand.Today.actionSize, height: Brand.Today.actionSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(Brand.Color.textSecondary)
-        .help(title)
-        .accessibilityLabel(title)
     }
 
     @ViewBuilder private var wash: some View {
