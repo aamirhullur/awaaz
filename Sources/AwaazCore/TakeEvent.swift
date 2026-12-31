@@ -14,17 +14,14 @@ public enum TakeEvent: Sendable, Equatable {
     case transcript(committed: String, volatile: String)
     /// The recognizer flushed and this is the whole raw transcript.
     case transcriptFinished(String)
-    /// The shaping pass produced this text.
     case shaped(String)
     /// The list in the text went on lines of its own for the field it is about to be pasted into.
     case laidOut(String)
     /// The paste happened, with a receipt when the target could be identified.
     case inserted(Receipt?)
-    /// The take was saved to history.
     case stored
     // ADR 0001 D81
     /// The microphone went away with none to carry the take on, for this reason; `heard` when it had delivered audio.
     case captureEnded(String, heard: Bool)
-    /// A stage failed.
     case failed(TakeFailure)
 }

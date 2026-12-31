@@ -1,16 +1,13 @@
 // ADR 0008 D107
 /// One change the dictionary made to a take's text as it was shaped: a replacement's written side, or a dictionary word the matcher wrote.
 public struct DictionaryChange: Sendable, Hashable, Codable {
-    /// The heard words it wrote over.
     public var heard: String
-    /// What it wrote.
     public var written: String
     /// Where it sits in the shaped text, in UTF-16 code units.
     public var range: Range<Int>
     /// What wrote it: a replacement, or the matcher with the dictionary word.
     public var origin: ShapedSpan.Origin
 
-    /// Creates a change.
     public init(heard: String, written: String, range: Range<Int>, origin: ShapedSpan.Origin) {
         self.heard = heard
         self.written = written

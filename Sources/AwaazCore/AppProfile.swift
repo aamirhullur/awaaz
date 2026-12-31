@@ -17,20 +17,16 @@ public struct AppProfile: Sendable, Equatable {
 
     /// A stable identifier, such as "terminal".
     public var id: String
-    /// The profile's name.
     public var name: String
     /// Bundle identifiers, exact or ending in `.*` to match a prefix such as `com.tinyspeck.*`.
     public var bundleIDs: [String]
-    /// The tone the writer leans toward.
     public var tone: Tone
     /// Whether the writer may produce lists when the speaker clearly enumerates.
     public var allowsLists: Bool
-    /// How far the writer may restructure.
     public var rewriteLevel: RewriteLevel
     /// Extra instructions appended to the system prompt, if any.
     public var prompt: String?
 
-    /// Creates a profile.
     public init(
         id: String,
         name: String,

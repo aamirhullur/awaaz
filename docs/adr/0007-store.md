@@ -210,27 +210,21 @@ Where: `Sources/Awaaz/Tools/VocabularySync.swift` (VocabularySync)
 
 `--export-vocabulary <file>` writes the dictionary, replacements, snippets, which replacements were learned and the pairs never to learn as JSON; `--import-vocabulary <file>` merges such a file into this build's store, adding and updating, and deleting only the rules for pairs the file never learns. A file from before learning from fixes still imports. script/dev-sync.sh runs the first in Awaaz and the second in Awaaz Dev, so dev takes hear the same words, and a rule removed in Awaaz goes from Awaaz Dev too, while the two never share a database. `--remove-words <file>` removes the dictionary words listed in it, one per line.
 
-### D35. Settings hotkey decodes leniently to Fn
-
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
-
-Leniently, so a key this build cannot read falls back to Fn and nothing else is lost.
-
 ### D36. A stored setting that cannot be read takes its default, and the rest stay
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.load(from:fallback:), Settings.init(from:)), `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.oneUnreadableValueKeepsTheRest())
+Where: `Sources/AwaazCore/Settings.swift` (Settings.load(from:fallback:), Settings.init(olderKeysIn:)), `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.oneUnreadableValueKeepsTheRest())
 
-A value that does not decode takes its default rather than throwing every other setting back to the defaults, such as a time to keep takes that only a newer build knows. Each setting used to see to that in its own line of the decoder, and nine did not, so one of them unreadable lost the hotkey, the microphones and everything else, for good at the next change (found by reading, 2026-12-29). Now `load` sees to it for all of them, the ones added later too: when the decode names the key it stopped at, that key is left out and the rest are decoded again. The test damages every stored key in turn. Builds before the switch stored one choice of three, which maps onto it.
+A value that does not decode takes its default rather than throwing every other setting back to the defaults, such as a time to keep takes that only a newer build knows. Each setting used to see to that in its own line of the decoder, and nine did not, so one of them unreadable lost the hotkey, the microphones and everything else, for good at the next change (found by reading, 2026-12-29). Now `load` sees to it for all of them, the ones added later too: it starts from the defaults, puts each stored value over them in turn, and drops one that leaves the whole unreadable. So a key this build cannot read, the hotkey's too, falls back to its default (Fn) and nothing else is lost. The test damages every stored key in turn. Builds before the switch stored one choice of three, which maps onto it.
 
 ### D37. Legacy retention days map to longer choice
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Builds before the five choices stored days, which the nearest longer choice stands for.
 
 ### D38. Legacy settings keys kept
 
-Where: `Sources/AwaazCore/Settings.swift` (LegacyKeys)
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Keys older builds stored that no setting has now.
 

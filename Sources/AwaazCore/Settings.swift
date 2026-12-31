@@ -3,7 +3,6 @@ import os
 
 /// Everything the person can change, with defaults, stored under one UserDefaults key.
 public struct Settings: Sendable, Equatable, Codable {
-    /// The push-to-talk key.
     public typealias Hotkey = AwaazCore.Hotkey
 
     // ADR 0003 D181
@@ -31,12 +30,9 @@ public struct Settings: Sendable, Equatable, Codable {
 
     /// Where the preview panel sits on one screen, as an offset from bottom centre in points.
     public struct PreviewPosition: Sendable, Equatable, Codable {
-        /// Horizontal offset from bottom centre.
         public var x: Double
-        /// Vertical offset from bottom centre.
         public var y: Double
 
-        /// Creates an offset.
         public init(x: Double, y: Double) {
             self.x = x
             self.y = y
@@ -46,7 +42,6 @@ public struct Settings: Sendable, Equatable, Codable {
     /// The UserDefaults key the whole struct is stored under.
     public static let defaultsKey = "awaaz.settings"
 
-    /// The push-to-talk key.
     public var hotkey: Hotkey
     /// Microphone uids in order of preference, for when devices come and go.
     public var microphonePriority: [String]
@@ -61,11 +56,9 @@ public struct Settings: Sendable, Equatable, Codable {
     public var mutesOtherAudio: Bool
     /// The apps that keep playing while the others are muted; kept while muting is off.
     public var neverMute: [MuteException]
-    /// The recognition locale, or nil for the system one.
     public var locale: Locale?
     /// Preview panel offsets keyed by screen identifier.
     public var previewPosition: [String: PreviewPosition]
-    /// Whether the app starts at login.
     public var launchAtLogin: Bool
     /// How long a take and its audio stay in history before the app deletes them.
     public var keepTakes: TakeRetention
@@ -100,7 +93,6 @@ public struct Settings: Sendable, Equatable, Codable {
     /// The kinds of request programs on this Mac may make through the awaaz command and the socket in its data folder; with none, there is no socket.
     public var otherAppsMay: Set<Access>
 
-    /// Creates settings; every argument defaults to the shipped value.
     public init(
         hotkey: Hotkey = .fnGlobe,
         microphonePriority: [String] = [],
@@ -149,135 +141,66 @@ public struct Settings: Sendable, Equatable, Codable {
         self.otherAppsMay = otherAppsMay
     }
 
-    /// Decodes leniently: a key missing from older stored settings takes its default.
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let defaults = Settings()
-        // ADR 0007 D35
-        hotkey = (try? container.decodeIfPresent(Hotkey.self, forKey: .hotkey)) ?? defaults.hotkey
-        microphonePriority =
-            try container.decodeIfPresent([String].self, forKey: .microphonePriority)
-            ?? defaults.microphonePriority
-        microphoneNames =
-            (try? container.decodeIfPresent([String: String].self, forKey: .microphoneNames))
-            ?? defaults.microphoneNames
-        keepsMicrophoneReadyAfterTakes =
-            try container.decodeIfPresent(Bool.self, forKey: .keepsMicrophoneReadyAfterTakes)
-            ?? defaults.keepsMicrophoneReadyAfterTakes
-        // ADR 0007 D36
-        let legacyOtherAudio = try decoder.container(keyedBy: LegacyKeys.self)
-            .decodeIfPresent(String.self, forKey: .otherAudio)
-        mutesOtherAudio =
-            (try? container.decodeIfPresent(Bool.self, forKey: .mutesOtherAudio))
-            ?? legacyOtherAudio.map { $0 != "keepPlaying" } ?? defaults.mutesOtherAudio
-        neverMute =
-            (try? container.decodeIfPresent([MuteException].self, forKey: .neverMute))
-            ?? (legacyOtherAudio == "muteExceptCalls" ? Self.legacyCallApps : defaults.neverMute)
-        locale = try container.decodeIfPresent(Locale.self, forKey: .locale)
-        previewPosition =
-            try container.decodeIfPresent([String: PreviewPosition].self, forKey: .previewPosition)
-            ?? defaults.previewPosition
-        launchAtLogin =
-            try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin)
-            ?? defaults.launchAtLogin
-        // ADR 0007 D37
-        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
-        let legacyDays = try legacy.decodeIfPresent(Int.self, forKey: .retentionDays)
-        let legacyRetention = legacyDays.map(TakeRetention.init(legacyDays:))
-        keepTakes =
-            try container.decodeIfPresent(TakeRetention.self, forKey: .keepTakes)
-            ?? legacyRetention ?? defaults.keepTakes
-        keepMeetings =
-            (try? container.decodeIfPresent(TakeRetention.self, forKey: .keepMeetings))
-            ?? defaults.keepMeetings
-        callRules =
-            (try? container.decodeIfPresent([String: CallRule].self, forKey: .callRules))
-            ?? defaults.callRules
-        calendarsOff =
-            (try? container.decodeIfPresent(Set<String>.self, forKey: .calendarsOff))
-            ?? defaults.calendarsOff
-        saveAudio =
-            try container.decodeIfPresent(Bool.self, forKey: .saveAudio) ?? defaults.saveAudio
-        learnFromFixes =
-            try container.decodeIfPresent(Bool.self, forKey: .learnFromFixes)
-            ?? defaults.learnFromFixes
-        landsWherePointed =
-            (try? container.decodeIfPresent(Bool.self, forKey: .landsWherePointed))
-            ?? defaults.landsWherePointed
-        remembersBoxes =
-            (try? container.decodeIfPresent(Bool.self, forKey: .remembersBoxes))
-            ?? defaults.remembersBoxes
-        carriesToClick =
-            (try? container.decodeIfPresent(Bool.self, forKey: .carriesToClick))
-            ?? defaults.carriesToClick
-        tapsToToggle =
-            (try? container.decodeIfPresent(Bool.self, forKey: .tapsToToggle))
-            ?? defaults.tapsToToggle
-        hearsLongTakesAsYouGo =
-            (try? container.decodeIfPresent(Bool.self, forKey: .hearsLongTakesAsYouGo))
-            ?? defaults.hearsLongTakesAsYouGo
-        usesScreenWords =
-            (try? container.decodeIfPresent(Bool.self, forKey: .usesScreenWords))
-            ?? defaults.usesScreenWords
-        // ADR 0010 D104
-        let legacyAnswers = try? legacy.decodeIfPresent(Bool.self, forKey: .answersOtherApps)
-        otherAppsMay =
-            (try? container.decodeIfPresent([String].self, forKey: .otherAppsMay))
-            .map { Set($0.compactMap(Access.init(rawValue:))) }
-            ?? (legacyAnswers == true ? [.hearFiles] : defaults.otherAppsMay)
-    }
-
-    // ADR 0007 D38
-    private enum LegacyKeys: String, CodingKey {
-        case retentionDays
-        case otherAudio
-        case answersOtherApps
-    }
-
     // ADR 0007 D36
     /// The stored settings, each value this build cannot read left at its default, or `fallback` when no settings are stored.
     public static func load(
         from defaults: UserDefaults, fallback: Settings = Settings()
-    )
-        -> Settings
-    {
-        guard let stored = defaults.object(forKey: defaultsKey) else { return fallback }
-        guard var values = stored as? [String: Any] else {
+    ) -> Settings {
+        guard let object = defaults.object(forKey: defaultsKey) else { return fallback }
+        guard var stored = object as? [String: Any] else {
             Log.core.error("stored settings are not a dictionary, using defaults")
             return fallback
         }
-        while true {
-            do {
-                let data = try PropertyListSerialization.data(
-                    fromPropertyList: values, format: .binary, options: 0)
-                return try PropertyListDecoder().decode(Settings.self, from: data)
-            } catch {
-                guard let key = unreadableKey(error), values.removeValue(forKey: key) != nil else {
-                    Log.core.error("stored settings are unreadable, using defaults: \(error)")
-                    return fallback
-                }
-                Log.core.error("a stored setting is unreadable, using its default: \(error)")
-            }
+        if let kinds = stored["otherAppsMay"] as? [String] {
+            stored["otherAppsMay"] = kinds.filter { Access(rawValue: $0) != nil }
         }
+        var settings = Settings(olderKeysIn: stored)
+        do {
+            var values = try settings.propertyList()
+            for (key, value) in stored {
+                let known = values.updateValue(value, forKey: key)
+                do {
+                    let data = try PropertyListSerialization.data(
+                        fromPropertyList: values, format: .binary, options: 0)
+                    settings = try PropertyListDecoder().decode(Settings.self, from: data)
+                } catch {
+                    values[key] = known
+                    Log.core.error("a stored setting is unreadable, using its default: \(error)")
+                }
+            }
+        } catch {
+            Log.core.error("settings could not be encoded: \(error)")
+        }
+        return settings
     }
 
-    private static func unreadableKey(_ error: any Error) -> String? {
-        switch error as? DecodingError {
-        case .typeMismatch(_, let context), .valueNotFound(_, let context),
-            .dataCorrupted(let context):
-            context.codingPath.first?.stringValue
-        case .keyNotFound(let key, let context):
-            (context.codingPath.first ?? key).stringValue
-        default: nil
+    // ADR 0007 D38
+    /// The defaults with what an older build's keys stand for.
+    private init(olderKeysIn stored: [String: Any]) {
+        self.init()
+        // ADR 0007 D37
+        if let days = stored["retentionDays"] as? Int {
+            keepTakes = TakeRetention(legacyDays: days)
         }
+        // ADR 0007 D36
+        if let otherAudio = stored["otherAudio"] as? String {
+            mutesOtherAudio = otherAudio != "keepPlaying"
+            if otherAudio == "muteExceptCalls" { neverMute = Self.legacyCallApps }
+        }
+        // ADR 0010 D104
+        if stored["answersOtherApps"] as? Bool == true { otherAppsMay = [.hearFiles] }
+    }
+
+    private func propertyList() throws -> [String: Any] {
+        let data = try PropertyListEncoder().encode(self)
+        return try PropertyListSerialization.propertyList(from: data, format: nil)
+            as? [String: Any] ?? [:]
     }
 
     /// Stores these settings as a property list dictionary under `Settings.defaultsKey`.
     public func save(to defaults: UserDefaults) {
         do {
-            let data = try PropertyListEncoder().encode(self)
-            let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
-            defaults.set(plist, forKey: Self.defaultsKey)
+            defaults.set(try propertyList(), forKey: Self.defaultsKey)
         } catch {
             Log.core.error("settings could not be encoded: \(error)")
         }

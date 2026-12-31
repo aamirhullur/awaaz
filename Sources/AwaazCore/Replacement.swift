@@ -6,7 +6,6 @@ public struct Replacement: Sendable, Hashable, Codable {
     /// What goes into the text instead.
     public var written: String
 
-    /// Creates a replacement.
     public init(spoken: String, written: String) {
         self.spoken = spoken
         self.written = written

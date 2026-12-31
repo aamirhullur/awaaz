@@ -1,3 +1,5 @@
+import Foundation
+
 /// The push-to-talk key: modifier keys pressed on their own, like Fn or Right Option, or an ordinary key held with modifiers.
 public enum Hotkey: Sendable, Hashable {
     // ADR 0004 D69
@@ -15,7 +17,7 @@ public enum Hotkey: Sendable, Hashable {
         case leftCommand, rightCommand
 
         /// The modifier this key presses, either side.
-        public var modifier: Modifier {
+        var modifier: Modifier {
             switch self {
             case .fn: .fn
             case .leftControl, .rightControl: .control
@@ -26,7 +28,7 @@ public enum Hotkey: Sendable, Hashable {
         }
 
         /// The side, for a name like Right Option; nil for Fn, which has one key.
-        public var side: String? {
+        var side: String? {
             switch self {
             case .fn: nil
             case .leftControl, .leftOption, .leftShift, .leftCommand: "Left"
@@ -39,10 +41,9 @@ public enum Hotkey: Sendable, Hashable {
             [side, modifier.name].compactMap(\.self).joined(separator: " ")
         }
 
-        /// In the order macOS prints them.
+        /// In the order macOS prints them, left before right.
         public static func < (lhs: Self, rhs: Self) -> Bool {
-            lhs.modifier == rhs.modifier
-                ? (lhs.side ?? "") < (rhs.side ?? "") : lhs.modifier < rhs.modifier
+            allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
         }
     }
 
@@ -50,15 +51,8 @@ public enum Hotkey: Sendable, Hashable {
     public enum Modifier: String, Sendable, Hashable, Codable, CaseIterable, Comparable {
         case fn, control, option, shift, command
 
-        /// The name inside a sentence.
         public var name: String {
-            switch self {
-            case .fn: "Fn"
-            case .control: "Control"
-            case .option: "Option"
-            case .shift: "Shift"
-            case .command: "Command"
-            }
+            rawValue.capitalized
         }
 
         /// In the order macOS prints them: Fn, Control, Option, Shift, Command.
@@ -110,16 +104,14 @@ extension Hotkey: Codable {
 
     /// Builds before custom keys stored one of two names, which still decode.
     public init(from decoder: any Decoder) throws {
-        if let legacy = try? decoder.singleValueContainer().decode(String.self) {
-            switch legacy {
-            case "fnGlobe": self = .fnGlobe
-            case "rightOption": self = .rightOption
-            default:
-                throw DecodingError.dataCorrupted(
-                    .init(codingPath: decoder.codingPath, debugDescription: "unknown key \(legacy)")
-                )
-            }
+        switch try? decoder.singleValueContainer().decode(String.self) {
+        case "fnGlobe"?:
+            self = .fnGlobe
             return
+        case "rightOption"?:
+            self = .rightOption
+            return
+        default: break
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let keyCode = try container.decodeIfPresent(Int.self, forKey: .keyCode) {
@@ -129,8 +121,8 @@ extension Hotkey: Codable {
         } else {
             let keys = try container.decode(Set<ModifierKey>.self, forKey: .modifierKeys)
             guard !keys.isEmpty else {
-                throw DecodingError.dataCorrupted(
-                    .init(codingPath: decoder.codingPath, debugDescription: "no modifier keys"))
+                throw DecodingError.dataCorruptedError(
+                    forKey: .modifierKeys, in: container, debugDescription: "no modifier keys")
             }
             self = .modifierKeys(keys)
         }

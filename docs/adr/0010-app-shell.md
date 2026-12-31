@@ -620,7 +620,7 @@ With no MenuBarExtra the window scene is the app's first scene, which SwiftUI wo
 
 ### D104. The one old switch becomes Hear audio files, and nothing else
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Before each kind had its own switch, one switch, Let other apps use awaaz, let programs hear files and, once `awaaz meetings` came, read every meeting too. Settings that stored it on decode as Hear audio files on and Read takes and meetings off: the person turned it on to have files heard, before reading meetings existed or while the two could not be told apart, and letting a program read every transcript needs its own yes. Once the new switches are stored the old key is ignored and no longer written. A kind stored by a newer build that this one does not know is dropped, not fatal, so the rest of the settings still load.
 

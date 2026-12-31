@@ -52,7 +52,7 @@ The words to cut go through the same pass the spoken cleanup uses for fillers an
 
 ### D8. Core ML on the CPU, compiled once, off the caller
 
-Where: `Sources/AwaazCuts/CutModel.swift` (CutScoring, CutModel, load); `Sources/AwaazCuts/CutTagger.swift` (queue)
+Where: `Sources/AwaazCuts/CutModel.swift` (CutScoring, CutModel); `Sources/AwaazCuts/CutTagger.swift` (queue)
 
 The model runs with compute units `.cpuOnly`: the GPU gives wrong scores for this 8-bit package, and the Neural Engine was slower on takes of varied length, since each new length costs it a new plan. The package is compiled once and the compiled model is kept beside it as Tagger.mlmodelc; when loading the kept copy fails, it is removed and compiled again once. A load runs one short line through the model, so the first take does not pay for the first prediction. Loading and scoring run on a serial dispatch queue, never on the main actor or a thread of the concurrency pool, one take at a time.
 
@@ -82,7 +82,7 @@ A dictate take in English runs in this order: the spoken cleanup, the cut, the d
 
 ### D13. The model loads when an English dictate take starts and unloads after five minutes idle
 
-Where: `Sources/AwaazCuts/CutTagger.swift` (idleLimit, retryAfter, prepare, refresh, stayLoaded, retryLater); `Sources/AwaazWriting/WordCutting.swift` (prepare); `Sources/Awaaz/Take/TakeCoordinator.swift` (take start)
+Where: `Sources/AwaazCuts/CutTagger.swift` (idleLimit, retryAfter, prepare, refresh, finished, forget, expire); `Sources/AwaazWriting/WordCutting.swift` (prepare); `Sources/Awaaz/Take/TakeCoordinator.swift` (take start)
 
 The model is not loaded at launch, so a person who never dictates in English never pays its memory. A take that will reach the cut calls `prepare()` when it starts, while the person is still speaking, so the load is usually done before the take is shaped. A successful load and every cut the model runs restart a five minute timer on the injected clock; when it runs out, the tagger drops the model and the next take loads it again. A prepare alone does not restart it. A model that failed to load is not tried again on every take, but not for long either: it is tried again 60 seconds after the failure, or as soon as the model folder is a different folder, whichever comes first, so a one-off failure or a take that started while the model was being copied in costs at most a minute of uncut takes. The same check tells the tagger the model was installed again while an old one is loaded: the old one is dropped and the next take loads the new one, so `script/install-cuts-model.sh` needs no restart of the app. The folder is known by its file number and creation date, not its modification date: the install script builds a new folder and renames it into place, which changes both, while the first load writes the compiled model into the folder, which changes only the modification date and would make every new install load twice.
 

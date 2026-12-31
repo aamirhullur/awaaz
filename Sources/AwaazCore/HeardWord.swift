@@ -8,7 +8,6 @@ public struct HeardWord: Sendable, Equatable, Codable {
         public var text: String
         public var score: Float
 
-        /// Creates an alternative.
         public init(text: String, score: Float) {
             self.text = text
             self.score = score
@@ -27,7 +26,6 @@ public struct HeardWord: Sendable, Equatable, Codable {
     /// The word as the engine nearly wrote it, most likely first; empty when the engine was sure or gave none.
     public var alternatives: [Alternative]
 
-    /// Creates a word.
     public init(
         text: String, start: Double, end: Double, confidence: Float,
         alternatives: [Alternative] = []
