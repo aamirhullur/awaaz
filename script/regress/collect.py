@@ -1012,6 +1012,8 @@ def main():
     if arguments.verb == "build":
         build(arguments.side, arguments.checkout.resolve(), work, arguments.faults)
         return
+    if arguments.clips:
+        arguments.clips = arguments.clips.resolve()
     parts = [part for part in arguments.parts.split(",") if part]
     if unknown := set(parts) - set(PARTS):
         sys.exit(f"no part {', '.join(sorted(unknown))}; there are {', '.join(PARTS)}")

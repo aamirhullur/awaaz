@@ -31,8 +31,41 @@ env:
   FAULTS: ${{ inputs.faults || contains(github.event.pull_request.labels.*.name, 'regress-faults') }}
 
 jobs:
-  use:
+  clips:
     if: ${{ github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'regress') || contains(github.event.pull_request.labels.*.name, 'regress-faults')) && (github.event.action != 'labeled' || startsWith(github.event.label.name, 'regress')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      key: ${{ steps.key.outputs.clips }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Key
+        id: key
+        run: echo "clips=regress-clips-v1-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+      - name: Look for clips
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ steps.key.outputs.clips }}
+          lookup-only: true
+      - name: Fetch clips
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow==22.0.0 fsspec==2025.10.0 aiohttp==3.13.2 \
+            numpy==2.3.5 soundfile==0.13.1 soxr==1.0.0
+          awk 'NR % 40 == 1' script/cleanup-eval/manifest.jsonl > "$RUNNER_TEMP/clips.jsonl"
+          "$RUNNER_TEMP/venv/bin/python" -I script/cleanup-eval/clips.py fetch --manifest "$RUNNER_TEMP/clips.jsonl" --out clips
+      - name: Save clips
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ steps.key.outputs.clips }}
+
+  use:
+    needs: clips
     runs-on: xcode-27
     timeout-minutes: 170
     env:
@@ -86,31 +119,17 @@ jobs:
           path: /tmp/regress/apps/base
           key: ${{ steps.commits.outputs.built }}-base-${{ steps.commits.outputs.base }}
       - name: Restore clips
-        id: clips
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: /tmp/regress/clips
-          key: regress-clips-v1-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}
-      - name: Fetch clips
-        if: steps.clips.outputs.cache-hit != 'true'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow==22.0.0 fsspec==2025.10.0 aiohttp==3.13.2 \
-            numpy==2.3.5 soundfile==0.13.1 soxr==1.0.0
-          awk 'NR % 40 == 1' script/cleanup-eval/manifest.jsonl > "$RUNNER_TEMP/clips.jsonl"
-          "$RUNNER_TEMP/venv/bin/python" -I script/cleanup-eval/clips.py fetch --manifest "$RUNNER_TEMP/clips.jsonl" --out "$WORK/clips"
-      - name: Save clips
-        if: steps.clips.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/regress/clips
-          key: regress-clips-v1-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}
+          path: clips
+          key: ${{ needs.clips.outputs.key }}
+          fail-on-cache-miss: true
       - name: Sound
         run: brew install blackhole-2ch switchaudio-osx
       - name: Use both apps
         env:
           PARTS: ${{ inputs.parts || 'walk,screens,speed,words' }}
-        run: python3 -I script/regress/collect.py run "$WORK" "$WORK/out" --parts "$PARTS" --clips "$WORK/clips"
+        run: python3 -I script/regress/collect.py run "$WORK" "$WORK/out" --parts "$PARTS" --clips clips
       - name: What the app logged
         if: ${{ !cancelled() }}
         run: |
