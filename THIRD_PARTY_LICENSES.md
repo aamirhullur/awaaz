@@ -216,7 +216,7 @@ The files in `Sources/AwaazParakeet/FluidAudio` are copied from FluidAudio 0.17.
 
 ## FluidAudio, the speaker pass
 
-The files in `Sources/AwaazSpeakers/FluidAudio` are copied from FluidAudio 0.18.5 (https://github.com/FluidInference/FluidAudio, tag v0.18.5), each naming the file it comes from, and changed where marked "Awaaz". This copy stands apart from the 0.17.5 copy above: neither uses the other. FluidAudio is licensed under the Apache License 2.0, the same text as above.
+The files in `Sources/AwaazSpeakers/FluidAudio` come from FluidAudio 0.18.5 (https://github.com/FluidInference/FluidAudio, tag v0.18.5), each naming the file it comes from, and are rewritten by Awaaz to the part it uses. This copy stands apart from the 0.17.5 copy above: neither uses the other. FluidAudio is licensed under the Apache License 2.0, the same text as above.
 
 Its VBx clustering is FluidAudio's port of VBx by Brno University of Technology, BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx), under the Apache License 2.0, the same text as above: Copyright 2021-2024 BUT Speech@FIT (original VBx project).
 
