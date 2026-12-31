@@ -7,7 +7,7 @@ public enum SpokenLists {
     // ADR 0008 D147
     /// The text with its list laid out, or nil when it says no clear list, or the take is not one dictated in English.
     public static func laidOut(_ text: ShapedText, mode: TakeMode, locale: Locale) -> ShapedText? {
-        guard mode == .dictate, SpokenCleanup.applies(to: locale) else { return nil }
+        guard Shaper.cleans(mode, in: locale) else { return nil }
         let reader = SpokenListReader(text)
         return reader.list().map { layOut($0, from: reader, in: text) }
     }
@@ -47,10 +47,10 @@ public enum SpokenLists {
             page.breakLine(from: last.end, to: words[mark])
         }
         if list.lead > 0 {
-            page.copy(from: page.start, to: words[list.lead - 1].markStart)
+            page.copy(from: page.source.startIndex, to: words[list.lead - 1].markStart)
             endLine(before: list.lead)
         } else {
-            page.copy(from: page.start, to: words[0].start)
+            page.copy(from: page.source.startIndex, to: words[0].start)
         }
         page.write(mark(1, in: list), from: words[list.lead].start, to: opening)
         var count = 1
@@ -86,9 +86,9 @@ public enum SpokenLists {
         }
         if list.end < words.count {
             page.breakLine(from: words[list.end - 1].end, to: words[list.end])
-            page.open(words[list.end], to: page.end)
+            page.open(words[list.end], to: page.source.endIndex)
         } else {
-            page.copy(from: ending, to: page.end)
+            page.copy(from: ending, to: page.source.endIndex)
         }
         return text.passed(through: page.pieces.pieces, removing: page.removed)
     }
@@ -99,34 +99,35 @@ public enum SpokenLists {
 
     // ADR 0008 D152
     private struct Page {
-        typealias Place = SpokenListReader.Place
-
         let source: String
-        let start: Place
-        let end: Place
         let capitalizes: Bool
         private(set) var pieces = ShapedPieces()
         private(set) var removed: [Range<Int>] = []
 
         init(_ source: String) {
             self.source = source
-            start = Place(index: source.startIndex, offset: 0)
-            end = Place(index: source.endIndex, offset: source.utf16.count)
-            capitalizes = source.first { $0.isLetter || $0.isNumber }?.isLowercase == false
+            capitalizes = source.first(where: \.isLetterOrNumber)?.isLowercase == false
         }
 
-        var endsInWord: Bool { pieces.text.last.map { $0.isLetter || $0.isNumber } ?? false }
+        var endsInWord: Bool { pieces.text.last?.isLetterOrNumber == true }
 
-        mutating func copy(from start: Place, to end: Place) {
-            guard start.offset < end.offset else { return }
-            pieces.copy(source[start.index..<end.index], at: start.offset)
+        private func offsets(_ start: String.Index, _ end: String.Index) -> Range<Int> {
+            start.utf16Offset(in: source)..<end.utf16Offset(in: source)
         }
 
-        mutating func write(_ text: String, from start: Place, to end: Place) {
-            pieces.write(text, over: start.offset..<end.offset, origin: .command)
+        mutating func copy(from start: String.Index, to end: String.Index) {
+            guard start < end else { return }
+            pieces.copy(source[start..<end], at: start.utf16Offset(in: source))
         }
 
-        mutating func breakLine(from start: Place, to word: SpokenListReader.Word) {
+        mutating func write(
+            _ text: String, from start: String.Index, to end: String.Index,
+            origin: ShapedSpan.Origin = .command
+        ) {
+            pieces.write(text, over: offsets(start, end), origin: origin)
+        }
+
+        mutating func breakLine(from start: String.Index, to word: SpokenListReader.Word) {
             if word.hasBreakBefore {
                 copy(from: start, to: word.start)
             } else {
@@ -138,16 +139,15 @@ public enum SpokenLists {
             if let mark {
                 write(mark, from: word.markStart, to: word.markEnd)
             } else {
-                removed.append(word.markStart.offset..<word.markEnd.offset)
+                removed.append(offsets(word.markStart, word.markEnd))
             }
         }
 
-        mutating func open(_ word: SpokenListReader.Word, to end: Place) {
-            let stop = word.markStart.offset < end.offset ? word.markStart : end
-            let first = source[word.start.index..<stop.index]
+        mutating func open(_ word: SpokenListReader.Word, to end: String.Index) {
+            let stop = min(word.markStart, end)
+            let first = source[word.start..<stop]
             if capitalizes, word.isHeard, let capital = SpokenCleanup.Atom.capitalized(first) {
-                pieces.write(
-                    capital, over: word.start.offset..<stop.offset, origin: .cleanup)
+                write(capital, from: word.start, to: stop, origin: .cleanup)
             } else {
                 copy(from: word.start, to: stop)
             }
