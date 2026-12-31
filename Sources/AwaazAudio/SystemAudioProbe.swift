@@ -124,7 +124,11 @@ public enum SystemAudioProbe {
             watching.cancel()
             report.finish()
         }
-        let object: AudioObjectID? = await found.first { _ in true } ?? nil
+        var object: AudioObjectID?
+        for await first in found {
+            object = first
+            break
+        }
         guard let object else {
             return ["other app: afplay \(pid) ended before it had an audio process"]
         }
