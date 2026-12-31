@@ -50,7 +50,8 @@ nonisolated enum TracePath {
     }
 
     private static func polyline(_ points: [CGPoint]) -> Path {
-        guard points.count == 1 else { return Path { $0.addLines(points) } }
-        return Path { $0.addLines([points[0], CGPoint(x: points[0].x - 0.5, y: points[0].y)]) }
+        guard let first = points.first else { return Path() }
+        let last = CGPoint(x: first.x - 0.5, y: first.y)
+        return Path { $0.addLines(points.count == 1 ? [first, last] : points) }
     }
 }

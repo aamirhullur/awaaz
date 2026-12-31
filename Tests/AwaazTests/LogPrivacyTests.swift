@@ -25,7 +25,9 @@ import Testing
                 "(ContinuousClock.now - started).milliseconds", "take.id", "changed", "before",
                 "after", "take.id", "changed", "take.id", "take.id", "take.id", "reason", "take.id",
                 "take.id", "reason", "take.id", "way.caption", "way.caption", "way.caption",
-                "field.print.role", "id", "take.id", "heard.count", "take.id", "take.id",
+                "field.print.role", "stayed ?? \"nothing\"", "id", "take.id", "take.id", "take.id",
+                "heard.count", "inText", "take.id", "words.count", "take.id",
+                "take.id",
                 "Self.name(of: take.machine.phase)",
             ],
             "\(ids), timings, word counts, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"

@@ -1549,6 +1549,7 @@ final class TakeCoordinator {
     // ADR 0005 D32
     private func land(in front: FrontApp) async -> Found {
         let landing = parts.landing
+        let focus = parts.focus
         let pid = front.pid
         var tries: [(Landing, @Sendable () -> LandingField?)] = []
         let memory = settings.remembersBoxes ? await memoryKey(for: front) : nil
@@ -1582,8 +1583,11 @@ final class TakeCoordinator {
             {
                 return .landed(way, now)
             }
+            let stayed = await AccessibilityRequests.askFocused(pid) {
+                focus.snapshot(locatingCaret: false)?.role
+            }
             logger.notice(
-                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), which took no focus"
+                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(stayed ?? "nothing", privacy: .public)"
             )
         }
         return .nothing
@@ -1767,6 +1771,27 @@ final class TakeCoordinator {
         return live
     }
 
+    // ADR 0002 D192
+    private func keptWords(of take: Session, raw: String) -> [HeardWord]? {
+        guard !take.recognition.liveFromFallback else {
+            logger.info("take \(take.id, privacy: .public) words dropped: fallback")
+            return nil
+        }
+        guard let heard = take.recognition.heardWords else {
+            logger.info("take \(take.id, privacy: .public) words dropped: none heard")
+            return nil
+        }
+        guard let words = HeardWord.aligned(heard, to: raw) else {
+            let inText = raw.split(whereSeparator: \.isWhitespace).count
+            logger.notice(
+                "take \(take.id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(inText, privacy: .public) in the text"
+            )
+            return nil
+        }
+        logger.info("take \(take.id, privacy: .public) words kept \(words.count, privacy: .public)")
+        return words
+    }
+
     private func store(
         text: String, raw: String, context: TakeContext, receipt: Receipt?, take: Session
     ) async {
@@ -1774,8 +1799,6 @@ final class TakeCoordinator {
         guard !take.isOver else { return }
         let duration =
             audio?.duration ?? (take.released?.at ?? .now).timeIntervalSince(context.startedAt)
-        // ADR 0002 D192
-        let heard = take.recognition.liveFromFallback ? nil : take.recognition.heardWords
         let microphone = take.capture.microphone
         let record = TakeRecord(
             id: take.id, startedAt: context.startedAt,
@@ -1791,13 +1814,9 @@ final class TakeCoordinator {
             // ADR 0007 D27
             dictionaryChanges: take.shaped?.dictionaryChanges ?? [],
             landing: take.latePaste?.landing ?? take.delivery.landing,
-            words: heard.flatMap { HeardWord.aligned($0, to: raw) },
+            // ADR 0002 D192
+            words: keptWords(of: take, raw: raw),
             cancelled: take.machine.isCancelled)
-        if let heard, record.words == nil {
-            logger.notice(
-                "take \(take.id, privacy: .public) words dropped: the \(heard.count, privacy: .public) heard do not match the text"
-            )
-        }
         guard let store else {
             handle(.failed(.storeFailed("the history store is not open")), take: take)
             return
@@ -1805,7 +1824,7 @@ final class TakeCoordinator {
         do {
             try await parts.save(record, audio?.url, store)
             // ADR 0007 D28
-            if let late = take.latePaste, record.receipt == nil {
+            if !take.isOver, let late = take.latePaste, record.receipt == nil {
                 try? store.update(id: take.id, receipt: late.receipt, landing: late.landing)
             }
             history.reloadAfterTake(take.id)
@@ -1862,9 +1881,14 @@ final class TakeCoordinator {
         if sessions.isEmpty, carrier.resume() { preview.showAlone(.carrying) }
         learning.showWhenFree()
         Signposts.takes.endInterval("take", take.interval)
-        if !cancelling {
+        guard cancelling else {
             take.turns.insert.done.finish()
+            Task {
+                await recognizerEnd.value
+                take.turns.recognizer.done.finish()
+            }
             Self.remove(take.audioURL)
+            return
         }
         Task {
             await captureStop.value

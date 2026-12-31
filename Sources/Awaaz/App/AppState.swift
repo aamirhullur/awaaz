@@ -208,6 +208,7 @@ final class AppState {
                 await unified.warmUp()
             }
         }
+        pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
         // ADR 0010 D15
         previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
@@ -247,6 +248,7 @@ final class AppState {
         history.store = store
         transcripts.store = store
         pruner.store = store
+        pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
         watchCalls()
         frontApp.follow()
     }
@@ -264,7 +266,6 @@ final class AppState {
         self.unified = unified
         self.isOffscreen = isOffscreen
         page = Page.load(from: defaults)
-        pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
         previewPanel =
             isOffscreen
             ? nil : PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)

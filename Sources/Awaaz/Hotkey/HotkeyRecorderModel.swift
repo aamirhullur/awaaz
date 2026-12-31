@@ -46,6 +46,7 @@ final class HotkeyRecorderModel {
     func stop() {
         guard let recording else { return }
         self.recording = nil
+        capture = HotkeyCapture()
         if let monitor = recording.monitor { NSEvent.removeMonitor(monitor) }
         NotificationCenter.default.removeObserver(recording.resigned)
         if recording.resumesHotkey { recording.appState.coordinator.startHotkey() }
