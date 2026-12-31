@@ -2,8 +2,6 @@ import SwiftUI
 
 extension Brand.Window {
     static let appIconSize: CGFloat = 16
-    static let tableFiredColumnWidth: CGFloat = 44
-    static let learnedChipHeight: CGFloat = 16
     static let tableArrowColumnWidth: CGFloat = 22
     static let pairArrowSize: CGFloat = 10
     static let pairTintOpacity: Double = 0.13

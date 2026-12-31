@@ -40,14 +40,10 @@ extension Brand.Window {
     static let onboardingPointerLength: CGFloat = 8
     static let onboardingClockFormat = "EEE HH:mm"
 
-    static let onboardingControl = onboardingColor(light: 0xFFFFFF, dark: 0x3A3835)
-    static let onboardingMenuBar = onboardingColor(light: 0xF3F1EE, dark: 0x2A2927)
-    static let onboardingDeskStart = onboardingColor(light: 0xCDD6E0, dark: 0x2A3240)
-    static let onboardingDeskEnd = onboardingColor(light: 0xE7DFD1, dark: 0x3B3128)
-
-    private static func onboardingColor(light: UInt32, dark: UInt32) -> Color {
-        Brand.Color.appearance(light: Brand.Color.srgb(light), dark: Brand.Color.srgb(dark))
-    }
+    static let onboardingControl = Brand.Color.dynamic(light: 0xFFFFFF, dark: 0x3A3835)
+    static let onboardingMenuBar = Brand.Color.dynamic(light: 0xF3F1EE, dark: 0x2A2927)
+    static let onboardingDeskStart = Brand.Color.dynamic(light: 0xCDD6E0, dark: 0x2A3240)
+    static let onboardingDeskEnd = Brand.Color.dynamic(light: 0xE7DFD1, dark: 0x3B3128)
 }
 
 extension Brand.Font {
