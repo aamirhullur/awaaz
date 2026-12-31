@@ -14,13 +14,13 @@ The words in the front window as the take started, which shaping adds to `dictio
 
 ### D6. Shaping waits for the screen read
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.SessionTasks.Kind.screenRead)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.Job.screenRead)
 
 Reads `screen`; shaping waits for it. Nil when screen words are off or the take has no dictionary.
 
 ### D7. No screen words beside a password field
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.readScreen(beside:take:))
 
 Never beside a password field: what is around it may be as private.
 
@@ -194,7 +194,7 @@ The profiles a person saved are not deleted. They are rows of the `app_profiles`
 
 ### D49. A take that ends stops its press and screen reads
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.SessionTasks.Kind.stoppedBy, TakeCoordinator.end(take:cancelling:), TakeCoordinator.readOnceTheKeysAreBack(take:rawShortcutHeld:), TakeCoordinator.readScreen(take:), TakeCoordinator.readStopped(_:), TakeCoordinator.settled(hearing:within:_:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.escapeWhileThePressWaitsForTheKeysStopsItsReads, LandingTakeTests.aScreenReadNotYetStartedNeverRunsAfterEscape), `Tests/AwaazTests/TakeFakes.swift` (MovableAccessibility.reads)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.jobs, TakeCoordinator.end(take:cancelling:), TakeCoordinator.readOnceTheKeysAreBack(take:rawShortcutHeld:), TakeCoordinator.readScreen(beside:take:), TakeCoordinator.readStopped(_:), TakeCoordinator.settled(hearing:within:_:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.escapeWhileThePressWaitsForTheKeysStopsItsReads, LandingTakeTests.aScreenReadNotYetStartedNeverRunsAfterEscape), `Tests/AwaazTests/TakeFakes.swift` (MovableAccessibility.reads)
 
 A take that ends, by Escape, an abandon, a failure or a finish, cancels its press read (D46) and its screen read (D6), and each checks for that before its next Accessibility read, and the wait for the keys or the focus to settle (0005 D32) makes no last read once it is cancelled. They used to run to the end and drop their result when the take was gone: a press made while the panel held the keys kept waiting up to two seconds for them to come back and then read the field, the window title and the window's text for a take nobody would paste. A read already inside one Accessibility call still runs to its end, since that call cannot be stopped from outside (ADR 0012 D65); what the end stops is every read after it. A take that pasted has already waited for both reads, since the transcript waits for the press read and shaping for the screen read, so its end finds them done. A take that heard nothing ends without shaping, while its screen read may still run; it ends it too, so one rule covers every end. A read that stops writes "press read stopped, the take is over" or "screen read stopped, the take is over" to the press read notes (0013 D416).
 

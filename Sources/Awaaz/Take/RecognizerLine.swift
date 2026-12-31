@@ -39,7 +39,11 @@ final class RecognizerLine {
     }
 
     // ADR 0001 D66
-    private(set) var recognizerHolder = RecognizerHolder.nobody
+    var recognizerHolder: RecognizerHolder {
+        if takesHold { .takes } else if remote != nil { .remote } else { .nobody }
+    }
+    var takesHold = false
+    private var remote: RemoteRequest?
     // ADR 0001 D74
     private var putAways: [UUID: PutAway] = [:]
     var recognizerStuck: Bool { putAways.values.contains(.stuck) }
@@ -48,21 +52,15 @@ final class RecognizerLine {
     @ObservationIgnored private(set) var turnsWaitingForRecognizer = 0
     // ADR 0001 D28
     @ObservationIgnored private var turns: Task<Void, Never>?
-    @ObservationIgnored private var remote: RemoteRequest? {
-        didSet { holdRecognizer() }
-    }
     // ADR 0001 D75
     @ObservationIgnored private var meetingsEnding = 0
     // ADR 0001 D75
     @ObservationIgnored private var remotesPuttingAway: Set<UUID> = []
-    @ObservationIgnored var takesHold = false {
-        didSet { holdRecognizer() }
-    }
-    @ObservationIgnored private let recognizer: any SpeechRecognizing
-    @ObservationIgnored private let pieces: (any PieceHearing)?
-    @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored private let releaseDeadline: Duration
-    @ObservationIgnored private let logger = Logger.app
+    private let recognizer: any SpeechRecognizing
+    private let pieces: (any PieceHearing)?
+    private let clock: any Clock<Duration>
+    private let releaseDeadline: Duration
+    private let logger = Logger.app
 
     init(
         recognizer: any SpeechRecognizing, pieces: (any PieceHearing)?,
@@ -77,12 +75,6 @@ final class RecognizerLine {
     // ADR 0001 D28
     func join() -> Turn {
         Turn.join(&turns)
-    }
-
-    private func holdRecognizer() {
-        let holder: RecognizerHolder =
-            if takesHold { .takes } else if remote != nil { .remote } else { .nobody }
-        if holder != recognizerHolder { recognizerHolder = holder }
     }
 
     // ADR 0001 D75
@@ -130,26 +122,22 @@ final class RecognizerLine {
             answer.yield(heard)
             answer.finish()
         }
-        let request = RemoteRequest(id: id, hearing: hearing, answer: answer)
-        remote = request
+        remote = RemoteRequest(id: id, hearing: hearing, answer: answer)
         // ADR 0001 D77
         let deadline = Task { [clock, releaseDeadline, logger] in
             var opened = lengths.makeAsyncIterator()
             guard let audio = await opened.next() else { return }
             try? await clock.sleep(for: audio + releaseDeadline)
-            guard !Task.isCancelled, remote?.id == request.id else { return }
+            guard !Task.isCancelled, remote?.id == id else { return }
             logger.error(
-                "remote request \(request.id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s past its audio, cancelling it"
+                "remote request \(id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s past its audio, cancelling it"
             )
             handOverRemote(answering: .stuck)
         }
-        var answered: Result<FileFeed.Heard, TranscribeFailure>?
-        for await first in answers {
-            answered = first
-            break
-        }
+        var first = answers.makeAsyncIterator()
+        let answered = await first.next()
         deadline.cancel()
-        if answered == nil, remote?.id == request.id { handOverRemote() }
+        if answered == nil, remote?.id == id { handOverRemote() }
         return answered ?? .failure(.cancelled)
     }
 
@@ -191,7 +179,7 @@ final class RecognizerLine {
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
-        if await allPutAway() == .stuck { return .stuck }
+        guard await allPutAway() else { return .stuck }
         guard !Task.isCancelled, recognizerHolder == .nobody else { return .busy }
         do {
             return .heard(try await pieces.hear(piece: samples))
@@ -205,14 +193,14 @@ final class RecognizerLine {
     }
 
     // ADR 0001 D74
-    private func allPutAway() async -> PutAway? {
+    private func allPutAway() async -> Bool {
         piecesAwaitingPutAway += 1
         defer { piecesAwaitingPutAway -= 1 }
         for await putAways in Observations({ self.putAways }) {
-            if putAways.values.contains(.stuck) { return .stuck }
-            if putAways.isEmpty { return nil }
+            if putAways.values.contains(.stuck) { return false }
+            if putAways.isEmpty { break }
         }
-        return .running
+        return true
     }
 
     // ADR 0001 D76

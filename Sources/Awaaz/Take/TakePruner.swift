@@ -42,56 +42,44 @@ final class TakePruner {
         guard let store else { return }
         let cutoff = retention.cutoff(now: AppClock.now)
         let meetingCutoff = meetingRetention.cutoff(now: AppClock.now)
-        guard !isTakeInFlight() else {
-            if cutoff != nil || meetingCutoff != nil {
-                logger.info("prune waits for the take in flight")
-            }
-            return
-        }
-        let retention = retention
-        let meetingRetention = meetingRetention
+        guard !isTakeInFlight() else { return }
         let kept = kept(for: retention)
         let stale = AppClock.now.addingTimeInterval(-FixLearner.evidenceWindow)
         pruning = Task {
-            var changedHistory = false
-            defer { if changedHistory { pruned() } }
-            do {
-                let expired = try await Self.expireFixes(in: store, before: stale)
-                if expired > 0 {
-                    logger.info("dropped \(expired) pending fixes too old to count")
-                    changedHistory = true
-                }
-            } catch {
-                logger.error("old pending fixes not dropped: \(error)")
+            let expired = await remove("pending fixes too old to count", from: store) {
+                try $0.expirePendingFixes(before: stale)
             }
+            var removed: [Int?] = [expired ?? 0]
             if let meetingCutoff {
-                do {
-                    let removed = try await Self.deleteMeetings(from: store, before: meetingCutoff)
-                    if removed > 0 {
-                        logger.info(
-                            "removed \(removed) meetings past keeping (\(meetingRetention.rawValue))"
-                        )
-                        changedHistory = true
-                    }
-                } catch {
-                    logger.error("meetings past keeping not removed: \(error)")
-                    // ADR 0007 D124
-                    changedHistory = true
-                }
+                removed.append(
+                    await remove("meetings past keeping", from: store) {
+                        try $0.deleteMeetings(startedBefore: meetingCutoff)
+                    })
             }
-            guard let cutoff else { return }
-            do {
-                let removed = try await Self.delete(from: store, before: cutoff, keeping: kept)
-                if removed > 0 {
-                    logger.info("removed \(removed) takes past keeping (\(retention.rawValue))")
-                    changedHistory = true
+            if let cutoff {
+                let takes = await remove("takes past keeping", from: store) {
+                    try $0.deleteTakes(startedBefore: cutoff, keeping: kept)
                 }
-                scheduleWake(store: store)
-            } catch {
-                logger.error("takes past keeping not removed: \(error)")
-                // ADR 0007 D124
-                changedHistory = true
+                removed.append(takes)
+                if takes != nil { scheduleWake(store: store) }
             }
+            // ADR 0007 D124
+            if removed.contains(where: { $0 != 0 }) { pruned() }
+        }
+    }
+
+    private func remove(
+        _ what: String, from store: TakeStore,
+        _ delete: @escaping @Sendable (TakeStore) throws -> Int
+    ) async -> Int? {
+        do {
+            // ADR 0012 D75
+            let removed = try await store.onQueue(delete)
+            if removed > 0 { logger.info("removed \(removed) \(what, privacy: .public)") }
+            return removed
+        } catch {
+            logger.error("\(what, privacy: .public) not removed: \(error)")
+            return nil
         }
     }
 
@@ -120,29 +108,6 @@ final class TakePruner {
             guard !Task.isCancelled else { return }
             self?.prune()
         }
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func delete(
-        from store: TakeStore, before cutoff: Date, keeping kept: UUID?
-    ) async throws -> Int {
-        try await store.onQueue { store in
-            try store.deleteTakes(startedBefore: cutoff, keeping: kept)
-        }
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func deleteMeetings(
-        from store: TakeStore, before cutoff: Date
-    ) async throws -> Int {
-        try await store.onQueue { store in try store.deleteMeetings(startedBefore: cutoff) }
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func expireFixes(
-        in store: TakeStore, before date: Date
-    ) async throws -> Int {
-        try await store.onQueue { store in try store.expirePendingFixes(before: date) }
     }
 
     // ADR 0001 D59

@@ -286,7 +286,7 @@ Drain what the tap already handed over, so the recognizer sees every buffer and 
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishRecognition)
 
-Read before anyone sees the text, while the next take still waits its turn. Awaited into a local first: `sessions[id]?.flag = await ...` holds the session's entry open across the await, and an update landing meanwhile is then written over with a stale copy whose heard words were already freed, a crash when the take ends.
+Read before anyone sees the text, while the next take still waits its turn. Awaited into a local first: a write such as `sessions[id]?.flag = await ...` held the session's entry open, when sessions were structs in a dictionary, across the await, and an update landing meanwhile was then written over with a stale copy whose heard words were already freed, a crash when the take ends.
 
 ### D49. Takes insert in the order said
 
@@ -308,7 +308,7 @@ A paste by hand put the words where the person wanted them; the card goes.
 
 ### D52. Resumed carry shows its caption again
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.resumeCarryIfIdle)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
 The pill moved on to the take said over the carry; it says so again.
 
@@ -338,7 +338,7 @@ Stops whatever the take has running and forgets it, letting every take waiting b
 
 ### D57. Each take has its own release deadline
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startDeadline)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.stopCapture(take:))
 
 Drops the take if it is still running `releaseDeadline` after its release, with a caption saying so, and lets the next take have the microphone and the recognizer. A take once stayed on Writing for six minutes behind a model compile (2026-10-20) and was dropped only when the next press found it; now it ends on its own.
 
@@ -388,7 +388,7 @@ The abandoned finish returns as soon as its cancel begins, while the engine stil
 
 Where: `Sources/Awaaz/Take/RecognizerLine.swift` (RecognizerLine.RecognizerHolder)
 
-The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) joins the same recognizer line a take joins, and `RecognizerLine` keeps who holds the recognizer: any take holds it while the take coordinator has one in `sessions`, which the coordinator tells the line through `takesHold`, else a remote request still hearing in the line's `remote`, else nobody; a cancelled request hands it over at once and is put away like an ended take (D75). A meeting's piece holds no session and never holds the recognizer (D71). The holder is stored and observable, set whenever either changes, so a meeting can wait for it to be nobody without polling (ADR 0017 D16). A remote request or a piece that arrives while anyone holds it is answered busy at once; neither queues behind a take. A remote request is also answered busy while a meeting ends or a cancelled request is still being put away (D75).
+The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) joins the same recognizer line a take joins, and `RecognizerLine` keeps who holds the recognizer: any take holds it while the take coordinator has one in `sessions`, which the coordinator tells the line through `takesHold`, else a remote request still hearing in the line's `remote`, else nobody; a cancelled request hands it over at once and is put away like an ended take (D75). A meeting's piece holds no session and never holds the recognizer (D71). The holder is worked out from those two, which are observable, so a meeting can wait for it to be nobody without polling (ADR 0017 D16). A remote request or a piece that arrives while anyone holds it is answered busy at once; neither queues behind a take. A remote request is also answered busy while a meeting ends or a cancelled request is still being put away (D75).
 
 ### D67. A press takes the recognizer back from a remote request
 
@@ -458,15 +458,15 @@ A remote request ended only when its hearing did, or when a press or a meeting's
 
 ### D78. A take blocks Undo Last Take only until its text lands
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.undoLastTake, TakeCoordinator.hasTakeOnItsWay, TakeCoordinator.isOnItsWay(_:)), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.undoWaitsCaption), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.undoPressedAsThePasteLandsUndoesIt, TakeCoordinatorLearningTests.undoPressedWhileATakeIsOnItsWaySaysSoAndKeepsTheText), `Tests/AwaazTests/TakeFakes.swift` (PasteLog.afterNextPaste(_:))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.undoLastTake), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.undoWaitsCaption), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.undoPressedAsThePasteLandsUndoesIt, TakeCoordinatorLearningTests.undoPressedWhileATakeIsOnItsWaySaysSoAndKeepsTheText), `Tests/AwaazTests/TakeFakes.swift` (PasteLog.afterNextPaste(_:))
 
 Undo Last Take used to wait until no take was open at all, and said nothing when it would not act. A take is pasted, and its receipt kept, before it is saved to the history, so a press in the moments after the text landed was dropped with only a log line: the person saw their text land, pressed undo, and nothing happened, while the receipt stayed for a later press. For the person a take is done once its text has landed; saving it changes nothing on screen. So only a take still on its way to its field blocks undo: one being recorded, heard, written or pasted (armed through inserting). A take being saved, or ending, does not, and the press undoes its paste at once. A take still on its way does block it: undo selects and deletes text through the Accessibility API while a paste posts Command-V into the same field, and a press then may mean the take on screen or the one about to land, so the press is refused rather than guessed. It is never silent: the pill says "Not undone. A take is still running.", and the receipt is kept, since nothing was tried, so a press once the text lands works. That pill replaces the running take's own until the take's next step (a word heard, the release, the paste); in a hands-free take with nothing said for the pill's 3 seconds, the pill leaves until the next word. Holding the press until the take lands was rejected: a hands-free take can run for minutes, and the press would act long after it was made.
 
 ### D79. A session groups its runs and ends in one place
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.CaptureRun, TakeCoordinator.RecognitionRun, TakeCoordinator.SessionTasks, TakeCoordinator.end(take:cancelling:))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.CaptureRun, TakeCoordinator.RecognitionRun, TakeCoordinator.Session.jobs, TakeCoordinator.end(take:cancelling:))
 
-A take's capture and recognition each have several tasks and flags that live and end together, and they were loose fields on the session beside everything else. `CaptureRun` and `RecognitionRun` hold them, and `SessionTasks` holds the tasks the session starts for itself: the lock limit, the deadline and the two reads. A take ended through two functions, one for a cancel and one for a finish, that repeated the same teardown in a different order, so a new task had to be added to both by hand. `end(take:cancelling:)` is the one teardown. Both ways stop the lock limit and the deadline, close the live channel, put the recognizer away (0002 D25, D27), forget the session, resume a carry and let learning show a notice. Only a cancel stops the capture and recognition tasks and logs it, and waits for the microphone and the recognizer before it lets the takes behind it through and removes the audio file; a finish lets the insert turn through at once and removes the file then. `SessionTasks` holds each of its tasks under a `Kind`, and each kind says, in the one switch `stoppedBy`, whether a cancel, a finish, both or neither stop it; `end(take:cancelling:)` cancels the ones its way of ending stops. A new task the session starts is a new kind, so the switch makes whoever adds it choose. The lock limit, the deadline and the two reads (0006 D49) are stopped by both. The switch covers only `SessionTasks`: the capture task, the recognition task and the microphone opening live in `CaptureRun` and `RecognitionRun` and are still cancelled by hand on a cancel, so a task added to either run makes no such choice.
+A take's capture and recognition each have several tasks and flags that live and end together, and they were loose fields on the session beside everything else. `CaptureRun` and `RecognitionRun` hold them, and `Session.jobs` holds the tasks the session starts for itself: the lock limit, the deadline and the two reads. A take ended through two functions, one for a cancel and one for a finish, that repeated the same teardown in a different order, so a new task had to be added to both by hand. `end(take:cancelling:)` is the one teardown. Both ways stop the lock limit and the deadline, close the live channel, put the recognizer away (0002 D25, D27), forget the session, resume a carry and let learning show a notice. Both then wait for the microphone and the recognizer before they let every turn through and remove the audio file. Only a cancel stops the capture and recognition tasks and logs it; a finish also lets the insert turn through and removes the file at once. `Session.jobs` holds each of its tasks under a `Job`, and either way of ending cancels them all: the lock limit, the deadline and the two reads (0006 D49). The capture task, the recognition task and the microphone opening live in `CaptureRun` and `RecognitionRun` and are cancelled by hand, on a cancel only. A `Session` is a class, so a task that outlives its take still holds it: `isOver` says that the take ended, and every step after a wait checks it.
 
 ### D80. The recognizer line has one owner, apart from the take pipeline
 
@@ -476,7 +476,7 @@ Takes, other apps' requests and meeting pieces share one recognizer (D66), and t
 
 ### D81. A take whose microphones are gone ends as if released
 
-Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazCore/TakeEvent.swift` (TakeEvent.captureEnded), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureEnded, TakeCoordinator.Session.lapse), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.delivered), `Tests/AwaazCoreTests/TakeMachineTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
+Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazCore/TakeEvent.swift` (TakeEvent.captureEnded), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureChanged, TakeCoordinator.Session.lapse), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.delivered), `Tests/AwaazCoreTests/TakeMachineTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
 
 When no microphone is left to carry a take on (0003 D225), the capture's stream ends by itself. That was a failure of the take and cancelled it, whatever had been said and even after the release. Now the capture's end is an event of its own: with audio heard it does what the release does, so the words are transcribed, pasted and stored, a hands-free take's lock ends and other audio comes back, and after the release it changes nothing, since the take is already ending. Only a take that heard nothing at all still fails.
 

@@ -218,7 +218,7 @@ What the app's boxes are remembered under: the app, or in a browser, the app and
 
 ### D36. Paused carry resumes when no take runs
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.resumeCarryIfIdle)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
 Starts a paused carry's clock again once no take is running: the take said over it ended without inserting, so did not join it.
 
