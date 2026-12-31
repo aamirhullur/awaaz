@@ -16,14 +16,22 @@ struct DictionaryPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                DictionaryHeader(model: model, defaults: appState.defaults, add: add)
-                sections
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    DictionaryHeader(model: model, defaults: appState.defaults, add: add)
+                    sections
+                }
+                .padding(.horizontal, Brand.Window.pageMargin)
+                .padding(.top, Brand.PageHeader.top)
+                .padding(.bottom, Brand.Window.pageMargin)
             }
-            .padding(.horizontal, Brand.Window.pageMargin)
-            .padding(.top, Brand.PageHeader.top)
-            .padding(.bottom, Brand.Window.pageMargin)
+            // ADR 0011 D204
+            .onChange(of: model.scrollRequest) { _, row in
+                guard let row else { return }
+                proxy.scrollTo(row)
+                model.scrollRequest = nil
+            }
         }
         .disabled(model.store == nil)
         .flavorTitle(Page.dictionary.title)
@@ -81,7 +89,8 @@ struct DictionaryPage: View {
                 remove: { row in
                     apply(
                         (try? DictionaryRows.replacementEdits(from: row, to: nil, among: [])) ?? [])
-                })
+                },
+                reveal: { model.scrollRequest = $0 })
             if let lead = DictionaryRows.healthLead(model.health) {
                 LearnHealthLine(
                     lead: lead, counts: DictionaryLearnSummary.otherCounts(model.health)
@@ -107,12 +116,16 @@ struct DictionaryPage: View {
                 edit: { row in wordSheet = .init(kind: .snippet, row: row) },
                 remove: { row in
                     apply((try? DictionaryRows.snippetEdits(from: row, to: nil, among: [])) ?? [])
-                })
+                },
+                reveal: { model.scrollRequest = $0 })
         case .neverLearn:
-            NeverLearnTable(pairs: model.shownNeverLearn) { pair in
-                refusal = nil
-                model.removeNeverLearn(pair)
-            }
+            NeverLearnTable(
+                pairs: model.shownNeverLearn,
+                remove: { pair in
+                    refusal = nil
+                    model.removeNeverLearn(pair)
+                },
+                reveal: { model.scrollRequest = $0 })
         }
     }
 
