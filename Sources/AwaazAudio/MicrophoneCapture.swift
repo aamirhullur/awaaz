@@ -270,6 +270,11 @@ public final class MicrophoneCapture: AudioCapturing {
 
     /// Checks the microphone grant without prompting and starts `device`, or the default input when nil.
     @concurrent
+    public func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
+        try await start(device: device, from: hostTime())
+    }
+
+    @concurrent
     public func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
         changed: @escaping @Sendable (CaptureChange) -> Void
@@ -613,9 +618,15 @@ public final class MicrophoneCapture: AudioCapturing {
     private func openAside(
         _ device: AudioDevice, as role: CaptureStream.Source, for take: Take
     ) {
-        aside(for: take, as: role) { [self] opening throws(CaptureError) in
-            let input = try startInput(on: device, as: role, through: opening, into: take.stream)
-            return Opened(device: device, input: input, route: take.route)
+        aside(for: take, as: role) { [self] opening in
+            do throws(CaptureError) {
+                let input = try startInput(
+                    on: device, as: role, through: opening, into: take.stream)
+                return Opened(device: device, input: input, route: take.route)
+            } catch {
+                Log.audio.error("an input of a running take did not start: \(error)")
+                return nil
+            }
         } then: { [self] opened in
             if let opened {
                 adopt(opened.input, into: take.id)
@@ -628,20 +639,14 @@ public final class MicrophoneCapture: AudioCapturing {
     // ADR 0003 D95
     private func aside(
         for take: Take, as role: CaptureStream.Source,
-        _ begin: @escaping @Sendable (Opening) throws(CaptureError) -> Opened,
+        _ begin: @escaping @Sendable (Opening) -> Opened?,
         then: @escaping @Sendable (Opened?) -> Void
     ) {
         let opening = Opening(for: take.id, as: role)
         guard change(take.id, { $0.underWay.append(opening) }) != nil else { return }
         // ADR 0012 D65
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let opened: Opened?
-            do throws(CaptureError) {
-                opened = try begin(opening)
-            } catch {
-                Log.audio.error("an input of a running take did not start: \(error)")
-                opened = nil
-            }
+            let opened = begin(opening)
             devices.async { [self] in
                 guard conclude(opening) else { return close(opened?.input) }
                 then(opened)
@@ -716,9 +721,9 @@ public final class MicrophoneCapture: AudioCapturing {
         }
         close(take.bridge)
         change(take.id) { $0.bridge = nil }
-        aside(for: take, as: .microphone) { [self] opening throws(CaptureError) in
+        aside(for: take, as: .microphone) { [self] opening in
             var route = take.route
-            return try openMicrophone(
+            return try? openMicrophone(
                 next(route.priority, route.left), by: &route, through: opening, into: take.stream)
         } then: { [self] opened in
             guard let opened else {

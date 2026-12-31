@@ -207,69 +207,87 @@ private final class InputWatch: Sendable {
 
     func cancel() {
         queue.async { [self] in
-            state.withLock { state in
-                for (signal, listener) in state.listening {
-                    hal.unlisten(signal, queue, listener)
+            let (listening, ticking) = state.withLock { state in
+                state.isCancelled = true
+                defer {
+                    state.listening = [:]
+                    state.ticking = nil
                 }
-                state.ticking?()
-                state = State(isCancelled: true)
+                return (state.listening, state.ticking)
             }
+            for (signal, listener) in listening {
+                hal.unlisten(signal, queue, listener)
+            }
+            ticking?()
         }
     }
 
     private func look(after cause: Cause) {
-        state.withLock { look(after: cause, in: &$0) }
-    }
-
-    private func look(after cause: Cause, in state: inout State) {
-        guard !state.isCancelled else { return }
+        guard !state.withLock({ $0.isCancelled }) else { return }
         let listed = hal.processes()
         let devices = hal.inputDevices()
-        tick(whileRunning: devices.contains(where: \.isRunning), in: &state)
+        tick(whileRunning: devices.contains(where: \.isRunning))
         let wanted = Self.signals(of: listed, devices: devices.map(\.object))
-        let removed = state.listening.filter { !wanted.contains($0.key) }
-        let before = state.listening.count
-        var refused: Set<HAL.Signal> = []
-        for signal in wanted.subtracting(state.listening.keys) {
+        let (added, removed) = state.withLock { state in
+            (
+                wanted.subtracting(state.listening.keys),
+                state.listening.filter { !wanted.contains($0.key) }
+            )
+        }
+        var made: [HAL.Signal: HAL.Listener] = [:]
+        var refused: [HAL.Signal: OSStatus] = [:]
+        for signal in added {
             let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: .signal(signal)) }
             let status = hal.listen(signal, queue, listener)
             // ADR 0003 D201
             guard status == noErr else {
-                refused.insert(signal)
-                if !state.refused.contains(signal) {
-                    Log.audio.error(
-                        "input use listener failed on \(signal.name, privacy: .public): \(status, privacy: .public)"
-                    )
-                }
+                refused[signal] = status
                 continue
             }
-            state.listening[signal] = listener
+            made[signal] = listener
         }
-        state.refused = refused
-        // ADR 0003 D202
-        let found = state.listening.count == before ? listed : hal.processes()
         for (signal, listener) in removed {
             hal.unlisten(signal, queue, listener)
-            state.listening[signal] = nil
         }
+        let unlogged = state.withLock { state in
+            defer { state.refused = Set(refused.keys) }
+            return refused.filter { !state.refused.contains($0.key) }
+        }
+        for (signal, status) in unlogged {
+            Log.audio.error(
+                "input use listener failed on \(signal.name, privacy: .public): \(status, privacy: .public)"
+            )
+        }
+        // ADR 0003 D202
+        let found = made.isEmpty ? listed : hal.processes()
         let read = Read(
             listed: Set(found.map(\.object)),
             running: Set(devices.filter(\.isRunning).map(\.object)), at: hal.uptime())
-        let use = report(of: found, in: read, after: cause, told: state.told, last: state.last)
-        state.last = read
-        guard use != state.told else { return }
-        state.told = use
-        tell(use)
+        let use = state.withLock { state -> AudioUse? in
+            state.listening.merge(made) { _, new in new }
+            for signal in removed.keys { state.listening[signal] = nil }
+            defer { state.last = read }
+            let use = report(of: found, in: read, after: cause, told: state.told, last: state.last)
+            guard use != state.told else { return nil }
+            state.told = use
+            return use
+        }
+        if let use {
+            tell(use)
+        }
     }
 
     // ADR 0003 D221
-    private func tick(whileRunning running: Bool, in state: inout State) {
-        if !running {
-            state.ticking?()
-            state.ticking = nil
-        } else if state.ticking == nil {
-            state.ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
+    private func tick(whileRunning running: Bool) {
+        let stop = state.withLock { state -> HAL.Action? in
+            guard !running else { return nil }
+            defer { state.ticking = nil }
+            return state.ticking
         }
+        stop?()
+        guard running, state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
+        let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
+        state.withLock { $0.ticking = ticking }
     }
 
     // ADR 0003 D220

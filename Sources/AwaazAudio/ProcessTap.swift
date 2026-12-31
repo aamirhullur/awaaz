@@ -6,20 +6,25 @@ struct TapDevice: Sendable {
     let tap: AudioObjectID
     let device: AudioObjectID
 
-    init(_ description: CATapDescription, named name: String) throws(CaptureError) {
+    enum Failure: Error {
+        case tap(OSStatus)
+        case device(OSStatus)
+    }
+
+    init(_ description: CATapDescription, named name: String) throws(Failure) {
         description.uuid = UUID()
         description.isPrivate = true
         var tap = AudioObjectID(kAudioObjectUnknown)
         var status = AudioHardwareCreateProcessTap(description, &tap)
         guard status == noErr else {
-            throw .engineFailed("\(name) tap not made (\(status))")
+            throw .tap(status)
         }
         var device = AudioObjectID(kAudioObjectUnknown)
         status = AudioHardwareCreateAggregateDevice(
             Self.aggregate(of: description, named: name), &device)
         guard status == noErr else {
             AudioHardwareDestroyProcessTap(tap)
-            throw .engineFailed("\(name) tap's device not made (\(status))")
+            throw .device(status)
         }
         self.tap = tap
         self.device = device
@@ -53,7 +58,16 @@ final class ProcessTap: CaptureSource {
         let description = CATapDescription(monoMixdownOfProcesses: processes)
         // ADR 0003 D187
         description.muteBehavior = .unmuted
-        let tapped = try TapDevice(description, named: "Awaaz Call")
+        let tapped: TapDevice
+        do throws(TapDevice.Failure) {
+            tapped = try TapDevice(description, named: "Awaaz Call")
+        } catch {
+            switch error {
+            case .tap(let status): throw .engineFailed("call tap not made (\(status))")
+            case .device(let status):
+                throw .engineFailed("call tap's device not made (\(status))")
+            }
+        }
         do throws(CaptureError) {
             // ADR 0003 D233
             input = try DeviceInput(

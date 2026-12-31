@@ -214,10 +214,15 @@ public final class OtherAudioMuter: OtherAudioMuting {
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: sparing)
         description.muteBehavior = muting ? .muted : .unmuted
         let tapped: TapDevice
-        do throws(CaptureError) {
+        do throws(TapDevice.Failure) {
             tapped = try TapDevice(description, named: "Awaaz Other Audio")
         } catch {
-            Log.audio.error("other audio tap could not be made: \(error, privacy: .public)")
+            switch error {
+            case .tap(let status):
+                Log.audio.error("other audio tap could not be made: \(status, privacy: .public)")
+            case .device(let status):
+                Log.audio.error("other audio tap could not be read: \(status, privacy: .public)")
+            }
             return nil
         }
         var active = Active(tapped: tapped)

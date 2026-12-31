@@ -22,35 +22,51 @@ public struct TakeRecorder {
     public static let reservedSeconds: Float64 = 120
 
     /// Creates the file and a converter from `sourceFormat`, the format the appended buffers arrive in.
-    public init(url: URL, sourceFormat: AVAudioFormat) throws {
+    public init(url: URL, sourceFormat: AVAudioFormat) throws(RecordingError) {
         guard
             let client = AVAudioFormat(
                 commonFormat: .pcmFormatInt16, sampleRate: FormatConverter.sampleRate, channels: 1,
                 interleaved: true)
         else {
-            throw RecordingError.cannotCreate(url, "no 16 kHz Int16 format")
+            throw .cannotCreate(url, "no 16 kHz Int16 format")
         }
         handle = try Handle(url: url, client: client)
-        converter = try FormatConverter(from: sourceFormat, to: client)
+        do {
+            converter = try FormatConverter(from: sourceFormat, to: client)
+        } catch {
+            throw .cannotConvert(error)
+        }
         self.url = url
     }
 
     /// Converts one buffer in the source format and appends it.
-    public mutating func append(_ buffer: AVAudioPCMBuffer) throws {
-        let converted = try converter.convert(buffer)
+    public mutating func append(_ buffer: AVAudioPCMBuffer) throws(RecordingError) {
+        let converted: AVAudioPCMBuffer
+        do {
+            converted = try converter.convert(buffer)
+        } catch {
+            throw .cannotConvert(error)
+        }
         try write(converted)
     }
 
     /// Appends the audio of a captured buffer.
-    public mutating func append(_ captured: CapturedBuffer) throws {
+    public mutating func append(_ captured: CapturedBuffer) throws(RecordingError) {
         try append(captured.buffer)
     }
 
     /// Writes the frames the resampler still holds and closes the file so its header is complete. Appending afterwards throws.
-    public mutating func finish() throws {
-        guard handle.isOpen else { throw RecordingError.finished(url) }
+    public mutating func finish() throws(RecordingError) {
+        guard handle.isOpen else {
+            throw .finished(url)
+        }
         defer { handle.close() }
-        let tail = try converter.flush()
+        let tail: AVAudioPCMBuffer
+        do {
+            tail = try converter.flush()
+        } catch {
+            throw .cannotConvert(error)
+        }
         try write(tail)
     }
 
