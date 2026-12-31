@@ -47,11 +47,12 @@ import Testing
         "AwaazCore/AccessibilityStart.swift": (
             2,
             "the focused application on the main thread only, looked up there for each request "
-                + "AccessibilityRequests runs off it; the ring and drop hit tests in a detached "
+                + "AccessibilityRequests runs off it, by the attribute read the take's context and "
+                + "screen words share (AwaazContext); the ring and drop hit tests in a detached "
                 + "task after OwnWindows (ADR 0005 D255)"
         ),
         "AwaazContext/SystemAccessibility.swift": (
-            2,
+            1,
             "the window's text for screen words, off the main thread (screenWords); the take's "
                 + "context at hotkey down is still read on the main actor (#4)"
         ),
@@ -119,16 +120,15 @@ import Testing
     static let processWaits: [String: SourceScan.Review] = [
         "AwaazContext/SystemAccessibility.swift": .init(
             [
-                "AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let values = values as? [AnyObject], values.count == 4",
-                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
+                "AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let values = values as? [AnyObject], values.count == 4"
             ],
             "reads a window's text; the take's screen and window words run it through Blocking.run"),
         "AwaazCore/AccessibilityStart.swift": .init(
             [
-                "AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID()",
+                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
                 "AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)",
             ],
-            "the focused application, on the main thread only, and the ring and drop hit tests, which the carry outline and the take run through Blocking.run (ADR 0005 D255)"
+            "the focused application, on the main thread only, the attribute read the take's context shares, and the ring and drop hit tests, which the carry outline and the take run through Blocking.run (ADR 0005 D255)"
         ),
         "AwaazInsert/LandingFinder.swift": .init(
             [

@@ -68,7 +68,7 @@ Reversed onto the stack, so the first child is walked first.
 
 ### D16. Type id check guards unsafeDowncast
 
-Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility element attribute)
+Where: `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart.element(_:_:))
 
 The type id check above is the invariant the downcast relies on.
 

@@ -23,16 +23,27 @@ public enum AccessibilityStart {
         guard pthread_main_np() != 0 else { return focusedPID.flatMap(app) }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, messagingTimeout)
-        var value: CFTypeRef?
-        guard
-            AXUIElementCopyAttributeValue(
-                system, kAXFocusedApplicationAttribute as CFString, &value) == .success,
-            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
-        else { return nil }
-        // ADR 0005 D44
-        let focused = unsafeDowncast(value, to: AXUIElement.self)
+        guard let focused = element(system, kAXFocusedApplicationAttribute) else { return nil }
         AXUIElementSetMessagingTimeout(focused, messagingTimeout)
         return focused
+    }
+
+    /// The attribute `name` of `element`, nil when the app does not answer or has none.
+    public static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+            return nil
+        }
+        return value
+    }
+
+    /// The attribute `name` of `element` as another element, nil when it is not one.
+    public static func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = attribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        // ADR 0005 D44
+        // ADR 0006 D16
+        return unsafeDowncast(value, to: AXUIElement.self)
     }
 
     /// The focused application's process. AccessibilityRequests calls it on the main actor, where the system-wide element is asked and a request that Awaaz answers is safe.
