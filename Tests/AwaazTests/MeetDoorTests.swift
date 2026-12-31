@@ -59,16 +59,17 @@ import Testing
     @Test func withTheSwitchOffTheAppTakesNoSignalAndTurningItOffEndsTheCall() async throws {
         try await withApp { app in
             let calls = app.meetings.meet
-            AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
+            let hearing = AppHearing(app: app)
+            hearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1)
             #expect(calls.meetings.isEmpty)
             app.settings.otherAppsMay = [.meetNames]
-            AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
-            AppHearing.meet(.speaking(name: "Ada Ode", start: 1000), call: 1, in: app)
+            hearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1)
+            hearing.meet(.speaking(name: "Ada Ode", start: 1000), call: 1)
             #expect(calls.live?.turns.count == 1)
             app.settings.otherAppsMay = []
             #expect(calls.live == nil)
             #expect(calls.meetings.allSatisfy { $0.signals.turns.allSatisfy { $0.end != nil } })
-            AppHearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1, in: app)
+            hearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1)
             #expect(calls.live == nil)
         }
     }

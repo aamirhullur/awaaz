@@ -54,16 +54,15 @@ final class Presence {
             NSWindow.didMiniaturizeNotification,
             NSWindow.willCloseNotification,
         ]
-        for name in names {
-            observers.append(
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    let window = note.object as? NSWindow
-                    let closing = note.name == NSWindow.willCloseNotification
-                    MainActor.assumeIsolated {
-                        guard let window, Self.isReal(window) else { return }
-                        self?.windowsChanged(closing: closing ? window : nil)
-                    }
-                })
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let window = note.object as? NSWindow
+                let closing = note.name == NSWindow.willCloseNotification
+                MainActor.assumeIsolated {
+                    guard let window, Self.isReal(window) else { return }
+                    self?.windowsChanged(closing: closing ? window : nil)
+                }
+            }
         }
         windowsChanged(closing: nil)
         applyPolicy()
@@ -83,12 +82,11 @@ final class Presence {
         }
         NSApplication.shared.activate()
         for window in NSApplication.shared.windows where Self.isReal(window) {
-            if let id {
-                guard window.identifier?.rawValue.hasPrefix(id) == true else { continue }
-            } else {
-                // ADR 0010 D40
-                guard window.isVisible || window.isMiniaturized else { continue }
-            }
+            // ADR 0010 D40
+            let comesForward =
+                id.map { window.identifier?.rawValue.hasPrefix($0) == true }
+                ?? (window.isVisible || window.isMiniaturized)
+            guard comesForward else { continue }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }
