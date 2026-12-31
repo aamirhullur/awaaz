@@ -91,10 +91,7 @@ public final class MicrophoneCapture: AudioCapturing {
 
         @discardableResult
         func leaveBehind() -> Set<String> {
-            tried.withLock { tried in
-                defer { tried = nil }
-                return tried ?? []
-            }
+            tried.withLock { $0.take() ?? [] }
         }
     }
 
@@ -382,14 +379,10 @@ public final class MicrophoneCapture: AudioCapturing {
             }
         }
         // ADR 0012 D65
-        return await Blocking.run(on: devices) { [self] in end(with: nil) ?? endedByItself() }
-    }
-
-    // ADR 0003 D227
-    private func endedByItself() -> CaptureSummary? {
-        state.withLock { state -> CaptureSummary? in
-            defer { state.endedByItself = nil }
-            return state.endedByItself
+        // ADR 0003 D227
+        return await Blocking.run(on: devices) { [self] in
+            let ended = end(with: nil)
+            return ended ?? state.withLock { $0.endedByItself.take() }
         }
     }
 
@@ -487,12 +480,7 @@ public final class MicrophoneCapture: AudioCapturing {
     }
 
     private func closeReady() {
-        guard
-            let old = ready.withLock({ ready -> Ready? in
-                defer { ready = nil }
-                return ready
-            })
-        else { return }
+        guard let old = ready.withLock({ $0.take() }) else { return }
         close(old.input)
         Log.audio.info("ready microphone closed")
     }

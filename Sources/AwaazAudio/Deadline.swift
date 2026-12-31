@@ -17,9 +17,6 @@ public enum Deadline {
             timing.cancel()
             answer.finish()
         }
-        for await first in answers {
-            return first
-        }
-        return nil
+        return await answers.first { _ in true } ?? nil
     }
 }

@@ -160,10 +160,7 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
     }
 
     private func dropNext() {
-        let dropped = state.withLock { state -> (any CaptureSource)? in
-            defer { state.next = nil }
-            return state.next?.opened?.source
-        }
+        let dropped = state.withLock { $0.next.take()?.opened?.source }
         dropped?.stop()
     }
 

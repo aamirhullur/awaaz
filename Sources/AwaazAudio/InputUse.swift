@@ -279,13 +279,11 @@ private final class InputWatch: Sendable {
 
     // ADR 0003 D221
     private func tick(whileRunning running: Bool) {
-        let stop = state.withLock { state -> HAL.Action? in
-            guard !running else { return nil }
-            defer { state.ticking = nil }
-            return state.ticking
+        guard running else {
+            state.withLock { $0.ticking.take() }?()
+            return
         }
-        stop?()
-        guard running, state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
+        guard state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
         let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
         state.withLock { $0.ticking = ticking }
     }

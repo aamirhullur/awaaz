@@ -362,8 +362,7 @@ final class LineSocket: Sendable {
             // ADR 0015 D16
             let ahead = io.outboxBytes - (io.outbox.last?.bytes.count ?? 0)
             guard ahead < Self.lowWater else { return (nil, false) }
-            defer { io.drained = nil }
-            return (io.drained, io.phase == .finishing && io.outbox.isEmpty)
+            return (io.drained.take(), io.phase == .finishing && io.outbox.isEmpty)
         }
         drained?()
         if flushed == .failed || finished { shut() }

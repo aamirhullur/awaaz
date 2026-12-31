@@ -108,12 +108,7 @@ final class DeviceInput: Sendable {
         if Thread.isMainThread {
             Log.audio.fault("an input was stopped on the main thread, which it can block")
         }
-        guard
-            let stopped = running.withLock({ running in
-                defer { running = nil }
-                return running
-            })
-        else { return }
+        guard let stopped = running.withLock({ $0.take() }) else { return }
         // ADR 0003 D232
         stopped.consumer.flush()
         stopped.watcher.cancel()

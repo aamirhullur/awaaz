@@ -135,8 +135,7 @@ public final class HotkeyMonitor: Sendable {
             state.tap = nil
             state.runLoop = nil
             state.reader = KeyEdgeReader(hotkey: hotkey)
-            defer { state.continuation = nil }
-            return state.continuation
+            return state.continuation.take()
         }
         continuation?.finish()
     }
