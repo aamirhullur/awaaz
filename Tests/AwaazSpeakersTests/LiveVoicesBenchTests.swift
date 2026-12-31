@@ -250,9 +250,8 @@ struct LiveVoicesBenchTests {
         mutating func finish() async throws -> SpeakerSorting {
             try await run(final: true)
             let end = Double(feed.received) / Double(WindowFeed.sampleRate)
-            let result = try OfflineDiarizerManager.cluster(
-                findings, psi: models.pldaPsi, config: Self.config)
-            return SpeakerSorting(result, until: end)
+            return try OfflineDiarizerManager.cluster(
+                findings, psi: models.pldaPsi, config: Self.config, until: end)
         }
     }
 
@@ -683,9 +682,8 @@ struct Recluster: LiveRule {
             return
         }
         let end = last.offset + 10
-        let result = try OfflineDiarizerManager.cluster(
-            windows, psi: models.pldaPsi, config: .default)
-        let fresh = SpeakerSorting(result, until: end)
+        let fresh = try OfflineDiarizerManager.cluster(
+            windows, psi: models.pldaPsi, config: .default, until: end)
         runs += 1
         let ids = Array(0..<made)
         var shared = (0..<fresh.speakers).map { _ in [Double](repeating: 0, count: ids.count) }

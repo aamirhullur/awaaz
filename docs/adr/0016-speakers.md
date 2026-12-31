@@ -44,9 +44,9 @@ A window of zeros hears no one (`silenceHearsNoOne` checks it on the models), an
 
 ### D7. One clustering at the end, over the same windows
 
-Where: `Sources/AwaazSpeakers/WindowFeed.swift` (ready), `SpeakerPass.swift` (cluster), `SpeakerSorting.swift` (init)
+Where: `Sources/AwaazSpeakers/WindowFeed.swift` (ready), `SpeakerPass.swift` (cluster), `SpeakerSorting.swift` (init, SpeakerSpan.startsBefore)
 
-At the finish, the windows that start before the end of the call and run past it are run with the missing samples read as zeros, as the whole-file pass pads its last windows. The findings are clustered once, by upstream's own code. Spans are clipped to the call's end, and speakers are numbered by when each first speaks, so the numbers read in order down a transcript.
+At the finish, the windows that start before the end of the call and run past it are run with the missing samples read as zeros, as the whole-file pass pads its last windows. The findings are clustered once, by upstream's own code. Spans are clipped to the call's end, and speakers are numbered by when each first speaks, so the numbers read in order down a transcript. Spans that differ only in their speaker keep upstream's order, which compares its names as text: S1, S10, S2.
 
 ### D8. Heavy work off the caller; one call at a time
 

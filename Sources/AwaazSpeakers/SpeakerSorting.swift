@@ -26,29 +26,20 @@ public struct SpeakerSorting: Equatable, Sendable {
     }
 
     // ADR 0016 D7
-    init(_ result: DiarizationResult, until end: TimeInterval) {
-        let heard = result.segments.compactMap {
-            segment -> (id: String, start: Double, end: Double)? in
-            let start = max(0, Double(segment.startTimeSeconds))
-            let stop = min(end, Double(segment.endTimeSeconds))
-            return stop > start ? (segment.speakerId, start, stop) : nil
+    init(_ heard: [SpeakerSpan], centroids: [Int: [Float]], until end: TimeInterval) {
+        let clipped = heard.map {
+            SpeakerSpan(start: max(0, $0.start), end: min(end, $0.end), speaker: $0.speaker)
         }
-        .sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
-        var numbers: [String: Int] = [:]
-        var spans: [SpeakerSpan] = []
-        var speech: [TimeInterval] = []
-        var centroids: [[Float]] = []
-        for span in heard {
-            let speaker = numbers[span.id] ?? speech.count
-            if speaker == speech.count {
-                numbers[span.id] = speaker
-                speech.append(0)
-                centroids.append(result.speakerDatabase[span.id] ?? [])
-            }
-            spans.append(SpeakerSpan(start: span.start, end: span.end, speaker: speaker))
+        .filter { $0.end > $0.start }.sorted(by: SpeakerSpan.startsBefore)
+        var order: [Int] = []
+        for span in clipped where !order.contains(span.speaker) { order.append(span.speaker) }
+        var speech = [TimeInterval](repeating: 0, count: order.count)
+        let spans = clipped.map { span in
+            let speaker = order.firstIndex(of: span.speaker) ?? 0
             speech[speaker] = speech[speaker] + span.end - span.start
+            return SpeakerSpan(start: span.start, end: span.end, speaker: speaker)
         }
-        self.init(spans: spans, speech: speech, centroids: centroids)
+        self.init(spans: spans, speech: speech, centroids: order.map { centroids[$0] ?? [] })
     }
 }
 
@@ -66,6 +57,11 @@ public struct SpeakerSpan: Equatable, Sendable {
         self.start = start
         self.end = end
         self.speaker = speaker
+    }
+
+    // ADR 0016 D7
+    static func startsBefore(_ lhs: SpeakerSpan, _ rhs: SpeakerSpan) -> Bool {
+        (lhs.start, lhs.end, "\(lhs.speaker + 1)") < (rhs.start, rhs.end, "\(rhs.speaker + 1)")
     }
 
     static func speaker(

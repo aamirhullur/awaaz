@@ -24,20 +24,3 @@ struct OfflineDiarizerConfig: Sendable {
 
     static let `default` = OfflineDiarizerConfig()
 }
-
-struct TimedSpeakerSegment: Sendable {
-    let speakerId: String
-    let startTimeSeconds: Float
-    var endTimeSeconds: Float
-
-    /// By start, then end, then speaker as text (S10 before S2).
-    static func startsBefore(_ lhs: TimedSpeakerSegment, _ rhs: TimedSpeakerSegment) -> Bool {
-        (lhs.startTimeSeconds, lhs.endTimeSeconds, lhs.speakerId)
-            < (rhs.startTimeSeconds, rhs.endTimeSeconds, rhs.speakerId)
-    }
-}
-
-struct DiarizationResult: Sendable {
-    let segments: [TimedSpeakerSegment]
-    var speakerDatabase: [String: [Float]] = [:]
-}

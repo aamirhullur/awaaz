@@ -8,7 +8,7 @@ enum OfflineReconstruction {
     /// one with too little speech of their own to tell.
     static func segments(
         windows: [WindowAnalysis], clusters: [[Int?]], clusterCount: Int, minDuration: Double
-    ) -> [TimedSpeakerSegment] {
+    ) -> [SpeakerSpan] {
         guard let duration = windows.first?.frameDuration else { return [] }
         let end = windows.reduce(0) { max($0, $1.offset + Double($1.mask.count) * duration) }
         let frames = max(1, Int((end / duration).rounded(.up)))
@@ -31,14 +31,13 @@ enum OfflineReconstruction {
 
         var isActive = [Bool](repeating: false, count: clusterCount)
         var started = [Double?](repeating: nil, count: clusterCount)
-        var found: [TimedSpeakerSegment] = []
+        var found: [SpeakerSpan] = []
         func stop(_ cluster: Int, at end: Double) {
             guard let start = started[cluster] else { return }
             started[cluster] = nil
             found.append(
-                TimedSpeakerSegment(
-                    speakerId: "S\(cluster + 1)", startTimeSeconds: Float(start),
-                    endTimeSeconds: Float(end)))
+                SpeakerSpan(
+                    start: Double(Float(start)), end: Double(Float(end)), speaker: cluster))
         }
         for frame in 0..<frames {
             let row = frame * clusterCount
@@ -69,18 +68,18 @@ enum OfflineReconstruction {
             stop(cluster, at: Double(frames - 1) * duration + duration)
         }
 
-        var merged: [TimedSpeakerSegment] = []
-        for segment in found.sorted(by: TimedSpeakerSegment.startsBefore) {
-            if let last = merged.last, last.speakerId == segment.speakerId,
-                Double(segment.startTimeSeconds) - Double(last.endTimeSeconds) <= 0.1
+        var merged: [SpeakerSpan] = []
+        for segment in found.sorted(by: SpeakerSpan.startsBefore) {
+            if let last = merged.last, last.speaker == segment.speaker,
+                segment.start - last.end <= 0.1
             {
-                merged[merged.count - 1].endTimeSeconds = max(
-                    last.endTimeSeconds, segment.endTimeSeconds)
+                merged[merged.count - 1] = SpeakerSpan(
+                    start: last.start, end: max(last.end, segment.end), speaker: last.speaker)
             } else {
                 merged.append(segment)
             }
         }
-        return merged.filter { $0.endTimeSeconds - $0.startTimeSeconds >= Float(minDuration) }
-            .sorted(by: TimedSpeakerSegment.startsBefore)
+        return merged.filter { Float($0.end) - Float($0.start) >= Float(minDuration) }
+            .sorted(by: SpeakerSpan.startsBefore)
     }
 }

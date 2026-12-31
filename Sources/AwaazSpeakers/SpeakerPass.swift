@@ -135,9 +135,9 @@ public final class SpeakerPass: VoiceSorting {
         until end: TimeInterval
     ) async throws -> SpeakerSorting {
         try Task.checkCancellation()
-        let result = try OfflineDiarizerManager.cluster(
-            findings, psi: models.pldaPsi, config: config)
+        let sorting = try OfflineDiarizerManager.cluster(
+            findings, psi: models.pldaPsi, config: config, until: end)
         try Task.checkCancellation()
-        return SpeakerSorting(result, until: end)
+        return sorting
     }
 }

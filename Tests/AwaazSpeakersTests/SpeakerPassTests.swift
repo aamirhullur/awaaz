@@ -43,9 +43,9 @@ struct SpeakerPassTests {
             let batch = stride(from: first, to: min(first + 10 * step, track.count), by: step)
             windows += try await SpeakerPass.analyze(audio, windows: Array(batch), models: models)
         }
-        let result = try OfflineDiarizerManager.cluster(
-            windows, psi: models.pldaPsi, config: .default)
-        return SpeakerSorting(result, until: Double(track.count) / Double(Self.rate))
+        return try OfflineDiarizerManager.cluster(
+            windows, psi: models.pldaPsi, config: .default,
+            until: Double(track.count) / Double(Self.rate))
     }
 
     private func feed(_ pass: SpeakerPass, _ audio: ArraySlice<Float>, at start: Int) async throws {

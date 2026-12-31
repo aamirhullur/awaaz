@@ -8,8 +8,9 @@ enum OfflineDiarizerManager {
     /// Who speaks when over all the windows of a call, and each speaker's voice; some window holds a
     /// voice. It reads no audio. ADR 0016 D2
     static func cluster(
-        _ windows: [WindowAnalysis], psi: [Double], config: OfflineDiarizerConfig
-    ) throws -> DiarizationResult {
+        _ windows: [WindowAnalysis], psi: [Double], config: OfflineDiarizerConfig,
+        until end: Double
+    ) throws -> SpeakerSorting {
         let voices = windows.flatMap(\.voices)
         let finite = voices.filter { $0.embedding.allSatisfy(\.isFinite) }
         let training = finite.isEmpty ? voices : finite
@@ -29,22 +30,21 @@ enum OfflineDiarizerManager {
             }
             return sum.map { $0 / total }
         }
-        let segments = OfflineReconstruction.segments(
+        let spans = OfflineReconstruction.segments(
             windows: windows, clusters: assign(windows, to: centroids),
             clusterCount: centroids.count, minDuration: config.minSegmentDuration)
 
-        var database: [String: [Float]] = [:]
+        var voicesHeard: [Int: [Float]] = [:]
         for (cluster, centroid) in centroids.enumerated() {
-            let id = "S\(cluster + 1)"
-            let count = segments.count(where: { $0.speakerId == id })
+            let count = spans.count(where: { $0.speaker == cluster })
             guard count > 0 else { continue }
             // Upstream averages one copy per segment; added up one by one, the rounding is its own.
             let scale = 1 / Float(count)
-            database[id] = centroid.map { value in
+            voicesHeard[cluster] = centroid.map { value in
                 (0..<count).reduce(Float(0)) { sum, _ in sum + Float(value) } * scale
             }
         }
-        return DiarizationResult(segments: segments, speakerDatabase: database)
+        return SpeakerSorting(spans, centroids: voicesHeard, until: end)
     }
 
     /// The cluster of each window's speakers. As pyannote's `constrained_argmax`, the speakers of

@@ -54,9 +54,15 @@ import Testing
         #expect((spoken > 0) == (call.windows > 0))
     }
 
+    static func bits(_ span: SpeakerSpan) -> [String] {
+        ["S\(span.speaker + 1)"] + [span.start, span.end].map { String($0.bitPattern) }
+    }
+
     static func bits(_ segment: TimedSpeakerSegment) -> [String] {
         [segment.speakerId]
-            + [segment.startTimeSeconds, segment.endTimeSeconds].map { String($0.bitPattern) }
+            + [segment.startTimeSeconds, segment.endTimeSeconds].map {
+                String(Double($0).bitPattern)
+            }
     }
 
     struct Seeded: RandomNumberGenerator {

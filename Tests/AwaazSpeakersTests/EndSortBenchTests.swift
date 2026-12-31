@@ -288,10 +288,8 @@ struct EndSortBenchTests {
                     "BENCH | \(call.name) | \(channel.rawValue) | \(findings.count) windows, \(findings.reduce(0) { $0 + $1.voices.count }) embeddings in \(Bench.format(work)) s | \(Self.separation(findings, lines: lines))"
                 )
                 for setting in Self.settings {
-                    let sorting = SpeakerSorting(
-                        try OfflineDiarizerManager.cluster(
-                            findings, psi: models.pldaPsi, config: setting.config),
-                        until: end)
+                    let sorting = try OfflineDiarizerManager.cluster(
+                        findings, psi: models.pldaPsi, config: setting.config, until: end)
                     let labels = lines.map { sorting.speaker(from: $0.start, to: $0.end) }
                     let perVoice = Dictionary(grouping: labels.compactMap { $0 }, by: { $0 })
                         .values.map(\.count).sorted(by: >)

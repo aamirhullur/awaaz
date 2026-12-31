@@ -3,6 +3,13 @@ import Foundation
 @testable import AwaazSpeakers
 
 // ADR 0016 D33
+struct TimedSpeakerSegment {
+    let speakerId: String
+    let startTimeSeconds: Float
+    let endTimeSeconds: Float
+}
+
+// ADR 0016 D33
 struct NestedReconstruction {
     let config: OfflineDiarizerConfig
 

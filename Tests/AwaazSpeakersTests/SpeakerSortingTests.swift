@@ -5,19 +5,14 @@ import Testing
 
 // ADR 0016 D7
 @Suite struct SpeakerSortingTests {
-    private func segment(_ speaker: String, _ start: Float, _ end: Float) -> TimedSpeakerSegment {
-        TimedSpeakerSegment(
-            speakerId: speaker, startTimeSeconds: start, endTimeSeconds: end)
+    private func span(_ speaker: Int, _ start: Double, _ end: Double) -> SpeakerSpan {
+        SpeakerSpan(start: start, end: end, speaker: speaker)
     }
 
     @Test func speakersAreNumberedByFirstSpeech() {
-        let result = DiarizationResult(
-            segments: [
-                segment("S2", 5, 8), segment("S1", 1, 3), segment("S1", 9, 12.5),
-                segment("S3", 11, 12), segment("S2", 0.5, 1),
-            ],
-            speakerDatabase: ["S1": [1, 0], "S2": [0, 1], "S3": [1, 1]])
-        let sorting = SpeakerSorting(result, until: 10)
+        let sorting = SpeakerSorting(
+            [span(1, 5, 8), span(0, 1, 3), span(0, 9, 12.5), span(2, 11, 12), span(1, 0.5, 1)],
+            centroids: [0: [1, 0], 1: [0, 1], 2: [1, 1]], until: 10)
         #expect(
             sorting.spans == [
                 SpeakerSpan(start: 0.5, end: 1, speaker: 0),
@@ -31,9 +26,15 @@ import Testing
     }
 
     @Test func aVoiceWithoutACentroidStillCounts() {
-        let sorting = SpeakerSorting(DiarizationResult(segments: [segment("S1", 0, 2)]), until: 5)
+        let sorting = SpeakerSorting([span(0, 0, 2)], centroids: [:], until: 5)
         #expect(sorting.spans == [SpeakerSpan(start: 0, end: 2, speaker: 0)])
         #expect(sorting.centroids == [[]])
+    }
+
+    @Test func spansAlikeButForTheirSpeakerGoInTheOrderOfUpstreamsNames() {
+        let sorting = SpeakerSorting(
+            [span(1, 0, 2), span(9, 0, 2)], centroids: [1: [1, 0], 9: [0, 1]], until: 5)
+        #expect(sorting.centroids == [[0, 1], [1, 0]])
     }
 
     static let threeVoices = SpeakerSorting(
