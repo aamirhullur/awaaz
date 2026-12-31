@@ -862,8 +862,9 @@ final class TakeCoordinator {
     private static let transcriptEvent = "transcript"
 
     private func release(_ take: Session, _ event: String) {
-        guard step(take, event, { $0.release() }) == true else { return }
+        let ended = step(take, event) { $0.release() }
         show(take)
+        guard ended == true else { return }
         Task { await finish(take) }
     }
 
@@ -931,15 +932,18 @@ final class TakeCoordinator {
         // ADR 0001 D83
         if take.state.stage == .inserting {
             receipt = await insert(take: take)
+            guard !take.isOver else { return }
             step(take, receipt == nil ? "inserted" : "inserted with a receipt") { $0.inserted() }
             show(take)
         }
-        guard !take.isOver else { return }
         await store(receipt: receipt, take: take)
     }
 
     // ADR 0001 D45
     private func rest(_ take: Session) {
+        logger.notice(
+            "take \(take.id, privacy: .public) ended: \(take.state.stage.rawValue, privacy: .public) to idle\(take === self.current ? "" : ", in the background", privacy: .public)"
+        )
         if take === current { activity = .idle }
         end(take: take, cancelling: false)
     }
@@ -1204,6 +1208,7 @@ final class TakeCoordinator {
             parts.notePressRead("transcript waits for the read")
             await pressRead.value
         }
+        guard !take.isOver else { return nil }
         switch result {
         case .success(let text): return text
         case .failure(let error): recognitionFailed(error, take: take)
