@@ -218,7 +218,7 @@ import Testing
             try store.learnReplacement(
                 Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
         }) { rig in
-            func matcherRules() -> [Replacement] {
+            @MainActor func matcherRules() -> [Replacement] {
                 rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
             }
             #expect(await eventually { !matcherRules().isEmpty })
