@@ -268,6 +268,14 @@ class App:
         subprocess.run(["pkill", "-9", "-f", "Awaaz Dev.app/Contents/MacOS"], check=False)
         time.sleep(0.5)
 
+    def is_asked(self, seconds):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if any(one["owner"] == "UserNotificationCenter" for one in self.hand("windows")["windows"]):
+                return True
+            time.sleep(0.3)
+        return False
+
     def allow(self, seconds=20):
         """Presses Allow in the dialog macOS shows, the right one of its two buttons."""
         until = time.monotonic() + seconds
@@ -443,6 +451,12 @@ def has_words(text, *wanted):
         raise Failed(f"\"{text[:200]}\" has no {', '.join(missing)}")
 
 
+def got_on(app):
+    """Setup is a road with one way through: past a step that failed there is nothing to see."""
+    if app.steps and not app.steps[-1]["ok"]:
+        raise Failed(f"setup stopped at \"{app.steps[-1]['title']}\", so nothing after it was tried: {app.steps[-1]['why']}")
+
+
 def setup(app):
     app.stop()
     shutil.rmtree(DATA, ignore_errors=True)
@@ -452,10 +466,12 @@ def setup(app):
     with app.step("first-launch", "The first launch opens setup", sees=True):
         app.fact("first_launch_ms", app.launch())
         app.wait(20, has="Nothing you say leaves this Mac")
-        app.allow()
         app.click(text="Set up")
+    got_on(app)
     with app.step("setup-permissions", "Setup asks for the microphone, and shows both permissions as given", sees=True):
         app.wait(text="Two permissions")
+        if app.is_asked(10):
+            app.allow()
         app.click(text="Allow", role="AXButton")
         app.allow()
         for _ in range(20):
@@ -464,11 +480,13 @@ def setup(app):
             time.sleep(0.5)
         else:
             raise Failed("not both say Granted")
+    got_on(app)
     with app.step("setup-model", "The English model downloads and is ready"):
         began = time.monotonic()
         app.wait(900, has="On this Mac. Nothing you say leaves it.")
         app.fact("model_ready_s", round(time.monotonic() - began))
         app.tree("setup-model")
+    got_on(app)
     with app.step("setup-key", "Another key is recorded, and the first one again", sees=True):
         app.click(text="Continue")
         app.wait(text="Your key")
@@ -479,6 +497,7 @@ def setup(app):
             app.tap(key, 300)
             app.wait(has=f"{spoken}")
             app.wait(has="Choose another key")
+    got_on(app)
     with app.step("setup-try", "The first take lands in setup's own box", sees=True):
         app.click(text="Continue")
         app.wait(has="Click in the box")
@@ -491,11 +510,11 @@ def setup(app):
         app.tap("ropt")
         app.wait(90, text="That is the whole app.")
         app.wait(5, has="Thursday")
+    got_on(app)
     with app.step("setup-done", "Setup closes"):
         app.click(text="Done")
         app.wait(gone=True, text="That is the whole app.")
-    if not all(step["ok"] for step in app.steps):
-        raise Failed("setup did not go through, so nothing after it was tried: " + next(step["why"] for step in app.steps if not step["ok"]))
+    got_on(app)
 
 
 def dictation(app):
@@ -1126,9 +1145,10 @@ def main():
     try:
         if "walk" not in parts and {"speed", "words"} & set(parts):
             for app in apps.values():
-                setup(app)
-                keep_folder(app, keep)
                 results.setdefault("setup", {})[app.side] = {"steps": app.steps}
+                with contextlib.suppress(Failed):
+                    setup(app)
+                    keep_folder(app, keep)
         for part in PARTS:
             if part not in parts:
                 continue
