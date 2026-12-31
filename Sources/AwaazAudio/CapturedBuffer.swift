@@ -52,3 +52,11 @@ extension CapturedBuffer {
             level: AudioLevel(measuring: pcm))
     }
 }
+
+extension AVAudioPCMBuffer {
+    /// The samples of channel 0; none when the buffer is not Float32.
+    public var firstChannel: [Float] {
+        guard let channel = floatChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(frameLength)))
+    }
+}

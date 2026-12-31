@@ -107,7 +107,6 @@ import Testing
         "Awaaz/Take/AudioPump.swift": .init(
             ["takeID", "(ContinuousClock.now - pressedAt).milliseconds", "takeID", "takeID"],
             "take ids and the first audio's delay"),
-        "Awaaz/Take/TakeSamples.swift": .init(["id"], "a take id"),
         "Awaaz/Tools/Replay.swift": .init(
             ["id", "id", "opened.custody.rawValue", "id"],
             "replay ids and the store's custody, a command line tool"),

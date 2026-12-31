@@ -102,11 +102,11 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator capture stop)
 
 A take that opened a microphone of its own hands it back to the ready one, which stays open a while for the next take.
 
-### D19. A failed conversion drops all samples
+### D19. A take keeps the samples the capture delivers
 
-Where: `Sources/Awaaz/Take/TakeSamples.swift` (TakeSamples)
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.samples(of:)), `Tests/AwaazAudioTests/FormatConverterTests.swift` (FormatConverterTests.aBufferAlreadyInTheTakesFormatIsUnchanged)
 
-A take's samples at `SpeechAudio.sampleRate`, mono Float32, converted from whatever the capture or the replayed file delivers. A conversion that fails drops them all, rather than keep part of a take.
+A take's samples at `SpeechAudio.sampleRate`, mono Float32. Every buffer the capture delivers is already in that format (D157), so its samples are kept as they are. They used to go through a second converter from that format to itself, which a test shows changes no sample. A replayed file is converted from its own format, and a conversion that fails fails the read, rather than keep part of a take.
 
 ### D20. Device listener typed as one block
 

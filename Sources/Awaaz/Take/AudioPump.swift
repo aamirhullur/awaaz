@@ -25,7 +25,8 @@ nonisolated struct AudioPump {
         let started = await ready?.value ?? true
         var recorder: TakeRecorder?
         var recordingURL = audioURL
-        var samples = TakeSamples(takeID: takeID)
+        // ADR 0003 D19
+        var samples: [Float] = []
         var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
         var heardAudio = false
         for await captured in stream {
@@ -37,7 +38,7 @@ nonisolated struct AudioPump {
                 )
             }
             if started, !Task.isCancelled { await recognizer.feed(captured) }
-            samples.append(captured.buffer)
+            samples += captured.buffer.firstChannel
             if let url = recordingURL {
                 do {
                     if recorder == nil {
@@ -64,7 +65,7 @@ nonisolated struct AudioPump {
             Logger.app.error("take \(takeID, privacy: .public) recording not closed: \(error)")
         }
         return TakeAudio(
-            samples: samples.finish(),
+            samples: samples,
             recording: recorder.map { RecordedAudio(url: $0.url, duration: $0.duration) })
     }
 }

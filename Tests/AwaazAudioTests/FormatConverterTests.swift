@@ -34,6 +34,16 @@ import Testing
         #expect(abs(Sine.rms(int16: output) - sineRMS) < 0.03)
     }
 
+    // ADR 0003 D19
+    @Test func aBufferAlreadyInTheTakesFormatIsUnchanged() throws {
+        let chunk = try #require(Sine.buffer(sampleRate: 16_000, frames: 320, amplitudes: [0.5]))
+        let converter = try FormatConverter(from: CaptureStream.format)
+        var samples: [Float] = []
+        for _ in 0..<10 { samples += try converter.convert(chunk).firstChannel }
+        samples += try converter.flush().firstChannel
+        #expect(samples == Array(repeating: chunk.firstChannel, count: 10).flatMap { $0 })
+    }
+
     @Test func stateCarriesAcrossBuffers() throws {
         let chunk = try #require(Sine.buffer(sampleRate: 48_000, frames: 4800, amplitudes: [0.5]))
         let converter = try FormatConverter(from: chunk.format)
