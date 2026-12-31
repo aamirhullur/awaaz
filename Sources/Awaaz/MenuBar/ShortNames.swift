@@ -6,30 +6,25 @@ nonisolated struct ShortNames: Equatable {
 
     init(_ names: some Sequence<String>) {
         let names = Set(names)
-        func words(_ name: String) -> [Substring] {
-            name.split(whereSeparator: \.isWhitespace)
-        }
-        func first(_ name: String) -> String {
-            words(name).first.map(String.init) ?? name
-        }
-        func initialed(_ name: String) -> String {
-            let parts = words(name)
-            guard parts.count > 1, let initial = parts.last?.first else { return name }
-            return "\(parts[0]) \(initial)."
-        }
-        let firsts = Dictionary(grouping: names, by: first)
-        var short: [String: String] = [:]
-        for (firstName, sharing) in firsts {
-            guard sharing.count > 1 else {
-                short[sharing[0]] = firstName
-                continue
-            }
-            let initials = Dictionary(grouping: sharing, by: initialed)
-            for (initial, alike) in initials {
-                for name in alike { short[name] = alike.count > 1 ? name : initial }
-            }
-        }
-        self.short = short
+        let firsts = Dictionary(grouping: names, by: Self.first)
+        let initials = Dictionary(grouping: names, by: Self.initialed)
+        short = Dictionary(
+            uniqueKeysWithValues: names.map { name -> (String, String) in
+                let first = Self.first(name)
+                let initialed = Self.initialed(name)
+                if firsts[first]?.count == 1 { return (name, first) }
+                return (name, initials[initialed]?.count == 1 ? initialed : name)
+            })
+    }
+
+    private static func first(_ name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+    }
+
+    private static func initialed(_ name: String) -> String {
+        let parts = name.split(whereSeparator: \.isWhitespace)
+        guard parts.count > 1, let initial = parts.last?.first else { return name }
+        return "\(parts[0]) \(initial)."
     }
 
     subscript(_ name: String) -> String {

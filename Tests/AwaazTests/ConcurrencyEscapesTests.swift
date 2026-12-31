@@ -20,16 +20,15 @@ import Testing
             1, "one handler for the workspace's activate and quit notices, on queue .main"
         ),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Window/ListScrollWatch.swift": (
-            1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
+        "Awaaz/Window/Notices.swift": (
+            1,
+            "AppKit's scroll, frame change, bounds change and window occlusion notifications, "
+                + "which it posts on the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
-            5,
+            1,
             "key-value observations of a scroll view's scroller style, vertical scroller, "
-                + "document view and clip view, each set on the main thread, "
-                + "and AppKit's live scroll, frame change, bounds change and window occlusion "
-                + "notifications, "
-                + "which it posts on the main thread"
+                + "document view and clip view, each set on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (

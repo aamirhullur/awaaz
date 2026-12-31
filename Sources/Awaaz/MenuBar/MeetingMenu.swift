@@ -27,10 +27,8 @@ struct MeetingMenu: Equatable {
         case .idle:
             // ADR 0017 D52
             let failed: [Item] =
-                failure.map {
-                    [.line($0.message)] + ($0 == .microphone ? [.microphoneSettings] : [])
-                }
-                ?? []
+                (failure.map { [.line($0.message)] } ?? [])
+                + (failure == .microphone ? [.microphoneSettings] : [])
             // ADR 0017 D50
             let started: [Item] = byHand.duplicates(callApps) ? [] : [.recordByHand(byHand)]
             call = failed + callApps.map(Item.record) + started
@@ -82,11 +80,8 @@ struct MeetingMenu: Equatable {
 
     static func elapsed(_ seconds: TimeInterval) -> String {
         let whole = max(Int(seconds), 0)
-        let hours = whole / 3600
-        let minutes = whole / 60 % 60
-        let rest = whole % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, rest)
-            : String(format: "%d:%02d", minutes, rest)
+        let tail = String(
+            format: whole < 3600 ? "%d:%02d" : "%02d:%02d", whole / 60 % 60, whole % 60)
+        return whole < 3600 ? tail : "\(whole / 3600):\(tail)"
     }
 }

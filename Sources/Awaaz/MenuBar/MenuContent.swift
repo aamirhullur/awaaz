@@ -10,19 +10,14 @@ struct MenuContent: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        @Bindable var appState = appState
         Text(statusLine)
 
         if appState.permissionsMissing {
-            Button("Grant Permissions...") {
-                appState.showPermissions()
-            }
-        } else if appState.isPaused {
-            Button("Resume Listening") {
-                appState.isPaused = false
-            }
+            Button("Grant Permissions...") { appState.showPermissions() }
         } else {
-            Button("Pause Listening") {
-                appState.isPaused = true
+            Button(appState.isPaused ? "Resume Listening" : "Pause Listening") {
+                appState.isPaused.toggle()
             }
         }
 
@@ -35,40 +30,30 @@ struct MenuContent: View {
 
         Divider()
 
-        Button("Takes...") {
-            show(.takes)
-        }
-        Button("Settings...") {
-            show(.settings)
-        }
-        .keyboardShortcut(",")
+        Button("Takes...") { show(.takes) }
+        Button("Settings...") { show(.settings) }
+            .keyboardShortcut(",")
 
         Divider()
 
         if AppState.hasLab {
-            previewLab
+            // ADR 0010 D58
+            Toggle("Paste Takes", isOn: $appState.pastesTakes)
             Divider()
         }
 
         if !PreviewPanel.capturableForRecording {
-            Toggle(
-                "Show Pill in Screenshots",
-                isOn: Binding(
-                    get: { appState.pillInScreenshots }, set: { appState.pillInScreenshots = $0 }))
+            Toggle("Show Pill in Screenshots", isOn: $appState.pillInScreenshots)
             Divider()
         }
 
         if showsDebugItems {
-            Button("Preview: Next State (debug)") {
-                appState.cyclePreviewDemo()
-            }
+            Button("Preview: Next State (debug)") { appState.cyclePreviewDemo() }
             Divider()
         }
 
-        Button("Quit awaaz") {
-            NSApplication.shared.terminate(nil)
-        }
-        .keyboardShortcut("q")
+        Button("Quit awaaz") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
     }
 
     // ADR 0011 D359
@@ -86,59 +71,47 @@ struct MenuContent: View {
                 case .line(let text):
                     Text(text)
                 case .record(let app):
-                    Button(MeetingMenu.recordTitle(app)) {
-                        Task.immediate { await appState.record(app) }
-                    }
+                    button(MeetingMenu.recordTitle(app)) { await appState.record(app) }
                 case .recordByHand(let start):
-                    Button(MeetingMenu.recordTitle(start)) {
-                        Task.immediate { await appState.record(start) }
-                    }
+                    button(MeetingMenu.recordTitle(start)) { await appState.record(start) }
                 case .audioSettings:
-                    Button(MeetingMenu.audioSettingsTitle) {
-                        appState.meetings.openAudioSettings()
-                    }
+                    Button(
+                        MeetingMenu.audioSettingsTitle, action: appState.meetings.openAudioSettings)
                 case .microphoneSettings:
-                    Button(MeetingMenu.microphoneSettingsTitle) {
-                        appState.meetings.openMicrophoneSettings()
-                    }
+                    Button(
+                        MeetingMenu.microphoneSettingsTitle,
+                        action: appState.meetings.openMicrophoneSettings)
                 case .stop:
-                    Button(MeetingMenu.stopTitle) {
-                        Task.immediate { await appState.stopRecording() }
-                    }
+                    button(MeetingMenu.stopTitle) { await appState.stopRecording() }
                 case .useCalendar:
-                    Button(MeetingMenu.calendarTitle) {
-                        Task.immediate {
-                            await appState.askForCalendar()
-                            // ADR 0017 D68
-                            appState.openCalendarSettings()
-                        }
+                    button(MeetingMenu.calendarTitle) {
+                        await appState.askForCalendar()
+                        // ADR 0017 D68
+                        appState.openCalendarSettings()
                     }
                 }
             }
         }
     }
 
-    // ADR 0010 D58
-    @ViewBuilder private var previewLab: some View {
-        Toggle(
-            "Paste Takes",
-            isOn: Binding(get: { appState.pastesTakes }, set: { appState.pastesTakes = $0 }))
+    private func button(
+        _ title: String, act: @escaping @MainActor () async -> Void
+    ) -> some View {
+        Button(title) {
+            Task.immediate { await act() }
+        }
     }
 
-    @ViewBuilder private func lastTake(_ row: HistoryRow) -> some View {
+    private func lastTake(_ row: HistoryRow) -> some View {
         let summary = LastTakeSummary(row)
-        Section {
+        return Section {
             Text(summary.firstLine)
-            Button("Copy") {
-                appState.coordinator.copyLastTake()
-            }
-            .globalKeyboardShortcut(.copyLastTake)
+            Button("Copy") { appState.coordinator.copyLastTake() }
+                .globalKeyboardShortcut(.copyLastTake)
             // ADR 0010 D98
-            Button("Undo Last Take") {
-                Task.immediate { await appState.coordinator.undoLastTake() }
-            }
-            .globalKeyboardShortcut(.undoLastTake)
-            .disabled(!appState.coordinator.canUndo)
+            button("Undo Last Take") { await appState.coordinator.undoLastTake() }
+                .globalKeyboardShortcut(.undoLastTake)
+                .disabled(!appState.coordinator.canUndo)
             Button("Fix a Word...") {
                 appState.history.focusText(of: row.id)
                 show(.takes)

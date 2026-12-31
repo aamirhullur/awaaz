@@ -57,7 +57,9 @@ struct MeetingStatusLabel: View {
             Text("\(state.minute)m")
                 .font(Brand.Meeting.minutes)
                 .opacity(paused ? Brand.Meeting.dimmed : 1)
-            glyph(paused ? MenuBarIcon.paused : MenuBarIcon.idle)
+            Image(nsImage: paused ? MenuBarIcon.paused : MenuBarIcon.idle)
+                .renderingMode(.template)
+                .frame(width: Brand.MenuBar.iconSize, height: Brand.MenuBar.iconSize)
         }
         .foregroundStyle(paused ? Color.primary : Brand.Meeting.reverseInk)
         .padding(.horizontal, Brand.Meeting.itemPadding)
@@ -67,11 +69,5 @@ struct MeetingStatusLabel: View {
                 Capsule().fill(Brand.Meeting.ink)
             }
         }
-    }
-
-    private func glyph(_ image: NSImage) -> some View {
-        Image(nsImage: image)
-            .renderingMode(.template)
-            .frame(width: Brand.MenuBar.iconSize, height: Brand.MenuBar.iconSize)
     }
 }

@@ -6,8 +6,8 @@ struct MeetingPanelLines: View {
     let excerpt: MeetingExcerpt
     let isPaused: Bool
     // ADR 0011 D396
-    var shorter: CGFloat = 0
-    var names = ShortNames([])
+    let shorter: CGFloat
+    let names: ShortNames
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
     @State private var lander = OverlayScroller.Lander()
@@ -43,16 +43,18 @@ struct MeetingPanelLines: View {
             switch mover {
             case .person:
                 scroll(follow.marked(.phase, at: here))
-            case .nobody where phase == .idle:
+            case .nobody:
                 scroll(follow.settled(at: here))
-            default:
+            case .list:
                 break
             }
         }
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
             place = new
-            let assistive = Self.assistive
+            // ADR 0011 D384
+            let assistive =
+                NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
             if follow.assisted != assistive { follow.assisted = assistive }
             lander.moved(from: old, to: new, by: mover, in: &follow)
         }
@@ -177,24 +179,13 @@ struct MeetingPanelLines: View {
     }
 
     // ADR 0011 D384
-    private static var assistive: Bool {
-        NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
-    }
-
-    // ADR 0011 D384
     private func scroll(_ request: LinesFollow.Scroll) {
         lander.apply(request, following: follow.isFollowing)
     }
 
     private struct PressStyle: ButtonStyle {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .scaleEffect(
-                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
-                )
-                .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
+            configuration.label.pressScale(configuration.isPressed)
         }
     }
 }

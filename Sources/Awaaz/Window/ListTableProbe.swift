@@ -4,6 +4,11 @@ final class ListTableProbe: NSView {
     var found: (NSTableView) -> Void = { _ in }
     private weak var covered: NSTableView?
 
+    convenience init(found: @escaping (NSTableView) -> Void) {
+        self.init(frame: .zero)
+        self.found = found
+    }
+
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         find()
@@ -22,10 +27,7 @@ final class ListTableProbe: NSView {
     func find() {
         var view = superview
         while let current = view {
-            if let table = current as? NSTableView {
-                found(table)
-                return
-            }
+            if let table = current as? NSTableView { return found(table) }
             view = current.superview
         }
         // ADR 0011 D318

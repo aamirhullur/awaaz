@@ -11,16 +11,7 @@ enum Page: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    var title: String {
-        switch self {
-        case .today: "Today"
-        case .takes: "Takes"
-        case .meetings: "Meetings"
-        case .dictionary: "Dictionary"
-        case .privacy: "Privacy"
-        case .settings: "Settings"
-        }
-    }
+    var title: String { rawValue.capitalized }
 
     var symbol: String {
         switch self {
@@ -39,8 +30,7 @@ enum Page: String, CaseIterable, Identifiable {
     static let bottom: [Page] = [.privacy, .settings]
 
     func badge(missedToday: Int) -> Int? {
-        guard self == .today, missedToday > 0 else { return nil }
-        return missedToday
+        self == .today && missedToday > 0 ? missedToday : nil
     }
 
     // ADR 0011 D323

@@ -41,7 +41,11 @@ struct MeetingPanelContent: View {
                 section { unheard }
                     .padding(.bottom, Brand.Meeting.sectionGap - 1)
             }
-            section(inset: false) { lines }
+            section(inset: false) {
+                MeetingPanelLines(
+                    excerpt: excerpt, isPaused: isPaused,
+                    shorter: callUnheard ? Brand.Meeting.unheardSection : 0, names: names)
+            }
             section { controls }
         }
         .padding(.horizontal, Brand.Meeting.padding)
@@ -141,12 +145,6 @@ struct MeetingPanelContent: View {
         ShortNames(people + excerpt.rows.compactMap(\.name))
     }
 
-    private var lines: some View {
-        MeetingPanelLines(
-            excerpt: excerpt, isPaused: isPaused,
-            shorter: callUnheard ? Brand.Meeting.unheardSection : 0, names: names)
-    }
-
     private var controls: some View {
         HStack(spacing: Brand.Meeting.flagGap) {
             Button(action: actions.mark) {
@@ -172,31 +170,23 @@ struct MeetingPanelContent: View {
     private var keycaps: some View {
         HStack(spacing: Brand.Meeting.keycapGap) {
             ForEach(markKeys.faces, id: \.self) { face in
-                keycap {
+                let shape = RoundedRectangle(
+                    cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
+                Group {
                     if let symbol = face.symbol {
                         Image(systemName: symbol)
                     } else {
                         Text(face.label)
                     }
                 }
+                .font(Brand.Meeting.keycap)
+                .foregroundStyle(Brand.Color.textSecondary)
+                .frame(width: Brand.Meeting.keycapSize, height: Brand.Meeting.keycapSize)
+                .background(Brand.Color.selection, in: shape)
+                .overlay { shape.strokeBorder(Brand.Color.hairline, lineWidth: 0.5) }
             }
         }
         .accessibilityHidden(true)
-    }
-
-    private func keycap(@ViewBuilder _ face: () -> some View) -> some View {
-        face()
-            .font(Brand.Meeting.keycap)
-            .foregroundStyle(Brand.Color.textSecondary)
-            .frame(width: Brand.Meeting.keycapSize, height: Brand.Meeting.keycapSize)
-            .background(
-                Brand.Color.selection,
-                in: .rect(cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
-                    .strokeBorder(Brand.Color.hairline, lineWidth: 0.5)
-            }
     }
 }
 

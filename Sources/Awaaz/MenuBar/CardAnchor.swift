@@ -9,7 +9,6 @@ final class CardAnchor: NSObject {
     private(set) var menuTracks = false
     private let menu: NSMenu
     private let center: NotificationCenter
-    private var following = false
     private static let moves = [NSWindow.didResizeNotification, NSWindow.didMoveNotification]
     private let window: () -> NSWindow?
 
@@ -27,20 +26,16 @@ final class CardAnchor: NSObject {
     }
 
     func follows(_ on: Bool) {
-        guard on != following else { return }
-        following = on
         for name in Self.moves {
+            center.removeObserver(self, name: name, object: nil)
             if on {
                 center.addObserver(self, selector: #selector(windowMoves), name: name, object: nil)
-            } else {
-                center.removeObserver(self, name: name, object: nil)
             }
         }
     }
 
     func light(_ on: Bool) {
-        guard !menuTracks else { return }
-        highlight(on)
+        if !menuTracks { highlight(on) }
     }
 
     @objc private func menuBegins() {
@@ -54,7 +49,6 @@ final class CardAnchor: NSObject {
     }
 
     @objc private func windowMoves(_ note: Notification) {
-        guard let moved = note.object as? NSWindow, moved === window() else { return }
-        itemMoves()
+        if let moved = note.object as? NSWindow, moved === window() { itemMoves() }
     }
 }

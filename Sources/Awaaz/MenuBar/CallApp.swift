@@ -23,17 +23,6 @@ struct CallApp: Equatable, Hashable {
         let bundleID: String
         let policy: NSApplication.ActivationPolicy
 
-        init(pid: pid_t, bundleID: String, policy: NSApplication.ActivationPolicy) {
-            self.pid = pid
-            self.bundleID = bundleID
-            self.policy = policy
-        }
-
-        init?(_ app: NSRunningApplication) {
-            guard let bundleID = app.bundleIdentifier else { return nil }
-            self.init(pid: app.processIdentifier, bundleID: bundleID, policy: app.activationPolicy)
-        }
-
         var canHoldACall: Bool { policy == .regular || policy == .accessory }
     }
 
@@ -78,5 +67,12 @@ struct CallApp: Equatable, Hashable {
 
     nonisolated static func isRunning(_ bundleID: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+}
+
+nonisolated extension CallApp.OpenApp {
+    init?(_ app: NSRunningApplication) {
+        guard let bundleID = app.bundleIdentifier else { return nil }
+        self.init(pid: app.processIdentifier, bundleID: bundleID, policy: app.activationPolicy)
     }
 }
