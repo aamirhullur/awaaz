@@ -329,7 +329,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     public func released() async {
         guard let take = session, take.headStart == nil,
             Self.voice(in: take.samples) != .faint || !take.shownWords.isEmpty,
-            let pass = wholeTakePass(of: take)
+            let pass = wholeTakePass(of: take, over: take.samples)
         else { return }
         take.headStart = (take.samples.count, pass)
     }
@@ -414,9 +414,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
 
     private func answer(to take: Session) async throws -> String {
         let called = ContinuousClock.now
-        let voice = Self.voice(in: take.samples)
+        let samples = take.samples
+        let live = take.work
+        let voice = Self.voice(in: samples)
         let early = take.headStart.flatMap {
-            Self.isQuiet(take.samples[$0.heard...], after: take.samples[..<$0.heard])
+            Self.isQuiet(samples[$0.heard...], after: samples[..<$0.heard])
                 ? $0.pass : nil
         }
         // ADR 0002 D191
@@ -424,10 +426,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let pasted = early == nil ? PastedPass.wholeTake : .headStart
         // ADR 0002 D194
         if voice == .clear || !take.shownWords.isEmpty,
-            let pass = early ?? wholeTakePass(of: take)
+            let pass = early ?? wholeTakePass(of: take, over: samples)
         {
             take.finishPass = pass
-            let live = take.work
             let heard = await Race.value(of: pass) {
                 if case .failure? = await live?.result { false } else { true }
             }
@@ -437,29 +438,30 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                     "unified whole take: used before the live words caught up, ready \((ContinuousClock.now - called).milliseconds) ms after capture ended"
                 )
                 take.phase = .answered
-                return try await end(take, with: heard, by: pasted)
+                return await end(take, with: heard, by: pasted)
             }
         }
-        try await take.work?.value
+        try await live?.value
         try stillOwn(take)
         // ADR 0002 D75
         let trusted = voice == .clear || !take.shownWords.isEmpty
         if voice == .faint, !trusted {
             Log.parakeet.notice(
-                "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: take.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
+                "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
             )
-            return try await end(take, with: nil, by: .quiet)
+            return await end(take, with: nil, by: .quiet)
         }
-        take.finishPass = take.finishPass ?? early ?? wholeTakePass(of: take)
+        take.finishPass = take.finishPass ?? early ?? wholeTakePass(of: take, over: samples)
         // ADR 0002 D76
         if trusted, let early,
             let heard = await Self.value(
                 of: early, within: Self.budgetLeft(wholeTakeWait, since: called))
         {
+            try stillOwn(take)
             Log.parakeet.notice(
                 "unified whole take: head start used, ready \((ContinuousClock.now - called).milliseconds) ms after capture ended"
             )
-            return try await end(take, with: heard, by: .headStart)
+            return await end(take, with: heard, by: .headStart)
         }
         try stillOwn(take)
         let caughtUp = ContinuousClock.now
@@ -480,32 +482,35 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         if let pass = take.finishPass {
             let heard = await Self.value(
                 of: pass, within: Self.budgetLeft(wholeTakeWait, since: called))
+            try stillOwn(take)
             Log.parakeet.notice(
                 "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).milliseconds) ms past the streaming finish, \((ContinuousClock.now - called).milliseconds) ms since release"
             )
             // ADR 0002 D77
             if let heard, trusted || !text.isEmpty {
-                return try await end(take, with: heard, by: pasted)
+                return await end(take, with: heard, by: pasted)
             }
         }
         let words = RollingPass.heardWords(of: take.tokens)
-        return try await end(take, with: .init(text: text, words: words), by: .streaming)
+        return await end(take, with: .init(text: text, words: words), by: .streaming)
     }
 
     // ADR 0002 D79
     private func end(
         _ take: Session, with heard: RollingPass.Heard?, by pass: PastedPass
-    ) async throws -> String {
-        try stillOwn(take)
+    ) async -> String {
         let text = heard?.text ?? ""
         lastPasted = pass
-        lastFinishWords = heard?.words
-        // ADR 0002 D192
-        Log.parakeet.info("unified finish words: \(heard?.words.count ?? 0)")
         if pass != .quiet {
             lastWordLags = take.wordLags
             logLags(of: take)
         }
+        guard owns(take) else { return text }
+        lastFinishWords = heard?.words
+        // ADR 0002 D192
+        Log.parakeet.info(
+            "unified finish words: \(heard.map { String($0.words.count) } ?? "none", privacy: .public)"
+        )
         if pass == .headStart || pass == .wholeTake { logDrift(text, of: take, source: pass) }
         publish(text, to: take)
         take.continuation.finish()
@@ -618,9 +623,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D85
-    private func wholeTakePass(of take: Session) -> WholePass? {
-        guard usesWholeTake, whole != nil, !take.samples.isEmpty else { return nil }
-        let samples = take.samples + Self.silence(Self.wholeTakeSilence)
+    private func wholeTakePass(of take: Session, over samples: [Float]) -> WholePass? {
+        guard usesWholeTake, whole != nil, !samples.isEmpty else { return nil }
+        let samples = samples + Self.silence(Self.wholeTakeSilence)
         return Task {
             let started = ContinuousClock.now
             do {

@@ -90,7 +90,8 @@ public actor ModelDownloader {
 
     private func run() async {
         do {
-            state.set(.ready(try await download()))
+            let installed = try await download()
+            state.set(.ready(installed))
         } catch {
             Log.parakeet.error("model download failed: \(String(describing: error))")
             state.set(.failed(error as? Failure ?? .disk(error.localizedDescription)))
