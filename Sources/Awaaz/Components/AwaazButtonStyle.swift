@@ -26,39 +26,28 @@ struct AwaazButtonStyle: ButtonStyle {
         let kind: Kind
         let size: Size
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
-            let shape = RoundedRectangle(
-                cornerRadius: Brand.Control.radius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Brand.Control.radius, style: .continuous)
+            let small = size == .small
             configuration.label
-                .font(size == .regular ? Brand.Control.font : Brand.Control.smallFont)
+                .font(small ? Brand.Control.smallFont : Brand.Control.font)
                 .labelStyle(SymbolTitleLabelStyle())
                 .lineLimit(1)
                 .foregroundStyle(foreground)
                 .padding(
-                    .horizontal,
-                    size == .regular ? Brand.Control.padding : Brand.Control.smallPadding
+                    .horizontal, small ? Brand.Control.smallPadding : Brand.Control.padding
                 )
-                .frame(
-                    height: size == .regular ? Brand.Control.height : Brand.Control.smallHeight
-                )
+                .frame(height: small ? Brand.Control.smallHeight : Brand.Control.height)
                 .background(fill, in: shape)
                 .overlay {
-                    if hasHairline {
+                    if kind == .secondary || kind == .destructive {
                         shape.strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
                     }
                 }
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : Brand.Control.disabledOpacity)
-                .scaleEffect(
-                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
-                )
-                .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
-        }
-
-        private var hasHairline: Bool {
-            kind == .secondary || kind == .destructive
+                .pressScale(configuration.isPressed)
         }
 
         private var fill: Color {
@@ -78,6 +67,23 @@ struct AwaazButtonStyle: ButtonStyle {
             case .destructive: Brand.Color.danger
             }
         }
+    }
+}
+
+private struct PressScale: ViewModifier {
+    let isPressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isPressed && !reduceMotion ? Brand.Control.pressedScale : 1)
+            .animation(reduceMotion ? nil : Brand.Control.press, value: isPressed)
+    }
+}
+
+extension View {
+    func pressScale(_ isPressed: Bool) -> some View {
+        modifier(PressScale(isPressed: isPressed))
     }
 }
 
@@ -102,7 +108,6 @@ struct AwaazIconButtonStyle: ButtonStyle {
         let configuration: Configuration
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Brand.Control.radius, style: .continuous)
@@ -117,10 +122,7 @@ struct AwaazIconButtonStyle: ButtonStyle {
                 )
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : Brand.Control.disabledOpacity)
-                .scaleEffect(
-                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
-                )
-                .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
+                .pressScale(configuration.isPressed)
                 .onHover { isHovered = $0 }
         }
     }
@@ -133,10 +135,6 @@ extension ButtonStyle where Self == AwaazButtonStyle {
     static var awaazPrimary: AwaazButtonStyle { AwaazButtonStyle(kind: .primary) }
     // ADR 0011 D102
     static var awaazDestructive: AwaazButtonStyle { AwaazButtonStyle(kind: .destructive) }
-    // ADR 0011 D103
-    static var awaazDestructiveProminent: AwaazButtonStyle {
-        AwaazButtonStyle(kind: .destructiveProminent)
-    }
     static var awaazSmall: AwaazButtonStyle { AwaazButtonStyle(size: .small) }
     static var awaazSmallDestructive: AwaazButtonStyle {
         AwaazButtonStyle(kind: .destructive, size: .small)

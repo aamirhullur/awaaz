@@ -20,9 +20,7 @@ struct AwaazSegmented<Value: Hashable>: View {
         )
         .fixedSize()
         .focusable()
-        .onMoveCommand { direction in
-            move(direction)
-        }
+        .onMoveCommand(perform: move)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -62,13 +60,7 @@ struct AwaazSegmented<Value: Hashable>: View {
 
     private func move(_ direction: MoveCommandDirection) {
         guard let index = options.firstIndex(of: selection) else { return }
-        switch direction {
-        case .left where index > 0:
-            selection = options[index - 1]
-        case .right where index < options.count - 1:
-            selection = options[index + 1]
-        default:
-            break
-        }
+        if direction == .left, index > 0 { selection = options[index - 1] }
+        if direction == .right, index < options.count - 1 { selection = options[index + 1] }
     }
 }

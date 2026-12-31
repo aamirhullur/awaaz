@@ -1,23 +1,16 @@
 import SwiftUI
 
 struct AwaazFieldModifier: ViewModifier {
-    var isInvalid = false
-    var multiline = false
-    var focused: Bool?
-    @FocusState private var ownFocus: Bool
-
-    private var isFocused: Bool {
-        focused ?? ownFocus
-    }
+    let isInvalid: Bool
+    let focused: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Field.radius, style: .continuous)
-        tracked(content)
+        content
             .textFieldStyle(.plain)
             .font(Brand.Font.settingsBody)
             .foregroundStyle(Brand.Color.textPrimary)
             .padding(.horizontal, Brand.Field.padding)
-            .padding(.vertical, multiline ? Brand.Field.verticalPadding : 0)
             .frame(minHeight: Brand.Field.height)
             .background(Brand.Color.control, in: shape)
             .overlay {
@@ -26,7 +19,7 @@ struct AwaazFieldModifier: ViewModifier {
                     lineWidth: Brand.Panel.edgeWidth)
             }
             .overlay {
-                if isFocused {
+                if focused {
                     shape
                         .inset(by: -Brand.Field.focusRing / 2)
                         .stroke(
@@ -34,14 +27,6 @@ struct AwaazFieldModifier: ViewModifier {
                             lineWidth: Brand.Field.focusRing)
                 }
             }
-    }
-
-    @ViewBuilder private func tracked(_ content: Content) -> some View {
-        if focused == nil {
-            content.focused($ownFocus)
-        } else {
-            content
-        }
     }
 }
 
@@ -61,9 +46,7 @@ struct AwaazLabeledField<Field: View>: View {
 }
 
 extension View {
-    func awaazField(
-        isInvalid: Bool = false, multiline: Bool = false, focused: Bool? = nil
-    ) -> some View {
-        modifier(AwaazFieldModifier(isInvalid: isInvalid, multiline: multiline, focused: focused))
+    func awaazField(isInvalid: Bool = false, focused: Bool) -> some View {
+        modifier(AwaazFieldModifier(isInvalid: isInvalid, focused: focused))
     }
 }
