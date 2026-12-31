@@ -9,6 +9,11 @@ import Testing
             "stop waits for the consumer thread's last buffer and is never called on the main "
                 + "thread or in a handler; the consumer and watcher threads wait for their own work"
         ),
+        "AwaazAudio/MicrophoneCapture.swift": (
+            1,
+            "close waits for a device's stop on the capture's own queue, up to its limit (ADR "
+                + "0003 D232)"
+        ),
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),

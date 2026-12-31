@@ -50,6 +50,7 @@ public final class CaptureStream: Sendable {
 
     private struct State {
         var handover: BridgeHandover?
+        var bridgedBefore: Double = 0
         var converters: [Source: FormatConverter] = [:]
         var trackClocks: [Source: TrackClock] = [:]
         var sentFrames: AVAudioFramePosition = 0
@@ -62,7 +63,7 @@ public final class CaptureStream: Sendable {
         var outbox: [CapturedBuffer] = []
     }
 
-    private let state: Mutex<State>
+    private let state = Mutex(State())
     // ADR 0003 D41
     private let delivering = Mutex(())
     private let continuation: AsyncStream<CapturedBuffer>.Continuation
@@ -71,18 +72,21 @@ public final class CaptureStream: Sendable {
     private let bridgeEnded: @Sendable () -> Void
 
     init(
-        into continuation: AsyncStream<CapturedBuffer>.Continuation, bridged: Bool = false,
-        meetingTrack: Bool = false,
+        into continuation: AsyncStream<CapturedBuffer>.Continuation, meetingTrack: Bool = false,
         bridgeEnded: @escaping @Sendable () -> Void = {}
     ) {
         self.continuation = continuation
         self.meetingTrack = meetingTrack
         self.bridgeEnded = bridgeEnded
-        state = Mutex(State(handover: bridged ? BridgeHandover() : nil))
     }
 
-    var isBridged: Bool {
-        state.withLock { $0.handover != nil }
+    // ADR 0003 D228
+    var isBridging: Bool {
+        state.withLock { $0.handover.map { !$0.isLive } ?? false }
+    }
+
+    var isFinished: Bool {
+        state.withLock { $0.isFinished }
     }
 
     // ADR 0003 D43
@@ -96,7 +100,30 @@ public final class CaptureStream: Sendable {
     }
 
     var bridgedSeconds: Double {
-        state.withLock { $0.handover?.bridgedSeconds ?? 0 }
+        state.withLock { $0.bridgedBefore + ($0.handover?.bridgedSeconds ?? 0) }
+    }
+
+    // ADR 0003 D228
+    func lose(_ source: Source) {
+        state.withLock { state in
+            guard !state.isFinished, var handover = state.handover else { return }
+            for (buffer, origin) in handover.lose(source == .bridge ? .bridge : .headset) {
+                send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
+            }
+            state.handover = handover
+        }
+        deliver()
+    }
+
+    // ADR 0003 D229
+    func move(bridged: Bool) {
+        state.withLock { state in
+            guard !state.isFinished else { return }
+            drain(&state)
+            state.bridgedBefore += state.handover?.bridgedSeconds ?? 0
+            state.handover = bridged ? BridgeHandover() : nil
+        }
+        deliver()
     }
 
     func receive(_ captured: CapturedBuffer, from source: Source) {
@@ -128,18 +155,22 @@ public final class CaptureStream: Sendable {
     func finish() {
         state.withLock { state in
             guard !state.isFinished else { return }
-            if var handover = state.handover {
-                for (buffer, origin) in handover.finish() {
-                    send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
-                }
-                state.handover = handover
-            }
-            flush(.bridge, in: &state)
-            flush(.microphone, in: &state)
+            drain(&state)
             state.isFinished = true
         }
         deliver()
         continuation.finish()
+    }
+
+    private func drain(_ state: inout State) {
+        if var handover = state.handover {
+            for (buffer, origin) in handover.finish() {
+                send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
+            }
+            state.handover = handover
+        }
+        flush(.bridge, in: &state)
+        flush(.microphone, in: &state)
     }
 
     // ADR 0003 D47

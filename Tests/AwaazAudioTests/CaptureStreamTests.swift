@@ -20,10 +20,10 @@ import Testing
     }
 
     private func collect(
-        _ body: (CaptureStream) throws -> Void, bridged: Bool = false, meetingTrack: Bool = false
+        _ body: (CaptureStream) throws -> Void, meetingTrack: Bool = false
     ) async rethrows -> [CapturedBuffer] {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let output = CaptureStream(into: continuation, bridged: bridged, meetingTrack: meetingTrack)
+        let output = CaptureStream(into: continuation, meetingTrack: meetingTrack)
         try body(output)
         output.finish()
         var buffers: [CapturedBuffer] = []
@@ -109,7 +109,8 @@ import Testing
 
     @Test func aBridgedTakeJoinsBothMicrophonesIntoOneFormat() async throws {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let output = CaptureStream(into: continuation, bridged: true)
+        let output = CaptureStream(into: continuation)
+        output.move(bridged: true)
         for index in 0..<12 {
             let start = Double(index) * 100
             output.receive(try buffer(at: start, rate: 48_000), from: .bridge)
@@ -124,6 +125,29 @@ import Testing
         expectOneTimeline(buffers)
         #expect(abs(output.bridgedSeconds - 1) < 0.0001)
         #expect(abs(seconds(buffers) - 1.2) < 0.001)
+    }
+
+    // ADR 0003 D229
+    @Test func aMoveKeepsOneTimelineAndTheSecondsBridgedBefore() async throws {
+        let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
+        let output = CaptureStream(into: continuation)
+        output.move(bridged: true)
+        #expect(output.isBridging)
+        for index in 0..<2 {
+            output.receive(try buffer(at: Double(index) * 100, rate: 48_000), from: .bridge)
+        }
+        output.move(bridged: false)
+        #expect(!output.isBridging)
+        output.receive(try buffer(at: 250, rate: 44_100), from: .microphone)
+        output.move(bridged: true)
+        output.receive(try buffer(at: 400, rate: 48_000), from: .bridge)
+        output.finish()
+        #expect(output.isFinished)
+        var buffers: [CapturedBuffer] = []
+        for await buffer in stream { buffers.append(buffer) }
+        expectOneTimeline(buffers)
+        #expect(abs(output.bridgedSeconds - 0.3) < 0.0001)
+        #expect(abs(seconds(buffers) - 0.4) < 0.001)
     }
 
     @Test func buffersAfterTheEndAreDropped() async throws {

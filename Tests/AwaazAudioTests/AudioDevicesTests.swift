@@ -63,6 +63,44 @@ import Testing
         #expect(AudioDevices.pick(priority: [], from: [headset[1]]) == headset[1])
     }
 
+    private let many = [
+        AudioDevice(
+            id: 5, uid: "loop", name: "Loopback", isDefault: false, transport: .virtual),
+        AudioDevice(
+            id: 2, uid: "usb-1", name: "Studio Microphone", isDefault: true, transport: .usb),
+        AudioDevice(
+            id: 6, uid: "usb-2", name: "Travel Microphone", isDefault: false, transport: .usb),
+        AudioDevice(
+            id: 1, uid: "builtin", name: "MacBook Air Microphone", isDefault: false,
+            transport: .builtIn),
+    ]
+
+    private func next(
+        _ priority: [String], without left: Set<String>, lidClosed: Bool = false
+    ) -> String? {
+        AudioDevices.next(priority: priority, without: left, from: many, lidClosed: lidClosed)?.uid
+    }
+
+    // ADR 0003 D230
+    @Test func theNextMicrophoneFollowsThePriorityWithoutTheLostOne() {
+        #expect(next(["usb-1", "usb-2"], without: ["usb-1"]) == "usb-2")
+        #expect(next(["usb-1", "usb-2"], without: ["usb-1", "usb-2"]) == "builtin")
+        #expect(next(["usb-2"], without: ["usb-2"]) == "usb-1")
+    }
+
+    // ADR 0003 D230
+    @Test func theMacsMicrophoneIsNextWhileTheDefaultIsStillTheLostOne() {
+        #expect(next([], without: ["usb-1"]) == "builtin")
+        #expect(next([], without: ["usb-1"], lidClosed: true) == "usb-2")
+    }
+
+    // ADR 0003 D230
+    @Test func aVirtualInputIsNextOnlyWhenChosen() {
+        #expect(next([], without: ["usb-1", "usb-2", "builtin"]) == nil)
+        #expect(next(["loop"], without: ["usb-1"]) == "loop")
+        #expect(next(["Loopback"], without: ["usb-1"]) == "loop")
+    }
+
     @Test func aBluetoothTakeIsBridgedByTheBuiltInMicrophone() {
         #expect(AudioDevices.bridge(for: headset[1], from: headset, lidClosed: false) == headset[0])
     }

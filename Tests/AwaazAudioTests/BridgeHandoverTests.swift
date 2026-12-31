@@ -145,6 +145,61 @@ import Testing
         #expect(!handover.isLive)
     }
 
+    // ADR 0003 D228
+    @Test func aBridgeLostBeforeTheCutoverSendsWhatItHeld() throws {
+        var handover = BridgeHandover()
+        _ = handover.receive(try buffer(at: 0), from: .bridge)
+        for (start, silent) in [(50.0, 80.0), (150, 0), (250, 0), (350, 0), (450, 0), (550, 0)] {
+            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+        }
+        let held = handover.lose(.bridge)
+        #expect(abs(milliseconds(held) - 520) < 0.1)
+        #expect(handover.isLive)
+        #expect(handover.receive(try buffer(at: 650), from: .headset).send.count == 1)
+    }
+
+    // ADR 0003 D228
+    @Test func aBridgeLostBeforeTheHeadsetIsKnownToBeRealSendsItsAudioAnyway() throws {
+        var handover = BridgeHandover()
+        _ = handover.receive(try buffer(at: 0), from: .bridge)
+        _ = handover.receive(try buffer(at: 0, silentMS: 40), from: .headset)
+        _ = handover.receive(try buffer(at: 100), from: .headset)
+        let held = handover.lose(.bridge)
+        #expect(starts(held) == [100])
+        #expect(abs(milliseconds(held) - 100) < 0.1)
+        #expect(handover.isLive)
+    }
+
+    // ADR 0003 D228
+    @Test func aHeadsetLostBeforeTheCutoverLeavesTheBridgeCarrying() throws {
+        var handover = BridgeHandover()
+        _ = handover.receive(try buffer(at: 0), from: .bridge)
+        for (start, silent) in [(50.0, 80.0), (150, 0), (250, 0), (350, 0), (450, 0), (550, 0)] {
+            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+        }
+        #expect(handover.lose(.headset).isEmpty)
+        #expect(!handover.isLive)
+        let bridged = [100.0, 200, 300]
+        for start in bridged {
+            let outcome = handover.receive(try buffer(at: start), from: .bridge)
+            #expect(starts(outcome.send) == [start])
+            #expect(!outcome.endsBridge)
+        }
+        #expect(handover.finish().isEmpty)
+    }
+
+    // ADR 0003 D228
+    @Test func aLossAfterTheHandoverSendsNothing() throws {
+        var handover = BridgeHandover()
+        for start in [0.0, 100, 200, 300, 400, 500] {
+            _ = handover.receive(try buffer(at: start), from: .headset)
+        }
+        #expect(handover.isLive)
+        #expect(handover.lose(.bridge).isEmpty)
+        #expect(handover.lose(.headset).isEmpty)
+        #expect(handover.isLive)
+    }
+
     @Test func theBridgeNeverDeliveringLeavesTheHeadsetFromItsRealAudio() throws {
         var handover = BridgeHandover()
         #expect(!handover.receive(try buffer(at: 0, silentMS: 40), from: .headset).endsBridge)
