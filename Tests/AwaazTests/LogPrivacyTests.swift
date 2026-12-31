@@ -129,8 +129,9 @@ import Testing
             ["root.path(percentEncoded: false)"], "the throwaway E2E folder, in E2E builds only"),
         "AwaazAudio/SourceSwitch.swift": .init(
             [
-                "self.name", "self.name", "ContinuousClock.now - began", "self.name",
-                "ContinuousClock.now - began", "self.name", "what", "self.name", "what",
+                "self.name", "self.name", "old == nil ? \"opened\" : \"switched\"",
+                "ContinuousClock.now - next.began", "self.name", "what",
+                "next == nil ? \"opening it again\" : \"the next one takes over now\"",
                 "self.name", "what",
             ], "the track's name, timings and a fixed phrase"),
         "AwaazAudio/OtherAudioMuter.swift": .init(
