@@ -9,8 +9,8 @@ extension Brand.Window {
     static let tabUnderlineHeight: CGFloat = 2
     static let tabGap: CGFloat = 20
     static let tabGapNarrow: CGFloat = 12
-    static let searchFieldWidth: CGFloat = 190
-    static let searchFieldNarrowWidth: CGFloat = 150
+    nonisolated static let searchFieldWidth: CGFloat = 190
+    nonisolated static let searchFieldNarrowWidth: CGFloat = 150
     static let cardGap: CGFloat = 14
     static let cardHeadingGap: CGFloat = 6
 }
