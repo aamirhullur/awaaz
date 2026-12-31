@@ -1796,7 +1796,7 @@ The drawing the preview's trace and the history's fingerprints share: a polyline
 
 Where: `Sources/Awaaz/Trace/TracePath.swift` (TracePath.trace)
 
-The line through `points` in a slot `size` tall, each point `spacing` apart, the newest at the right edge less half the stroke so its round cap ends on the edge. A single point is drawn as a short stub so the round caps make a dot.
+The line through `points` in a slot `size` tall, each point as many points left of the edge as its `distance`, the newest at the right edge less half the stroke so its round cap ends on the edge. A single point is drawn as a short stub so the round caps make a dot.
 
 ### D311. Fingerprint resamples by mean, not max
 
