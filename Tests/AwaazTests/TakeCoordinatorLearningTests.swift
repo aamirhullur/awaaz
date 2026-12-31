@@ -212,6 +212,26 @@ import Testing
         }
     }
 
+    // ADR 0009 D177
+    @Test func aRuleChangedBackOnceNoLongerFeedsTheMatcher() async throws {
+        try await withRig(setUp: { store in
+            try store.learnReplacement(
+                Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
+        }) { rig in
+            func matcherRules() -> [Replacement] {
+                rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+            }
+            #expect(await eventually { !matcherRules().isEmpty })
+            try await speak(rig)
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+            rig.watcher?.deliver(try fixed(rig, to: Self.etme))
+            await rig.coordinator.learning.weighed()
+            #expect(rig.records.first?.timesReverted == 1)
+            #expect(await eventually { matcherRules().isEmpty })
+            #expect(rig.vocabulary.vocabulary.learned == ["etme"])
+        }
+    }
+
     // ADR 0009 D128
     @Test func aFixOfACommonWordAddsTheWrittenWord() async throws {
         try await withRig(takes: ["the post grass server is down again today"]) { rig in

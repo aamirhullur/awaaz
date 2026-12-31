@@ -396,11 +396,11 @@ final class FixLearning {
                     else { break }
                     let rule = record.replacement
                     let reverts = try store.recordRevert(spoken: rule.spoken)
+                    changed = true
                     // ADR 0009 D27
                     reverted.insert(rule.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
                         try store.removeReplacement(spoken: rule.spoken, neverLearn: false)
-                        changed = true
                         logger.notice(
                             "take \(result.take, privacy: .public): a learned rule changed back \(reverts) times, removed"
                         )
