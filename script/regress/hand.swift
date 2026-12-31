@@ -389,11 +389,25 @@ func scroll(_ request: Request) throws -> Request {
     return ["cpu_ms_per_s": (after.cpu - before.cpu) / (now() - began) * 1000, "worst_ms": late.last ?? 0, "p95_ms": late[late.count * 95 / 100]]
 }
 
+/// How far this file's own count of its work is from the one getrusage gives, whose unit is certain: 1 when they agree.
+func clockRatio() throws -> Double {
+    func known() -> Double {
+        var use = rusage()
+        getrusage(RUSAGE_SELF, &use)
+        return Double(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000 + Double(use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1000
+    }
+    let before = (try usage(getpid()).cpu, known())
+    let until = now() + 300
+    while now() < until {}
+    return (try usage(getpid()).cpu - before.0) / (known() - before.1)
+}
+
 func answer(_ request: Request) throws -> Request {
     switch request["do"] as? String {
     case "enclave":
         guard SecureEnclave.isAvailable else { return ["enclave": false] }
         return ["enclave": (try? SecureEnclave.P256.KeyAgreement.PrivateKey()) != nil]
+    case "clock": return ["ratio": try clockRatio()]
     case "pid": return ["pid": Int(try pid(request))]
     case "find": return ["found": try find(request).prefix(200).map(describe)]
     case "tree":

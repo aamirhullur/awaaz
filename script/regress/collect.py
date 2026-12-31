@@ -200,6 +200,8 @@ class App:
         self.side, self.work, self.out, self.hand = side, work, out, hand
         self.apps = work / "apps" / side
         self.steps, self.facts = [], {}
+        # Whether the key is held for a take, as `held` sets it, or tapped, as a new app has it.
+        self.holds = False
         self.shots = out / "walk" / side
         self.shots.mkdir(parents=True, exist_ok=True)
 
@@ -656,6 +658,7 @@ def held(app):
     with app.step("hold", "Set to hold, a take lasts as long as the key is down"):
         app.tab("keys")
         app.switch("settings.keys.tapsToToggle", False)
+        app.holds = True
         landed, _, _ = app.dictate("picnic", app.notes(), hold=True)
         app.fact("hold", landed)
         has_words(landed, "picnic", "noon", "lake")
@@ -931,7 +934,7 @@ def speed(apps, keep, rounds):
             tried(side, "scroll", lambda: {f"scroll_{k}": v for k, v in app.hand("scroll", app=BUNDLE, id="takes.list", seconds=3.0).items() if k != "ok"})
             for sentence in ("review", "ferns"):
                 try:
-                    _, shown, wrote = app.dictate(sentence, app.notes(), hold=True)
+                    _, shown, wrote = app.dictate(sentence, app.notes(), hold=app.holds)
                     note(side, "press_to_pill_ms", shown)
                     note(side, "release_to_text_ms", wrote)
                 except (Failed, subprocess.SubprocessError) as error:
@@ -1044,6 +1047,10 @@ def main():
                "mac": {"macos": run("sw_vers", "-productVersion").strip(), "chip": run("sysctl", "-n", "machdep.cpu.brand_string").strip()}}
     prepare(work)
     hand = Hand(tool(work, "hand"))
+    ratio = hand("clock")["ratio"]
+    say(f"the hand counts processor time at {ratio:.2f} of what the system says")
+    if not 0.8 < ratio < 1.25:
+        raise Failed("the hand counts processor time in the wrong unit")
     apps = {side: App(side, work, out, hand) for side in ("base", "head")}
     keep = work / "kept"
     calls = {"walk": lambda: walk(apps, keep), "screens": lambda: screens(apps, out), "speed": lambda: speed(apps, keep, arguments.rounds),

@@ -177,11 +177,14 @@ def compare_speed(samples):
                       "range": (min(base), max(base), min(head), max(head))})
         if verdict == "slower":
             found.append(finding("broken", "speed", name, f"{NAMES.get(name, name)}: {new:.0f}, before {old:.0f}"))
-    failed = {(s["name"], s["side"]): s["why"] for s in samples if "why" in s}
-    measured = {row["name"] for row in table}
-    for (name, side), why in failed.items():
-        if side == "head" and name not in measured and not any(one["name"] == name for one in found):
-            found.append(finding("already" if (name, "base") in failed else "broken", "speed", name, why))
+    for name in dict.fromkeys(sample["name"] for sample in samples if "why" in sample):
+        before, after = ([s["why"] for s in samples if s["name"] == name and s["side"] == side and "why" in s] for side in ("base", "head"))
+        if any(one["name"] == name for one in found):
+            continue
+        if after and not before:
+            found.append(finding("broken", "speed", name, f"It failed {len(after)} times, before never: {after[0]}"))
+        elif before:
+            found.append(finding("already", "speed", name, f"It failed {len(before)} times before the change and {len(after)} after: {before[0]}"))
     return found, table
 
 
@@ -387,6 +390,8 @@ def self_test():
     assert compare_speed(samples("press_to_pill_ms", [190, 195, 200, 191], [40, 44, 42, 47]))[1][0]["verdict"] == "faster"
     assert compare_speed(samples("press_to_pill_ms", [40, 300, 42, 200], [100, 90, 250, 240]))[1][0]["verdict"] == "same", "they overlap"
     assert kinds(compare_speed(samples("page_today_ms", [40], []))[0]) == [("broken", "page_today_ms")]
+    late = [{"side": "head", "name": "press_to_pill_ms", "why": "no pill"}]
+    assert kinds(compare_speed(samples("press_to_pill_ms", [40, 41], [40]) + late)[0]) == [("broken", "press_to_pill_ms")]
     assert errors("the quick brown fox", "The quick, brown box jumps") == 2
     assert settled("AXText  Today at 3:41 PM") == settled("AXText  Today at 11:02 PM")
     words = {"references": {"a.wav": {"text": "one two three four five six", "kind": "people"}},
