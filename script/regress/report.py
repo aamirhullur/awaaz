@@ -130,6 +130,8 @@ def compare_screens(folder, problems, pictures):
             twice = pixels(again)
             if twice.shape == one.shape:
                 noise = spread(differs(one, twice), 4)
+            else:
+                found.append(finding("unknown", "screens", name, "the window of the app before has two sizes in two runs"))
         changed = differs(one, two) & ~noise
         count = int(changed.sum())
         if noise.mean() > 0.2:
@@ -217,6 +219,10 @@ def compare_words(words):
 def compare(out):
     results = json.loads((out / "results.json").read_text())
     found, tables, pictures = [], {"speed": [], "words": []}, {}
+    before = sum(one["side"] == "base" for one in results.get("crashes", []))
+    for one in results.get("crashes", []):
+        if one["side"] == "head":
+            found.append(finding("already" if before else "broken", "crash", one["file"], f"{one['exception']} in {', '.join(one['at'])}"))
     for part in results["parts"]:
         if part not in results or "why" in results[part]:
             found.append(finding("unknown", part, part, results.get(part, {}).get("why", "it never ran")))

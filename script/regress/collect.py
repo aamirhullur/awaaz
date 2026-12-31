@@ -80,6 +80,25 @@ def say(text):
     print(text, flush=True)
 
 
+TURNS = []
+
+
+def crashes():
+    """The crash reports of the app but for the one the walk asks for, each with the app that was in use at the time."""
+    time.sleep(5)
+    found = []
+    for file in sorted((HOME / "Library/Logs/DiagnosticReports").glob("Awaaz*.ips")):
+        report = json.loads(file.read_text().split("\n", 1)[1])
+        if (report.get("termination") or {}).get("byProc", "").lower().startswith("python"):
+            continue
+        when = datetime.strptime(report["captureTime"][:19] + report["captureTime"][-6:], "%Y-%m-%d %H:%M:%S %z").timestamp()
+        sides = [side for began, side in TURNS if began <= when]
+        frames = report["threads"][report["faultingThread"]]["frames"] if "faultingThread" in report else []
+        found.append({"side": sides[-1] if sides else "base", "file": file.name, "exception": report.get("exception", {}).get("signal", ""),
+                      "at": [frame["symbol"] for frame in frames if "symbol" in frame][:6]})
+    return found
+
+
 class Hand:
     """The running hand.swift: `hand(do=...)` asks and gives the answer, or raises Failed with its reason."""
 
@@ -255,6 +274,7 @@ class App:
 
     def install(self):
         self.stop()
+        TURNS.append((time.time(), self.side))
         shutil.rmtree(INSTALLED, ignore_errors=True)
         INSTALLED.parent.mkdir(exist_ok=True)
         run("ditto", self.apps / "Awaaz Dev.app", INSTALLED)
@@ -320,9 +340,16 @@ class App:
 
     def menu(self, title=None, has=None):
         """Opens the menu bar item with the pointer, and chooses from it when told what. It gives what the menu says."""
-        self.click(part="item", role="AXMenuBarItem")
-        self.wait(part="item", role="AXMenuItem")
-        time.sleep(0.4)
+        for tries in range(1, 5):
+            self.click(part="item", role="AXMenuBarItem")
+            time.sleep(0.6)
+            if any(one["box"][3] > 5 for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"]):
+                break
+            time.sleep(1)
+        else:
+            raise Failed("the menu did not open in four clicks")
+        if tries > 1:
+            say(f"    the menu opened at click {tries}")
         items = [text for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"] for text in one["texts"][:1]]
         if title or has:
             self.click(part="item", role="AXMenuItem", **({"text": title} if title else {"has": has}))
@@ -466,6 +493,8 @@ def setup(app):
     with app.step("first-launch", "The first launch opens setup", sees=True):
         app.fact("first_launch_ms", app.launch())
         app.wait(20, has="Nothing you say leaves this Mac")
+        if app.is_asked(6):
+            app.allow()
         app.click(text="Set up")
     got_on(app)
     with app.step("setup-permissions", "Setup asks for the microphone, and shows both permissions as given", sees=True):
@@ -618,16 +647,19 @@ def dictionary(app):
         landed, _, _ = app.dictate("address", app.notes())
         app.fact("snippet-said", landed)
         has_words(landed, "harbour", "leith")
-    with app.step("fix-learned", "A name corrected in TextEdit is offered to the dictionary"):
-        field = app.notes()
-        landed, _, _ = app.dictate("invoice", field)
-        app.fact("fix-heard", landed)
-        name = re.search(r"ask (.+?) about", landed)
-        if not name:
-            raise Failed(f"\"{landed}\"")
-        app.hand("select", **field, **{"from": landed.index(name[1]), "length": len(name[1])})
-        time.sleep(0.5)
-        app.hand("type", string="Maryssol")
+    with app.step("fix-learned", "A name corrected in TextEdit twice joins the dictionary"):
+        for time_of in ("fix-heard", "fix-heard-again"):
+            field = app.notes()
+            landed, _, _ = app.dictate("invoice", field)
+            app.fact(time_of, landed)
+            name = re.search(r"ask (.+?) about", landed)
+            if not name:
+                raise Failed(f"\"{landed}\"")
+            app.hand("select", **field, **{"from": landed.index(name[1]), "length": len(name[1])})
+            time.sleep(0.5)
+            app.hand("type", string="Maryssol")
+            if time_of == "fix-heard":
+                time.sleep(20)
         app.wait(40, has="Added to your dictionary")
     with app.step("dictionary-learned", "The learned name is in the dictionary", sees=True):
         app.page("dictionary")
@@ -662,10 +694,10 @@ def pages(app):
         app.page("takes")
         app.wait(id="takes.row")
         app.fact("takes_listed", len(rows(app, "takes.row")))
-        app.hand("scroll", app=BUNDLE, id="takes.list", seconds=1.0)
+        app.hand("scroll", app=BUNDLE, id="takes.list", seconds=1.3)
         app.wait(has="Cancelled")
     with app.step("take-open", "A take opens with what can be done to it", sees=True):
-        app.click(id="takes.row")
+        app.click(id="takes.row", role="AXStaticText")
         app.wait(id="takes.copy")
         app.wait(id="takes.play")
     with app.step("take-play", "A take plays its sound"):
@@ -872,6 +904,7 @@ def walk(apps, keep):
             for part in WALK:
                 part(app)
         except Failed as error:
+            app.stop()
             results["why"] = f"{side}: {error}"
             return results
         keep_folder(app, keep)
@@ -898,6 +931,8 @@ def keep_folder(app, keep):
 
 
 def bring_back(kept):
+    if not (kept / "data").is_dir():
+        raise Failed(f"{kept.name} did not get through its setup, so there is no app to compare with")
     shutil.rmtree(DATA, ignore_errors=True)
     run("cp", "-cR", kept / "data", DATA)
     run("defaults", "import", BUNDLE, kept / "defaults.plist")
@@ -905,7 +940,8 @@ def bring_back(kept):
 
 def scripted(app, folder, moment, appearance):
     """The app with its made-up data, on a page of its own folder. It stays behind and takes no real key."""
-    root = Path("/tmp") / f"screens-{app.side}-{appearance}"
+    TURNS.append((time.time(), app.side))
+    root = Path("/tmp") / f"screens-{appearance}"
     shutil.rmtree(root, ignore_errors=True)
     hand = app.hand
     folder.mkdir(parents=True, exist_ok=True)
@@ -1084,6 +1120,9 @@ def prepare(work):
     run("osascript", "-e", "set volume output volume 100", check=False)
     run("osascript", "-e", "set volume input volume 100", check=False)
     run("defaults", "write", EDITOR, "NSQuitAlwaysKeepsWindows", "-bool", "false")
+    run("defaults", "write", EDITOR, "ApplePersistenceIgnoreState", "-bool", "true")
+    run("defaults", "write", "com.apple.dock", "autohide", "-bool", "true")
+    run("killall", "Dock", check=False)
     run("defaults", "write", EDITOR, "RichText", "-int", "0")
     for name in ("NSAutomaticSpellingCorrectionEnabled", "NSAutomaticCapitalizationEnabled", "NSAutomaticPeriodSubstitutionEnabled",
                  "NSAutomaticTextCompletionEnabled", "NSAutomaticInlinePredictionEnabled"):
@@ -1163,6 +1202,8 @@ def main():
     finally:
         apps["head"].stop()
         hand.close()
+    results["crashes"] = crashes()
+    (out / "results.json").write_text(json.dumps(results, indent=1))
 
 
 if __name__ == "__main__":

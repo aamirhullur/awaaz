@@ -16,6 +16,12 @@ window.contentView?.addSubview(field)
 window.initialFirstResponder = nil
 window.autorecalculatesKeyViewLoop = false
 window.makeKeyAndOrderFront(nil)
+let menu = NSMenu()
+let edit = NSMenu(title: "Edit")
+edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+for title in ["Stage", "Edit"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+menu.items[1].submenu = edit
+app.mainMenu = menu
 app.activate()
 DispatchQueue.main.async { window.makeFirstResponder(isSecret ? field : nil) }
 app.run()

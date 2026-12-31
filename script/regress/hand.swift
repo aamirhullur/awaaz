@@ -237,6 +237,7 @@ func target(_ request: Request) throws -> CGPoint {
     guard nth < found.count else { throw Refusal(why: "only \(found.count) of \(name(request))") }
     AXUIElementPerformAction(found[nth].element, "AXScrollToVisible" as CFString)
     pause(150)
+    if request["part"] == nil { wheelIntoView(found[nth]) }
     found = try find(request)
     guard nth < found.count, !found[nth].box.isEmpty else { throw Refusal(why: "\(name(request)) has no place on the screen") }
     let point = CGPoint(x: found[nth].box.midX, y: found[nth].box.midY)
@@ -247,6 +248,28 @@ func target(_ request: Request) throws -> CGPoint {
         throw Refusal(why: "\(front.owner) covers \(name(request))")
     }
     return point
+}
+
+func scrollArea(around element: AXUIElement) -> CGRect? {
+    var now = element
+    for _ in 0..<40 {
+        guard let parent = value(now, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+        now = parent as! AXUIElement
+        if value(now, kAXRoleAttribute) as? String == "AXScrollArea" { return box(of: now) }
+    }
+    return nil
+}
+
+func wheelIntoView(_ seen: Seen) {
+    guard let area = scrollArea(around: seen.element), !area.isEmpty else { return }
+    let inner = area.insetBy(dx: 0, dy: min(24, area.height / 4))
+    for _ in 0..<80 {
+        guard let place = box(of: seen.element), !place.isEmpty, place.midY < inner.minY || place.midY > inner.maxY else { return }
+        pointer(.mouseMoved, CGPoint(x: area.midX, y: area.midY))
+        let by = Int32(max(-160, min(160, inner.midY - place.midY)))
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: by, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        pause(60)
+    }
 }
 
 func name(_ request: Request) -> String {
