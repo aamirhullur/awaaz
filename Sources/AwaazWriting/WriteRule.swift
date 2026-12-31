@@ -5,35 +5,20 @@ import Foundation
 /// Every threshold the guards use, in one value so they can be re-tuned together.
 public struct WriterLimits: Sendable, Equatable {
     /// Text the writer works on that is longer than this, in UTF-8 bytes, skips the writer.
-    public var maxInputBytes: Int
+    public let maxInputBytes = 5120
     /// The time budget for an empty input.
-    public var baseBudget: Duration
+    public let baseBudget = Duration.milliseconds(4000)
     /// The time budget added for each UTF-8 byte of input.
-    public var budgetPerByte: Duration
+    public let budgetPerByte = Duration.milliseconds(4)
     /// The longest time budget, whatever the input's length.
-    public var maxBudget: Duration
+    public let maxBudget = Duration.milliseconds(9000)
     /// A write longer than this many times the input's characters, plus `lengthSlack`, is rejected.
-    public var lengthRatio: Double
+    public let lengthRatio = 1.25
     /// Characters a write may add beyond `lengthRatio`, so short takes can gain punctuation.
-    public var lengthSlack: Int
+    public let lengthSlack = 10
 
     /// Claude Desktop's Quick Write cleanup guards.
-    public static let standard = WriterLimits(
-        maxInputBytes: 5120, baseBudget: .milliseconds(4000), budgetPerByte: .milliseconds(4),
-        maxBudget: .milliseconds(9000), lengthRatio: 1.25, lengthSlack: 10)
-
-    /// Creates limits.
-    public init(
-        maxInputBytes: Int, baseBudget: Duration, budgetPerByte: Duration, maxBudget: Duration,
-        lengthRatio: Double, lengthSlack: Int
-    ) {
-        self.maxInputBytes = maxInputBytes
-        self.baseBudget = baseBudget
-        self.budgetPerByte = budgetPerByte
-        self.maxBudget = maxBudget
-        self.lengthRatio = lengthRatio
-        self.lengthSlack = lengthSlack
-    }
+    public static let standard = WriterLimits()
 
     /// How long the writer gets for an input of `bytes` UTF-8 bytes.
     public func budget(forBytes bytes: Int) -> Duration {
@@ -103,12 +88,12 @@ public enum WriteRule: String, Sendable, CaseIterable {
     case saidWords
 
     static func broken(
-        by output: String, input: String, mode: TakeMode, limits: WriterLimits
+        by output: String, input: String, mode: TakeMode
     ) -> WriteRule? {
         let output = Spoken(output)
         let input = Spoken(input)
         return allCases.first {
-            $0.applies(in: mode) && $0.isBroken(by: output, input: input, limits: limits)
+            $0.applies(in: mode) && $0.isBroken(by: output, input: input)
         }
     }
 
@@ -120,13 +105,13 @@ public enum WriteRule: String, Sendable, CaseIterable {
         }
     }
 
-    private func isBroken(by output: Spoken, input: Spoken, limits: WriterLimits) -> Bool {
+    private func isBroken(by output: Spoken, input: Spoken) -> Bool {
         switch self {
         case .empty:
             Self.isBlank(output.text) && !Self.isBlank(input.text)
         case .length:
-            Double(output.text.count) > Double(input.text.count) * limits.lengthRatio
-                + Double(limits.lengthSlack)
+            Double(output.text.count) > Double(input.text.count) * WriterLimits.standard.lengthRatio
+                + Double(WriterLimits.standard.lengthSlack)
         case .numbers:
             ![output.numbers, output.numbersWithMarkers].map { $0.sorted() }
                 .contains(input.numbers.sorted())
