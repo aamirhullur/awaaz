@@ -64,19 +64,21 @@ public struct Paster: Sendable {
     // ADR 0005 D245
     /// Leaves the text on the pasteboard for the person to paste themselves.
     public func copy(_ text: String) throws {
-        let previous = copyPasteboard.contents().restorable
-        try write(.copiedTake(text), to: copyPasteboard, restoringOnFailure: previous)
+        try leave(.copiedTake(text))
         Log.insert.info("copied \(text.count) characters to the pasteboard")
     }
 
     // ADR 0005 D244
     /// Puts the text on the pasteboard as an ordinary copy, which clipboard managers keep.
     public func copyAsText(_ text: String) throws {
-        let previous = copyPasteboard.contents().restorable
-        try write(
-            PasteboardContents(items: [[PasteboardContents.stringType: Data(text.utf8)]]),
-            to: copyPasteboard, restoringOnFailure: previous)
+        try leave(PasteboardContents(items: [[PasteboardContents.stringType: Data(text.utf8)]]))
         Log.insert.info("copied \(text.count) characters to the pasteboard as text")
+    }
+
+    private func leave(_ contents: PasteboardContents) throws {
+        try write(
+            contents, to: copyPasteboard,
+            restoringOnFailure: copyPasteboard.contents().restorable)
     }
 
     // ADR 0005 D247
@@ -110,12 +112,8 @@ public struct Paster: Sendable {
         of previous: PasteboardContents, unlessMovedFrom written: Int
     ) {
         owed.restore = (previous, written)
-        let owed = owed
-        let pasteboard = self.pasteboard
-        let delay = restoreDelay
-        let clock = clock
         Task { @MainActor in
-            try? await clock.sleep(for: delay)
+            try? await clock.sleep(for: restoreDelay)
             if owed.restore?.written == written { owed.restore = nil }
             guard pasteboard.changeCount == written else {
                 Log.insert.notice("pasteboard changed during the paste, leaving it alone")

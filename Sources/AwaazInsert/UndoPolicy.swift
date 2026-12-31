@@ -34,13 +34,10 @@ public enum UndoPolicy {
         let units = Array(value.utf16)
         let start = anchor - pasted.utf16.count
         guard start >= 0, anchor <= units.count,
-            units[start..<anchor].elementsEqual(pasted.utf16, by: sameUnit)
+            units[start..<anchor].elementsEqual(
+                pasted.utf16, by: { $0 == $1 || ($0 == noBreakSpace && $1 == space) })
         else { return nil }
         return start..<anchor
-    }
-
-    private static func sameUnit(_ read: UInt16, _ pasted: UInt16) -> Bool {
-        read == pasted || (read == noBreakSpace && pasted == space)
     }
 
     private static let space: UInt16 = 0x20

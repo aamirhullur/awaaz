@@ -17,28 +17,20 @@ final class AccessibilityWatchedField: WatchableField {
     let pid: pid_t
 
     init?(_ element: AXUIElement) {
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success else { return nil }
+        guard let pid = AccessibilityLandingFinder.owner(of: element) else { return nil }
         AXUIElementSetMessagingTimeout(element, AccessibilityFocusReader.messagingTimeout)
         self.element = element
         self.pid = pid
     }
 
     func isSame(as other: any WatchableField) -> Bool {
-        guard let other = other as? AccessibilityWatchedField else { return false }
-        return other.pid == pid && CFEqual(other.element, element)
+        (other as? AccessibilityWatchedField).map { CFEqual($0.element, element) } ?? false
     }
 
     func characterCount() throws(FieldReadError) -> Int {
-        var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(
-            element, kAXNumberOfCharactersAttribute as CFString, &value)
-        if result == .success, let count = value as? Int {
-            return count
-        }
-        try check(result)
+        if let count = try read(kAXNumberOfCharactersAttribute, as: Int.self) { return count }
         // ADR 0005 D55
-        return try self.value().utf16.count
+        return try value().utf16.count
     }
 
     func string(in range: Range<Int>) throws(FieldReadError) -> String {
@@ -58,20 +50,20 @@ final class AccessibilityWatchedField: WatchableField {
     }
 
     func value() throws(FieldReadError) -> String {
+        guard let text = try read(kAXValueAttribute, as: String.self) else { throw .failed }
+        return text
+    }
+
+    private func read<T>(_ name: String, as type: T.Type) throws(FieldReadError) -> T? {
         var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
-        if result == .success, let text = value as? String {
-            return text
-        }
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        if result == .success, let value = value as? T { return value }
         try check(result)
-        throw .failed
+        return nil
     }
 
     func selection() -> Range<Int>? {
-        guard let range = cfRange(kAXSelectedTextRangeAttribute), range.location >= 0,
-            range.length >= 0
-        else { return nil }
-        return range.location..<(range.location + range.length)
+        AccessibilityFocusReader.selectedRange(element).flatMap { $0.lowerBound >= 0 ? $0 : nil }
     }
 
     func isSecure() -> Bool {
@@ -79,9 +71,8 @@ final class AccessibilityWatchedField: WatchableField {
     }
 
     func isComposing() -> Bool {
-        if let marked = cfRange(Self.markedRange), marked.length > 0 {
-            return true
-        }
+        let marked = AccessibilityFocusReader.attribute(element, Self.markedRange)
+        if AccessibilityFocusReader.range(from: marked)?.isEmpty == false { return true }
         return AccessibilityFocusReader.attribute(element, Self.markedMarkerRange) != nil
     }
 
@@ -93,17 +84,9 @@ final class AccessibilityWatchedField: WatchableField {
     }
 
     func classNames() -> [String] {
-        var names: [String] = []
-        var current: AXUIElement? = element
-        for _ in 0...Self.ancestorDepth {
-            guard let node = current else { break }
-            AXUIElementSetMessagingTimeout(node, AccessibilityFocusReader.messagingTimeout)
-            if let list = AccessibilityFocusReader.attribute(node, Self.classList) as? [String] {
-                names += list
-            }
-            current = AccessibilityFocusReader.element(node, kAXParentAttribute)
+        AccessibilityFocusReader.lineage(of: element, upTo: Self.ancestorDepth + 1).flatMap {
+            AccessibilityFocusReader.attribute($0, Self.classList) as? [String] ?? []
         }
-        return names
     }
 
     // ADR 0005 D57
@@ -119,17 +102,5 @@ final class AccessibilityWatchedField: WatchableField {
         default:
             throw .failed
         }
-    }
-
-    private func cfRange(_ name: String) -> CFRange? {
-        guard let value = AccessibilityFocusReader.attribute(element, name),
-            CFGetTypeID(value) == AXValueGetTypeID()
-        else { return nil }
-        // ADR 0005 D44
-        let axValue = unsafeDowncast(value, to: AXValue.self)
-        var range = CFRange()
-        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range)
-        else { return nil }
-        return range
     }
 }

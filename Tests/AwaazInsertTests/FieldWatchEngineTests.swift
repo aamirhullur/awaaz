@@ -113,15 +113,12 @@ import Testing
         #expect(watch.engine.watchCount == 0)
     }
 
-    @Test func theLocationKeepsContextOnEachSide() throws {
+    @Test func theLocationIsWhereTheTextLanded() throws {
         let field = FakeField(text: String(repeating: "a", count: 30) + "Hello" + "b b b")
         let receipt = Receipt(text: "Hello", anchorCaret: 35)
         let location = try #require(PasteLocation.readBack(receipt, in: field))
         #expect(location.range == 30..<35)
         #expect(location.text == "Hello")
-        #expect(location.before == String(repeating: "a", count: 24))
-        #expect(location.after == "b b b")
-        #expect(location.pid == 42)
     }
 
     @Test func theCaretNowStandsInForAMissingAnchor() throws {

@@ -163,10 +163,8 @@ import Testing
             ["self.hotkey.logName", "unit"],
             "the hotkey's name and the unit a key's timestamp held"),
         "AwaazInsert/FieldWatchEngine.swift": .init(
-            [
-                "take", "take", "take", "take", "item.take", "item.take", "watch.take",
-                "stop.rawValue",
-            ], "take ids, unit counts and why a watch ended"),
+            ["take", "paste.take", "paste.take", "paste.take", "stop.rawValue"],
+            "take ids, unit counts and why a watch ended"),
         "AwaazInsert/Undoer.swift": .init(["reason"], "why an undo was refused, a fixed phrase"),
         "AwaazParakeet/UnifiedRecognizer.swift": .init(
             [

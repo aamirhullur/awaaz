@@ -22,13 +22,10 @@ public struct CaretSurroundings: Sendable, Equatable {
         else { return nil }
         let leading = max(selection.lowerBound - reach, 0)..<selection.lowerBound
         let trailing = selection.upperBound..<min(selection.upperBound + reach, count)
-        do {
-            // ADR 0005 D61
-            let before = leading.isEmpty ? "" : try field.string(in: leading)
-            let after = trailing.isEmpty ? "" : try field.string(in: trailing)
-            return CaretSurroundings(before: before.last, after: after.first)
-        } catch {
-            return nil
-        }
+        // ADR 0005 D61
+        guard let before = leading.isEmpty ? "" : try? field.string(in: leading),
+            let after = trailing.isEmpty ? "" : try? field.string(in: trailing)
+        else { return nil }
+        return CaretSurroundings(before: before.last, after: after.first)
     }
 }

@@ -63,8 +63,8 @@ import Testing
             "the reads every reader shares, asked through AccessibilityRequests or on the "
                 + "watcher thread; the take's context at hotkey down on the main actor (#4)"
         ),
-        "AwaazInsert/AccessibilityWatchSystem.swift": (3, "the field watcher's, on its thread"),
-        "AwaazInsert/AccessibilityWatchedField.swift": (3, "the field watcher's, on its thread"),
+        "AwaazInsert/AccessibilityWatchSystem.swift": (2, "the field watcher's, on its thread"),
+        "AwaazInsert/AccessibilityWatchedField.swift": (2, "the field watcher's, on its thread"),
         "AwaazInsert/ElementChanges.swift": (
             2,
             "added in the caller's request and removed through AccessibilityRequests; only the "
@@ -86,11 +86,6 @@ import Testing
             "the take's context at hotkey down, read before the take arms (#4); the landing's two "
                 + "lookups, closures land runs through Blocking.run; and a read whose app cannot be "
                 + "named, which stays on the main actor (readTarget, ADR 0005 D254)"
-        ),
-        "AwaazInsert/Undoer.swift": (
-            3,
-            "the select, watch and deletion, asked through Undoer.ask, which is "
-                + "AccessibilityRequests.ask on the field's owner"
         ),
     ]
 
@@ -150,9 +145,8 @@ import Testing
             "the focus reader's reads, each bounded by its 0.2 s messaging timeout (ADR 0005 D213)"),
         "AwaazInsert/AccessibilityWatchedField.swift": .init(
             [
-                "let result = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value)",
+                "let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)",
                 "let result = AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value)",
-                "let result = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)",
             ], "reads the watched field, only on the field watcher's own thread"),
         "AwaazStore/SystemKeychain.swift": .init(
             [

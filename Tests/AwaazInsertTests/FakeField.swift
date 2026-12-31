@@ -153,9 +153,8 @@ final class FakeWatchSystem: FieldWatchSystem {
         frontmost
     }
 
-    func observe(_ field: any WatchableField) -> Bool {
+    func observe(_ field: any WatchableField) {
         holds += 1
-        return notifies
     }
 
     func unobserve(_ field: any WatchableField) {

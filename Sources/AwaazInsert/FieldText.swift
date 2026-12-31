@@ -4,22 +4,6 @@ public enum FieldText {
     // ADR 0005 D223
     static let anchorSlack = 2
 
-    // ADR 0005 D222
-    /// The text with stand-ins folded to plain characters; the object replacement character stays as it is.
-    public static func normalized(_ text: String) -> String {
-        var folded = ""
-        for character in text {
-            if character.isNewline {
-                folded.append(character)
-            } else if character.isWhitespace {
-                folded.append(" ")
-            } else {
-                folded += fold(character)
-            }
-        }
-        return folded
-    }
-
     // ADR 0005 D221
     /// The UTF-16 range of pasted in value whose end lies within two units of one of anchors, ignoring whitespace after folding.
     public static func locate(
@@ -27,34 +11,27 @@ public enum FieldText {
     ) -> Range<Int>? {
         let wanted = marks(pasted)
         let field = marks(value)
-        guard !wanted.isEmpty, !anchors.isEmpty, field.count >= wanted.count else { return nil }
+        guard !wanted.isEmpty, field.count >= wanted.count else { return nil }
         let units = Array(value.utf16)
         let leading = pasted.prefix(while: \.isWhitespace).utf16.count
         let trailing = String(pasted.reversed().prefix(while: \.isWhitespace)).utf16.count
-        var best: (range: Range<Int>, distance: Int)?
-        var tied = false
+        var found: [(range: Range<Int>, distance: Int)] = []
         for start in 0...(field.count - wanted.count) {
-            let last = start + wanted.count - 1
-            let end = extend(field[last].range.upperBound, by: trailing, in: units, forward: true)
-            let distance = anchors.map { abs(end - $0) }.min() ?? .max
-            guard distance <= anchorSlack else { continue }
-            guard (0..<wanted.count).allSatisfy({ matches(field[start + $0], wanted[$0]) })
+            let candidate = field[start..<(start + wanted.count)]
+            let lower = candidate[start].range.lowerBound
+            let upper = candidate[start + wanted.count - 1].range.upperBound
+            let end = upper + units[upper...].prefix(trailing).prefix(while: isWhitespace).count
+            guard let distance = anchors.map({ abs(end - $0) }).min(), distance <= anchorSlack,
+                zip(candidate, wanted).allSatisfy({
+                    $0.character == $1.character || $0.character == objectReplacement
+                })
             else { continue }
-            let begin = extend(
-                field[start].range.lowerBound, by: leading, in: units, forward: false)
-            let range = begin..<end
-            if let current = best {
-                if distance < current.distance {
-                    best = (range, distance)
-                    tied = false
-                } else if distance == current.distance, range != current.range {
-                    tied = true
-                }
-            } else {
-                best = (range, distance)
-            }
+            let before = units[..<lower].suffix(leading).reversed()
+            found.append((lower - before.prefix(while: isWhitespace).count..<end, distance))
         }
-        return tied ? nil : best?.range
+        let nearest = found.map(\.distance).min()
+        let ranges = Set(found.filter { $0.distance == nearest }.map(\.range))
+        return ranges.count == 1 ? ranges.first : nil
     }
 
     // ADR 0005 D70
@@ -82,26 +59,11 @@ public enum FieldText {
         return marks
     }
 
-    private static func matches(_ field: Mark, _ pasted: Mark) -> Bool {
-        field.character == pasted.character || field.character == objectReplacement
-    }
-
-    private static func extend(
-        _ offset: Int, by count: Int, in units: [UInt16], forward: Bool
-    ) -> Int {
-        var offset = offset
-        for _ in 0..<count {
-            let index = forward ? offset : offset - 1
-            guard units.indices.contains(index), isWhitespace(units[index]) else { break }
-            offset += forward ? 1 : -1
-        }
-        return offset
-    }
-
     private static func isWhitespace(_ unit: UInt16) -> Bool {
         Unicode.Scalar(unit)?.properties.isWhitespace ?? false
     }
 
+    // ADR 0005 D222
     private static func fold(_ character: Character) -> String {
         switch character {
         case "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2015}", "\u{2212}":

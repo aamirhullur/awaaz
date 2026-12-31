@@ -18,24 +18,23 @@ public struct AccessibilityFocusReader: FocusReading {
     public init() {}
 
     public func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
-        focusedElement(locatingCaret: locatingCaret)?.snapshot
-    }
-
-    public func surroundings() -> CaretSurroundings? {
-        Self.focusedUIElement().flatMap(AccessibilityWatchedField.init).flatMap(
-            CaretSurroundings.read(from:))
-    }
-
-    public func classNames() -> [String]? {
-        Self.focusedUIElement().flatMap(AccessibilityWatchedField.init)?.classNames()
-    }
-
-    func focusedElement(locatingCaret: Bool) -> FocusedElement? {
         guard let app = AccessibilityStart.focusedApp() else { return nil }
         enableTreeIfFirstSeen(app)
         return Self.focusedUIElement(in: app).flatMap {
-            Self.describe($0, locatingCaret: locatingCaret)
+            Self.describe($0, locatingCaret: locatingCaret)?.snapshot
         }
+    }
+
+    public func surroundings() -> CaretSurroundings? {
+        focusedField().flatMap(CaretSurroundings.read(from:))
+    }
+
+    public func classNames() -> [String]? {
+        focusedField()?.classNames()
+    }
+
+    private func focusedField() -> AccessibilityWatchedField? {
+        Self.focusedUIElement().flatMap(AccessibilityWatchedField.init)
     }
 
     // ADR 0005 D255
@@ -51,8 +50,7 @@ public struct AccessibilityFocusReader: FocusReading {
 
     // ADR 0005 D43
     static func describe(_ element: AXUIElement, locatingCaret: Bool) -> FocusedElement? {
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success else { return nil }
+        guard let pid = AccessibilityLandingFinder.owner(of: element) else { return nil }
         let value: FocusedElement.Value =
             switch Self.attribute(element, kAXValueAttribute) {
             case nil: .none
@@ -60,8 +58,8 @@ public struct AccessibilityFocusReader: FocusReading {
             default: .other
             }
         let (caret, caretBounds) =
-            locatingCaret ? Self.locatedCaret(element) : (Self.caret(element), nil)
-        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+            locatingCaret
+            ? Self.locatedCaret(element) : (Self.selectedRange(element)?.lowerBound, nil)
         return FocusedElement(
             pid: pid,
             role: Self.string(element, kAXRoleAttribute),
@@ -70,19 +68,13 @@ public struct AccessibilityFocusReader: FocusReading {
             isValueSettable: Self.isSettable(element, kAXValueAttribute),
             isSelectedTextSettable: Self.isSettable(element, kAXSelectedTextAttribute),
             caret: caret,
-            frame: Self.frame(element).map {
-                FocusedElement.appKitRect(fromAccessibility: $0, primaryHeight: primaryHeight)
-            },
-            caretFrame: caretBounds.map {
-                FocusedElement.appKitRect(fromAccessibility: $0, primaryHeight: primaryHeight)
-            })
+            frame: Self.frame(element).map { FocusedElement.appKitRect(fromAccessibility: $0) },
+            caretFrame: caretBounds.map { FocusedElement.appKitRect(fromAccessibility: $0) })
     }
 
     private func enableTreeIfFirstSeen(_ app: AXUIElement) {
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(app, &pid) == .success, seen.firstSighting(of: pid) else {
-            return
-        }
+        guard let pid = AccessibilityLandingFinder.owner(of: app), seen.firstSighting(of: pid)
+        else { return }
         let result = AXUIElementSetAttributeValue(
             app, Self.manualAccessibility as CFString, kCFBooleanTrue)
         Log.insert.debug("manual accessibility for pid \(pid) answered \(result.rawValue)")
@@ -107,15 +99,18 @@ public struct AccessibilityFocusReader: FocusReading {
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
+    static func lineage(of element: AXUIElement, upTo count: Int) -> some Sequence<AXUIElement> {
+        sequence(first: element) { child in
+            let parent = Self.element(child, kAXParentAttribute)
+            if let parent { AXUIElementSetMessagingTimeout(parent, messagingTimeout) }
+            return parent
+        }.prefix(count)
+    }
+
     static func page(containing element: AXUIElement) -> AXUIElement? {
-        var current = element
-        for _ in 0..<64 {
-            guard let parent = Self.element(current, kAXParentAttribute) else { return nil }
-            AXUIElementSetMessagingTimeout(parent, messagingTimeout)
-            if string(parent, kAXRoleAttribute) == FocusedElement.webAreaRole { return parent }
-            current = parent
+        lineage(of: element, upTo: 65).dropFirst().first {
+            string($0, kAXRoleAttribute) == FocusedElement.webAreaRole
         }
-        return nil
     }
 
     static func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
@@ -126,14 +121,11 @@ public struct AccessibilityFocusReader: FocusReading {
 
     // ADR 0005 D45
     static func frame(_ element: AXUIElement) -> CGRect? {
-        guard let position = axValue(attribute(element, kAXPositionAttribute), .cgPoint),
-            let size = axValue(attribute(element, kAXSizeAttribute), .cgSize)
+        guard
+            let origin = unpack(attribute(element, kAXPositionAttribute), .cgPoint, CGPoint.zero),
+            let size = unpack(attribute(element, kAXSizeAttribute), .cgSize, CGSize.zero)
         else { return nil }
-        var origin = CGPoint.zero
-        var extent = CGSize.zero
-        guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent)
-        else { return nil }
-        return CGRect(origin: origin, size: extent)
+        return CGRect(origin: origin, size: size)
     }
 
     // ADR 0005 D259
@@ -196,51 +188,48 @@ public struct AccessibilityFocusReader: FocusReading {
     static func bounds(_ element: AXUIElement, at caret: Int) -> CGRect? {
         var range = CFRange(location: caret, length: 0)
         guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
-        return rect(element, kAXBoundsForRangeParameterizedAttribute, parameter).rect
+        guard
+            case .found(let rect) = bounds(
+                element, kAXBoundsForRangeParameterizedAttribute, parameter)
+        else { return nil }
+        return rect
     }
 
     // ADR 0005 D259
     static func bounds(_ element: AXUIElement, atMarker marker: CFTypeRef) -> MarkerBounds {
-        let answer = rect(element, boundsForMarkerRange, marker)
-        if answer.result == .cannotComplete { return .noAnswer }
-        return answer.rect.map(MarkerBounds.found) ?? .nothing
+        bounds(element, boundsForMarkerRange, marker)
     }
 
-    private static func rect(
+    private static func bounds(
         _ element: AXUIElement, _ name: String, _ parameter: CFTypeRef
-    ) -> (result: AXError, rect: CGRect?) {
+    ) -> MarkerBounds {
         var value: CFTypeRef?
         let result = AXUIElementCopyParameterizedAttributeValue(
             element, name as CFString, parameter, &value)
-        guard result == .success, let bounds = axValue(value, .cgRect) else { return (result, nil) }
-        var rect = CGRect.zero
-        return (result, AXValueGetValue(bounds, .cgRect, &rect) ? rect : nil)
+        if result == .cannotComplete { return .noAnswer }
+        guard result == .success, let rect = unpack(value, .cgRect, CGRect.zero) else {
+            return .nothing
+        }
+        return .found(rect)
     }
 
-    private static func axValue(_ value: CFTypeRef?, _ type: AXValueType) -> AXValue? {
+    static func unpack<T>(_ value: CFTypeRef?, _ type: AXValueType, _ empty: T) -> T? {
         guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
-        return AXValueGetType(axValue) == type ? axValue : nil
-    }
-
-    static func caret(_ element: AXUIElement) -> Int? {
-        selectedRange(element)?.lowerBound
+        var unpacked = empty
+        let isUnpacked = withUnsafeMutablePointer(to: &unpacked) {
+            AXValueGetValue(axValue, type, $0)
+        }
+        return isUnpacked ? unpacked : nil
     }
 
     static func selectedRange(_ element: AXUIElement) -> Range<Int>? {
         range(from: attribute(element, kAXSelectedTextRangeAttribute))
     }
 
-    private static func range(from value: CFTypeRef?) -> Range<Int>? {
-        guard let value, CFGetTypeID(value) == AXValueGetTypeID()
-        else { return nil }
-        // ADR 0005 D44
-        let axValue = unsafeDowncast(value, to: AXValue.self)
-        var range = CFRange()
-        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range),
-            range.length >= 0
-        else { return nil }
+    static func range(from value: CFTypeRef?) -> Range<Int>? {
+        guard let range = unpack(value, .cfRange, CFRange()), range.length >= 0 else { return nil }
         return range.location..<(range.location + range.length)
     }
 }

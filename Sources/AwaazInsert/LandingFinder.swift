@@ -12,7 +12,6 @@ public struct LandingField: @unchecked Sendable {
     public let isSecure: Bool
     /// The field's frame in Accessibility coordinates (the top left of the primary display, y down), when it reports one.
     public let frame: CGRect?
-    // ADR 0005 D123
     let element: AXUIElement?
 
     // ADR 0005 D241
@@ -25,19 +24,18 @@ public struct LandingField: @unchecked Sendable {
         return frame.width >= Self.smallest.width && frame.height >= Self.smallest.height
     }
 
-    /// A field with no element behind it, for tests.
-    public init(pid: pid_t, print: BoxPrint, isSecure: Bool = false, frame: CGRect? = nil) {
-        self.init(pid: pid, print: print, isSecure: isSecure, frame: frame, element: nil)
-    }
-
-    init(pid: pid_t, print: BoxPrint, isSecure: Bool, frame: CGRect?, element: AXUIElement?) {
+    // ADR 0005 D123
+    /// A field, and the element it was read from; tests have none.
+    public init(
+        pid: pid_t, print: BoxPrint, isSecure: Bool = false, frame: CGRect? = nil,
+        element: AXUIElement? = nil
+    ) {
         self.pid = pid
         self.print = print
         self.isSecure = isSecure
         self.frame = frame
         self.element = element
     }
-
 }
 
 /// Finds a text field for a take when nothing has focus, and moves the focus to it.
@@ -74,33 +72,29 @@ public struct AccessibilityLandingFinder: LandingFinding {
     public init() {}
 
     // ADR 0005 D237
-    /// The text field at point, in Accessibility coordinates, in the app pid, or nil.
     public func field(at point: CGPoint, in pid: pid_t) -> LandingField? {
-        guard var element = Self.element(at: point), Self.owner(of: element) == pid else {
+        guard let element = Self.element(at: point), Self.owner(of: element) == pid else {
             return nil
         }
-        for _ in 0...Self.parentSteps {
-            AXUIElementSetMessagingTimeout(element, AccessibilityFocusReader.messagingTimeout)
-            if let field = Self.field(element, pid: pid) { return field.isLandable ? field : nil }
-            guard let parent = AccessibilityFocusReader.element(element, kAXParentAttribute)
-            else { return nil }
-            element = parent
+        AXUIElementSetMessagingTimeout(element, AccessibilityFocusReader.messagingTimeout)
+        for node in AccessibilityFocusReader.lineage(of: element, upTo: Self.parentSteps + 1) {
+            if let field = Self.field(node, pid: pid) { return field.isLandable ? field : nil }
         }
         return nil
     }
 
     public func field(matching prints: [BoxPrint], in pid: pid_t) -> LandingField? {
         guard !prints.isEmpty else { return nil }
-        let fields = textFields(inFrontWindowOf: pid)
+        let fields = Self.frontWindow(of: pid).map { Self.textFields(in: $0, pid: pid) } ?? []
         let found = fields.map(\.print)
         return prints.lazy.compactMap { $0.closest(in: found) }.first.map { fields[$0] }
     }
 
     public func focusedPrint() -> BoxPrint? {
-        guard let element = AccessibilityFocusReader.focusedUIElement() else { return nil }
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success else { return nil }
-        return Self.field(element, pid: pid).map(\.print)
+        guard let element = AccessibilityFocusReader.focusedUIElement(),
+            let pid = Self.owner(of: element)
+        else { return nil }
+        return Self.field(element, pid: pid)?.print
     }
 
     public func clickFocusedField(at point: CGPoint) -> Bool {
@@ -110,14 +104,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
             let field = Self.field(focused, pid: owner), !field.isSecure,
             Self.click(at: point, hit: element, isOn: focused, frame: field.frame)
         else { return false }
-        guard
-            let range = AccessibilityFocusReader.attribute(focused, kAXSelectedTextRangeAttribute),
-            CFGetTypeID(range) == AXValueGetTypeID()
-        else { return true }
-        var selection = CFRange()
-        // ADR 0005 D44
-        AXValueGetValue(unsafeDowncast(range, to: AXValue.self), .cfRange, &selection)
-        return selection.length == 0
+        let range = AccessibilityFocusReader.attribute(focused, kAXSelectedTextRangeAttribute)
+        return (AccessibilityFocusReader.unpack(range, .cfRange, CFRange())?.length ?? 0) == 0
     }
 
     // ADR 0005 D125
@@ -125,14 +113,9 @@ public struct AccessibilityLandingFinder: LandingFinding {
         at point: CGPoint, hit: AXUIElement, isOn focused: AXUIElement, frame: CGRect?
     ) -> Bool {
         if let frame, frame.contains(point) { return true }
-        var element = hit
-        for _ in 0...parentSteps {
-            if CFEqual(element, focused) { return true }
-            guard let parent = AccessibilityFocusReader.element(element, kAXParentAttribute)
-            else { return false }
-            element = parent
+        return AccessibilityFocusReader.lineage(of: hit, upTo: parentSteps + 1).contains {
+            CFEqual($0, focused)
         }
-        return false
     }
 
     public func focus(_ field: LandingField) -> Bool {
@@ -142,7 +125,6 @@ public struct AccessibilityLandingFinder: LandingFinding {
             == .success
     }
 
-    /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
     public func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
         guard let app = AccessibilityStart.app(pid) else { return AsyncStream { $0.finish() } }
         return ElementChanges.stream(
@@ -162,39 +144,51 @@ public struct AccessibilityLandingFinder: LandingFinding {
             owner != excluding, let field = field(at: point, in: owner), !field.isSecure,
             let frame = field.frame
         else { return nil }
-        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
-        return FocusedElement.appKitRect(fromAccessibility: frame, primaryHeight: primaryHeight)
+        return FocusedElement.appKitRect(fromAccessibility: frame)
     }
 
     // ADR 0005 D234
-    /// The host of the page in the front window of pid, for a browser; nil when it reports none.
     public func site(in pid: pid_t) -> String? {
         guard let window = Self.frontWindow(of: pid) else { return nil }
+        var site: String?
+        Self.walk(window, levels: 12) { element in
+            guard
+                AccessibilityFocusReader.string(element, kAXRoleAttribute)
+                    == FocusedElement.webAreaRole
+            else { return .into }
+            let url = AccessibilityFocusReader.attribute(element, kAXURLAttribute)
+            let host = (url as? URL ?? (url as? String).flatMap { URL(string: $0) })?.host()
+            guard let host, !host.isEmpty else { return .past }
+            site = host
+            return .stop
+        }
+        return site
+    }
+
+    private enum Step {
+        case into, past, stop
+    }
+
+    private static func walk(
+        _ window: AXUIElement, levels: Int, _ visit: (AXUIElement) -> Step
+    ) {
         var level = [window]
-        for _ in 0..<12 {
+        for _ in 0..<levels {
             var next: [AXUIElement] = []
             for element in level {
-                AXUIElementSetMessagingTimeout(element, Self.walkTimeout)
-                if AccessibilityFocusReader.string(element, kAXRoleAttribute)
-                    == FocusedElement.webAreaRole
-                {
-                    let url = AccessibilityFocusReader.attribute(element, kAXURLAttribute)
-                    let host =
-                        (url as? URL)?.host()
-                        ?? (url as? String).flatMap { URL(string: $0)?.host() }
-                    if let host, !host.isEmpty { return host }
-                    continue
-                }
-                if let children = AccessibilityFocusReader.attribute(element, kAXChildrenAttribute)
-                    as? [AXUIElement]
-                {
-                    next.append(contentsOf: children)
+                // ADR 0005 D130
+                AXUIElementSetMessagingTimeout(element, walkTimeout)
+                switch visit(element) {
+                case .into:
+                    let children = AccessibilityFocusReader.attribute(
+                        element, kAXChildrenAttribute)
+                    next += children as? [AXUIElement] ?? []
+                case .past: break
+                case .stop: return
                 }
             }
-            guard !next.isEmpty else { break }
             level = next
         }
-        return nil
     }
 
     /// The process that owns `element`.
@@ -203,18 +197,12 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return AXUIElementGetPid(element, &pid) == .success ? pid : nil
     }
 
-    func textFields(inFrontWindowOf pid: pid_t) -> [LandingField] {
-        guard let window = Self.frontWindow(of: pid) else { return [] }
-        return Self.textFields(in: window, pid: pid)
-    }
-
     // ADR 0005 D126
     static func frontWindow(of pid: pid_t) -> AXUIElement? {
         guard let app = AccessibilityStart.app(pid) else { return nil }
-        if let window = AccessibilityFocusReader.element(app, kAXFocusedWindowAttribute) {
-            return window
-        }
-        if let window = AccessibilityFocusReader.element(app, kAXMainWindowAttribute) {
+        if let window = AccessibilityFocusReader.element(app, kAXFocusedWindowAttribute)
+            ?? AccessibilityFocusReader.element(app, kAXMainWindowAttribute)
+        {
             return window
         }
         // ADR 0005 D127
@@ -225,14 +213,15 @@ public struct AccessibilityLandingFinder: LandingFinding {
     }
 
     static func field(_ element: AXUIElement, pid: pid_t) -> LandingField? {
-        var owner: pid_t = 0
-        guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+        guard owner(of: element) == pid,
             let role = AccessibilityFocusReader.string(element, kAXRoleAttribute),
             FocusedElement.textRoles.contains(role),
             AccessibilityFocusReader.attribute(element, kAXEnabledAttribute) as? Bool != false
         else { return nil }
         let subrole = AccessibilityFocusReader.string(element, kAXSubroleAttribute)
-        let classes = AccessibilityFocusReader.attribute(element, "AXDOMClassList") as? [String]
+        let classes =
+            AccessibilityFocusReader.attribute(
+                element, AccessibilityWatchedField.classList) as? [String]
         // ADR 0005 D128
         if role == kAXComboBoxRole {
             let typed =
@@ -256,36 +245,22 @@ public struct AccessibilityLandingFinder: LandingFinding {
     static func textFields(in window: AXUIElement, pid: pid_t) -> [LandingField] {
         let deadline = Date().addingTimeInterval(walkBudget)
         var fields: [LandingField] = []
-        var level = [window]
         var visited = 0
-        for _ in 0..<walkDepth {
-            var next: [AXUIElement] = []
-            for element in level {
-                visited += 1
-                guard visited <= walkLimit, Date() < deadline else { return fields }
-                // ADR 0005 D130
-                AXUIElementSetMessagingTimeout(element, Self.walkTimeout)
-                let role = AccessibilityFocusReader.string(element, kAXRoleAttribute)
-                if role == FocusedElement.webAreaRole, let found = searchTextFields(in: element) {
-                    // ADR 0005 D131
-                    fields += found.filter { isInPage(element, $0) }
-                        .compactMap { field($0, pid: pid) }.filter(\.isLandable)
-                    continue
-                }
-                if let role, FocusedElement.textRoles.contains(role),
-                    let field = field(element, pid: pid)
-                {
-                    if field.isLandable { fields.append(field) }
-                    continue
-                }
-                if let children = AccessibilityFocusReader.attribute(
-                    element, kAXChildrenAttribute) as? [AXUIElement]
-                {
-                    next.append(contentsOf: children)
-                }
+        walk(window, levels: walkDepth) { element in
+            visited += 1
+            guard visited <= walkLimit, Date() < deadline else { return .stop }
+            let role = AccessibilityFocusReader.string(element, kAXRoleAttribute)
+            if role == FocusedElement.webAreaRole, let found = searchTextFields(in: element) {
+                // ADR 0005 D131
+                fields += found.filter { isInPage(element, $0) }
+                    .compactMap { field($0, pid: pid) }.filter(\.isLandable)
+                return .past
             }
-            guard !next.isEmpty else { break }
-            level = next
+            guard let role, FocusedElement.textRoles.contains(role),
+                let box = field(element, pid: pid)
+            else { return .into }
+            if box.isLandable { fields.append(box) }
+            return .past
         }
         return fields
     }
