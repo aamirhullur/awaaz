@@ -64,7 +64,8 @@ struct SettingsCalendarCard: View {
                     AwaazCardDivider()
                     CalendarList(
                         accounts: model.accounts, arrived: model.arrived, counts: week.counts,
-                        off: off, turn: { turn($0, on: $1) }, query: "")
+                        off: off, turn: { appState.settings.calendarsOff[contains: $0] = !$1 },
+                        query: "")
                     Self.note(Self.leftOut)
                         .padding(.top, Brand.Spacing.xs)
                 }
@@ -79,13 +80,6 @@ struct SettingsCalendarCard: View {
         .task { await model.follow() }
     }
 
-    private func turn(_ calendarID: String, on: Bool) {
-        if on {
-            appState.settings.calendarsOff.remove(calendarID)
-        } else {
-            appState.settings.calendarsOff.insert(calendarID)
-        }
-    }
 }
 
 // ADR 0017 D67

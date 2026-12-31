@@ -41,25 +41,25 @@ struct SettingsKeysSection: View {
             }
         }
         AwaazCard("Shortcuts") {
-            SettingRow(
-                "Raw mode", detail: "Held with the key: the transcript goes in as heard, no writer."
-            ) {
-                KeyboardShortcuts.Recorder(for: .rawMode)
-                    .accessibilityIdentifier("settings.keys.rawMode")
-            }
+            shortcut(
+                "Raw mode", "Held with the key: the transcript goes in as heard, no writer.",
+                .rawMode)
             AwaazCardDivider()
-            SettingRow(
-                "Undo last take",
-                detail: "Removes the last paste if the text is still where it went."
-            ) {
-                KeyboardShortcuts.Recorder(for: .undoLastTake)
-                    .accessibilityIdentifier("settings.keys.undoLastTake")
-            }
+            shortcut(
+                "Undo last take", "Removes the last paste if the text is still where it went.",
+                .undoLastTake)
             AwaazCardDivider()
-            SettingRow("Copy last take", detail: "Puts the last take's text on the clipboard.") {
-                KeyboardShortcuts.Recorder(for: .copyLastTake)
-                    .accessibilityIdentifier("settings.keys.copyLastTake")
-            }
+            shortcut(
+                "Copy last take", "Puts the last take's text on the clipboard.", .copyLastTake)
+        }
+    }
+
+    private func shortcut(
+        _ title: String, _ detail: String, _ name: KeyboardShortcuts.Name
+    ) -> some View {
+        SettingRow(title, detail: detail) {
+            KeyboardShortcuts.Recorder(for: name)
+                .accessibilityIdentifier("settings.keys.\(name.rawValue)")
         }
     }
 

@@ -1,3 +1,5 @@
+import Foundation
+
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case keys
@@ -10,14 +12,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 
     var title: String {
-        switch self {
-        case .general: "General"
-        case .keys: "Keys"
-        case .microphone: "Microphone"
-        case .models: "Models"
-        case .dictionary: "Dictionary"
-        case .meetings: "Meetings"
-        case .history: "History"
-        }
+        rawValue.capitalized
     }
 }

@@ -7,7 +7,12 @@ struct OnboardingFlow: Equatable {
     static let sampleSentence =
         "Can we do Thursday instead? I have the doctor on Wednesday afternoon and would rather not rush it."
 
-    let mode: OnboardingMode
+    enum Mode: Equatable {
+        case firstLaunch
+        case somethingChanged
+    }
+
+    let mode: Mode
     private(set) var step: OnboardingStep
     // ADR 0013 D66
     let isSample: Bool
@@ -18,7 +23,7 @@ struct OnboardingFlow: Equatable {
     private(set) var keepsGlobeRow = false
     private(set) var keepsSpeechRow = false
 
-    init(mode: OnboardingMode, step: OnboardingStep = .welcome, isSample: Bool = false) {
+    init(mode: Mode, step: OnboardingStep = .welcome, isSample: Bool = false) {
         self.mode = mode
         self.step = mode == .somethingChanged ? .permissions : step
         self.isSample = isSample
@@ -49,7 +54,7 @@ struct OnboardingFlow: Equatable {
     }
 
     var showsSkip: Bool {
-        mode == .firstLaunch && step == .tryIt
+        step == .tryIt
     }
 
     // ADR 0011 D177
@@ -62,17 +67,13 @@ struct OnboardingFlow: Equatable {
     }
 
     func canContinue(_ grants: OnboardingGrants) -> Bool {
-        switch mode {
-        case .somethingChanged:
-            return grants.microphone && grants.accessibility
+        switch step {
+        case .welcome, .done: true
+        case .permissions:
+            grants.microphone && grants.accessibility
                 && (!showsGlobeRow(grants) || grants.isGlobeKeyDone)
-        case .firstLaunch:
-            switch step {
-            case .welcome, .done: return true
-            case .permissions: return grants.microphone && grants.accessibility
-            case .key: return grants.isGlobeKeyDone
-            case .tryIt: return false
-            }
+        case .key: grants.isGlobeKeyDone
+        case .tryIt: false
         }
     }
 
@@ -102,8 +103,7 @@ struct OnboardingFlow: Equatable {
 
     @discardableResult
     mutating func advance(_ grants: OnboardingGrants) -> Bool {
-        guard mode == .firstLaunch, step != .tryIt, canContinue(grants), let next = step.next
-        else { return false }
+        guard mode == .firstLaunch, canContinue(grants), let next = step.next else { return false }
         step = next
         travel = .forward
         return true
@@ -125,7 +125,7 @@ struct OnboardingFlow: Equatable {
 
     // ADR 0011 D179
     mutating func land(take: String?) {
-        guard mode == .firstLaunch, step == .tryIt else { return }
+        guard step == .tryIt else { return }
         text = Self.landedText(field: text, take: take)
         hasLanded = true
         step = .done

@@ -14,12 +14,9 @@ struct SettingsEnglishModelRow: View {
         appState.englishDownload
     }
 
-    private var size: String {
-        download.byteCount.formatted(.byteCount(style: .file))
-    }
-
     private var detail: String {
-        switch download.phase {
+        let size = download.byteCount.formatted(.byteCount(style: .file))
+        return switch download.phase {
         case .notNeeded, .ready: "Parakeet Unified, on this Mac."
         case .waiting: "Parakeet Unified, \(size), downloaded once."
         case .downloading, .preparing:
@@ -33,9 +30,7 @@ struct SettingsEnglishModelRow: View {
         case .notNeeded, .ready:
             SuccessLabel("Ready")
         case .waiting:
-            Button("Download") { appState.startEnglishDownload() }
-                .buttonStyle(.awaazSmall)
-                .accessibilityIdentifier("settings.models.english.download")
+            startButton("Download")
         case .downloading(let fraction):
             DownloadProgress(fraction: fraction)
         case .preparing:
@@ -44,9 +39,13 @@ struct SettingsEnglishModelRow: View {
                 Text("Preparing").foregroundStyle(Brand.Color.textSecondary)
             }
         case .failed:
-            Button("Retry") { appState.startEnglishDownload() }
-                .buttonStyle(.awaazSmall)
-                .accessibilityIdentifier("settings.models.english.retry")
+            startButton("Retry")
         }
+    }
+
+    private func startButton(_ title: String) -> some View {
+        Button(title) { appState.startEnglishDownload() }
+            .buttonStyle(.awaazSmall)
+            .accessibilityIdentifier("settings.models.english.\(title.lowercased())")
     }
 }
