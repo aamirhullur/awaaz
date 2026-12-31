@@ -66,6 +66,16 @@ extension View {
             .overlay { shape.strokeBorder(edge, lineWidth: width) }
     }
 
+    func panelShadow(dark: Bool) -> some View {
+        shadow(
+            color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: dark)),
+            radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
+        )
+        .shadow(
+            color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
+            radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset)
+    }
+
     func awaazCardSurface() -> some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Card.radius, style: .continuous)
         return background(Brand.Color.card, in: shape)

@@ -17,27 +17,36 @@ struct PageHeader<Title: View, Actions: View>: View {
     var body: some View {
         // ADR 0011 D398
         TitleFirst(spacing: Brand.Spacing.lg) {
-            VStack(alignment: .leading, spacing: 0) {
-                title
-                    .font(Brand.PageHeader.title)
-                    .tracking(Brand.PageHeader.titleTracking)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle {
-                    subtitle
-                        .font(Brand.PageHeader.subtitle)
-                        .monospacedDigit()
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .padding(.top, Brand.PageHeader.subtitleGap)
-                        .accessibilityIdentifier("page.subtitle")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            PageTitle(title: title, subtitle: subtitle)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 actions
             }
         }
         .padding(.bottom, Brand.PageHeader.bottom)
+    }
+}
+
+struct PageTitle<Title: View>: View {
+    let title: Title
+    let subtitle: Text?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title
+                .font(Brand.PageHeader.title)
+                .tracking(Brand.PageHeader.titleTracking)
+                .foregroundStyle(Brand.Color.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                subtitle
+                    .font(Brand.PageHeader.subtitle)
+                    .monospacedDigit()
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .padding(.top, Brand.PageHeader.subtitleGap)
+                    .accessibilityIdentifier("page.subtitle")
+            }
+        }
     }
 }
 

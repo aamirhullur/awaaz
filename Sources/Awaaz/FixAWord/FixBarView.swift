@@ -70,14 +70,7 @@ struct FixBarView: View {
             .clipShape(shape)
         }
         .compositingGroup()
-        .shadow(
-            color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: dark)),
-            radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
-        )
-        .shadow(
-            color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
-            radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
-        )
+        .panelShadow(dark: dark)
     }
 
     private var tip: UnitPoint {

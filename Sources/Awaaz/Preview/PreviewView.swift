@@ -23,14 +23,7 @@ struct PreviewView: View {
                             dark: dark, increasedContrast: contrast == .increased),
                         lineWidth: Brand.Panel.edgeWidth)
             }
-            .shadow(
-                color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: dark)),
-                radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
-            )
-            .shadow(
-                color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
-                radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
-            )
+            .panelShadow(dark: dark)
             .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
             .animation(Brand.Motion.standAside, value: model.standsAside)
             .overlay(alignment: .topTrailing) {

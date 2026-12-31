@@ -21,20 +21,11 @@ struct DictionaryHeader: View {
     }
 
     private var title: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Page.dictionary.title)
-                .font(Brand.PageHeader.title)
-                .tracking(Brand.PageHeader.titleTracking)
-                .foregroundStyle(Brand.Color.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount.formatted()) words")
-                .font(Brand.PageHeader.subtitle)
-                .monospacedDigit()
-                .foregroundStyle(Brand.Color.textSecondary)
-                .lineLimit(1)
-                .padding(.top, Brand.PageHeader.subtitleGap)
-                .accessibilityIdentifier("page.subtitle")
-        }
+        PageTitle(
+            title: Text(Page.dictionary.title),
+            subtitle: Text(
+                model.wordCount == 1 ? "1 word" : "\(model.wordCount.formatted()) words")
+        )
         .fixedSize()
     }
 
