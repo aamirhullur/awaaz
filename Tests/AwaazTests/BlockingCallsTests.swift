@@ -24,7 +24,7 @@ import Testing
                 + "for the store's lock the same"
         ),
         "Awaaz/Reliability/HangWatchdog.swift": (
-            3,
+            2,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"
         ),
         "Awaaz/App/AwaazApp.swift": (

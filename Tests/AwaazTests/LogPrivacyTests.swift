@@ -116,10 +116,8 @@ import Testing
             "replay ids and the store's custody, a command line tool"),
         "Awaaz/MenuBar/MenuBarIcon.swift": .init(["name + suffix"], "the name of a bundled image"),
         "Awaaz/Reliability/HangWatchdog.swift": .init(
-            [
-                "file.path(percentEncoded: false)", "file.path(percentEncoded: false)",
-                "file.path(percentEncoded: false)",
-            ], "where a sample or memory report was written, in the app's own folder"),
+            ["report.rawValue", "kind", "path"],
+            "which report, fixed words, and where it was written, in the app's own folder"),
         "Awaaz/Reliability/CrashNotice.swift": .init(
             [
                 "latest.reason", "cause ?? \"no report found\"",

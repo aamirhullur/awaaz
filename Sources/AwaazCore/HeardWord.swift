@@ -49,10 +49,9 @@ public struct HeardWord: Sendable, Equatable, Codable {
         aligned.reserveCapacity(words.count)
         for word in words {
             let count = word.text.split(whereSeparator: \.isWhitespace).count
-            guard count > 0 else { return nil }
-            guard next + count <= parts.count else { return nil }
-            let written = parts[next..<(next + count)].joined(separator: " ")
-            guard key(of: written) == key(of: word.text) else { return nil }
+            let written = parts[next...].prefix(count).joined(separator: " ")
+            guard count > 0, next + count <= parts.count, key(of: written) == key(of: word.text)
+            else { return nil }
             var word = word
             word.text = written
             aligned.append(word)

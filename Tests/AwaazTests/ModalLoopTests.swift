@@ -28,7 +28,7 @@ import Testing
             1, "the presence listener runs its own thread's run loop"
         ),
         "Awaaz/Reliability/HangWatchdog.swift": (
-            2, "the watchdog's own thread waits for its sample and footprint tools"
+            1, "the watchdog's own thread waits for its sample and footprint tools"
         ),
         "AwaazRelaunch/RelaunchWatch.swift": (
             1, "the relaunch helper's own process, with no main actor work to hold"

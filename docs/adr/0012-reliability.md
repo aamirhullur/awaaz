@@ -158,7 +158,7 @@ The process's physical footprint in bytes, what Activity Monitor shows as Memory
 
 ### D26. Stacks sampled with /usr/bin/sample
 
-Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.sample)
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.writeReport)
 
 A second of every thread's stack, by /usr/bin/sample, which needs no grant for its own user's process; attaching takes a few seconds more.
 

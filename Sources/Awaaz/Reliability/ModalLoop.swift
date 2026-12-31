@@ -4,12 +4,10 @@ import AppKit
 enum ModalLoop {
     private static var queued = false
 
-    static func press(_ button: NSButton) {
-        button.performClick(nil)
-    }
-
     static func click(
-        pressing press: @escaping @MainActor (NSButton) -> Void = press,
+        pressing press: @escaping @MainActor (NSButton) -> Void = {
+            $0.performClick(nil)
+        },
         _ prepare: @escaping () -> NSButton?, then done: @escaping () -> Void
     ) {
         run {

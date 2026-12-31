@@ -52,29 +52,24 @@ struct PermissionRow: View {
                 Button(label, action: action)
                     .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
             } else {
-                Button(label, action: action)
-                    .buttonStyle(.awaazSmall)
+                Button(label, action: action).buttonStyle(.awaazSmall)
             }
-        case .downloading:
-            HStack(spacing: Brand.Spacing.xs) {
-                ProgressView().controlSize(.small)
-                Text("Downloading")
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.textSecondary)
-            }
-        case .progress(let fraction):
-            DownloadProgress(fraction: fraction)
-        case .preparing:
-            HStack(spacing: Brand.Spacing.xs) {
-                ProgressView().controlSize(.small)
-                Text("Preparing")
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.textSecondary)
-            }
+        case .downloading: working("Downloading")
+        case .progress(let fraction): DownloadProgress(fraction: fraction)
+        case .preparing: working("Preparing")
         case .unavailable(let reason):
             Text(reason)
                 .font(Brand.Font.historyMeta)
                 .foregroundStyle(Brand.Color.textTertiary)
+        }
+    }
+
+    private func working(_ label: String) -> some View {
+        HStack(spacing: Brand.Spacing.xs) {
+            ProgressView().controlSize(.small)
+            Text(label)
+                .font(Brand.Font.historyMeta)
+                .foregroundStyle(Brand.Color.textSecondary)
         }
     }
 }
@@ -102,9 +97,7 @@ struct GrantedMotion: ViewModifier {
                 value: isGranted
             )
             .onChange(of: isPending, initial: true) { _, pending in
-                if pending {
-                    hasBeenPending = true
-                }
+                if pending { hasBeenPending = true }
             }
     }
 }
