@@ -2,7 +2,7 @@
 
 Status: accepted.
 
-Context: How a take moves from press to paste: the take state machine in AwaazCore and `TakeCoordinator`, which wires the modules together on the main actor. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0001 Dn`, where the comment was.
+Context: How a take moves from press to paste: the take's state, `TakeState` in AwaazCore, and `TakeCoordinator`, which wires the modules together on the main actor. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0001 Dn`, where the comment was.
 
 ## Decisions
 
@@ -74,9 +74,9 @@ The whole take as mono Float32 at `SpeechAudio.sampleRate`, kept whether or not 
 
 ### D12. Coordinator is the one wiring point
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator, TakeCoordinator.finish(_:), TakeCoordinator.step(_:_:_:)), `Sources/AwaazCore/TakeState.swift` (TakeState)
 
-Owns the take state machine and interprets its effects: the only place the modules are wired together. Every event reaches `handle` on the main actor; the audio pump, the recognizer and the store work off it and report back through the same door, tagged with their take's id so a cancelled take's stragglers are dropped.
+The only place the modules are wired together. A take is one value, `TakeState`: its step, its context and mode, and its words. A press starts the capture and the recognizer, and from the release on one function, `finish`, runs the take to its end in order: stop the capture, hear it out, shape, insert, store. Every change to the value goes through `step` on the main actor, which logs it and drops one that comes after the take ended; the audio pump, the recognizer and the store work off the main actor, and `finish` checks after each wait that its take still runs, so a cancelled take's stragglers are dropped. It was a state machine that turned events into effects, which the coordinator ran and answered with the next event. After the release only one event could come next, so the order of the steps was written twice.
 
 ### D13. Takes queue per shared resource with turns
 
@@ -216,11 +216,11 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
 
 A take that never ended after its release would block every take after it in line: it is discarded, with nothing saved (D83), and this press starts afresh.
 
-### D36. Each take gets a fresh vocabulary machine
+### D36. Each take takes the vocabulary at its press
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator session start)
 
-The vocabulary can change between takes, and the machine holds it by value.
+The vocabulary can change between takes, so each press hands the recognizer the words as they are then.
 
 ### D37. Secure fields never rewrite
 
@@ -230,45 +230,39 @@ Raw while the raw mode shortcut is held, rewrite over a selection, otherwise dic
 
 ### D38. Failures shown after tasks stop
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.show(_:), TakeCoordinator.fail(_:_:))
 
-Mirrors the machine's phase into the preview and the menu bar. A failure is shown by `perform(.cancelAll)` once the take's tasks are stopped, not here.
+Mirrors the take's step into the preview and the menu bar. A failure is shown by `fail` once the take's tasks are stopped, not here.
 
 ### D39. Idle preview left to its own hold
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect idle)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.drop(_:))
 
 Escape hides at once. Nothing heard and a stored take leave the preview to its own hold, which hides it after the brand time.
 
 ### D40. Finalizing keeps the volatile tail
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect finalizing)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.show(_:))
 
 The volatile tail stays on screen and firms; the final transcript follows.
 
-### D42. Effects of a cancelled take are dropped
+### D42. Steps of a cancelled take are dropped
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.perform)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finish(_:))
 
-The take may have been cancelled meanwhile, as a lock does right after cancelling its first tap's take: its effects are dropped.
-
-### D43. Show preview effect is a no-op
-
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects showPreview)
-
-reflect() set the armed phase; the model applies the 150 ms delay itself.
+The take may have been cancelled meanwhile, as a lock does right after cancelling its first tap's take: the steps left are dropped.
 
 ### D44. Terminal states hide their own panel
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects hidePreview)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finish(_:))
 
 A terminal state keeps the panel for its hold and hides it itself; a take finishing in the background has no panel.
 
-### D45. Nothing heard ends the take at hide
+### D45. Nothing heard and a stored take end alike
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects hidePreview)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.rest(_:))
 
-Nothing heard ends the take here; a stored take has already been finished.
+A take in which nothing was heard, one its commands left empty, and a stored take end here, with nothing left to cancel.
 
 ### D46. Recognizer gets every buffer from first
 
@@ -334,7 +328,7 @@ The take may have been cancelled while the save ran (a stuck take dropped).
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
-Stops whatever the take has running and forgets it, letting every take waiting behind it through. Never touches the preview: a failure is shown after this, and Escape hides the panel through the machine's hidePreview. The microphone and the live recognizer are stopped only if the take still holds them, never under a newer take.
+Stops whatever the take has running and forgets it, letting every take waiting behind it through. Never touches the preview: a failure is shown after this, and Escape hides the panel itself. The microphone and the live recognizer are stopped only if the take still holds them, never under a newer take.
 
 ### D57. Each take has its own release deadline
 
@@ -356,7 +350,7 @@ The shortest wait for a take coming due, so a clock that moved never spins.
 
 ### D60. Commands-only take counts as nothing heard
 
-Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine)
+Where: `Sources/AwaazCore/TakeState.swift` (TakeState.shaped(_:))
 
 Spoken commands can leave nothing, "scratch that" on its own: like nothing heard.
 
@@ -476,9 +470,9 @@ Takes, other apps' requests and meeting pieces share one recognizer (D66), and t
 
 ### D81. A take whose microphones are gone ends as if released
 
-Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazCore/TakeEvent.swift` (TakeEvent.captureEnded), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureChanged, TakeCoordinator.Session.lapse), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.delivered), `Tests/AwaazCoreTests/TakeMachineTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureChanged, TakeCoordinator.Session.lapse), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.delivered), `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
 
-When no microphone is left to carry a take on (0003 D225), the capture's stream ends by itself. That was a failure of the take and cancelled it, whatever had been said and even after the release. Now the capture's end is an event of its own: with audio heard it does what the release does, so the words are transcribed, pasted and stored, a hands-free take's lock ends and other audio comes back, and after the release it changes nothing, since the take is already ending. Only a take that heard nothing at all still fails.
+When no microphone is left to carry a take on (0003 D225), the capture's stream ends by itself. That was a failure of the take and cancelled it, whatever had been said and even after the release. Now, with audio heard, the capture's end does what the release does, so the words are transcribed, pasted and stored, a hands-free take's lock ends and other audio comes back, and after the release it changes nothing, since the take is already ending. Only a take that heard nothing at all still fails.
 
 The person did not end the take, so the pill says that the microphone went away and what became of the words, and does not claim them all when some went unheard (D82). Such a take with no text field in front is copied and not carried to the next click: the carry's card would take the place of that message.
 
@@ -494,12 +488,12 @@ A take can both end by itself and have missed words, so a `Lapse` holds the two 
 
 ### D83. A take cancelled after words were heard is saved, never pasted
 
-Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.isCancelled, TakeMachine.handle(_:)), `Sources/AwaazCore/TakeEvent.swift` (TakeEvent.escape, TakeEvent.discard), `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.cancelled), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.letGo(take:), TakeCoordinator.insertIsOver(take:)), `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.isCancelled), `Sources/Awaaz/History/CancelledLabel.swift` (CancelledLabel), `Tests/AwaazCoreTests/TakeMachineTests.swift` (TakeMachineTests.escapeWhileSpeakingHearsTheTakeOutAndStoresItUnpasted), `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.escapeDuringAHeldTakeKeepsItUnpasted, HotkeyTakeTests.escapeHidesThePillBeforeTheTakeIsSaved, HotkeyTakeTests.anotherKeyMidSentenceKeepsTheTakeUnpasted, HotkeyTakeTests.escapeOverSilenceStoresNothing), `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests.aCancelledTakeIsNoMissUntilItIsPastedAgain), `Tests/AwaazE2ETests/HotkeyTests.swift` (Hotkey.storedCancelledTake(_:), Hotkey.waitForWords(_:))
+Where: `Sources/AwaazCore/TakeState.swift` (TakeState.isCancelled, TakeState.escape()), `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.cancelled), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.escape(), TakeCoordinator.letGo(of:), TakeCoordinator.drop(_:), TakeCoordinator.insertIsOver(take:)), `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.isCancelled), `Sources/Awaaz/History/CancelledLabel.swift` (CancelledLabel), `Tests/AwaazCoreTests/TakeStateTests.swift` (TakeStateTests.escapeWhileSpeakingHearsTheTakeOutAndStoresItUnpasted), `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.escapeDuringAHeldTakeKeepsItUnpasted, HotkeyTakeTests.escapeHidesThePillBeforeTheTakeIsSaved, HotkeyTakeTests.anotherKeyMidSentenceKeepsTheTakeUnpasted, HotkeyTakeTests.escapeOverSilenceStoresNothing), `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests.aCancelledTakeIsNoMissUntilItIsPastedAgain), `Tests/AwaazE2ETests/HotkeyTests.swift` (Hotkey.storedCancelledTake(_:), Hotkey.waitForWords(_:))
 
 Escape used to throw the take away: nothing was pasted, and nothing was in Takes either, so a sentence cancelled by mistake was lost. Escape now means only "do not paste this". The recording stops as at a release, the recognizer hears the take out, and the take is shaped and saved with its sound, by the same steps as any other take, except that it never reaches the insert. Saving the live words at the moment of Escape instead was rejected: they trail the voice, so the last words would be missing.
 
 The pill goes at once and the take finishes in the background, as a released take does when a new press comes, so the next press does not wait for the person to see it end. It no longer blocks Undo Last Take, since it will not paste (D78). Its press and screen reads stop at Escape as before (ADR 0006 D49), so a take cancelled before those reads end is saved without what they would have found. Escape after the release, while the take is being written or its field is read, keeps it the same way. Escape once the text has landed changes nothing.
 
-Another key pressed with the hotkey's modifiers (ADR 0004 D35) follows the same rule, since it also ends a take in the middle of a sentence. In both cases the take is saved only when words were already heard. A shortcut such as Command C ends its take before any word, so shortcuts do not fill Takes. The two cancels Awaaz makes itself, the first tap of a lock (D24) and a take that never ended (D35), use `discard` and save nothing.
+Another key pressed with the hotkey's modifiers (ADR 0004 D35) follows the same rule, since it also ends a take in the middle of a sentence. In both cases the take is saved only when words were already heard. A shortcut such as Command C ends its take before any word, so shortcuts do not fill Takes. The two cancels Awaaz makes itself, the first tap of a lock (D24) and a take that never ended (D35), drop it and save nothing.
 
 Takes, Today and its day trace call such a take Cancelled. It is not counted as a take that did not land and has no warning color, because the person chose it. Copy, Fix a word and Paste again work on it, and Paste again gives it a receipt, after which it is a pasted take like any other. The first take that onboarding waits for is one that was not cancelled.

@@ -146,7 +146,7 @@ When the tap saw the key event behind the press or the release, so a take's timi
 
 ### D24. Lock ends with its take's recording
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.handle)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.step(_:_:_:), TakeCoordinator.drop(_:), TakeCoordinator.fail(_:_:))
 
 The decoder's lock ends with its take's recording, however that ends. Ended later, as the take was dropped, it could meet the lock of the next toggle press instead.
 

@@ -596,9 +596,9 @@ A path names a suite in the temporary folder: a plain name left an empty plist i
 
 ### D108. Raw take driven by hand past shaping
 
-Where: `Tests/AwaazCoreTests/TakeMachineTests.swift` (machine)
+Where: `Tests/AwaazCoreTests/TakeStateTests.swift` (TakeStateTests.state(at:mode:))
 
-A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same path only as far as shaping, and is driven by hand after that.
+A take driven to `stage` along one path for every mode. A raw take whose shaped text differs from what was heard is driven by hand.
 
 ### D110. Dictionary All tab fixture count
 

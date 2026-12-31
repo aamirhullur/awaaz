@@ -610,8 +610,12 @@ struct FakeFocus: FocusReading {
 
 struct FakeAccessibility: AccessibilityReading {
     var screen = ""
+    let gate = Gate(open: true)
 
-    func windowText(pid: pid_t) -> String { screen }
+    func windowText(pid: pid_t) -> String {
+        if pthread_main_np() == 0 { gate.hold() }
+        return screen
+    }
 
     func frontmostApp() -> FrontmostApp? {
         FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42)

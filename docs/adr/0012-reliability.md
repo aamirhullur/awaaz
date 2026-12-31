@@ -162,17 +162,17 @@ Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.writeReport)
 
 A second of every thread's stack, by /usr/bin/sample, which needs no grant for its own user's process; attaching takes a few seconds more.
 
-### D27. Log phase names without spoken words
+### D27. Log step names without spoken words
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.name(of: TakePhase))
+Where: `Sources/AwaazCore/TakeState.swift` (TakeState.Stage)
 
-A phase's name for the log, without the words it holds.
+A step's name for the log, without the words it holds.
 
 ### D28. Log event names without spoken words
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.name(of: TakeEvent))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.step(_:_:_:), TakeCoordinator.name(of:))
 
-An event's name for the log, without the words it carries.
+What happened to a take, for the log, without the words it carries.
 
 ### D29. Log subsystem is bundle id
 

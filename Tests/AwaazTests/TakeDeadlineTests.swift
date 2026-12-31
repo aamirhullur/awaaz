@@ -16,6 +16,11 @@ import Testing
         let recognizer: FakeRecognizer
         let store: TakeStore
         let clock: TestClock
+        let pastes: PasteLog
+    }
+
+    enum Step: CaseIterable {
+        case finalizing, shaping, inserting, storing
     }
 
     func withRig(
@@ -26,6 +31,7 @@ import Testing
         ),
         releaseDeadline: Duration = TakeCoordinator.stuckAfter,
         routed: Bool = false,
+        prepare: (inout TakeCoordinator.Parts) -> Void = { _ in },
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -56,6 +62,7 @@ import Testing
             parts.releaseDeadline = releaseDeadline
             let clock = TestClock()
             parts.clock = clock
+            prepare(&parts)
             let preview = PreviewModel(clock: clock)
             let coordinator = TakeCoordinator(
                 preview: preview, history: HistoryModel(),
@@ -73,7 +80,7 @@ import Testing
                 Rig(
                     coordinator: coordinator, preview: preview, recognizer: recognizer,
                     store: store,
-                    clock: clock))
+                    clock: clock, pastes: pastes))
         }
         // ADR 0013 D430
         #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
@@ -143,6 +150,91 @@ import Testing
             try await speak(rig)
             let newest = try rig.store.takes(limit: 1).first
             #expect(newest?.finalText.contains("hello") == true)
+        }
+    }
+
+    private func withTake(
+        heldAt step: Step, _ body: (Rig, _ release: () -> Void) async throws -> Void
+    ) async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello"], finishHangs: step == .finalizing, slowFinishes: 1)
+        let focus = FakeFocus()
+        let accessibility = FakeAccessibility()
+        let saves = LandingTakeTests.HeldSaves()
+        switch step {
+        case .finalizing: break
+        case .shaping: accessibility.gate.close()
+        case .inserting: focus.gate.close()
+        case .storing: saves.holdNext(.beforeSaving)
+        }
+        let release = {
+            accessibility.gate.release()
+            focus.gate.release()
+            saves.release()
+        }
+        defer { release() }
+        try await withRig(
+            recognizer: recognizer,
+            liveBudgets: (quiet: .seconds(60), words: .seconds(60), limit: .seconds(60)),
+            prepare: { parts in
+                parts.focus = focus
+                parts.accessibility = accessibility
+                parts.frontApp = { LandingTakeTests.app }
+                parts.save = { try await saves.save($0, audio: $1, to: $2) }
+            }
+        ) { rig in
+            // ADR 0013 D445
+            defer { release() }
+            rig.coordinator.hotkeyEvent(.down)
+            try #require(await eventually { rig.recognizer.fed == 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(
+                await eventually {
+                    switch step {
+                    case .finalizing: rig.recognizer.finishesWaiting == 1
+                    case .shaping:
+                        accessibility.gate.isHolding && rig.coordinator.takePhases == ["shaping"]
+                    case .inserting: focus.gate.isHolding
+                    case .storing: saves.isHolding
+                    }
+                })
+            #expect(rig.coordinator.takePhases == ["\(step)"])
+            try await body(rig, release)
+            let landed = step == .storing ? 2 : 1
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == landed })
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(rig.pastes.strokes == landed)
+            #expect(rig.recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D57
+    @Test(arguments: Step.allCases)
+    func aTakeStuckAtAnyStepIsDroppedAndTheNextOneLands(step: Step) async throws {
+        try await withTake(heldAt: step) { rig, release in
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
+                    rig.preview.phase == .error("The take did not finish. Try again.")
+                })
+            #expect(!rig.coordinator.hasTakeInFlight)
+            #expect(rig.coordinator.activity == .error(TakeFailure.stuck.description))
+            release()
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == 20 })
+            rig.coordinator.hotkeyEvent(.up)
+        }
+    }
+
+    // ADR 0001 D24
+    @Test(arguments: Step.allCases)
+    func aLockReplacesItsTapTakeAtAnyStep(step: Step) async throws {
+        try await withTake(heldAt: step) { rig, release in
+            rig.coordinator.hotkeyEvent(.lock)
+            #expect(rig.coordinator.takePhases == ["armed"])
+            #expect(rig.preview.isLocked)
+            release()
+            #expect(await eventually { rig.recognizer.fed == 20 })
+            rig.coordinator.hotkeyEvent(.up)
         }
     }
 

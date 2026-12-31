@@ -50,7 +50,7 @@ The dictionary's words and replacements as the take started, put back into what 
 
 ### D11. Preview shows dictionary-corrected words live
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.show(_:))
 
 Dictionary words show as they will be pasted, from the first time they are heard.
 
@@ -1007,9 +1007,9 @@ When an item before the last has more than one sentence, or the list was asked f
 
 ### D154. A list is laid out at the paste, once the field is known
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.spokenList(take:in:of:), TakeCoordinator.insert(_:context:take:)), `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazInsert/PastedText.swift` (PastedText.of(_:mode:around:opensLine:))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.spokenList(take:in:of:), TakeCoordinator.insert(take:)), `Sources/AwaazCore/TakeState.swift` (TakeState.laidOut(_:)), `Sources/AwaazInsert/PastedText.swift` (PastedText.of(_:mode:around:opensLine:))
 
-Where the text goes decides whether it may have lines (0005 D258), and only the paste knows that: the app read at the press may not be the one in front at the release. So the text is shaped as before, and right before the paste, when it says a list and the field keeps lines, the list takes its place. The take then stores the laid out text, through the `laidOut` event, so history, Copy and the receipt hold what was pasted. A take with no list asks the app nothing more than before. The words on the pill are not written again for this: they leave at the same moment.
+Where the text goes decides whether it may have lines (0005 D258), and only the paste knows that: the app read at the press may not be the one in front at the release. So the text is shaped as before, and right before the paste, when it says a list and the field keeps lines, the list takes its place. The take then stores the laid out text, through `laidOut`, so history, Copy and the receipt hold what was pasted. A take with no list asks the app nothing more than before. The words on the pill are not written again for this: they leave at the same moment.
 
 A list whose first line is an item needs a line of its own, so it starts with a line break unless the caret is at the start of the field or of a line.
 
