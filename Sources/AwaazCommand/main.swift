@@ -18,12 +18,9 @@ if let origin = arguments.first, origin.hasPrefix("chrome-extension://") {
     } else if let socket = invocation.socket ?? SocketPlace.path(executable: executable) {
         outcome = await Session(invocation: invocation, socket: socket).run()
     } else {
-        FileHandle.standardError.write(
-            Data("awaaz is not inside Awaaz.app; pass --socket <path>.\n".utf8))
-        outcome = .usage
+        outcome = .usage.saying(Outcome.outsideApp)
     }
 } else {
-    FileHandle.standardError.write(Data((Invocation.usage + "\n").utf8))
-    outcome = .usage
+    outcome = .usage.saying(Invocation.usage)
 }
 exit(outcome.rawValue)

@@ -8,7 +8,7 @@ struct LineBuffer: Sendable {
     private var pending: [UInt8] = []
     private var skipping = false
 
-    init(limit: Int = 64 * 1024) {
+    init(limit: Int) {
         self.limit = limit
     }
 

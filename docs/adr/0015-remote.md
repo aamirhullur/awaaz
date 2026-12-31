@@ -44,7 +44,7 @@ A reviewer asked whether `connect` blocks when the server's accept backlog is fu
 
 ### D7. A failure reason a client does not know reads as internal
 
-Where: `Sources/AwaazRemote/Wire.swift` (Wire.Coded.init)
+Where: `Sources/AwaazRemote/Wire.swift` (Wire.Message.init)
 
 A newer app may end a request with a reason this client has never heard of, as `unsupportedLocale` was added after the first version 1 clients. Decoding it strictly would make the whole event unreadable, and the client would report that it and Awaaz do not understand each other. A reason it does not know reads as `internal`, so an older client still ends the request as a plain failure, exit code 1, with the line every client knows. A new reason so never needs a new protocol version.
 
@@ -176,7 +176,7 @@ The helper relays with `offer`, which drops a message when the connection alread
 
 ### D29. Names from Meet is checked once per connection and kept current by closing it
 
-Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.Permit, RemoteServer.meet, RemoteServer.revoke, RemoteServer.grant), `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor.allowed), `Sources/AwaazRemote/Ask.swift` (Ask.What.meetCall)
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.Permit, RemoteServer.openCall, RemoteServer.revoke, RemoteServer.grant), `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor.allowed), `Sources/AwaazRemote/Ask.swift` (Ask.What.meetCall)
 
 A Meet connection sends a few signals a second for an hour, and every check of a switch is noted in Recent requests (ADR 0010 D105), so its switch is asked once, as the connection's first signal arrives, and that one answer serves the whole connection: allowed, its signals reach the app in order (D25); refused, each is answered `off`. The switch can change mid-call, so the answer lives in a small permit object the connection's task and the switch changes share, read for every signal, and the connection is closed when the answer goes stale. Turning Names from Meet off marks every Meet connection refused at once and closes it, as the revoke does for running requests (D20): a signal already queued is not handed over even if the switch comes back on before the task reaches it, and only the `left` that ends a call the app was allowed to hear still is. An answer that comes back after the switch went off changes nothing: the permit stays refused, so none of the call's signals reach the app, and as the app never heard the call its `left` is not owed either (a test that assumed the check always answers before the switch goes off hung under load on 2026-12-08). The app itself also drops any signal that arrives while the switch is off and ends its records at once (ADR 0010 D106). Turning it on closes every refused Meet connection, so its helper connects again at once and sends the call's roster and mute first (D26); left open, it would stay refused for the rest of the call. A connection whose ask is still in flight is not closed then, as an answer of allowed would lose its call's turns to a new record; it is marked, and closed only if its answer comes back refused (both races found by review on 2026-12-07). Closing rather than asking for each signal keeps Recent requests to one line per call.
 

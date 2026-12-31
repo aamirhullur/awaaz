@@ -17,8 +17,15 @@ final class LineSocket: Sendable {
         var started = false
     }
 
+    private enum Phase {
+        case open
+        case finishing
+        case closed
+    }
+
     private struct IO {
         var inbox: LineBuffer
+        var phase = Phase.open
         var arrived: [Int32] = []
         var outbox: [Outgoing] = []
         var outboxBytes = 0
@@ -28,10 +35,17 @@ final class LineSocket: Sendable {
         var drained: (@Sendable () -> Void)?
         var reader: (any DispatchSourceRead)?
         var writer: (any DispatchSourceWrite)?
-        var closed = false
-        var finishing = false
         var held = false
         var onClose: (@Sendable () -> Void)?
+
+        func fits(_ size: Int, in limit: Int) -> Bool { outboxBytes + feedBytes + size <= limit }
+
+        mutating func stopReading() {
+            if held { reader?.resume() }
+            held = false
+            reader?.cancel()
+            reader = nil
+        }
     }
 
     enum Kind {
@@ -44,6 +58,12 @@ final class LineSocket: Sendable {
         case queued
         case closed
         case full
+    }
+
+    private enum Flushed {
+        case sent
+        case paused
+        case failed
     }
 
     // ADR 0015 D8
@@ -83,7 +103,7 @@ final class LineSocket: Sendable {
         onClose: @escaping @Sendable () -> Void
     ) {
         let reader = io.withLock { io -> (any DispatchSourceRead)? in
-            guard !io.closed else { return nil }
+            guard io.phase != .closed else { return nil }
             let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             reader.setEventHandler { [self] in
                 let (lines, ended) = drain()
@@ -112,15 +132,13 @@ final class LineSocket: Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         let queued = io.withLock { io -> Queued in
-            guard !io.closed, !io.finishing else { return .closed }
+            guard io.phase == .open else { return .closed }
             // ADR 0015 D9
             if kind != .event, let last = io.outbox.last, last.replaceable, !last.started {
                 io.outboxBytes -= last.bytes.count
                 io.outbox.removeLast()
             }
-            guard io.outboxBytes + io.feedBytes + bytes.count <= outboxLimit else {
-                return .full
-            }
+            guard io.fits(bytes.count, in: outboxLimit) else { return .full }
             // ADR 0015 D15
             if !io.feed.isEmpty, copy == nil {
                 io.feed.append(bytes)
@@ -132,16 +150,15 @@ final class LineSocket: Sendable {
             io.outboxBytes += bytes.count
             return .queued
         }
+        if queued != .queued, let copy { Darwin.close(copy) }
         switch queued {
         case .queued:
             flush()
-        case .closed:
-            if let copy { Darwin.close(copy) }
-        case .full:
-            if let copy { Darwin.close(copy) }
-            guard !dropsWhenFull else { return }
+        case .full where !dropsWhenFull:
             Log.remote.error("closed a connection that stopped reading")
             shut()
+        case .closed, .full:
+            break
         }
     }
 
@@ -154,8 +171,8 @@ final class LineSocket: Sendable {
             guard let behind = accepted() else { return }
             let size = (lines + behind).reduce(0) { $0 + $1.count }
             let queued = io.withLock { io -> Queued in
-                guard !io.closed, !io.finishing else { return .closed }
-                guard io.outboxBytes + io.feedBytes + size <= outboxLimit else { return .full }
+                guard io.phase == .open else { return .closed }
+                guard io.fits(size, in: outboxLimit) else { return .full }
                 assert(io.feed.isEmpty && io.answerLines == 0, "an earlier answer is still queued")
                 io.feed += lines + behind
                 io.feedBytes += size
@@ -200,12 +217,9 @@ final class LineSocket: Sendable {
     func finish(within limit: DispatchTimeInterval = LineSocket.finishLimit) {
         queue.async { [self] in
             let finishing = io.withLock { io -> Bool in
-                guard !io.closed else { return false }
-                io.finishing = true
-                if io.held { io.reader?.resume() }
-                io.held = false
-                io.reader?.cancel()
-                io.reader = nil
+                guard io.phase != .closed else { return false }
+                io.phase = .finishing
+                io.stopReading()
                 return true
             }
             guard finishing else { return }
@@ -217,7 +231,7 @@ final class LineSocket: Sendable {
     // ADR 0015 D5
     func hold(_ held: Bool) {
         io.withLock { io in
-            guard !io.closed, io.held != held, let reader = io.reader else { return }
+            guard io.held != held, let reader = io.reader else { return }
             io.held = held
             if held { reader.suspend() } else { reader.resume() }
         }
@@ -227,7 +241,7 @@ final class LineSocket: Sendable {
         queue.async { [self] in shut() }
     }
 
-    var isClosed: Bool { io.withLock { $0.closed || $0.finishing } }
+    var isClosed: Bool { io.withLock { $0.phase != .open } }
 
     static func send(_ bytes: ArraySlice<UInt8>, file: Int32, on fd: Int32) -> Int {
         var control = [UInt8](repeating: 0, count: headerSize + MemoryLayout<Int32>.size)
@@ -238,15 +252,21 @@ final class LineSocket: Sendable {
             raw.storeBytes(of: file, toByteOffset: headerSize, as: Int32.self)
         }
         var data = Array(bytes)
-        return data.withUnsafeMutableBytes { body in
-            control.withUnsafeMutableBytes { rights in
+        return withMessage(&data, rights: &control) { message in sendmsg(fd, &message, 0) }
+    }
+
+    private static func withMessage(
+        _ body: inout [UInt8], rights: inout [UInt8], _ pass: (inout msghdr) -> Int
+    ) -> Int {
+        body.withUnsafeMutableBytes { body in
+            rights.withUnsafeMutableBytes { rights in
                 var vector = iovec(iov_base: body.baseAddress, iov_len: body.count)
                 return withUnsafeMutablePointer(to: &vector) { vector in
                     var message = msghdr(
                         msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
                         msg_control: rights.baseAddress, msg_controllen: socklen_t(rights.count),
                         msg_flags: 0)
-                    return sendmsg(fd, &message, 0)
+                    return pass(&message)
                 }
             }
         }
@@ -280,25 +300,14 @@ final class LineSocket: Sendable {
         var lines: [Received] = []
         var taken = 0
         while true {
-            let (count, files) = chunk.withUnsafeMutableBytes { body in
-                control.withUnsafeMutableBytes { rights in
-                    var vector = iovec(iov_base: body.baseAddress, iov_len: body.count)
-                    return withUnsafeMutablePointer(to: &vector) { vector in
-                        var message = msghdr(
-                            msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
-                            msg_control: rights.baseAddress,
-                            msg_controllen: socklen_t(rights.count), msg_flags: 0)
-                        let count = recvmsg(fd, &message, 0)
-                        let files =
-                            count > 0
-                            ? Self.files(
-                                in: UnsafeRawBufferPointer(rights),
-                                length: Int(message.msg_controllen)) : []
-                        return (count, files)
-                    }
-                }
+            var length = 0
+            let count = Self.withMessage(&chunk, rights: &control) { message in
+                let count = recvmsg(fd, &message, 0)
+                length = Int(message.msg_controllen)
+                return count
             }
             if count > 0 {
+                let files = control.withUnsafeBytes { Self.files(in: $0, length: length) }
                 for file in files { _ = fcntl(file, F_SETFD, FD_CLOEXEC) }
                 let read = chunk[..<count]
                 let (received, overflowed) = io.withLock { io in
@@ -327,12 +336,12 @@ final class LineSocket: Sendable {
 
     private func flush() {
         var sent = 0
-        let (failed, more): (Bool, Bool) = io.withLock { io in
+        let flushed = io.withLock { io -> Flushed in
             while true {
                 Self.refill(&io)
                 guard var head = io.outbox.first else { break }
                 // ADR 0015 D16
-                guard sent < Self.turnLimit else { return (false, true) }
+                guard sent < Self.turnLimit else { return .paused }
                 let count =
                     if let file = head.file {
                         Self.send(head.bytes, file: file, on: fd)
@@ -346,15 +355,12 @@ final class LineSocket: Sendable {
                     head.bytes = head.bytes.dropFirst(count)
                     io.outboxBytes -= count
                     sent += count
-                    if head.bytes.isEmpty {
-                        io.outbox.removeFirst()
-                    } else {
-                        io.outbox[0] = head
-                    }
+                    io.outbox[0] = head
+                    if head.bytes.isEmpty { io.outbox.removeFirst() }
                     continue
                 }
                 if count < 0, errno == EINTR { continue }
-                guard count < 0, errno == EAGAIN else { return (true, false) }
+                guard count < 0, errno == EAGAIN else { return .failed }
                 if io.writer == nil {
                     let writer = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
                     writer.setEventHandler { [self] in flush() }
@@ -363,21 +369,20 @@ final class LineSocket: Sendable {
                     io.writer = writer
                     writer.activate()
                 }
-                return (false, false)
+                return .sent
             }
             io.writer?.cancel()
             io.writer = nil
-            return (false, false)
+            return .sent
         }
-        let drained = io.withLock { io -> (@Sendable () -> Void)? in
-            guard io.feed.isEmpty else { return nil }
+        let (drained, finished) = io.withLock { io -> ((@Sendable () -> Void)?, Bool) in
+            guard io.feed.isEmpty else { return (nil, false) }
             defer { io.drained = nil }
-            return io.drained
+            return (io.drained, io.phase == .finishing && io.outbox.isEmpty)
         }
         drained?()
-        let finished = io.withLock { $0.finishing && $0.outbox.isEmpty && $0.feed.isEmpty }
-        if failed || finished { shut() }
-        if more { queue.async { [self] in flush() } }
+        if flushed == .failed || finished { shut() }
+        if flushed == .paused { queue.async { [self] in flush() } }
     }
 
     private static func refill(_ io: inout IO) {
@@ -393,28 +398,16 @@ final class LineSocket: Sendable {
 
     // ADR 0015 D11
     private func shut() {
-        let (first, onClose) = io.withLock { io -> (Bool, (@Sendable () -> Void)?) in
-            guard !io.closed else { return (false, nil) }
-            io.closed = true
-            for file in io.arrived + io.outbox.compactMap(\.file) { Darwin.close(file) }
-            io.arrived = []
-            io.outbox = []
-            io.outboxBytes = 0
-            io.feed = []
-            io.feedBytes = 0
-            io.answerLines = 0
-            io.drained = nil
+        let last = io.withLock { io -> IO? in
+            guard io.phase != .closed else { return nil }
+            io.stopReading()
             io.writer?.cancel()
-            io.writer = nil
-            if io.held { io.reader?.resume() }
-            io.held = false
-            io.reader?.cancel()
-            io.reader = nil
-            defer { io.onClose = nil }
-            return (true, io.onClose)
+            defer { io = IO(inbox: LineBuffer(limit: 0), phase: .closed) }
+            return io
         }
-        guard first else { return }
+        guard let last else { return }
+        for file in last.arrived + last.outbox.compactMap(\.file) { Darwin.close(file) }
         sources.notify(queue: queue) { [fd] in Darwin.close(fd) }
-        onClose?()
+        last.onClose?()
     }
 }

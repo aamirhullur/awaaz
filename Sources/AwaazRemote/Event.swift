@@ -16,7 +16,7 @@ public enum Event: Sendable, Equatable {
 }
 
 /// What the running app reports about itself.
-public struct RemoteStatus: Sendable, Equatable {
+public struct RemoteStatus: Sendable, Equatable, Codable {
     /// The app's version, as its bundle shows it.
     public let appVersion: String
     /// Whether the English models can hear now.
@@ -29,6 +29,12 @@ public struct RemoteStatus: Sendable, Equatable {
         self.appVersion = appVersion
         self.english = english
         self.takeRunning = takeRunning
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case appVersion = "app"
+        case english
+        case takeRunning = "take"
     }
 }
 

@@ -19,7 +19,11 @@ public enum MeetSignal: Sendable, Equatable {
     static let codeLimit = 64
     static let latestTime: Int64 = 4_102_444_800_000
 
-    struct Fields: Decodable {
+    private static let codeBytes = Set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+
+    struct Fields: Codable {
+        var type: String?
         var names: [String]?
         var code: String?
         var name: String?
@@ -28,37 +32,28 @@ public enum MeetSignal: Sendable, Equatable {
         var value: Bool?
     }
 
-    struct Message: Decodable {
-        let type: String
-    }
-
     /// Reads one message as the extension sends it, such as `{"type":"left"}`; nil for anything malformed or of a type this version does not know.
     public init?(message: some Collection<UInt8>) {
-        guard Wire.isText(message) else { return nil }
-        let data = Data(message)
-        let decoder = JSONDecoder()
-        guard let kind = try? decoder.decode(Message.self, from: data).type,
-            let fields = try? decoder.decode(Fields.self, from: data),
-            let signal = MeetSignal(kind: kind, fields: fields)
+        guard Wire.isText(message),
+            let fields = try? JSONDecoder().decode(Fields.self, from: Data(message)),
+            let kind = fields.type
         else { return nil }
-        self = signal
+        self.init(kind: kind, fields: fields)
     }
 
     init?(kind: String, fields: Fields) {
+        let name = fields.name.flatMap { Self.isName($0) ? $0 : nil }
         switch kind {
         case "roster":
             guard let names = fields.names, names.count <= Self.rosterLimit,
-                names.allSatisfy(Self.isName)
+                names.allSatisfy(Self.isName), fields.code.map(Self.isCode) != false
             else { return nil }
-            if let code = fields.code, !Self.isCode(code) { return nil }
             self = .roster(names: Array(Set(names)).sorted(), code: fields.code)
         case "speaking":
-            guard let name = fields.name, Self.isName(name), let start = Self.time(fields.start)
-            else { return nil }
+            guard let name, let start = Self.time(fields.start) else { return nil }
             self = .speaking(name: name, start: start)
         case "stopped":
-            guard let name = fields.name, Self.isName(name), let end = Self.time(fields.end)
-            else { return nil }
+            guard let name, let end = Self.time(fields.end) else { return nil }
             self = .stopped(name: name, end: end)
         case "muted":
             guard let value = fields.value else { return nil }
@@ -80,7 +75,17 @@ public enum MeetSignal: Sendable, Equatable {
         }
     }
 
-    static func isName(_ name: String) -> Bool {
+    var fields: Fields {
+        switch self {
+        case .roster(let names, let code): Fields(names: names, code: code)
+        case .speaking(let name, let start): Fields(name: name, start: Double(start))
+        case .stopped(let name, let end): Fields(name: name, end: Double(end))
+        case .muted(let value): Fields(value: value)
+        case .left: Fields()
+        }
+    }
+
+    private static func isName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= nameLimit
             && name.trimmingCharacters(in: .whitespacesAndNewlines) == name
             && !name.unicodeScalars.contains {
@@ -89,20 +94,12 @@ public enum MeetSignal: Sendable, Equatable {
             }
     }
 
-    static func isCode(_ code: String) -> Bool {
-        !code.isEmpty && code.utf8.count <= codeLimit
-            && code.utf8.allSatisfy { byte in
-                (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
-                    || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
-                    || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
-                    || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_")
-            }
+    private static func isCode(_ code: String) -> Bool {
+        (1...codeLimit).contains(code.utf8.count) && code.utf8.allSatisfy(codeBytes.contains)
     }
 
-    static func time(_ milliseconds: Double?) -> Int64? {
-        guard let milliseconds, milliseconds.isFinite, milliseconds >= 0,
-            milliseconds <= Double(latestTime)
-        else { return nil }
+    private static func time(_ milliseconds: Double?) -> Int64? {
+        guard let milliseconds, (0...Double(latestTime)).contains(milliseconds) else { return nil }
         return Int64(milliseconds.rounded())
     }
 }

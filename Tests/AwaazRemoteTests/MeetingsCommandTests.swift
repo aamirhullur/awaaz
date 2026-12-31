@@ -80,7 +80,7 @@ extension SocketTests {
             let json = try #require(
                 await Command(["--socket", rig.path, "meetings", "list", "--json"]).run())
             #expect(json.status == 0)
-            let decoded = try JSONDecoder().decode([MeetingInfo].self, from: Data(json.output.utf8))
+            let decoded = try Wire.read([MeetingInfo].self, from: Data(json.output.utf8))
             #expect(decoded == [Self.meeting])
         }
 
@@ -97,7 +97,7 @@ extension SocketTests {
                 let lines: [MeetingLine]
             }
             let data = Data(json.output.utf8)
-            #expect(try JSONDecoder().decode(MeetingInfo.self, from: data) == Self.meeting)
+            #expect(try Wire.read(MeetingInfo.self, from: data) == Self.meeting)
             #expect(try JSONDecoder().decode(Shown.self, from: data).lines == Self.lines)
             #expect(json.output.hasSuffix("}\n"))
             #expect(json.output.dropLast().contains("\n") == false)

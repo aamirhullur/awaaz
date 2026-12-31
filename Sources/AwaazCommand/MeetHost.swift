@@ -71,9 +71,7 @@ struct MeetHost {
     static func serve(_ arguments: [String], executable: URL) async -> Outcome {
         var words = arguments[...]
         guard words.popFirst() == origin else {
-            FileHandle.standardError.write(
-                Data("awaaz answers only the Awaaz Meet extension.\n".utf8))
-            return .usage
+            return .usage.saying("awaaz answers only the Awaaz Meet extension.")
         }
         var socket: String?
         while let word = words.popFirst() {
@@ -82,9 +80,7 @@ struct MeetHost {
             socket = value
         }
         guard let socket = socket ?? SocketPlace.path(executable: executable) else {
-            FileHandle.standardError.write(
-                Data("awaaz is not inside Awaaz.app; pass --socket <path>.\n".utf8))
-            return .usage
+            return .usage.saying(Outcome.outsideApp)
         }
         signal(SIGPIPE, SIG_IGN)
         let host = MeetHost(socket: socket, output: .standardOutput)
@@ -111,17 +107,17 @@ struct MeetHost {
         var link: Link?
         var roster: MeetSignal?
         var muted: MeetSignal?
-        var left = false
+        var kept: [MeetSignal] { [roster, muted].compactMap(\.self) }
         var quiet = false
         loop: for await step in steps {
             defer { handled() }
             switch step {
             case .ended:
+                link?.client.offer(.meet(.left))
                 break loop
             case .closed(let closed):
-                guard let current = link, current.id == closed, !quiet else { continue }
+                guard link?.id == closed, !quiet else { continue }
                 quiet = true
-                let kept = [roster, muted].compactMap(\.self)
                 link = kept.isEmpty ? nil : connect(sending: kept, steps: sink)
             case .signal(let signal):
                 quiet = false
@@ -130,20 +126,13 @@ struct MeetHost {
                 case .muted: muted = signal
                 case .speaking, .stopped, .left: break
                 }
-                let kept = [roster, muted].compactMap(\.self)
-                if let current = link, current.client.offer(.meet(signal)) {
-                    link = current
-                } else {
+                if link?.client.offer(.meet(signal)) != true {
                     link = connect(
                         sending: kept.contains(signal) ? kept : kept + [signal], steps: sink)
                 }
-                if signal == .left {
-                    left = true
-                    break loop
-                }
+                if signal == .left { break loop }
             }
         }
-        if !left, let link { link.client.offer(.meet(.left)) }
         if let link {
             // ADR 0015 D28
             link.client.finish(within: drainLimit)
