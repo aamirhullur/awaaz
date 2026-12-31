@@ -171,8 +171,8 @@ final class TakeCoordinator {
         // ADR 0006 D5
         var screen = ScreenWords()
         let isLocked: Bool
-        // ADR 0001 D81
-        var isCutShort = false
+        // ADR 0001 D82
+        var lapse = PreviewPhase.Lapse()
         let audioURL: URL?
         let interval: OSSignpostIntervalState
         let pressedAt: ContinuousClock.Instant
@@ -1091,9 +1091,7 @@ final class TakeCoordinator {
             if event == .escape || event == .discard {
                 preview.phase = .idle
             } else if case .transcriptFinished = event {
-                preview.phase =
-                    session?.isCutShort == true
-                    ? .error(PreviewPhase.cutShortUnheardCaption) : .nothingHeard
+                preview.phase = .unheard(after: session?.lapse ?? .init())
             }
             activity = .idle
         case .armed:
@@ -1126,7 +1124,7 @@ final class TakeCoordinator {
             activity = .writing
         case .storing:
             preview.phase = .delivered(
-                session?.delivery ?? .pasted, cutShort: session?.isCutShort ?? false)
+                session?.delivery ?? .pasted, after: session?.lapse ?? .init())
             activity = .writing
         case .failed:
             break
@@ -1201,8 +1199,8 @@ final class TakeCoordinator {
         // ADR 0003 D11
         let preRoll = session.mutedOthers != .speakers
         // ADR 0003 D225
-        let moved: @Sendable (AudioDevice) -> Void = { [weak self] device in
-            Task { @MainActor in self?.microphoneMoved(to: device, take: id) }
+        let changed: @Sendable (CaptureChange) -> Void = { [weak self] change in
+            Task { @MainActor in self?.captureChanged(change, take: id) }
         }
         // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
@@ -1214,7 +1212,7 @@ final class TakeCoordinator {
                 return .success(
                     try await capture.start(
                         device: device, pressed: pressedAt, preRoll: preRoll, priority: priority,
-                        moved: moved))
+                        changed: changed))
             } catch {
                 return .failure(error)
             }
@@ -1236,24 +1234,31 @@ final class TakeCoordinator {
         }
         sessions[id]?.capture.opening = opening
         sessions[id]?.capture.start = starting
-        sessions[id]?.capture.task = Task { [capture, logger] in
+        sessions[id]?.capture.task = Task {
             guard let stream = await starting.value else { return nil }
             // ADR 0001 D46
             let recognizing = sessions[id]?.recognition.start
-            let audio = await pump.run(
-                stream, after: Task { await recognizing?.value != nil })
-            if let failure = await capture.failure {
-                logger.error("take \(id, privacy: .public) capture ended: \(failure)")
-                captureEnded(failure.description, heard: !audio.samples.isEmpty, take: id)
-            }
-            return audio
+            return await pump.run(stream, after: Task { await recognizing?.value != nil })
+        }
+    }
+
+    // ADR 0003 D225
+    private func captureChanged(_ change: CaptureChange, take id: UUID) {
+        switch change {
+        case .moved(let device):
+            logger.notice("take \(id, privacy: .public) is on another microphone")
+            guard id == currentID else { return }
+            preview.deviceName = device.name
+        case .ended(let failure, let heard):
+            logger.error("take \(id, privacy: .public) capture ended: \(failure)")
+            captureEnded(failure.description, heard: heard, take: id)
         }
     }
 
     // ADR 0001 D81
     private func captureEnded(_ reason: String, heard: Bool, take id: UUID) {
         if heard, let phase = sessions[id]?.machine.phase, Self.records(phase) {
-            sessions[id]?.isCutShort = true
+            sessions[id]?.lapse.endedByItself = true
             // ADR 0004 D88
             if id == currentID {
                 decoder.endTake()
@@ -1261,13 +1266,6 @@ final class TakeCoordinator {
             }
         }
         handle(.captureEnded(reason, heard: heard), take: id)
-    }
-
-    // ADR 0003 D225
-    private func microphoneMoved(to device: AudioDevice, take id: UUID) {
-        logger.notice("take \(id, privacy: .public) is on another microphone")
-        guard id == currentID else { return }
-        preview.deviceName = device.name
     }
 
     private func stopCapture(take id: UUID) async {
@@ -1307,6 +1305,8 @@ final class TakeCoordinator {
             if let starting, await starting.value != nil {
                 let summary = await capture.stop()
                 sessions[id]?.capture.microphone = summary
+                // ADR 0001 D82
+                sessions[id]?.lapse.missedWords = summary?.missedWords == true
             }
             // ADR 0003 D17
             if mutedOthers != nil { otherAudio.unmute() }
@@ -1692,7 +1692,7 @@ final class TakeCoordinator {
             do {
                 try paster.copy(text)
                 // ADR 0001 D81
-                if settings.carriesToClick, sessions[id]?.isCutShort != true {
+                if settings.carriesToClick, sessions[id]?.lapse.isNone ?? true {
                     carry(text, mode: mode, takes: joined + [id])
                     sessions[id]?.delivery = .carried
                     handle(.inserted(nil), take: id)

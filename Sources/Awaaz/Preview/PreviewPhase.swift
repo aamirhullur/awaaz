@@ -32,6 +32,7 @@ enum PreviewPhase: Equatable {
     static let notCopiedCaption = "The text could not be copied"
     static let nothingToCopyCaption = "Nothing to copy"
     static let cutShortUnheardCaption = "The microphone went away. Nothing was heard."
+    static let silentUnheardCaption = "The microphone fell silent. Nothing was heard."
 
     static func afterUndo(_ outcome: UndoOutcome) -> PreviewPhase {
         switch outcome {
@@ -41,9 +42,21 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    static func delivered(_ delivery: Delivery, cutShort: Bool = false) -> PreviewPhase {
-        // ADR 0001 D81
-        if cutShort { return .error(cutShortCaption(delivery)) }
+    // ADR 0001 D82
+    struct Lapse: Equatable {
+        var endedByItself = false
+        var missedWords = false
+
+        var isNone: Bool { !endedByItself && !missedWords }
+    }
+
+    static func unheard(after lapse: Lapse) -> PreviewPhase {
+        if lapse.endedByItself { return .error(cutShortUnheardCaption) }
+        return lapse.missedWords ? .error(silentUnheardCaption) : .nothingHeard
+    }
+
+    static func delivered(_ delivery: Delivery, after lapse: Lapse = Lapse()) -> PreviewPhase {
+        if !lapse.isNone { return .error(caption(for: lapse, delivery)) }
         return switch delivery {
         case .refused: .error(passwordFieldCaption)
         case .rejected: .error(notCopiedCaption)
@@ -55,15 +68,23 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    private static func cutShortCaption(_ delivery: Delivery) -> String {
+    private static func caption(for lapse: Lapse, _ delivery: Delivery) -> String {
+        let (reason, words, verb) =
+            switch (lapse.endedByItself, lapse.missedWords) {
+            // ADR 0001 D81
+            case (true, false): ("The microphone went away.", "Your words", "are")
+            // ADR 0001 D82
+            case (true, true): ("The microphone went away.", "What was heard", "is")
+            case (false, _): ("Some words were not heard.", "The rest", "is")
+            }
         let ending =
             switch delivery {
             case .refused: "Not inserted in a password field."
-            case .rejected: "Your words could not be copied."
-            case .clipboard, .carried: "Your words are copied."
-            case .landed, .pasted, .held: "Your words are inserted."
+            case .rejected: "\(words) could not be copied."
+            case .clipboard, .carried: "\(words) \(verb) copied."
+            case .landed, .pasted, .held: "\(words) \(verb) inserted."
             }
-        return "The microphone went away. \(ending)"
+        return "\(reason) \(ending)"
     }
 
     func caption(rawMode: Bool) -> String {

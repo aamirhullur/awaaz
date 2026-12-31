@@ -550,7 +550,7 @@ Where: `Sources/Awaaz/Tools/ScreenCheck.swift` (ScreenCheck)
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.clock)
 
-What a stop waits out its tail on, and the host time a press, a stop and the ready microphone's staleness are read at: real time but in tests, where a loaded machine running the test slowly would otherwise pass a deadline or find the ready microphone stale.
+What a stop waits out its tail on and a take waits for its next microphone on (0003 D234), and the host time a press, a stop and the ready microphone's staleness are read at: real time but in tests, where a loaded machine running the test slowly would otherwise pass a deadline or find the ready microphone stale. Both stand still while the Mac sleeps, as the microphones do: on a clock that runs on, a take whose next microphone was opening as the lid closed gave it up at the wake.
 
 ### D101. Threaded fake stops by waiting for its thread
 

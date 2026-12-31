@@ -65,12 +65,47 @@ public final class MicrophoneCapture: AudioCapturing {
         }
     }
 
+    // ADR 0003 D236
+    private final class Opening: Sendable {
+        let take: UUID
+        let role: CaptureStream.Source
+        private let tried = Mutex<Set<String>?>([])
+
+        init(for take: UUID, as role: CaptureStream.Source) {
+            self.take = take
+            self.role = role
+        }
+
+        var isLeftBehind: Bool { tried.withLock { $0 == nil } }
+
+        func tries(_ device: AudioDevice) -> Bool {
+            tried.withLock { tried in
+                tried?.insert(device.uid)
+                return tried != nil
+            }
+        }
+
+        func unlessLeftBehind(_ body: () -> Void) {
+            tried.withLock { if $0 != nil { body() } }
+        }
+
+        @discardableResult
+        func leaveBehind() -> Set<String> {
+            tried.withLock { tried in
+                defer { tried = nil }
+                return tried ?? []
+            }
+        }
+    }
+
     // ADR 0003 D225
     private struct Route: Sendable {
         let priority: [String]
-        let moved: @Sendable (AudioDevice) -> Void
+        let changed: @Sendable (CaptureChange) -> Void
         var left: Set<String> = []
         var openings = 0
+        // ADR 0003 D236
+        var stuck = 0
     }
 
     // ADR 0003 D73
@@ -88,7 +123,12 @@ public final class MicrophoneCapture: AudioCapturing {
         // ADR 0003 D76
         var isBridged = false
         // ADR 0003 D226
-        var underWay = 0
+        var underWay: [Opening] = []
+        // ADR 0003 D234
+        var waits = 0
+        var wait: Task<Void, Never>?
+        // ADR 0003 D235
+        var releasedAt: UInt64?
 
         mutating func hold(_ input: Input) {
             switch input.role {
@@ -162,7 +202,7 @@ public final class MicrophoneCapture: AudioCapturing {
         systemDefault: @escaping @Sendable () -> AudioDevice? = { nil },
         tail: @escaping @Sendable (AudioDevice) -> ReleaseTail = { _ in .fixed(.zero) },
         stopLimit: DispatchTimeInterval = MicrophoneCapture.stopLimit,
-        clock: any Clock<Duration> = ContinuousClock(),
+        clock: any Clock<Duration> = SuspendingClock(),
         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() }
     ) {
         self.open = open
@@ -200,9 +240,16 @@ public final class MicrophoneCapture: AudioCapturing {
     // ADR 0003 D225
     static let openingLimit = 8
 
+    // ADR 0003 D236
+    static let stuckLimit = 1
+
+    // ADR 0003 D235
+    static let missedLimit: Duration = .milliseconds(500)
+
     // ADR 0003 D232
     static let stopLimit: DispatchTimeInterval = .milliseconds(250)
 
+    /// Why the last stream ended on its own, or nil when it ended through `stop` or has not ended.
     public var failure: CaptureError? {
         state.withLock { $0.failure }
     }
@@ -225,27 +272,27 @@ public final class MicrophoneCapture: AudioCapturing {
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
     ) async throws -> AsyncStream<CapturedBuffer> {
         try await start(
-            device: device, pressed: pressed, preRoll: preRoll, priority: [], moved: { _ in })
+            device: device, pressed: pressed, preRoll: preRoll, priority: [], changed: { _ in })
     }
 
     @concurrent
     public func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
-        moved: @escaping @Sendable (AudioDevice) -> Void
+        changed: @escaping @Sendable (CaptureChange) -> Void
     ) async throws -> AsyncStream<CapturedBuffer> {
         let since = max(.zero, ContinuousClock.now - pressed)
         return try await start(
             device: device, from: hostTime() - Self.ticks(since), preRoll: preRoll,
-            priority: priority, moved: moved)
+            priority: priority, changed: changed)
     }
 
     // ADR 0003 D87
     func start(
         device: AudioDevice?, from pressed: UInt64, preRoll: Bool = true, priority: [String] = [],
-        moved: @escaping @Sendable (AudioDevice) -> Void = { _ in }
+        changed: @escaping @Sendable (CaptureChange) -> Void = { _ in }
     ) async throws -> AsyncStream<CapturedBuffer> {
         let asked = ContinuousClock.now
-        let route = Route(priority: priority, moved: moved)
+        let route = Route(priority: priority, changed: changed)
         // ADR 0012 D65
         return try await Blocking.run(on: devices) { [self] in
             let queued = ContinuousClock.now - asked
@@ -291,7 +338,8 @@ public final class MicrophoneCapture: AudioCapturing {
             first = (device, ready)
         } else {
             do {
-                first = try openAtPress(device, by: &route, into: output)
+                first = try openAtPress(
+                    device, by: &route, through: Opening(for: id, as: .microphone), into: output)
             } catch {
                 continuation.finish()
                 throw error
@@ -308,7 +356,7 @@ public final class MicrophoneCapture: AudioCapturing {
         take.hold(first.input)
         state.withLock { [take] in $0.take = take }
         drainBacklog(into: output)
-        if first.device != device { route.moved(first.device) }
+        if first.device != device { route.changed(.moved(first.device)) }
         // ADR 0003 D95
         if first.input.role == .bridge { openAside(first.device, as: .microphone, for: take) }
         return stream
@@ -323,7 +371,8 @@ public final class MicrophoneCapture: AudioCapturing {
         // ADR 0012 D65
         let running = await Blocking.run(on: devices) { [self] in
             state.withLock { state -> (CaptureStream, ReleaseTail)? in
-                state.take.map { ($0.stream, tail($0.device)) }
+                state.take?.releasedAt = called
+                return state.take.map { ($0.stream, tail($0.device)) }
             }
         }
         Log.audio.info(
@@ -357,47 +406,58 @@ public final class MicrophoneCapture: AudioCapturing {
 
     // ADR 0003 D230
     private func openAtPress(
-        _ first: AudioDevice, by route: inout Route, into output: CaptureStream
+        _ first: AudioDevice, by route: inout Route, through opening: Opening,
+        into output: CaptureStream
     ) throws(CaptureError) -> (device: AudioDevice, input: Input) {
         do throws(CaptureError) {
-            return try openMicrophone(first, by: &route, into: output)
+            return try openMicrophone(first, by: &route, through: opening, into: output)
         } catch {
             guard let last = systemDefault(), !route.left.contains(last.uid) else { throw error }
             Log.audio.notice("no microphone of the person's order started, the default is tried")
-            return (last, try openInput(on: last, passing: route.left, into: output))
+            return (
+                last, try openInput(on: last, passing: route.left, through: opening, into: output)
+            )
         }
     }
 
     // ADR 0003 D225
     private func openMicrophone(
-        _ first: AudioDevice?, by route: inout Route, into output: CaptureStream
+        _ first: AudioDevice?, by route: inout Route, through opening: Opening,
+        into output: CaptureStream
     ) throws(CaptureError) -> (device: AudioDevice, input: Input) {
         var refusal = CaptureError.engineFailed("no input device")
         var candidate = first
-        while let device = candidate, route.openings < Self.openingLimit {
+        while let device = candidate, route.openings < Self.openingLimit, !opening.isLeftBehind {
             route.openings += 1
             do throws(CaptureError) {
-                return (device, try openInput(on: device, passing: route.left, into: output))
+                let input = try openInput(
+                    on: device, passing: route.left, through: opening, into: output)
+                return (device, input)
             } catch {
                 Log.audio.error("a microphone did not start, the next one is tried: \(error)")
                 refusal = error
                 route.left.insert(device.uid)
                 candidate = next(route.priority, route.left)
+                // ADR 0003 D234
+                devices.async { [self] in
+                    if !opening.isLeftBehind { waitToHear(opening.take) }
+                }
             }
         }
         throw refusal
     }
 
     private func openInput(
-        on device: AudioDevice, passing left: Set<String>, into output: CaptureStream
+        on device: AudioDevice, passing left: Set<String>, through opening: Opening,
+        into output: CaptureStream
     ) throws(CaptureError) -> Input {
         // ADR 0003 D88
         if let bridge = bridgeDevice(device), !left.contains(bridge.uid) {
-            output.move(bridged: true)
-            if let input = startBridge(on: bridge, into: output) { return input }
+            opening.unlessLeftBehind { output.move(bridged: true) }
+            if let input = startBridge(on: bridge, through: opening, into: output) { return input }
         }
-        output.move(bridged: false)
-        return try startInput(on: device, as: .microphone, into: output)
+        opening.unlessLeftBehind { output.move(bridged: false) }
+        return try startInput(on: device, as: .microphone, through: opening, into: output)
     }
 
     // ADR 0003 D168
@@ -532,11 +592,15 @@ public final class MicrophoneCapture: AudioCapturing {
     }
 
     private func startInput(
-        on device: AudioDevice, as role: CaptureStream.Source, into output: CaptureStream
+        on device: AudioDevice, as role: CaptureStream.Source, through opening: Opening,
+        into output: CaptureStream
     ) throws(CaptureError) -> Input {
+        guard opening.tries(device) else { throw .engineFailed("the take went on without it") }
         let began = ContinuousClock.now
         let input = Input(on: device, as: role, from: try open(device))
-        try begin(input) { output.receive($0, from: role) }
+        try begin(input) { buffer in
+            opening.unlessLeftBehind { output.receive(buffer, from: role) }
+        }
         Log.audio.notice(
             "\(role == .bridge ? "bridge" : "capture", privacy: .public) started transport=\(String(describing: device.transport), privacy: .public) in \(ContinuousClock.now - began, privacy: .public)"
         )
@@ -575,9 +639,11 @@ public final class MicrophoneCapture: AudioCapturing {
     }
 
     // ADR 0003 D94
-    private func startBridge(on device: AudioDevice, into output: CaptureStream) -> Input? {
+    private func startBridge(
+        on device: AudioDevice, through opening: Opening, into output: CaptureStream
+    ) -> Input? {
         do throws(CaptureError) {
-            return try startInput(on: device, as: .bridge, into: output)
+            return try startInput(on: device, as: .bridge, through: opening, into: output)
         } catch {
             Log.audio.error("bridge not started, the take runs on the headset alone: \(error)")
             return nil
@@ -589,23 +655,39 @@ public final class MicrophoneCapture: AudioCapturing {
         _ device: AudioDevice, as role: CaptureStream.Source, for take: Take
     ) {
         let (id, output) = (take.id, take.stream)
-        guard change(id, { $0.underWay += 1 }) != nil else { return }
+        let opening = Opening(for: id, as: role)
+        guard change(id, { $0.underWay.append(opening) }) != nil else { return }
         // ADR 0012 D65
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let opened: Input?
             do throws(CaptureError) {
-                opened = try startInput(on: device, as: role, into: output)
+                opened = try startInput(on: device, as: role, through: opening, into: output)
             } catch {
                 Log.audio.error("an input of a running take did not start: \(error)")
                 opened = nil
             }
             devices.async { [self] in
+                guard conclude(opening) else {
+                    close(opened)
+                    return
+                }
                 if let opened {
                     adopt(opened, into: id)
-                } else if change(id, { $0.underWay -= 1 }) != nil {
+                } else {
                     carryOn(id, without: device, as: role)
                 }
             }
+        }
+    }
+
+    // ADR 0003 D236
+    private func conclude(_ opening: Opening) -> Bool {
+        state.withLock { state -> Bool in
+            guard state.take?.id == opening.take,
+                let place = state.take?.underWay.firstIndex(where: { $0 === opening })
+            else { return false }
+            state.take?.underWay.remove(at: place)
+            return true
         }
     }
 
@@ -615,7 +697,10 @@ public final class MicrophoneCapture: AudioCapturing {
         let ran = state.withLock { state -> Take? in
             guard state.take?.letGo(of: input) == true else { return nil }
             // ADR 0003 D225
-            if input.hasDelivered { state.take?.route.openings = 0 }
+            if input.hasDelivered {
+                state.take?.route.openings = 0
+                state.take?.route.stuck = 0
+            }
             return state.take
         }
         guard wasReady || ran != nil else { return }
@@ -636,6 +721,7 @@ public final class MicrophoneCapture: AudioCapturing {
             return
         }
         Log.audio.notice("an input of a running take changed its format, opening it again")
+        interrupt(take, for: .rateChange)
         change(take.id) { $0.route.openings += 1 }
         openAside(input.device, as: input.role, for: take)
     }
@@ -645,6 +731,7 @@ public final class MicrophoneCapture: AudioCapturing {
         _ id: UUID, without device: AudioDevice, as role: CaptureStream.Source
     ) {
         guard let take = change(id, { $0.route.left.insert(device.uid) }) else { return }
+        interrupt(take, for: .loss)
         // ADR 0003 D228
         take.stream.lose(role)
         moveOn(take, from: device)
@@ -653,25 +740,30 @@ public final class MicrophoneCapture: AudioCapturing {
     // ADR 0003 D226
     private func moveOn(_ take: Take, from device: AudioDevice) {
         let id = take.id
-        guard take.microphone == nil, take.underWay == 0 else { return }
+        guard take.microphone == nil, take.underWay.isEmpty else { return }
         if let bridge = take.bridge, take.stream.isBridging {
             change(id) { $0.device = bridge.device }
-            take.route.moved(bridge.device)
+            take.route.changed(.moved(bridge.device))
             Log.audio.notice("the bridge carries the rest of the take")
             return
         }
         close(take.bridge)
+        let opening = Opening(for: id, as: .microphone)
         change(id) {
             $0.bridge = nil
-            $0.underWay += 1
+            $0.underWay.append(opening)
         }
         // ADR 0012 D65
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var route = take.route
             let opened = try? openMicrophone(
-                next(route.priority, route.left), by: &route, into: take.stream)
+                next(route.priority, route.left), by: &route, through: opening, into: take.stream)
             let taken = route
             devices.async { [self] in
+                guard conclude(opening) else {
+                    close(opened?.input)
+                    return
+                }
                 guard let opened else {
                     end(with: .deviceGone(device), take: id)
                     return
@@ -682,7 +774,7 @@ public final class MicrophoneCapture: AudioCapturing {
                 }
                 if let moved {
                     Log.audio.notice("the take carries on with the next microphone")
-                    taken.moved(opened.device)
+                    taken.changed(.moved(opened.device))
                     if opened.input.role == .bridge {
                         openAside(opened.device, as: .microphone, for: moved)
                     }
@@ -694,14 +786,8 @@ public final class MicrophoneCapture: AudioCapturing {
 
     // ADR 0003 D97
     private func adopt(_ input: Input, into id: UUID) {
-        let adopted = change(id) {
-            $0.underWay -= 1
-            $0.hold(input)
-        }
-        guard let adopted else {
-            close(input)
-            return
-        }
+        guard let adopted = change(id, { $0.hold(input) }) else { return }
+        waitToHear(id)
         if let ending = input.ending {
             ended(input, ending)
         } else if adopted.microphone == nil {
@@ -709,6 +795,66 @@ public final class MicrophoneCapture: AudioCapturing {
         } else if input.role == .bridge, !adopted.stream.isBridging {
             retireBridge(of: id)
         }
+    }
+
+    // ADR 0003 D234
+    private func interrupt(_ take: Take, for cause: Interruption) {
+        take.stream.breakOff(for: cause, at: hostTime())
+        waitToHear(take.id)
+    }
+
+    // ADR 0003 D234
+    private func waitToHear(_ id: UUID) {
+        guard let take = state.withLock({ $0.take }), take.id == id,
+            let patience = take.stream.interruption?.patience
+        else { return }
+        let number = take.waits + 1
+        let wait = Task { [weak self, clock] in
+            guard (try? await clock.sleep(for: patience)) != nil, let self else { return }
+            devices.async { [self] in giveUp(id, on: number) }
+        }
+        take.wait?.cancel()
+        change(id) {
+            $0.waits = number
+            $0.wait = wait
+        }
+    }
+
+    // ADR 0003 D234
+    private func giveUp(_ id: UUID, on wait: Int) {
+        guard let take = state.withLock({ $0.take }), take.id == id, take.waits == wait,
+            take.stream.interruption != nil
+        else { return }
+        if let bridge = take.bridge {
+            Log.audio.error("a bridge brought no audio, the take goes on without it")
+            ended(bridge, .gone)
+        } else if !take.underWay.isEmpty {
+            passOver(take)
+        } else if let microphone = take.microphone {
+            Log.audio.error("a microphone brought no audio, the take goes on without it")
+            ended(microphone, .gone)
+        }
+    }
+
+    // ADR 0003 D236
+    private func passOver(_ take: Take) {
+        guard take.route.stuck < Self.stuckLimit else {
+            Log.audio.error("no microphone opens, the take ends")
+            end(with: .deviceGone(take.device), take: take.id)
+            return
+        }
+        Log.audio.error("a microphone does not open, the take goes on without waiting for it")
+        let tried = take.underWay.reduce(into: Set<String>()) { $0.formUnion($1.leaveBehind()) }
+        let passed = change(take.id) {
+            $0.underWay = []
+            $0.route.left.formUnion(tried)
+            $0.route.openings += tried.count
+            $0.route.stuck += 1
+        }
+        guard let passed else { return }
+        interrupt(passed, for: .loss)
+        for opening in take.underWay { passed.stream.lose(opening.role) }
+        moveOn(passed, from: passed.device)
     }
 
     @discardableResult
@@ -745,6 +891,9 @@ public final class MicrophoneCapture: AudioCapturing {
             return take
         }
         guard let take else { return nil }
+        take.wait?.cancel()
+        // ADR 0003 D236
+        for opening in take.underWay { opening.leaveBehind() }
         // ADR 0003 D99
         let staysOpen = ready.withLock { ready -> Bool in
             guard ready?.feeding === take.stream else { return false }
@@ -764,9 +913,14 @@ public final class MicrophoneCapture: AudioCapturing {
         } else {
             Log.audio.info("capture stopped")
         }
+        let missed = take.stream.missed(by: take.releasedAt ?? hostTime())
         let summary = CaptureSummary(
-            device: take.opened, bridged: take.isBridged ? .seconds(bridged) : nil)
-        if failure != nil { state.withLock { $0.endedByItself = summary } }
+            device: take.opened, bridged: take.isBridged ? .seconds(bridged) : nil,
+            missedWords: missed >= Self.missedLimit)
+        if let failure {
+            state.withLock { $0.endedByItself = summary }
+            take.route.changed(.ended(failure, heard: take.stream.hasSent))
+        }
         return summary
     }
 }
