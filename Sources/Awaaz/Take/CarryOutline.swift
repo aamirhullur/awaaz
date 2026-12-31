@@ -31,23 +31,15 @@ final class CarryOutline: CarryOutlining {
     func start() {
         stop()
         isCarrying = true
-        if let global = NSEvent.addGlobalMonitorForEvents(
-            matching: Self.moves,
-            handler: { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            })
-        {
-            monitors.append(global)
+        let elsewhere = NSEvent.addGlobalMonitorForEvents(matching: Self.moves) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
         }
-        if let local = NSEvent.addLocalMonitorForEvents(
-            matching: Self.moves,
-            handler: { [weak self] event in
-                self?.refresh()
-                return event
-            })
-        {
-            monitors.append(local)
+        let here = NSEvent.addLocalMonitorForEvents(matching: Self.moves) { [weak self] event in
+            self?.refresh()
+            return event
         }
+        let added: [Any?] = [elsewhere, here]
+        monitors = added.compactMap { $0 }
         refresh()
     }
 
@@ -56,8 +48,7 @@ final class CarryOutline: CarryOutlining {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         movedWhileLooking = false
-        panel?.orderOut(nil)
-        shown = nil
+        show(nil)
     }
 
     // ADR 0005 D18
@@ -69,10 +60,7 @@ final class CarryOutline: CarryOutlining {
         }
         guard let point = CGEvent(source: nil)?.location else { return }
         // ADR 0005 D19
-        guard !OwnWindows.cover(point) else {
-            show(nil)
-            return
-        }
+        guard !OwnWindows.cover(point) else { return show(nil) }
         looking = true
         let finder = finder
         let own = ProcessInfo.processInfo.processIdentifier

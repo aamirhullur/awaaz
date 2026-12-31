@@ -24,7 +24,7 @@ nonisolated struct AudioPump {
         // ADR 0002 D142
         let started = await ready?.value ?? true
         var recorder: TakeRecorder?
-        var recordingFailed = false
+        var recordingURL = audioURL
         var samples = TakeSamples(takeID: takeID)
         var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
         var heardAudio = false
@@ -38,15 +38,16 @@ nonisolated struct AudioPump {
             }
             if started, !Task.isCancelled { await recognizer.feed(captured) }
             samples.append(captured.buffer)
-            if let audioURL, !recordingFailed {
+            if let url = recordingURL {
                 do {
                     if recorder == nil {
                         recorder = try TakeRecorder(
-                            url: audioURL, sourceFormat: captured.buffer.format)
+                            url: url, sourceFormat: captured.buffer.format)
                     }
                     try recorder?.append(captured)
                 } catch {
-                    recordingFailed = true
+                    recordingURL = nil
+                    recorder = nil
                     Logger.app.error(
                         "take \(takeID, privacy: .public) recording stopped: \(error)")
                 }
@@ -56,17 +57,14 @@ nonisolated struct AudioPump {
                 await levels(completed)
             }
         }
-        return TakeAudio(samples: samples.finish(), recording: finish(recorder, recordingFailed))
-    }
-
-    private func finish(_ recorder: TakeRecorder?, _ failed: Bool) -> RecordedAudio? {
-        guard var finished = recorder, !failed else { return nil }
         do {
-            try finished.finish()
+            try recorder?.finish()
         } catch {
+            recorder = nil
             Logger.app.error("take \(takeID, privacy: .public) recording not closed: \(error)")
-            return nil
         }
-        return RecordedAudio(url: finished.url, duration: finished.duration)
+        return TakeAudio(
+            samples: samples.finish(),
+            recording: recorder.map { RecordedAudio(url: $0.url, duration: $0.duration) })
     }
 }
