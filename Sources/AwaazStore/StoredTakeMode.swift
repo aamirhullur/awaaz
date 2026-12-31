@@ -11,25 +11,21 @@ struct StoredTakeMode: Codable, Equatable {
     var kind: Kind
     var selection: String?
 
-    init(_ mode: TakeMode) {
-        switch mode {
-        case .dictate:
-            kind = .dictate
-            selection = nil
-        case .raw:
-            kind = .raw
-            selection = nil
-        case .rewrite(let selection):
-            kind = .rewrite
-            self.selection = selection
-        }
-    }
-
     var mode: TakeMode {
         switch kind {
         case .dictate: .dictate
         case .raw: .raw
         case .rewrite: .rewrite(selection: selection ?? "")
+        }
+    }
+}
+
+extension StoredTakeMode {
+    init(_ mode: TakeMode) {
+        switch mode {
+        case .dictate: self.init(kind: .dictate)
+        case .raw: self.init(kind: .raw)
+        case .rewrite(let selection): self.init(kind: .rewrite, selection: selection)
         }
     }
 }

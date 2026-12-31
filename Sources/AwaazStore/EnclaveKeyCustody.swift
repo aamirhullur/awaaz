@@ -20,7 +20,7 @@ public struct EnclaveKeyCustody: KeyCustody {
         guard SecureEnclave.isAvailable else {
             throw KeyCustodyError.enclaveUnavailable
         }
-        let wrappingKey = try wrappingKey(from: try enclaveKey())
+        let wrappingKey = try self.wrappingKey()
         let sealedURL = directory.appending(path: Self.sealedKeyName)
         if let sealed = try readIfPresent(sealedURL) {
             do {
@@ -38,34 +38,24 @@ public struct EnclaveKeyCustody: KeyCustody {
         return fresh
     }
 
-    private func enclaveKey() throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
+    private func wrappingKey() throws -> SymmetricKey {
         let url = directory.appending(path: Self.enclaveKeyName)
         do {
+            let key: SecureEnclave.P256.KeyAgreement.PrivateKey
             if let representation = try readIfPresent(url) {
-                return try SecureEnclave.P256.KeyAgreement.PrivateKey(
+                key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
                     dataRepresentation: representation)
+            } else {
+                key = try SecureEnclave.P256.KeyAgreement.PrivateKey()
+                try write(key.dataRepresentation, to: url)
             }
-            let key = try SecureEnclave.P256.KeyAgreement.PrivateKey()
-            try write(key.dataRepresentation, to: url)
-            return key
+            // ADR 0007 D40
+            return try key.sharedSecretFromKeyAgreement(with: key.publicKey)
+                .hkdfDerivedSymmetricKey(
+                    using: SHA256.self, salt: Self.salt, sharedInfo: Data(),
+                    outputByteCount: DataKey.byteCount)
         } catch let error as KeyCustodyError {
             throw error
-        } catch {
-            throw KeyCustodyError.enclave(reason: "\(error)")
-        }
-    }
-
-    // ADR 0007 D40
-    private func wrappingKey(
-        from key: SecureEnclave.P256.KeyAgreement.PrivateKey
-    ) throws
-        -> SymmetricKey
-    {
-        do {
-            let secret = try key.sharedSecretFromKeyAgreement(with: key.publicKey)
-            return secret.hkdfDerivedSymmetricKey(
-                using: SHA256.self, salt: Self.salt, sharedInfo: Data(),
-                outputByteCount: DataKey.byteCount)
         } catch {
             throw KeyCustodyError.enclave(reason: "\(error)")
         }

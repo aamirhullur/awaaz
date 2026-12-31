@@ -90,26 +90,9 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id
-        case startedAt
-        case durationMs
-        case rawText
-        case finalText
-        case mode
-        case appBundleID
-        case appName
-        case windowTitle
-        case audioPath
-        case receipt
-        case levels
-        case liveText
-        case microphone
-        case microphoneTransport
-        case bridgedMs
-        case dictionaryChanges
-        case landing
-        case words
-        case cancelled
+        case id, startedAt, durationMs, rawText, finalText, mode, appBundleID, appName, windowTitle
+        case audioPath, receipt, levels, liveText, microphone, microphoneTransport, bridgedMs
+        case dictionaryChanges, landing, words, cancelled
     }
 
     public init(from decoder: any Decoder) throws {
