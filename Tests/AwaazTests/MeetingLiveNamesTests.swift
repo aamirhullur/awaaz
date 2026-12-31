@@ -235,18 +235,10 @@ import Testing
         for voice in voices {
             var at = voice.start
             while at < voice.start + 40 {
-                let weights = (0..<4).map { _ in [Float(1), 0, 0] }
                 live.take(
                     WindowAnalysis(
-                        SegmentationOutput(
-                            logProbs: [], speakerWeights: [weights], numChunks: 1, numFrames: 4,
-                            numSpeakers: 3, chunkOffsets: [at], frameDuration: 0.5),
-                        [
-                            TimedEmbedding(
-                                chunkIndex: 0, speakerIndex: 0, startFrame: 0, endFrame: 4,
-                                frameWeights: [], startTime: 0, endTime: 0,
-                                embedding256: voice.embedding, rho128: [])
-                        ]))
+                        offset: at, frameDuration: 0.5, mask: [1, 1, 1, 1],
+                        voices: [.init(speaker: 0, embedding: voice.embedding, rho: [])]))
                 at += 2
             }
         }

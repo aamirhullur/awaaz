@@ -1,36 +1,37 @@
-import Accelerate
 import Foundation
 
 @testable import AwaazSpeakers
 
 // ADR 0016 D33
 struct NestedReconstruction {
-    private let config: OfflineDiarizerConfig
+    let config: OfflineDiarizerConfig
+
+    struct SegmentationOutput {
+        let speakerWeights: [[[Float]]]
+        let numChunks: Int
+        let numFrames: Int
+        let numSpeakers: Int
+        let chunkOffsets: [Double]
+        let frameDuration: Double
+    }
 
     private struct Accumulator {
         var start: Double
         var end: Double
-        var scoreSum: Double
-        var frameCount: Int
-    }
-
-    init(config: OfflineDiarizerConfig) {
-        self.config = config
     }
 
     func buildSegments(
         segmentation: SegmentationOutput,
         hardClusters: [[Int]],
-        centroids: [[Double]],
-        spanEmbedder: ((_ startSeconds: Double, _ endSeconds: Double) -> [Float]?)? = nil
+        centroids: Int
     ) -> [TimedSpeakerSegment] {
         guard segmentation.numChunks > 0, segmentation.numFrames > 0 else { return [] }
 
         let frameDuration = segmentation.frameDuration
         guard frameDuration > 0 else { return [] }
 
-        let clusterCount = max(centroids.count, 1)
-        let gapThreshold = max(config.minGapDuration, config.segmentationMinDurationOff)
+        let clusterCount = max(centroids, 1)
+        let gapThreshold = 0.1
 
         var maxTime = 0.0
         for chunkIndex in 0..<segmentation.numChunks {
@@ -43,10 +44,6 @@ struct NestedReconstruction {
 
         let totalFrames = max(1, Int(ceil(maxTime / frameDuration)))
         var activationSums = Array(
-            repeating: Array(repeating: 0.0, count: clusterCount),
-            count: totalFrames
-        )
-        var activationCounts = Array(
             repeating: Array(repeating: 0.0, count: clusterCount),
             count: totalFrames
         )
@@ -94,47 +91,9 @@ struct NestedReconstruction {
                     let value = frameActivations[cluster]
                     if value > 0 {
                         activationSums[globalFrame][cluster] += value
-                        activationCounts[globalFrame][cluster] += 1
                     }
                 }
             }
-        }
-
-        var activationAverages = Array(
-            repeating: Array(repeating: 0.0, count: clusterCount),
-            count: totalFrames
-        )
-        for frame in 0..<totalFrames {
-            let sums = activationSums[frame]
-            let counts = activationCounts[frame]
-            var averages = [Double](repeating: 0, count: clusterCount)
-
-            sums.withUnsafeBufferPointer { sumsPtr in
-                counts.withUnsafeBufferPointer { countsPtr in
-                    averages.withUnsafeMutableBufferPointer { averagesPtr in
-                        guard let sumsBase = sumsPtr.baseAddress,
-                            let countsBase = countsPtr.baseAddress,
-                            let averagesBase = averagesPtr.baseAddress
-                        else { return }
-
-                        vDSP_vdivD(
-                            countsBase,
-                            1,
-                            sumsBase,
-                            1,
-                            averagesBase,
-                            1,
-                            vDSP_Length(clusterCount)
-                        )
-                    }
-                }
-            }
-
-            for cluster in 0..<clusterCount where counts[cluster] == 0 {
-                averages[cluster] = 0
-            }
-
-            activationAverages[frame] = averages
         }
 
         var speakerCountPerFrame = [Int](repeating: 0, count: totalFrames)
@@ -157,17 +116,6 @@ struct NestedReconstruction {
             perFrameClusters[frame] = selected
         }
 
-        if config.zeroVoteReembed.enabled, let spanEmbedder, !centroids.isEmpty {
-            applyZeroVoteReembed(
-                perFrameClusters: &perFrameClusters,
-                speakerCountPerFrame: speakerCountPerFrame,
-                activationSums: activationSums,
-                frameDuration: frameDuration,
-                centroids: centroids,
-                spanEmbedder: spanEmbedder
-            )
-        }
-
         var activeSegments: [Int: Accumulator] = [:]
         var rawSegments: [TimedSpeakerSegment] = []
 
@@ -175,32 +123,25 @@ struct NestedReconstruction {
             let frameStart = Double(frameIndex) * frameDuration
             let frameEnd = frameStart + frameDuration
             let activeClusters = Set(perFrameClusters[frameIndex])
-            let averageScores = activationAverages[frameIndex]
 
             for (cluster, accumulator) in activeSegments where !activeClusters.contains(cluster) {
                 appendSegment(
                     cluster: cluster,
                     accumulator: accumulator,
                     endTime: frameStart,
-                    centroids: centroids,
                     output: &rawSegments
                 )
             }
             activeSegments = activeSegments.filter { activeClusters.contains($0.key) }
 
             for cluster in activeClusters {
-                let score = averageScores.indices.contains(cluster) ? averageScores[cluster] : 0
                 if var existing = activeSegments[cluster] {
                     existing.end = frameEnd
-                    existing.scoreSum += score
-                    existing.frameCount += 1
                     activeSegments[cluster] = existing
                 } else {
                     activeSegments[cluster] = Accumulator(
                         start: frameStart,
-                        end: frameEnd,
-                        scoreSum: score,
-                        frameCount: 1
+                        end: frameEnd
                     )
                 }
             }
@@ -211,7 +152,6 @@ struct NestedReconstruction {
                 cluster: cluster,
                 accumulator: accumulator,
                 endTime: accumulator.end,
-                centroids: centroids,
                 output: &rawSegments
             )
         }
@@ -220,109 +160,17 @@ struct NestedReconstruction {
         return sanitize(segments: merged)
     }
 
-    private func applyZeroVoteReembed(
-        perFrameClusters: inout [[Int]],
-        speakerCountPerFrame: [Int],
-        activationSums: [[Double]],
-        frameDuration: Double,
-        centroids: [[Double]],
-        spanEmbedder: (_ startSeconds: Double, _ endSeconds: Double) -> [Float]?
-    ) {
-        let runs = ZeroVoteReembedder.detectRuns(
-            speakerCountPerFrame: speakerCountPerFrame,
-            activationSums: activationSums,
-            frameDuration: frameDuration,
-            minDurationSeconds: config.zeroVoteReembed.minDurationSeconds
-        )
-        guard !runs.isEmpty else { return }
-
-        for run in runs {
-            let startSeconds = Double(run.lowerBound) * frameDuration
-            let endSeconds = Double(run.upperBound) * frameDuration
-            guard
-                let embedding = spanEmbedder(startSeconds, endSeconds),
-                let assignment = ZeroVoteReembedder.assignment(
-                    embedding: embedding.map(Double.init),
-                    centroids: centroids
-                )
-            else {
-                continue
-            }
-
-            for frame in run {
-                perFrameClusters[frame] = [assignment.cluster]
-            }
-        }
-    }
-
-    private func excludeOverlaps(in segments: [TimedSpeakerSegment]) -> [TimedSpeakerSegment] {
-        guard !segments.isEmpty else { return [] }
-
-        var sanitized: [TimedSpeakerSegment] = []
-
-        for segment in segments {
-            var adjustedStart = segment.startTimeSeconds
-            let adjustedEnd = segment.endTimeSeconds
-
-            if let previous = sanitized.last {
-                if adjustedStart < previous.endTimeSeconds {
-                    adjustedStart = previous.endTimeSeconds
-                }
-            }
-
-            if adjustedStart >= adjustedEnd {
-                continue
-            }
-
-            let duration = adjustedEnd - adjustedStart
-            if duration < Float(config.minSegmentDuration) {
-                continue
-            }
-
-            let originalDuration = segment.endTimeSeconds - segment.startTimeSeconds
-            let qualityScale = originalDuration > 0 ? duration / originalDuration : 1
-            let adjustedQuality = max(0, min(1, segment.qualityScore * qualityScale))
-
-            let trimmed = TimedSpeakerSegment(
-                speakerId: segment.speakerId,
-                embedding: segment.embedding,
-                startTimeSeconds: adjustedStart,
-                endTimeSeconds: adjustedEnd,
-                qualityScore: adjustedQuality
-            )
-            sanitized.append(trimmed)
-        }
-
-        return sanitized
-    }
-
     private func appendSegment(
         cluster: Int,
         accumulator: Accumulator,
         endTime: Double,
-        centroids: [[Double]],
         output: inout [TimedSpeakerSegment]
     ) {
         guard endTime > accumulator.start else { return }
-        let averageScore: Double
-        if accumulator.frameCount > 0 {
-            averageScore = accumulator.scoreSum / Double(accumulator.frameCount)
-        } else {
-            averageScore = accumulator.scoreSum
-        }
-        let quality = Float(min(max(averageScore, 0), 1))
-        let centroidDouble =
-            centroids.indices.contains(cluster)
-            ? centroids[cluster]
-            : Array(repeating: 0, count: centroids.first?.count ?? 0)
-        let centroid = centroidDouble.map { Float($0) }
-
         let segment = TimedSpeakerSegment(
             speakerId: "S\(cluster + 1)",
-            embedding: centroid,
             startTimeSeconds: Float(accumulator.start),
-            endTimeSeconds: Float(endTime),
-            qualityScore: quality
+            endTimeSeconds: Float(endTime)
         )
         output.append(segment)
     }
@@ -347,13 +195,10 @@ struct NestedReconstruction {
             if segment.speakerId == current.speakerId {
                 let gap = Double(segment.startTimeSeconds) - Double(current.endTimeSeconds)
                 if gap <= gapThreshold {
-                    let blended = blendedQuality(current, segment)
                     current = TimedSpeakerSegment(
                         speakerId: current.speakerId,
-                        embedding: current.embedding,
                         startTimeSeconds: current.startTimeSeconds,
-                        endTimeSeconds: max(current.endTimeSeconds, segment.endTimeSeconds),
-                        qualityScore: blended
+                        endTimeSeconds: max(current.endTimeSeconds, segment.endTimeSeconds)
                     )
                     continue
                 }
@@ -367,36 +212,12 @@ struct NestedReconstruction {
         return merged
     }
 
-    private func blendedQuality(_ lhs: TimedSpeakerSegment, _ rhs: TimedSpeakerSegment) -> Float {
-        let lhsDuration = Double(lhs.durationSeconds)
-        let rhsDuration = Double(rhs.durationSeconds)
-        let totalDuration = lhsDuration + rhsDuration
-
-        guard totalDuration > 0 else {
-            return min(max((lhs.qualityScore + rhs.qualityScore) / 2, 0), 1)
-        }
-
-        let weighted =
-            Double(lhs.qualityScore) * lhsDuration
-            + Double(rhs.qualityScore) * rhsDuration
-
-        return Float(min(max(weighted / totalDuration, 0), 1))
-    }
-
     private func sanitize(segments: [TimedSpeakerSegment]) -> [TimedSpeakerSegment] {
         var ordered = segments.sorted(by: Self.startsBefore)
-        let minimumDuration = max(
-            Float(config.minSegmentDuration),
-            Float(config.segmentationMinDurationOn)
-        )
+        let minimumDuration = Float(config.minSegmentDuration)
         ordered = ordered.filter {
             ($0.endTimeSeconds - $0.startTimeSeconds) >= minimumDuration
         }
-
-        if config.exclusiveSegments {
-            ordered = excludeOverlaps(in: ordered)
-        }
-
         return ordered
     }
 
@@ -404,9 +225,6 @@ struct NestedReconstruction {
         for chunkIndex: Int,
         segmentation: SegmentationOutput
     ) -> Double {
-        guard segmentation.chunkOffsets.indices.contains(chunkIndex) else {
-            return Double(chunkIndex) * config.windowDuration
-        }
-        return segmentation.chunkOffsets[chunkIndex]
+        segmentation.chunkOffsets[chunkIndex]
     }
 }

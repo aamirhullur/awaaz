@@ -22,13 +22,7 @@ public struct SpeakerSorting: Equatable, Sendable {
     // ADR 0016 D15
     /// The speaker whose voice covers most of the time from `start` to `end`, the first-numbered on a tie; nil when no voice covers any of it.
     public func speaker(from start: TimeInterval, to end: TimeInterval) -> Int? {
-        var covered = [TimeInterval](repeating: 0, count: speakers)
-        for span in spans {
-            guard span.start < end else { break }
-            covered[span.speaker] += max(0, min(span.end, end) - max(span.start, start))
-        }
-        guard let most = covered.max(), most > 0 else { return nil }
-        return covered.firstIndex(of: most)
+        SpeakerSpan.speaker(from: start, to: end, in: spans, of: speakers)
     }
 
     // ADR 0016 D7
@@ -45,14 +39,11 @@ public struct SpeakerSorting: Equatable, Sendable {
         var speech: [TimeInterval] = []
         var centroids: [[Float]] = []
         for span in heard {
-            let speaker: Int
-            if let number = numbers[span.id] {
-                speaker = number
-            } else {
-                speaker = speech.count
+            let speaker = numbers[span.id] ?? speech.count
+            if speaker == speech.count {
                 numbers[span.id] = speaker
                 speech.append(0)
-                centroids.append(result.speakerDatabase?[span.id] ?? [])
+                centroids.append(result.speakerDatabase[span.id] ?? [])
             }
             spans.append(SpeakerSpan(start: span.start, end: span.end, speaker: speaker))
             speech[speaker] = speech[speaker] + span.end - span.start
@@ -75,5 +66,16 @@ public struct SpeakerSpan: Equatable, Sendable {
         self.start = start
         self.end = end
         self.speaker = speaker
+    }
+
+    static func speaker(
+        from start: TimeInterval, to end: TimeInterval, in spans: [SpeakerSpan], of speakers: Int
+    ) -> Int? {
+        var covered = [TimeInterval](repeating: 0, count: speakers)
+        for span in spans where span.start < end && span.end > start {
+            covered[span.speaker] += min(span.end, end) - max(span.start, start)
+        }
+        guard let most = covered.max(), most > 0 else { return nil }
+        return covered.firstIndex(of: most)
     }
 }

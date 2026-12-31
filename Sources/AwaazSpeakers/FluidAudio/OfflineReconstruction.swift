@@ -1,504 +1,86 @@
-// Copied from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/Diarizer/Offline/Utils/OfflineReconstruction.swift.
-// Awaaz copies the parts of FluidAudio's offline diarizer it uses rather than link the package.
-// This copy stands apart from the FluidAudio 0.17.5 copy in AwaazParakeet: neither uses the
-// other. Changes are marked Awaaz, and upstream's `#if Diarizer` guard is dropped; the rest is
-// as upstream.
+// From FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Diarizer/Offline/Utils/OfflineReconstruction.swift,
+// rewritten by Awaaz to the part its speaker pass runs, with upstream's numbers. ADR 0016 D1
 
-import Accelerate
-import Foundation
-
-struct OfflineReconstruction {
-    private let config: OfflineDiarizerConfig
-    // Awaaz: logs to the module's log; FluidAudio's AppLogger is not copied.
-    private let logger = Log.speakers
-
-    private struct Accumulator {
-        var start: Double
-        var end: Double
-        var scoreSum: Double
-        var frameCount: Int
-    }
-
-    init(config: OfflineDiarizerConfig) {
-        self.config = config
-    }
-
-    /// - Parameters:
-    ///   - spanEmbedder: Optional closure that extracts an embedding over an exact audio
-    ///     span `(startSeconds, endSeconds)`, returning `nil` on failure. Required by the
-    ///     zero-vote re-embed post-pass (`config.zeroVoteReembed.enabled`); when absent
-    ///     the pass is skipped and zero-vote frames keep the tie-break behavior.
-    func buildSegments(
-        segmentation: SegmentationOutput,
-        hardClusters: [[Int]],
-        centroids: [[Double]],
-        spanEmbedder: ((_ startSeconds: Double, _ endSeconds: Double) -> [Float]?)? = nil
+enum OfflineReconstruction {
+    /// Who speaks when: each frame of the call takes the clusters most of the windows over it heard,
+    /// as many as it has speakers. `clusters` holds the cluster of each window's speakers, nil for
+    /// one with too little speech of their own to tell.
+    static func segments(
+        windows: [WindowAnalysis], clusters: [[Int?]], clusterCount: Int, minDuration: Double
     ) -> [TimedSpeakerSegment] {
-        guard segmentation.numChunks > 0, segmentation.numFrames > 0 else { return [] }
-
-        let frameDuration = segmentation.frameDuration
-        guard frameDuration > 0 else { return [] }
-
-        let clusterCount = max(centroids.count, 1)
-        let gapThreshold = max(config.minGapDuration, config.segmentationMinDurationOff)
-
-        var maxTime = 0.0
-        for chunkIndex in 0..<segmentation.numChunks {
-            let offset = chunkStartTime(for: chunkIndex, segmentation: segmentation)
-            let end = offset + Double(segmentation.numFrames) * frameDuration
-            if end > maxTime {
-                maxTime = end
+        guard let duration = windows.first?.frameDuration else { return [] }
+        let end = windows.reduce(0) { max($0, $1.offset + Double($1.mask.count) * duration) }
+        let frames = max(1, Int((end / duration).rounded(.up)))
+        // One array for all frames, a row of clusters each. ADR 0016 D33
+        var votes = [Int32](repeating: 0, count: frames * clusterCount)
+        var talking = [Int](repeating: 0, count: frames)
+        var covering = [Int](repeating: 0, count: frames)
+        for (window, assigned) in zip(windows, clusters) {
+            let voted = (0..<1 << assigned.count).map { bits -> [Int] in
+                Array(Set(assigned.indices.compactMap { bits >> $0 & 1 == 1 ? assigned[$0] : nil }))
             }
-        }
-
-        let totalFrames = max(1, Int(ceil(maxTime / frameDuration)))
-        // Awaaz: one array for all frames, a row of clusters each, not an array per frame.
-        // ADR 0016 D33
-        var activationSums = [Double](repeating: 0, count: totalFrames * clusterCount)
-        var activationCounts = [Int32](repeating: 0, count: totalFrames * clusterCount)
-        var frameActivations = [Double](repeating: 0, count: clusterCount)
-        var expectedCountSums = [Double](repeating: 0, count: totalFrames)
-        var expectedCountWeights = [Double](repeating: 0, count: totalFrames)
-
-        for chunkIndex in 0..<segmentation.numChunks {
-            guard chunkIndex < segmentation.speakerWeights.count else { continue }
-            let chunkWeights = segmentation.speakerWeights[chunkIndex]
-            guard !chunkWeights.isEmpty else { continue }
-
-            let chunkOffset = chunkStartTime(for: chunkIndex, segmentation: segmentation)
-            let chunkAssignments =
-                chunkIndex < hardClusters.count
-                ? hardClusters[chunkIndex] : Array(repeating: -2, count: segmentation.numSpeakers)
-
-            for frameIndex in 0..<chunkWeights.count {
-                let frameStart = chunkOffset + Double(frameIndex) * frameDuration
-                var globalFrame = Int((frameStart / frameDuration).rounded())
-                if globalFrame < 0 {
-                    globalFrame = 0
-                } else if globalFrame >= totalFrames {
-                    globalFrame = totalFrames - 1
-                }
-
-                let weights = chunkWeights[frameIndex]
-                let speakers = min(weights.count, chunkAssignments.count)
-
-                for speakerIndex in 0..<speakers {
-                    let cluster = chunkAssignments[speakerIndex]
-                    guard cluster >= 0, cluster < clusterCount else { continue }
-                    let value = Double(weights[speakerIndex])
-                    if value > frameActivations[cluster] {
-                        frameActivations[cluster] = value
-                    }
-                }
-
-                let expectedCount = weights.reduce(0.0) { partialSum, value in
-                    partialSum + Double(value)
-                }
-                expectedCountSums[globalFrame] += expectedCount
-                expectedCountWeights[globalFrame] += 1
-
-                let row = globalFrame * clusterCount
-                for speakerIndex in 0..<speakers {
-                    let cluster = chunkAssignments[speakerIndex]
-                    guard cluster >= 0, cluster < clusterCount else { continue }
-                    let value = frameActivations[cluster]
-                    if value > 0 {
-                        activationSums[row + cluster] += value
-                        activationCounts[row + cluster] += 1
-                        frameActivations[cluster] = 0
-                    }
-                }
+            for (place, bits) in window.mask.enumerated() {
+                let time = window.offset + Double(place) * duration
+                let frame = min(max(Int((time / duration).rounded()), 0), frames - 1)
+                talking[frame] += bits.nonzeroBitCount
+                covering[frame] += 1
+                for cluster in voted[Int(bits)] { votes[frame * clusterCount + cluster] += 1 }
             }
-        }
-
-        var speakerCountPerFrame = [Int](repeating: 0, count: totalFrames)
-        var speakerCountHistogram: [Int: Int] = [:]
-        let maxAllowedSpeakers = min(clusterCount, segmentation.numSpeakers)
-        for frame in 0..<totalFrames {
-            let weight = expectedCountWeights[frame]
-            guard weight > 0 else { continue }
-            var rounded = Int((expectedCountSums[frame] / weight).rounded(.toNearestOrEven))
-            if rounded < 0 { rounded = 0 }
-            if rounded > maxAllowedSpeakers { rounded = maxAllowedSpeakers }
-            speakerCountPerFrame[frame] = rounded
-            speakerCountHistogram[rounded, default: 0] += 1
-        }
-
-        if !speakerCountHistogram.isEmpty {
-            let histogramString =
-                speakerCountHistogram
-                .sorted { $0.key < $1.key }
-                .map { "\($0.key):\($0.value)" }
-                .joined(separator: ", ")
-            logger.debug("Speaker-count histogram \(histogramString)")
-        }
-
-        // Awaaz: the cluster a re-embedded frame takes, by frame, in place of a list per frame.
-        var reembedded: [Int: Int] = [:]
-        if config.zeroVoteReembed.enabled, let spanEmbedder, !centroids.isEmpty {
-            reembedded = applyZeroVoteReembed(
-                speakerCountPerFrame: speakerCountPerFrame,
-                activationSums: (0..<totalFrames).map { frame in
-                    Array(activationSums[frame * clusterCount..<(frame + 1) * clusterCount])
-                },
-                frameDuration: frameDuration,
-                centroids: centroids,
-                spanEmbedder: spanEmbedder
-            )
         }
 
         var isActive = [Bool](repeating: false, count: clusterCount)
-        var activeSegments = [Accumulator?](repeating: nil, count: clusterCount)
-        var rawSegments: [TimedSpeakerSegment] = []
-
-        for frameIndex in 0..<totalFrames {
-            let frameStart = Double(frameIndex) * frameDuration
-            let frameEnd = frameStart + frameDuration
-            let row = frameIndex * clusterCount
-
+        var started = [Double?](repeating: nil, count: clusterCount)
+        var found: [TimedSpeakerSegment] = []
+        func stop(_ cluster: Int, at end: Double) {
+            guard let start = started[cluster] else { return }
+            started[cluster] = nil
+            found.append(
+                TimedSpeakerSegment(
+                    speakerId: "S\(cluster + 1)", startTimeSeconds: Float(start),
+                    endTimeSeconds: Float(end)))
+        }
+        for frame in 0..<frames {
+            let row = frame * clusterCount
+            let average = Double(talking[frame]) / Double(max(covering[frame], 1))
             for cluster in 0..<clusterCount { isActive[cluster] = false }
-            if let cluster = reembedded[frameIndex] {
-                isActive[cluster] = true
-            } else {
-                // Take as many clusters as the frame has speakers, as pyannote does, even when a
-                // second one has no votes (its local speaker had too little clean speech for an
-                // embedding). In a real overlap a guess never scores worse than leaving the
-                // speaker out: wrong turns a miss into confusion, right removes it. Requiring votes
-                // raised DER on the AMI test set from 20.3% to 21.2% (#1049).
-                // Awaaz: picks the most voted, the first on a tie, as upstream's stable sort did.
-                for _ in 0..<speakerCountPerFrame[frameIndex] {
-                    var most = -1
-                    for cluster in 0..<clusterCount where !isActive[cluster] {
-                        if most < 0 || activationSums[row + cluster] > activationSums[row + most] {
-                            most = cluster
-                        }
-                    }
-                    isActive[most] = true
+            // Take as many clusters as the frame has speakers, as pyannote does, even when a
+            // second one has no votes (its local speaker had too little clean speech for an
+            // embedding). In a real overlap a guess never scores worse than leaving the
+            // speaker out: wrong turns a miss into confusion, right removes it. Requiring votes
+            // raised DER on the AMI test set from 20.3% to 21.2% (#1049).
+            for _ in 0..<min(Int(average.rounded(.toNearestOrEven)), clusterCount) {
+                var most = -1
+                for cluster in 0..<clusterCount where !isActive[cluster] {
+                    if most < 0 || votes[row + cluster] > votes[row + most] { most = cluster }
                 }
+                isActive[most] = true
             }
-
+            let time = Double(frame) * duration
             for cluster in 0..<clusterCount {
-                guard isActive[cluster] else {
-                    if let accumulator = activeSegments[cluster] {
-                        appendSegment(
-                            cluster: cluster,
-                            accumulator: accumulator,
-                            endTime: frameStart,
-                            centroids: centroids,
-                            output: &rawSegments
-                        )
-                        activeSegments[cluster] = nil
-                    }
-                    continue
-                }
-                let votes = activationCounts[row + cluster]
-                let score = votes > 0 ? activationSums[row + cluster] / Double(votes) : 0
-                if var existing = activeSegments[cluster] {
-                    existing.end = frameEnd
-                    existing.scoreSum += score
-                    existing.frameCount += 1
-                    activeSegments[cluster] = existing
-                } else {
-                    activeSegments[cluster] = Accumulator(
-                        start: frameStart,
-                        end: frameEnd,
-                        scoreSum: score,
-                        frameCount: 1
-                    )
+                if !isActive[cluster] {
+                    stop(cluster, at: time)
+                } else if started[cluster] == nil {
+                    started[cluster] = time
                 }
             }
         }
-
-        for (cluster, accumulator) in activeSegments.enumerated() {
-            guard let accumulator else { continue }
-            appendSegment(
-                cluster: cluster,
-                accumulator: accumulator,
-                endTime: accumulator.end,
-                centroids: centroids,
-                output: &rawSegments
-            )
+        for cluster in 0..<clusterCount {
+            stop(cluster, at: Double(frames - 1) * duration + duration)
         }
 
-        let merged = mergeSegments(rawSegments, gapThreshold: gapThreshold)
-        return sanitize(segments: merged)
-    }
-
-    /// Zero-vote re-embed post-pass over the aggregated frame timeline.
-    ///
-    /// Speech-active frames whose vote sums are zero across all clusters carry no
-    /// clustering evidence at all (the active local speaker slot got assignment −2 in
-    /// every covering window), so the per-frame ranking tie-breaks them arbitrarily to
-    /// cluster 0. For each maximal contiguous zero-vote run of at least
-    /// `config.zeroVoteReembed.minDurationSeconds`, re-embed the run's exact audio span
-    /// and assign its frames to the closest speaker centroid regardless of margin.
-    /// Segment boundaries then follow the run boundaries via the normal accumulator
-    /// machinery. A failed/NaN embedding keeps the tie-break behavior for that run.
-    private func applyZeroVoteReembed(
-        speakerCountPerFrame: [Int],
-        activationSums: [[Double]],
-        frameDuration: Double,
-        centroids: [[Double]],
-        spanEmbedder: (_ startSeconds: Double, _ endSeconds: Double) -> [Float]?
-    ) -> [Int: Int] {
-        let runs = ZeroVoteReembedder.detectRuns(
-            speakerCountPerFrame: speakerCountPerFrame,
-            activationSums: activationSums,
-            frameDuration: frameDuration,
-            minDurationSeconds: config.zeroVoteReembed.minDurationSeconds
-        )
-        var reembedded: [Int: Int] = [:]
-
-        for run in runs {
-            let startSeconds = Double(run.lowerBound) * frameDuration
-            let endSeconds = Double(run.upperBound) * frameDuration
-            let startString = String(format: "%.2f", startSeconds)
-            let endString = String(format: "%.2f", endSeconds)
-
-            guard
-                let embedding = spanEmbedder(startSeconds, endSeconds),
-                let assignment = ZeroVoteReembedder.assignment(
-                    embedding: embedding.map(Double.init),
-                    centroids: centroids
-                )
-            else {
-                logger.warning(
-                    "Zero-vote re-embed [\(startString)s–\(endString)s]: embedding failed; keeping tie-break assignment"
-                )
-                continue
-            }
-
-            for frame in run {
-                reembedded[frame] = assignment.cluster
-            }
-
-            let cosineString = assignment.cosines
-                .map { String(format: "%.3f", $0) }
-                .joined(separator: ", ")
-            logger.info(
-                "Zero-vote re-embed [\(startString)s–\(endString)s]: assigned S\(assignment.cluster + 1) (cosines [\(cosineString)])"
-            )
-        }
-        return reembedded
-    }
-
-    /// Debug-only dump of the aggregated global frame timeline (post-window-aggregation,
-    /// post cluster assignment). No-op unless FLUID_OFFLINE_POSTERIOR_DUMP is set.
-
-    func buildSpeakerDatabase(
-        segments: [TimedSpeakerSegment]
-    ) -> [String: [Float]] {
-        var sums: [String: [Float]] = [:]
-        var counts: [String: Int] = [:]
-
-        for segment in segments {
-            if var current = sums[segment.speakerId] {
-                let embedding = segment.embedding
-                precondition(
-                    embedding.count == current.count,
-                    "Embedding dimensionality mismatch while accumulating speaker database"
-                )
-                embedding.withUnsafeBufferPointer { sourcePointer in
-                    current.withUnsafeMutableBufferPointer { destinationPointer in
-                        guard
-                            let sourceBase = sourcePointer.baseAddress,
-                            let destinationBase = destinationPointer.baseAddress
-                        else { return }
-                        cblas_saxpy(
-                            Int32(embedding.count),
-                            1.0,
-                            sourceBase,
-                            1,
-                            destinationBase,
-                            1
-                        )
-                    }
-                }
-                sums[segment.speakerId] = current
-            } else {
-                sums[segment.speakerId] = segment.embedding
-            }
-            counts[segment.speakerId, default: 0] += 1
-        }
-
-        var database: [String: [Float]] = [:]
-        for (speaker, sum) in sums {
-            guard let count = counts[speaker], count > 0 else { continue }
-            var averaged = sum
-            var scale = 1 / Float(count)
-            let length = averaged.count
-            averaged.withUnsafeMutableBufferPointer { pointer in
-                guard let baseAddress = pointer.baseAddress else { return }
-                vDSP_vsmul(
-                    baseAddress,
-                    1,
-                    &scale,
-                    baseAddress,
-                    1,
-                    vDSP_Length(length)
-                )
-            }
-            database[speaker] = averaged
-        }
-
-        return database
-    }
-
-    private func excludeOverlaps(in segments: [TimedSpeakerSegment]) -> [TimedSpeakerSegment] {
-        guard !segments.isEmpty else { return [] }
-
-        var sanitized: [TimedSpeakerSegment] = []
-
-        for segment in segments {
-            var adjustedStart = segment.startTimeSeconds
-            let adjustedEnd = segment.endTimeSeconds
-
-            if let previous = sanitized.last {
-                if adjustedStart < previous.endTimeSeconds {
-                    adjustedStart = previous.endTimeSeconds
-                }
-            }
-
-            if adjustedStart >= adjustedEnd {
-                continue
-            }
-
-            let duration = adjustedEnd - adjustedStart
-            if duration < Float(config.minSegmentDuration) {
-                continue
-            }
-
-            let originalDuration = segment.endTimeSeconds - segment.startTimeSeconds
-            let qualityScale = originalDuration > 0 ? duration / originalDuration : 1
-            let adjustedQuality = max(0, min(1, segment.qualityScore * qualityScale))
-
-            let trimmed = TimedSpeakerSegment(
-                speakerId: segment.speakerId,
-                embedding: segment.embedding,
-                startTimeSeconds: adjustedStart,
-                endTimeSeconds: adjustedEnd,
-                qualityScore: adjustedQuality
-            )
-            sanitized.append(trimmed)
-        }
-
-        return sanitized
-    }
-
-    private func appendSegment(
-        cluster: Int,
-        accumulator: Accumulator,
-        endTime: Double,
-        centroids: [[Double]],
-        output: inout [TimedSpeakerSegment]
-    ) {
-        guard endTime > accumulator.start else { return }
-        let averageScore: Double
-        if accumulator.frameCount > 0 {
-            averageScore = accumulator.scoreSum / Double(accumulator.frameCount)
-        } else {
-            averageScore = accumulator.scoreSum
-        }
-        let quality = Float(min(max(averageScore, 0), 1))
-        let centroidDouble =
-            centroids.indices.contains(cluster)
-            ? centroids[cluster]
-            : Array(repeating: 0, count: centroids.first?.count ?? 0)
-        let centroid = centroidDouble.map { Float($0) }
-
-        let segment = TimedSpeakerSegment(
-            speakerId: "S\(cluster + 1)",
-            embedding: centroid,
-            startTimeSeconds: Float(accumulator.start),
-            endTimeSeconds: Float(endTime),
-            qualityScore: quality
-        )
-        output.append(segment)
-    }
-
-    /// Start order. Segments that start in the same frame come out of a dictionary in
-    /// per-process order, so ties go by end, then speaker, to keep the output deterministic.
-    private static func startsBefore(_ lhs: TimedSpeakerSegment, _ rhs: TimedSpeakerSegment) -> Bool
-    {
-        (lhs.startTimeSeconds, lhs.endTimeSeconds, lhs.speakerId)
-            < (rhs.startTimeSeconds, rhs.endTimeSeconds, rhs.speakerId)
-    }
-
-    private func mergeSegments(
-        _ segments: [TimedSpeakerSegment],
-        gapThreshold: Double
-    ) -> [TimedSpeakerSegment] {
-        guard !segments.isEmpty else { return [] }
-
-        let sorted = segments.sorted(by: Self.startsBefore)
         var merged: [TimedSpeakerSegment] = []
-        var current = sorted[0]
-
-        for segment in sorted.dropFirst() {
-            if segment.speakerId == current.speakerId {
-                let gap = Double(segment.startTimeSeconds) - Double(current.endTimeSeconds)
-                if gap <= gapThreshold {
-                    let blended = blendedQuality(current, segment)
-                    current = TimedSpeakerSegment(
-                        speakerId: current.speakerId,
-                        embedding: current.embedding,
-                        startTimeSeconds: current.startTimeSeconds,
-                        endTimeSeconds: max(current.endTimeSeconds, segment.endTimeSeconds),
-                        qualityScore: blended
-                    )
-                    continue
-                }
+        for segment in found.sorted(by: TimedSpeakerSegment.startsBefore) {
+            if let last = merged.last, last.speakerId == segment.speakerId,
+                Double(segment.startTimeSeconds) - Double(last.endTimeSeconds) <= 0.1
+            {
+                merged[merged.count - 1].endTimeSeconds = max(
+                    last.endTimeSeconds, segment.endTimeSeconds)
+            } else {
+                merged.append(segment)
             }
-
-            merged.append(current)
-            current = segment
         }
-
-        merged.append(current)
-        return merged
-    }
-
-    private func blendedQuality(_ lhs: TimedSpeakerSegment, _ rhs: TimedSpeakerSegment) -> Float {
-        let lhsDuration = Double(lhs.durationSeconds)
-        let rhsDuration = Double(rhs.durationSeconds)
-        let totalDuration = lhsDuration + rhsDuration
-
-        guard totalDuration > 0 else {
-            return min(max((lhs.qualityScore + rhs.qualityScore) / 2, 0), 1)
-        }
-
-        let weighted =
-            Double(lhs.qualityScore) * lhsDuration
-            + Double(rhs.qualityScore) * rhsDuration
-
-        return Float(min(max(weighted / totalDuration, 0), 1))
-    }
-
-    private func sanitize(segments: [TimedSpeakerSegment]) -> [TimedSpeakerSegment] {
-        var ordered = segments.sorted(by: Self.startsBefore)
-        let minimumDuration = max(
-            Float(config.minSegmentDuration),
-            Float(config.segmentationMinDurationOn)
-        )
-        ordered = ordered.filter {
-            ($0.endTimeSeconds - $0.startTimeSeconds) >= minimumDuration
-        }
-
-        if config.exclusiveSegments {
-            ordered = excludeOverlaps(in: ordered)
-        }
-
-        return ordered
-    }
-
-    private func chunkStartTime(
-        for chunkIndex: Int,
-        segmentation: SegmentationOutput
-    ) -> Double {
-        guard segmentation.chunkOffsets.indices.contains(chunkIndex) else {
-            return Double(chunkIndex) * config.windowDuration
-        }
-        return segmentation.chunkOffsets[chunkIndex]
+        return merged.filter { $0.endTimeSeconds - $0.startTimeSeconds >= Float(minDuration) }
+            .sorted(by: TimedSpeakerSegment.startsBefore)
     }
 }

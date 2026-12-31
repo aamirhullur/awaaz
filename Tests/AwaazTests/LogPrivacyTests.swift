@@ -209,7 +209,7 @@ import Testing
             "the locales asked for and used"),
         "AwaazSpeakers/SpeakerPass.swift": .init(
             [
-                "sorting.speakers", "end, format: .fixed(precision: 1)", "self.findings.windows",
+                "sorting.speakers", "end, format: .fixed(precision: 1)", "self.windows",
                 "self.feed.skipped",
             ], "voice and window counts and the time sorted"),
         "AwaazRemote/RemoteServer.swift": .init(["peerUser"], "the user id of a refused peer"),

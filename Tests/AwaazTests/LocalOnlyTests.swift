@@ -27,11 +27,5 @@ nonisolated struct LocalOnlyTests {
             ],
             "the model download's session and its delegate"
         ),
-        "AwaazSpeakers/FluidAudio/OfflineDiarizerManager.swift": .init(
-            [
-                "logger.warning(\"macOS 14 has a known Apple BNNS bug that can crash offline diarization (EXC_BAD_ACCESS in libBNNS) when predictions run on the BNNS CPU path. Reproduced 1200/1200 with .cpuAndNeuralEngine on hosts without an ANE; serialization does not help. GPU-enabled routing (.all) is reported to stop reproduction but is unverified. Fixed in macOS 15. See https://github.com/FluidInference/FluidAudio/issues/878\")"
-            ],
-            "a link inside a log message of copied code, never fetched"
-        ),
     ]
 }

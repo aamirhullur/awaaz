@@ -1,87 +1,25 @@
-// Copied from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift.
-// Awaaz copies the parts of FluidAudio's offline diarizer it uses rather than link the package.
-// This copy stands apart from the FluidAudio 0.17.5 copy in AwaazParakeet: neither uses the
-// other. Changes are marked Awaaz, and upstream's `#if Diarizer` guard is dropped; the rest is
-// as upstream.
+// From FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift,
+// rewritten by Awaaz to the part its speaker pass runs, with upstream's numbers. ADR 0016 D1
 
 @preconcurrency import CoreML
 import Foundation
 
-@available(macOS 14.0, iOS 17.0, *)
-public struct OfflineDiarizerModels: Sendable {
-    public let segmentationModel: MLModel
-    public let fbankModel: MLModel
-    public let embeddingModel: MLModel
-    public let pldaRhoModel: MLModel
-    public let pldaPsi: [Double]
+struct OfflineDiarizerModels: Sendable {
+    let segmentationModel: MLModel
+    let fbankModel: MLModel
+    let embeddingModel: MLModel
+    let pldaRhoModel: MLModel
+    let pldaPsi: [Double]
 
-    public let compilationDuration: TimeInterval
-
-    private static func loadPLDAPsi(from directory: URL) throws -> [Double] {
-        let candidatePaths = [
-            directory.appendingPathComponent("plda-parameters.json", isDirectory: false),
-            directory.appendingPathComponent(
-                "speaker-diarization/plda-parameters.json", isDirectory: false),
-            directory.appendingPathComponent(
-                "speaker-diarization-coreml/plda-parameters.json", isDirectory: false),
-            directory.appendingPathComponent(
-                "speaker-diarization-offline/plda-parameters.json", isDirectory: false),
-        ]
-        guard
-            let parametersURL = candidatePaths.first(where: {
-                FileManager.default.fileExists(atPath: $0.path)
-            })
-        else {
-            throw OfflineDiarizationError.processingFailed(
-                "PLDA parameters file not found in \(directory.path)")
-        }
-
-        let data = try Data(contentsOf: parametersURL)
-        let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
-        guard
-            let root = jsonObject as? [String: Any],
-            let tensors = root["tensors"] as? [String: Any],
-            let psiInfo = tensors["psi"] as? [String: Any],
-            let base64 = psiInfo["data_base64"] as? String,
-            let decoded = Data(base64Encoded: base64, options: [.ignoreUnknownCharacters])
-        else {
-            throw OfflineDiarizationError.processingFailed("Failed to decode PLDA psi parameters")
-        }
-
-        let floatCount = decoded.count / MemoryLayout<Float>.size
-        guard floatCount > 0 else {
-            throw OfflineDiarizationError.processingFailed("PLDA psi tensor is empty")
-        }
-
-        var floats = [Float](repeating: 0, count: floatCount)
-        _ = floats.withUnsafeMutableBytes { destination in
-            decoded.copyBytes(to: destination)
-        }
-
-        return floats.map { Double($0) }
+    private struct Parameters: Decodable {
+        struct Tensors: Decodable { let psi: Tensor }
+        struct Tensor: Decodable { let data_base64: String }
+        let tensors: Tensors
     }
 
-    public init(
-        segmentationModel: MLModel,
-        fbankModel: MLModel,
-        embeddingModel: MLModel,
-        pldaRhoModel: MLModel,
-        pldaPsi: [Double],
-        compilationDuration: TimeInterval
-    ) {
-        self.segmentationModel = segmentationModel
-        self.fbankModel = fbankModel
-        self.embeddingModel = embeddingModel
-        self.pldaRhoModel = pldaRhoModel
-        self.pldaPsi = pldaPsi
-        self.compilationDuration = compilationDuration
-    }
-
-    // Awaaz: loads the four compiled models and the PLDA parameters from one folder, with no
-    // ModelHub, download or progress, and no models-directory default. ADR 0016 D9
+    /// Loads the four compiled models and the PLDA parameters from one folder. ADR 0016 D9
     static func load(from directory: URL) throws -> OfflineDiarizerModels {
-        let loadStart = Date()
         func model(_ name: String, _ computeUnits: MLComputeUnits) throws -> MLModel {
             let configuration = MLModelConfiguration()
             configuration.computeUnits = computeUnits
@@ -92,17 +30,27 @@ public struct OfflineDiarizerModels: Sendable {
                 throw OfflineDiarizationError.modelNotLoaded(name)
             }
         }
-        let segmentation = try model("Segmentation", .cpuAndNeuralEngine)
-        let embedding = try model("Embedding", .cpuAndNeuralEngine)
-        let plda = try model("PldaRho", .cpuAndNeuralEngine)
-        let fbank = try model("FBank", .cpuOnly)
         return OfflineDiarizerModels(
-            segmentationModel: segmentation,
-            fbankModel: fbank,
-            embeddingModel: embedding,
-            pldaRhoModel: plda,
-            pldaPsi: try loadPLDAPsi(from: directory),
-            compilationDuration: Date().timeIntervalSince(loadStart)
-        )
+            segmentationModel: try model("Segmentation", .cpuAndNeuralEngine),
+            fbankModel: try model("FBank", .cpuOnly),
+            embeddingModel: try model("Embedding", .cpuAndNeuralEngine),
+            pldaRhoModel: try model("PldaRho", .cpuAndNeuralEngine),
+            pldaPsi: try psi(from: directory))
+    }
+
+    private static func psi(from directory: URL) throws -> [Double] {
+        let file = directory.appendingPathComponent("plda-parameters.json", isDirectory: false)
+        let parameters = try JSONDecoder().decode(Parameters.self, from: Data(contentsOf: file))
+        guard
+            let data = Data(
+                base64Encoded: parameters.tensors.psi.data_base64,
+                options: .ignoreUnknownCharacters),
+            data.count == VBxClustering.dimension * MemoryLayout<Float>.stride
+        else {
+            throw OfflineDiarizationError.processingFailed("cannot read the PLDA psi parameters")
+        }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            bytes.bindMemory(to: Float.self).map { Double($0) }
+        }
     }
 }

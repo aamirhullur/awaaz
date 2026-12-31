@@ -35,9 +35,16 @@ struct SpeakerPassTests {
     }
 
     private func wholeTrack(_ track: [Float]) async throws -> SpeakerSorting {
-        let manager = OfflineDiarizerManager(config: .default)
-        manager.initialize(models: try await SpeakerModels.load(from: folder()))
-        let result = try await manager.process(audio: track)
+        let models = try await SpeakerModels.load(from: folder())
+        let audio = FeedAudio(start: 0, samples: track)
+        let step = OfflineDiarizerConfig.default.samplesPerStep
+        var windows: [WindowAnalysis] = []
+        for first in stride(from: 0, to: track.count, by: 10 * step) {
+            let batch = stride(from: first, to: min(first + 10 * step, track.count), by: step)
+            windows += try await SpeakerPass.analyze(audio, windows: Array(batch), models: models)
+        }
+        let result = try OfflineDiarizerManager.cluster(
+            windows, psi: models.pldaPsi, config: .default)
         return SpeakerSorting(result, until: Double(track.count) / Double(Self.rate))
     }
 
@@ -189,13 +196,12 @@ struct SpeakerPassTests {
         let models = try await SpeakerModels.load(from: folder())
         let silence = FeedAudio(
             start: 0, samples: Array(repeating: 0, count: 3 * config.samplesPerWindow))
-        let analysis = try await SpeakerPass.analyze(
+        let analyzed = try await SpeakerPass.analyze(
             silence, windows: [0, config.samplesPerStep, 2 * config.samplesPerWindow],
-            models: models,
-            config: config, warmup: true)
-        #expect(analysis.masks.count == 3)
-        #expect(analysis.masks.allSatisfy { $0.allSatisfy { $0 == 0 } })
-        #expect(analysis.embeddings.isEmpty)
+            models: models)
+        #expect(analyzed.count == 3)
+        #expect(analyzed.allSatisfy { $0.mask.allSatisfy { $0 == 0 } })
+        #expect(analyzed.allSatisfy { $0.voices.isEmpty })
     }
 
     // ADR 0016 D5
