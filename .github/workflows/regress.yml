@@ -83,9 +83,8 @@ jobs:
           commit() { git rev-parse --verify --quiet "origin/$1^{commit}" || git rev-parse --verify "$1^{commit}"; }
           head=$(commit "$HEAD_REF")
           if [ -n "$BASE_REF" ]; then base=$(commit "$BASE_REF"); else base=$(git merge-base origin/main "$head"); fi
-          tool=$(cat script/regress/collect.py script/regress/hand.swift | shasum | cut -c1-12)
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
-          { echo "base=$base"; echo "head=$head"; echo "built=regress-v1-$toolchain-$tool"; } | tee -a "$GITHUB_OUTPUT"
+          { echo "base=$base"; echo "head=$head"; echo "built=regress-v2-$toolchain"; } | tee -a "$GITHUB_OUTPUT"
           mkdir -p "$WORK/apps"
       - name: Restore the app before
         id: base
@@ -111,6 +110,11 @@ jobs:
           git -C "$WORK/app" checkout --quiet --force --detach "$HEAD"
           broken=()
           if [ "$FAULTS" = true ]; then broken=(--faults); fi
+          if [ "$FAULTS" != true ] && git diff --quiet "$BASE" "$HEAD" -- Sources Resources Package.swift Package.resolved script/build.sh; then
+            echo "the app is the same in both, so one build serves for both"
+            cp -cR "$WORK/apps/base" "$WORK/apps/head"
+            exit
+          fi
           python3 -I script/regress/collect.py build head "$WORK/app" "$WORK" ${broken[@]+"${broken[@]}"}
       - name: Save the app before
         if: steps.base.outputs.cache-hit != 'true'

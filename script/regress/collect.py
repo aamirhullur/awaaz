@@ -355,13 +355,30 @@ def grant(app, work):
     code = work / "who.bin"
     run("csreq", "-r", f"={who}", "-b", code)
     system = Path("/Library/Application Support/com.apple.TCC/TCC.db")
-    for service, database in (("Microphone", HOME / str(system).lstrip("/")), ("AudioCapture", HOME / str(system).lstrip("/")),
-                              ("Accessibility", system)):
+    own = HOME / str(system).lstrip("/")
+    if subprocess.run(["sudo", "test", "-f", str(own)], check=False).returncode:
+        first_list(system, own)
+    for service, database in (("Microphone", own), ("AudioCapture", own), ("Accessibility", system)):
         run("sudo", "sqlite3", database,
             "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,"
             f"indirect_object_identifier) VALUES('kTCCService{service}','{BUNDLE}',0,2,4,1,X'{code.read_bytes().hex()}',0,'UNUSED')")
     subprocess.run(["sudo", "killall", "tccd"], check=False, capture_output=True)
     time.sleep(1.5)
+
+
+def first_list(system, own):
+    """A new Mac has no list of a person's own grants until an app asks for one. This makes one in the shape of the Mac's."""
+    subprocess.run(["tccutil", "reset", "Microphone"], check=False, capture_output=True)
+    time.sleep(2)
+    if not subprocess.run(["sudo", "test", "-f", str(own)], check=False).returncode:
+        say("the list of grants is there after a reset")
+        return
+    say("a list of grants is made")
+    run("sudo", "mkdir", "-p", own.parent)
+    run("sudo", "cp", system, own)
+    run("sudo", "sqlite3", own, "DELETE FROM access; DELETE FROM expired;")
+    run("sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", own.parent)
+    run("sudo", "chmod", "700", own.parent)
 
 
 def norm(text):
@@ -839,6 +856,7 @@ def scripted(app, folder, moment, appearance):
 
     try:
         hand("wait", app=SCRIPTED, id="sidebar.today", seconds=30)
+        hand("choose", app=SCRIPTED, id="sidebar.takes")
         hand("wait", app=SCRIPTED, id="takes.row", seconds=30)
         for size, (width, height) in (("standard", (980.0, 680.0)), ("small", (760.0, 520.0))):
             hand("resize", app=SCRIPTED, width=width, height=height)
@@ -855,6 +873,11 @@ def scripted(app, folder, moment, appearance):
     except Failed as error:
         problems.append({"screen": f"all-{appearance}", "why": str(error)})
         say(f"  {app.side} NO  the screens: {error}")
+        with contextlib.suppress(Failed):
+            shoot("stuck")
+        with contextlib.suppress(Failed):
+            tree = hand("tree", app=SCRIPTED)["tree"]
+            (folder / f"stuck-{appearance}.txt").write_text("\n".join(f"{one['role']} {one['id']} {one['texts']}" for one in tree))
     finally:
         with contextlib.suppress(Failed):
             hand("quit", app=SCRIPTED)
