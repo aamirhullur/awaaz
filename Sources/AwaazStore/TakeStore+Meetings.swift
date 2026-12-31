@@ -551,10 +551,9 @@ extension TakeStore {
 
     private func write<T>(to meeting: UUID, _ updates: (Database) throws -> T) throws -> T {
         try queue.write { db -> T in
-            let found = try Bool.fetchOne(
-                db, sql: "SELECT EXISTS (SELECT 1 FROM meetings WHERE id = ?)",
-                arguments: [meeting.uuidString])
-            guard found == true else { throw TakeStoreError.meetingNotFound(meeting) }
+            guard try MeetingRow.exists(db, key: meeting.uuidString) else {
+                throw TakeStoreError.meetingNotFound(meeting)
+            }
             return try updates(db)
         }
     }

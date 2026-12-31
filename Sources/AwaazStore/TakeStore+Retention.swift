@@ -75,24 +75,31 @@ extension TakeStore {
     // ADR 0007 D124
     private func removeAudio(of gone: [(id: String, audio: String?)]) throws {
         guard sweepsAudio else { return }
-        var left = gone[...]
         do {
-            while !left.isEmpty {
-                queue.waitForOthers()
-                try queue.inTransaction(.immediate) { db in
-                    let end = ContinuousClock.now + Self.longestHold
-                    repeat {
-                        let take = left.removeFirst()
-                        guard let audio = take.audio, try !TakeRow.exists(db, key: take.id) else {
-                            continue
-                        }
-                        unlink(directory.appending(path: audio).path(percentEncoded: false))
-                    } while !left.isEmpty && ContinuousClock.now < end
-                    return .commit
-                }
+            try inShortHolds(gone) { take, db in
+                guard let audio = take.audio, try !TakeRow.exists(db, key: take.id) else { return }
+                unlink(directory.appending(path: audio).path(percentEncoded: false))
             }
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("audio of takes past their keeping left to the sweep")
+        }
+    }
+
+    // ADR 0007 D124
+    private func inShortHolds<Item>(
+        _ items: [Item], beforeEach: () -> Void = {}, _ remove: (Item, Database) throws -> Void
+    ) throws {
+        var left = items[...]
+        while !left.isEmpty {
+            beforeEach()
+            queue.waitForOthers()
+            try queue.inTransaction(.immediate) { db in
+                let end = ContinuousClock.now + Self.longestHold
+                repeat {
+                    try remove(left.removeFirst(), db)
+                } while !left.isEmpty && ContinuousClock.now < end
+                return .commit
+            }
         }
     }
 
@@ -118,31 +125,21 @@ extension TakeStore {
         reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> Int {
         guard !queue.isClosing else { throw TakeStoreError.closed }
-        var left = try unclaimed(among: listed, reached: reached)[...]
+        let names = try unclaimed(among: listed, reached: reached)
         var removed = 0
-        while !left.isEmpty {
-            reached(.removing)
-            queue.waitForOthers()
-            try queue.inTransaction(.immediate) { db in
-                let end = ContinuousClock.now + Self.longestHold
-                repeat {
-                    let name = left.removeFirst()
-                    let take = String(name.dropLast(Self.sealedAudioSuffix.count))
-                    guard try !TakeRow.exists(db, key: take) else { continue }
-                    let path = directory.appending(path: Self.takesPrefix + name)
-                        .path(percentEncoded: false)
-                    if let limit, !Self.wasChanged(path, before: limit) { continue }
-                    let code = unlink(path) == 0 ? 0 : errno
-                    if code == 0 {
-                        removed += 1
-                        reached(.removed)
-                    } else if code != ENOENT {
-                        let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-                        Log.store.error(
-                            "sealed audio \(name, privacy: .public) not removed: \(error)")
-                    }
-                } while !left.isEmpty && ContinuousClock.now < end
-                return .commit
+        try inShortHolds(names, beforeEach: { reached(.removing) }) { name, db in
+            let take = String(name.dropLast(Self.sealedAudioSuffix.count))
+            guard try !TakeRow.exists(db, key: take) else { return }
+            let path = directory.appending(path: Self.takesPrefix + name)
+                .path(percentEncoded: false)
+            if let limit, !Self.wasChanged(path, before: limit) { return }
+            let code = unlink(path) == 0 ? 0 : errno
+            if code == 0 {
+                removed += 1
+                reached(.removed)
+            } else if code != ENOENT {
+                let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                Log.store.error("sealed audio \(name, privacy: .public) not removed: \(error)")
             }
         }
         if removed > 0 {

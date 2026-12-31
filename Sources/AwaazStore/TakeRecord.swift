@@ -135,20 +135,15 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         try container.encodeIfPresent(windowTitle, forKey: .windowTitle)
         try container.encodeIfPresent(audioPath, forKey: .audioPath)
         try container.encodeIfPresent(receipt, forKey: .receipt)
-        if !levels.isEmpty {
-            try container.encode(Data(levels), forKey: .levels)
-        }
+        try container.encodeIfPresent(levels.isEmpty ? nil : Data(levels), forKey: .levels)
         try container.encodeIfPresent(liveText, forKey: .liveText)
         try container.encodeIfPresent(microphone, forKey: .microphone)
         try container.encodeIfPresent(microphoneTransport, forKey: .microphoneTransport)
         try container.encodeIfPresent(bridgedMs, forKey: .bridgedMs)
-        if !dictionaryChanges.isEmpty {
-            try container.encode(dictionaryChanges, forKey: .dictionaryChanges)
-        }
+        try container.encodeIfPresent(
+            dictionaryChanges.isEmpty ? nil : dictionaryChanges, forKey: .dictionaryChanges)
         try container.encodeIfPresent(landing, forKey: .landing)
         try container.encodeIfPresent(words, forKey: .words)
-        if cancelled {
-            try container.encode(cancelled, forKey: .cancelled)
-        }
+        try container.encodeIfPresent(cancelled ? true : nil, forKey: .cancelled)
     }
 }
