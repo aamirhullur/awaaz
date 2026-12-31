@@ -12,17 +12,31 @@ struct MicrophoneList: Equatable {
 
     let devices: [AudioDevice]
     let priority: [String]
+    var names: [String: String] = [:]
 
     var entries: [Entry] {
         let ranked = priority.map { uid in
             let device = devices.first { $0.uid == uid }
             return Entry(
-                uid: uid, name: device?.name ?? uid, transport: device?.transport, isRanked: true)
+                uid: uid, name: device?.name ?? names[uid] ?? Self.unknownName,
+                transport: device?.transport, isRanked: true)
         }
         let rest = devices.filter { !priority.contains($0.uid) }.map { device in
             Entry(uid: device.uid, name: device.name, transport: device.transport, isRanked: false)
         }
         return ranked + rest
+    }
+
+    // ADR 0011 D219
+    static let unknownName = "Unknown microphone"
+
+    // ADR 0011 D219
+    var rankedNames: [String: String] {
+        var kept: [String: String] = [:]
+        for uid in priority {
+            kept[uid] = devices.first { $0.uid == uid }?.name ?? names[uid]
+        }
+        return kept
     }
 
     var current: AudioDevice? {

@@ -236,9 +236,9 @@ A launch with no window, at login say, takes its Dock icon without the focus.
 
 ### D40. Dock off keeps window in front
 
-Where: `Sources/Awaaz/App/Presence.swift` (Presence.applyPolicy)
+Where: `Sources/Awaaz/App/Presence.swift` (Presence.applyPolicy, Presence.bringForward)
 
-Show in Dock turned off with the window open: the switch deactivates the app, and the window it was turned off in stays in front.
+Show in Dock turned off with the window open: the switch deactivates the app, and the window it was turned off in stays in front. Only open windows come forward: AppKit still lists a closed window the app keeps, such as onboarding's, and ordering it front would open it again.
 
 ### D41. Become regular Ice's way
 

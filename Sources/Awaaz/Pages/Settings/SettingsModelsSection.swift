@@ -18,7 +18,7 @@ struct SettingsModelsSection: View {
                 SettingsEnglishModelRow()
                 AwaazCardDivider()
             }
-            SettingRow("Speech", detail: "Apple's on-device recogniser, downloaded once.") {
+            SettingRow("Speech", detail: Text(speechDetail)) {
                 HStack(spacing: Brand.Spacing.sm) {
                     speechStatus
                     Picker("Language", selection: localeIdentifier) {
@@ -53,14 +53,6 @@ struct SettingsModelsSection: View {
                 .disabled(true)
                 .accessibilityIdentifier("settings.models.writing")
             }
-            AwaazCardDivider()
-            SettingToggle(
-                "Keep the writer warm",
-                detail:
-                    "Loaded at launch and kept in memory, so the first take is as fast as the rest.",
-                isOn: $appState.settings.keepWriterWarm
-            )
-            .accessibilityIdentifier("settings.models.keepWriterWarm")
         }
         .onChange(of: appState.settings.locale) {
             Task { await appState.refreshPermissions() }
@@ -71,6 +63,16 @@ struct SettingsModelsSection: View {
         Binding(
             get: { (appState.settings.locale ?? .current).identifier },
             set: { appState.settings.locale = Locale(identifier: $0) })
+    }
+
+    private var installFailed: Bool {
+        appState.permissions.speech == .notInstalled && appState.permissions.lastError != nil
+    }
+
+    private var speechDetail: String {
+        installFailed
+            ? "The download did not finish. Check your connection, then try again."
+            : "Apple's on-device recogniser, downloaded once."
     }
 
     @ViewBuilder private var speechStatus: some View {
@@ -87,13 +89,14 @@ struct SettingsModelsSection: View {
         case .unsupported?:
             Text("Not supported").foregroundStyle(Brand.Color.textTertiary)
         case .notInstalled?:
-            Button("Install") {
+            Button(installFailed ? "Retry" : "Install") {
                 Task {
                     await appState.permissions.installSpeechAssets()
                     await appState.refreshPermissions()
                 }
             }
             .buttonStyle(.awaazSmall)
+            .fixedSize()
             .accessibilityIdentifier("settings.models.install")
         }
     }

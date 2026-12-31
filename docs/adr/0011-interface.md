@@ -1096,9 +1096,9 @@ From the welcome step, so the model downloads while the person grants permission
 
 ### D186. Speech download only where its row shows
 
-Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.startSpeechDownload)
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.speechDownloadsStarted, OnboardingModel.startSpeechDownload), `Sources/Awaaz/Permissions/PermissionsModel.swift` (PermissionsModel.speechFailures)
 
-Starts the download for the chosen language once, in the background; it carries on through the later steps. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
+Starts the download for the chosen language once, in the background; it carries on through the later steps. Another language chosen in Settings while the window is open starts its own. Which downloads started and which failed are both kept by language: kept as one, a failed language left and chosen again said Downloading for good, with no button. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
 
 ### D187. Step transition reads travel live from model
 
@@ -1168,9 +1168,9 @@ The Dictionary header's row, over four views in this order: the title with the l
 
 ### D204. Dictionary rows sit in a lazy stack
 
-Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList), `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.body), `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.scrollRequest), `Sources/Awaaz/Pages/Dictionary/NeverLearnTable.swift` (NeverLearnTable.Line)
 
-One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the written side in blue, and a quiet line at the end, such as where the row came from. A click selects a row and a double click edits it; the arrow keys move the selection, Return edits and Delete removes while the list has focus. The selected or hovered row shows its Edit and Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in view.
+One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the written side in blue, and a quiet line at the end, such as where the row came from. A click selects a row and a double click edits it; the arrow keys move the selection, Return edits and Delete removes while the list has focus. The selected or hovered row shows its Edit and Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in view. A lazy stack does not follow a selection it knows nothing about, so an arrow key also asks the page to scroll the row it reached into view, moving no more than that needs. Every list's rows have a plain String for an id, and the page passes it on as one: `ScrollViewProxy.scrollTo` given the same id as an AnyHashable finds no row and does nothing, without an error. Return and Delete never act on a row out of sight.
 
 ### D205. Dictionary rows draw their own hairline
 
@@ -1260,9 +1260,9 @@ The five segments sit under the row's title, where its line keeps one line.
 
 ### D219. Microphone ranking is a List inside the card
 
-Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body)
+Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body), `Sources/Awaaz/Pages/Settings/MicrophoneList.swift` (MicrophoneList.unknownName, MicrophoneList.rankedNames), `Sources/Awaaz/App/AppState.swift` (AppState.watchMicrophoneNames), `Sources/AwaazCore/Settings.swift` (Settings.microphoneNames)
 
-A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's.
+A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's. A ranked microphone keeps its place while it is unplugged, and Core Audio names only what is connected, so each one's last name is stored beside the ranking. The app keeps the names at launch and whenever a device comes or goes, and the tab when the ranking changes, so a microphone has its name whether or not the tab was ever open. One ranked and unplugged before names were stored reads Unknown microphone until it is next connected, never its identifier.
 
 ### D220. Locale picker always includes the chosen one
 
@@ -2132,7 +2132,7 @@ The page's model is `transcripts`, since `meetings` is the coordinator. It gets 
 
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.canDeleteOpen, MeetingsModel.deleteOpen(undo:))
 
-Lines and speakers are still being written to a meeting recording or sorting, and a line for a meeting that is gone fails (ADR 0007 D106), so Delete is off until the call stops, and its help says so. Delete asks nothing, like a take's: it removes the meeting with everything stored for it and registers Undo, which puts it back under its own ids (ADR 0007 D110) and opens it again. As for takes (D322), Undo lasts until the window closes.
+Lines and speakers are still being written to a meeting recording or sorting, and a line for a meeting that is gone fails (ADR 0007 D106), so Delete is off until the call stops, and its help says so. Delete asks nothing, like a take's: it removes the meeting with everything stored for it and registers Undo, which puts it back under its own ids (ADR 0007 D110) and opens it again. As for takes (D322), Undo lasts until the window closes. When the store cannot put the meeting back, the reason stays on screen and Undo is registered again, since it holds the only copy; that waits for the undo under way to end, or it would be registered as a Redo.
 
 ### D366. A found line shows in place, washed
 

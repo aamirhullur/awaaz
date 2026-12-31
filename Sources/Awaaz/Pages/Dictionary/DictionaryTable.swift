@@ -13,6 +13,7 @@ struct DictionaryTable: View {
     let emptyMessage: String
     let edit: (DictionaryRow) -> Void
     let remove: (DictionaryRow) -> Void
+    let reveal: (DictionaryRow.ID) -> Void
 
     var body: some View {
         DictionaryList(
@@ -31,7 +32,8 @@ struct DictionaryTable: View {
                     : ("Remove", "Remove it from the dictionary")
             },
             remove: remove,
-            rowKey: \.id)
+            rowKey: \.id,
+            reveal: reveal)
     }
 
     private func source(_ row: DictionaryRow) -> DictionaryListRow.Trailing? {

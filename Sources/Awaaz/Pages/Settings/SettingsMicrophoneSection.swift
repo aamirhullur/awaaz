@@ -69,6 +69,10 @@ struct SettingsMicrophoneSection: View {
                 devices = inputs
             }
         }
+        // ADR 0011 D219
+        .onChange(of: list.rankedNames, initial: true) {
+            appState.keepMicrophoneNames(devices)
+        }
     }
 
     @ViewBuilder private var otherAudioRows: some View {
@@ -88,7 +92,9 @@ struct SettingsMicrophoneSection: View {
     }
 
     private var list: MicrophoneList {
-        MicrophoneList(devices: devices, priority: appState.settings.microphonePriority)
+        MicrophoneList(
+            devices: devices, priority: appState.settings.microphonePriority,
+            names: appState.settings.microphoneNames)
     }
 
     private var followsSystem: Bool {

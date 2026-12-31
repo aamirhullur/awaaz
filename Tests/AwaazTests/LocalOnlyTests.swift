@@ -6,7 +6,7 @@ nonisolated struct LocalOnlyTests {
         "AwaazParakeet/Download/ModelDownloader.swift": .init(
             [
                 "private let configuration: URLSessionConfiguration",
-                "public init(archive: ModelArchive, source: URL, folder: URL, configuration: URLSessionConfiguration = .default, resumeDelay: Duration = .seconds(2)) {",
+                "public init(archive: ModelArchive, source: URL, folder: URL, configuration: URLSessionConfiguration = .default, resumeDelay: Duration = .milliseconds(500)) {",
             ],
             "the model download's session settings, which tests swap for a fake server"
         ),

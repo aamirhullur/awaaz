@@ -250,7 +250,7 @@ The loaded models the take runs on, held by the take so a release or a latency c
 
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Session.work)
 
-The work fed so far, chained so buffers reach the engine in the order they came.
+The task that hears the buffers fed so far, one after another, so they reach the engine in the order they came. One task runs at a time: a buffer fed while it runs waits in the session (D179), and one fed after it ran out starts the next, chained behind it, so a failure stays the failure of the whole take.
 
 ### D43. Stall detection from last change
 
@@ -904,7 +904,7 @@ a newer pin never takes an older model for its own, and the name never meets the
 
 Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
 
-for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again a few times on its own; no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
+for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again on its own for as long as the tries get further, and a few times when they do not (D196); no connection at all when it starts, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
 
 ### D152. Tokens before first word have no match key
 
@@ -1070,9 +1070,11 @@ The wait decides again only when something changes: a live update, the finish, a
 
 ### D179. A buffer's work stops once its take is cancelled
 
-Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed)
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed, UnifiedRecognizer.nextFed(of:), UnifiedRecognizer.hearLive(_:of:on:)), `Tests/AwaazParakeetTests/UnifiedRecognizerWordsTests.swift` (UnifiedRecognizerWordsTests.audioFedAtOnceIsHeardAsAudioFedOneBufferAtATime(sizes:))
 
-`feed` queues each buffer's work behind the last one's and returns before it runs, so a file fed at once (`FileFeed`) queues the whole file. A cancel cancels only the newest link, a task's cancel does not reach the tasks it awaits, and the put-away waits for the chain, so the whole queue ran before the line moved on: on a 265 s file a Control-C at 2 s ended the request 12.3 s later (2026-11-29). Each link checks that its take still owns the session before its work, so a cancel waits only for the window in flight: the same Control-C now ends the request in 13 to 62 ms and the app is idle again 27 to 82 ms after it. The link captures only the take's id: an earlier try that captured the session held a copy of its samples in every queued link, so each append copied them all, and the 265 s file grew the app to 27 GB.
+`feed` queues each buffer and returns before it is heard, so a file fed at once (`FileFeed`) queues the whole file. Each buffer first had a task of its own, chained behind the last one's: a cancel cancelled only the newest link, a task's cancel does not reach the tasks it awaits, and the put-away waits for the chain, so the whole queue ran before the line moved on: on a 265 s file a Control-C at 2 s ended the request 12.3 s later (2026-11-29). Each link checks that its take still owns the session before its work, so a cancel waits only for the window in flight: the same Control-C now ends the request in 13 to 62 ms and the app is idle again 27 to 82 ms after it. The link captures only the take's id: an earlier try that captured the session held a copy of its samples in every queued link, so each append copied them all, and the 265 s file grew the app to 27 GB.
+
+The links still had to wake one after another to find that out, and a two-hour file (ADR 0001 D69) queues 360,000: with stand-in models at a Mac's pace, a cancel after the last buffer left the next take unable to start for 2.1 s (median of 7, worst 2.8 s, 2026-12-28), where the window in flight takes at most 0.2 s. So one task hears every buffer in turn (D42): `nextFed` checks the take before each one, and a cancelled take's task ends there, however much is queued. The same cancel now frees the recognizer in 0.09 s (worst 0.22 s). What waits is only where each buffer ends in the session's samples, and `nextFed` copies out one buffer when its turn comes. It must copy: a slice kept across an `await` shares the session's samples, and the next append would copy them all again.
 
 ### D180. A cancel stops the whole-take pass at its next window
 
@@ -1197,3 +1199,27 @@ A rolling pass commits only up to a gap between two words it hears. A window sta
 Counted on scripted words, a 10 minute take with one 20 s pause near its start had 358 whole windows, 289 of them audio already heard and 66 after the release; now it has 69, none twice and 1 after the release. With the real models on GitHub's Macs, which have no Neural Engine, 12 spoken takes with pauses of 13 to 40 s got the same text both ways when the release could wait as long as it liked (368 windows before, 126 now). With the budget, 11 takes of 50 to 150 s at speaking pace waited a median of about 2.0 s for their text and 10 of them pasted the live words; now the median is 0.5 to 0.6 s and all 11 paste the pass's text (run 52210913112, 2026-12-28).
 
 The rolling pass does not go back to its own cuts later in the take: that would hear other windows than the release does, and could change the text.
+
+### D196. A download that gets further keeps its resumes
+
+Where: `Sources/AwaazParakeet/Download/ResumeBudget.swift` (ResumeBudget), `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.run)
+
+A start used to allow three resumes for the whole archive, however far each one got, so a link that dropped every 5 percent stopped at the Retry button again and again with every byte so far intact. Now a start gives up only after six resumes in a row that together add less than a thousandth of the archive (about 550 KB), and a thousandth more fills them up again. A thousandth, not any byte, so a server that sends a few bytes and hangs up ends in Retry, and the requests of one start have a limit.
+
+Only bytes past the furthest point reached in this start count. A server that ignores the range (D28) or answers with another one (D29) sends the file from zero again, and counting those bytes would let it do so for ever. An archive that failed its checksum (ADR 0014 D18) is fetched once more from zero with a full set of resumes.
+
+The wait before a resume was 2 s every time. It is now 0.5 s after a try that got further, then 1 s, then 2 s for each try after that, so a link that drops often spends its time downloading and a server that hangs up at once still ends in Retry in about 10 s (it took 6 s). Waits that doubled up to 32 s were tried first: the same server then kept the person at a still progress bar, with no Retry, for 63 s (CI run 52324607540). With an archive of the real size that dropped every 2.5 percent, a start a person had to press Retry on 10 times in 64.7 s now finishes alone in 26.4 s (CI run 52347086732).
+
+A server that ignores ranges and drops every body halfway is asked 7 times before Retry, not 4, so it sends 3.5 times the archive instead of twice. GitHub, which holds the pinned archive, answers ranges.
+
+A Mac that is offline when a start begins fails at once as `offline`, and a server error ends the start at once too (D151). Going offline later in the start, after a drop or once bytes have come, uses up a resume like any other drop. It once ended the start: with a first resume after 2 s that let a loss of about a second pass unseen, but after 0.5 s the same loss met `offline` and stopped at Retry with the network already back. Now a loss of up to about 9.5 s, when the last resume is tried, is ridden out. A network that is really gone reaches Retry about 9.5 s after the drop, where it took 2 s with three resumes, and still says there is no connection.
+
+### D197. A download link silent for 30 s is dropped and resumed
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.silenceLimit, ModelDownloader.fetch)
+
+The request waited URLSession's own 60 s for the next bytes. The limit counts silence, not the transfer's length: any byte starts it again, so a slow link that still sends is not cut. With 30 s and six resumes (D196) the last try starts about 190 s into an outage, and with 60 s and three it started at about 188 s, so an outage the download used to sit through is still sat through, and a dead link reaches Retry in 222 s instead of 249 s (CI run 52347086732). A shorter limit would need more tries for that, and would cut a link that pauses for 25 s.
+
+A link that pauses for more than 30 s at a time and then goes on is now cut and resumed. One that sent 256 KB and paused 40 s, for the first four pauses of every connection, took 495.5 s instead of 160.3 s and was sent 1.375 times the bytes (the same run); when it paused all the way through, the resumes were the faster way, 518.6 s against 641.7 s, though for 1.625 times the bytes (CI run 52324607540, with the waits tried first). At that pace the real archive would take a day either way, so the limit is set for links that went silent and do not come back.
+
+A link that needs 30 to 60 s before the first byte of every request finished with the old limit and does not finish now: every try is cut before its first byte, so a start ends in Retry however often it is pressed. That is accepted: it is slower to answer than any link the download is meant for, and a shorter silence is what notices a dead one.
