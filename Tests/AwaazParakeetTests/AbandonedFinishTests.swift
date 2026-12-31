@@ -22,23 +22,22 @@ actor FakeWhole: WholeTakeHearing {
 
     func transcribeWithTimings(
         _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+    ) async throws -> [RollingPass.Token] {
         calls += 1
         if holdsFirst { await gate.enter() }
         defer { returning.yield() }
         let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
         let seconds = Double(samples.count) / 16_000
-        var timings: [TokenTiming] = []
+        var timings: [RollingPass.Token] = []
         var start = 0.1
         while start + 0.2 <= seconds {
             timings.append(
-                TokenTiming(
-                    token: word, tokenId: 0, startTime: start, endTime: start + 0.2,
+                RollingPass.Token(
+                    text: word, start: start, end: start + 0.2,
                     confidence: 1))
             start += 1
         }
-        return WholeUnifiedEngine.TranscriptionWithTimings(
-            text: timings.map(\.token).joined(), tokenTimings: timings)
+        return timings
     }
 }
 
@@ -73,7 +72,7 @@ private final class LiveLoads: Sendable {
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         let recognizer = UnifiedRecognizer(
             modelsDirectory: folder,

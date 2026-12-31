@@ -1,4 +1,3 @@
-import AVFAudio
 import AwaazTestSupport
 @preconcurrency import CoreML
 import Foundation
@@ -145,21 +144,13 @@ final class CountingDecoder: WindowDecoding {
 }
 
 @Suite struct LiveUnifiedEngineTests {
-    private func tone(seconds: Double, hertz: Double = 200, from first: Int = 0) -> AVAudioPCMBuffer
-    {
-        let frames = AVAudioFrameCount(seconds * 16_000)
-        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
-        buffer.frameLength = frames
-        let channel = buffer.floatChannelData![0]
-        for frame in 0..<Int(frames) {
-            channel[frame] =
-                0.3 * Float(sin(2 * Double.pi * hertz * Double(first + frame) / 16_000))
+    private func tone(seconds: Double, hertz: Double = 200, from first: Int = 0) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { frame in
+            0.3 * Float(sin(2 * Double.pi * hertz * Double(first + frame) / 16_000))
         }
-        return buffer
     }
 
-    private func piece(_ index: Int, hertz: Double) -> AVAudioPCMBuffer {
+    private func piece(_ index: Int, hertz: Double) -> [Float] {
         tone(seconds: 0.32, hertz: hertz, from: index * 5_120)
     }
 
@@ -203,13 +194,13 @@ final class CountingDecoder: WindowDecoding {
         defer { try? FileManager.default.removeItem(at: vocab) }
         let engine = try LiveUnifiedEngine(
             config: UnifiedConfig(), encoder: HeldEncoder(gate: gate), vocab: vocab)
-        try await engine.appendAudio(tone(seconds: 0.5))
+        await engine.appendAudio(tone(seconds: 0.5))
         let abandoned = Task { try await engine.finish() }
         for await _ in gate.firstEntered { break }
 
-        try await engine.reset()
+        await engine.reset()
         // ADR 0002 D120
-        try await engine.appendAudio(tone(seconds: 3))
+        await engine.appendAudio(tone(seconds: 3))
         await gate.release()
 
         await #expect(throws: CancellationError.self) { try await abandoned.value }
@@ -226,7 +217,7 @@ final class CountingDecoder: WindowDecoding {
             let runs = Runs(holdsFirst: false)
             let engine = try recording(runs, vocab: vocab)
             for index in 0..<13 {
-                try await engine.appendAudio(piece(index, hertz: hertz))
+                await engine.appendAudio(piece(index, hertz: hertz))
                 try await process(engine, .take, as: "alone")
             }
             try await finish(engine, .take, as: "alone")
@@ -238,9 +229,9 @@ final class CountingDecoder: WindowDecoding {
         let runs = Runs(holdsFirst: false)
         let engine = try recording(runs, vocab: vocab)
         for index in 0..<13 {
-            try await engine.appendAudio(piece(index, hertz: 200), to: .preview(track: 0))
+            await engine.appendAudio(piece(index, hertz: 200), to: .preview(track: 0))
             try await process(engine, .preview(track: 0), as: "call")
-            try await engine.appendAudio(piece(index, hertz: 330), to: .preview(track: 1))
+            await engine.appendAudio(piece(index, hertz: 330), to: .preview(track: 1))
             try await process(engine, .preview(track: 1), as: "you")
         }
         try await finish(engine, .preview(track: 0), as: "call")
@@ -258,7 +249,7 @@ final class CountingDecoder: WindowDecoding {
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
         for stream in [LiveStream.preview(track: 0), .preview(track: 1), .take] {
-            try await engine.appendAudio(tone(seconds: 3), to: stream)
+            await engine.appendAudio(tone(seconds: 3), to: stream)
         }
         let call = Task { try await process(engine, .preview(track: 0), as: "call") }
         for await _ in runs.firstEntered { break }
@@ -282,7 +273,7 @@ final class CountingDecoder: WindowDecoding {
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
         for stream in [LiveStream.preview(track: 0), .preview(track: 1)] {
-            try await engine.appendAudio(tone(seconds: 6), to: stream)
+            await engine.appendAudio(tone(seconds: 6), to: stream)
         }
         let call = Task { try await process(engine, .preview(track: 0), as: "call") }
         for await _ in runs.firstEntered { break }
@@ -302,16 +293,16 @@ final class CountingDecoder: WindowDecoding {
         defer { try? FileManager.default.removeItem(at: vocab) }
         let alone = try recording(Runs(holdsFirst: false), vocab: vocab)
         for index in 0..<13 {
-            try await alone.appendAudio(piece(index, hertz: 200))
+            await alone.appendAudio(piece(index, hertz: 200))
             try await alone.processBufferedAudio()
         }
         _ = try await alone.finish()
-        let heard = await alone.consumeTokenTimings().map(\.startTime)
+        let heard = await alone.consumeTokenTimings().map(\.start)
 
         let engine = try recording(Runs(holdsFirst: false), vocab: vocab)
         for index in 0..<13 {
             for track in 0..<2 {
-                try await engine.appendAudio(
+                await engine.appendAudio(
                     piece(index, hertz: 200), to: .preview(track: track))
                 try await engine.processBufferedAudio(of: .preview(track: track))
             }
@@ -319,8 +310,8 @@ final class CountingDecoder: WindowDecoding {
         for track in 0..<2 { _ = try await engine.finish(of: .preview(track: track)) }
 
         #expect(heard.count == 4)
-        #expect(await engine.consumeTokenTimings(of: .preview(track: 0)).map(\.startTime) == heard)
-        #expect(await engine.consumeTokenTimings(of: .preview(track: 1)).map(\.startTime) == heard)
+        #expect(await engine.consumeTokenTimings(of: .preview(track: 0)).map(\.start) == heard)
+        #expect(await engine.consumeTokenTimings(of: .preview(track: 1)).map(\.start) == heard)
     }
 
     // ADR 0002 D190
@@ -329,8 +320,8 @@ final class CountingDecoder: WindowDecoding {
         defer { try? FileManager.default.removeItem(at: vocab) }
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
-        try await engine.appendAudio(tone(seconds: 6), to: .preview(track: 0))
-        try await engine.appendAudio(tone(seconds: 4))
+        await engine.appendAudio(tone(seconds: 6), to: .preview(track: 0))
+        await engine.appendAudio(tone(seconds: 4))
         let call = Task { try await process(engine, .preview(track: 0), as: "call") }
         for await _ in runs.firstEntered { break }
         let take = Task { try await finish(engine, .take, as: "take") }
@@ -352,14 +343,14 @@ final class CountingDecoder: WindowDecoding {
         defer { try? FileManager.default.removeItem(at: vocab) }
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
-        try await engine.appendAudio(tone(seconds: 3), to: .preview(track: 0))
-        try await engine.appendAudio(tone(seconds: 3))
+        await engine.appendAudio(tone(seconds: 3), to: .preview(track: 0))
+        await engine.appendAudio(tone(seconds: 3))
         let call = Task { try await process(engine, .preview(track: 0), as: "call") }
         for await _ in runs.firstEntered { break }
         let take = Task { try await process(engine, .take, as: "take") }
         try #require(await eventually { await engine.waitingRuns == 1 })
 
-        try await engine.reset()
+        await engine.reset()
         await runs.release()
         try await take.value
         try await call.value
@@ -374,7 +365,7 @@ final class CountingDecoder: WindowDecoding {
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
         for track in 0..<2 {
-            try await engine.appendAudio(tone(seconds: 3), to: .preview(track: track))
+            await engine.appendAudio(tone(seconds: 3), to: .preview(track: track))
         }
         let call = Task { try await process(engine, .preview(track: 0), as: "call") }
         for await _ in runs.firstEntered { break }

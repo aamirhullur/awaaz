@@ -1,122 +1,157 @@
 // Copied from FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedMelExtractor.swift.
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedMelExtractor.swift and
+// Sources/FluidAudio/Shared/AudioMelSpectrogram.swift.
 // Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
-// speech synthesis, diarization and a prebuilt Rust library with it. Changes are marked Awaaz;
-// the rest is as upstream.
+// speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: the two in one type, with
+// only the configuration Parakeet Unified was trained on. The arithmetic is as upstream.
 
+import Accelerate
 @preconcurrency import CoreML
 import Foundation
 
-/// Native-Swift log-mel features for Parakeet Unified, a drop-in replacement for
-/// the CoreML `parakeet_unified_preprocessor` bundle.
-///
-/// Reproduces NeMo's `AudioToMelSpectrogramPreprocessor` exactly as configured in
-/// `nvidia/parakeet-unified-en-0.6b` (`model_config.yaml`):
-/// `n_fft=512`, `window_size=0.025` (400), `window_stride=0.01` (160),
-/// `features=128`, `window=hann` (symmetric), `preemph=0.97`,
-/// `log_zero_guard='add'/2^-24`, and crucially **`normalize: per_feature`** — the
-/// per-mel-bin mean/variance standardization that the EOU config (`normalize:
-/// "NA"`) omits. `AudioMelSpectrogram` supplies the spectrogram; this type adds
-/// the per-feature normalization and packs the fixed-shape encoder input.
-struct UnifiedMelExtractor {
-    private let mel: AudioMelSpectrogram
-    private let nMels: Int
-    private let hopLength = 160
+/// NeMo's `AudioToMelSpectrogramPreprocessor` as `nvidia/parakeet-unified-en-0.6b` configures it:
+/// 25 ms symmetric Hann windows every 10 ms, centered, a 512 point FFT, 128 Slaney mel bins,
+/// pre-emphasis 0.97, log(x + 2^-24), and each bin normalized over the valid frames.
+final class UnifiedMelExtractor {
+    private static let fftSize = 512
+    private static let hop = 160
+    private static let windowLength = 400
+    private static let mels = 128
+    private static let bins = fftSize / 2 + 1
 
-    /// Total samples in the (zero-padded) encoder window.
+    /// Samples in the encoder window the features fill.
     let windowSamples: Int
-    /// Fixed mel frame count the encoder expects for the window (center-padded:
-    /// `windowSamples / hop + 1`). Matches the CoreML `mel_shape` last dim.
-    let totalFrames: Int
+    private var frames: Int { windowSamples / Self.hop + 1 }
+    private let hann = UnifiedMelExtractor.makeHann()
+    private let filterbank = UnifiedMelExtractor.makeFilterbank()
+    private let fft: vDSP_DFT_Setup = vDSP_DFT_zop_CreateSetup(
+        nil, vDSP_Length(UnifiedMelExtractor.fftSize), .FORWARD)!
 
-    init(windowSamples: Int, nMels: Int = 128) {
+    init(windowSamples: Int) {
         self.windowSamples = windowSamples
-        self.nMels = nMels
-        self.totalFrames = windowSamples / hopLength + 1
-        self.mel = AudioMelSpectrogram(
-            sampleRate: 16000,
-            nMels: nMels,
-            nFFT: 512,
-            hopLength: 160,
-            winLength: 400,
-            preemph: 0.97,
-            padTo: 0,
-            windowPeriodic: false
-        )
     }
 
-    /// Compute `(mel, melLength)` for one encoder window.
-    ///
-    /// - Parameters:
-    ///   - window: zero-padded buffer of length `windowSamples`; the first
-    ///     `validCount` samples are real audio (the rest is padding), matching how
-    ///     the managers fill the CoreML preprocessor's `audio_signal` input.
-    ///   - validCount: number of real samples at the head of `window`.
-    /// - Returns: `mel` shaped `[1, nMels, totalFrames]` and `melLength` (`[1]`,
-    ///   int32) holding the number of valid mel frames — identical contract to the
-    ///   CoreML preprocessor outputs.
-    func features(
-        window: [Float], validCount: Int
-    ) throws -> (mel: MLMultiArray, length: MLMultiArray) {
-        // Time-major [totalFrames * nMels] raw log-mel over the full window.
-        var flat = mel.computeFlatTransposed(
-            audio: window,
-            lastAudioSample: 0,
-            paddingMode: .center,
-            expectedFrameCount: totalFrames
-        ).mel
+    deinit {
+        vDSP_DFT_DestroySetup(fft)
+    }
 
-        // NeMo `get_seq_len` (center padding, stft_pad_amount=0):
-        // floor((L + n_fft - n_fft) / hop) = floor(L / hop). Note: NO `+1` — the
-        // mel *tensor* has `floor(L/hop)+1` frames, but the valid length reported
-        // to the encoder (and used for per_feature stats + masking) is one less,
-        // so the final tensor frame is always normalized to 0. Getting this off by
-        // one only nudges WER at large chunks but balloons it at tiny chunks,
-        // whose decoded frames sit right at this boundary.
-        let validFrames = min(validCount / hopLength, totalFrames)
-        normalizePerFeature(&flat, frames: totalFrames, validFrames: validFrames)
+    /// The `[1, mels, frames]` features of `audio`, padded with silence to the window, and how
+    /// many frames hold audio: `count / hop`, one less than the tensor's, as NeMo counts.
+    func features(of audio: [Float]) throws -> (mel: MLMultiArray, length: MLMultiArray) {
+        let frames = self.frames
+        var features = logMel(of: audio)
+        let valid = min(audio.count / Self.hop, frames)
+        for mel in 0..<Self.mels {
+            Self.normalize(&features, row: mel * frames, frames: frames, valid: valid)
+        }
+        let mel = try MLMultiArray(
+            shape: [1, NSNumber(value: Self.mels), NSNumber(value: frames)], dataType: .float32)
+        mel.withUnsafeMutableBufferPointer(ofType: Float.self) { pointer, _ in
+            for index in features.indices { pointer[index] = features[index] }
+        }
+        let length = try MLMultiArray(shape: [1], dataType: .int32)
+        length[0] = NSNumber(value: valid)
+        return (mel, length)
+    }
 
-        let melArray = try MLMultiArray(
-            shape: [1, NSNumber(value: nMels), NSNumber(value: totalFrames)], dataType: .float32)
-        melArray.withUnsafeMutableBufferPointer(ofType: Float.self) { ptr, _ in
-            // Contiguous [1, nMels, T]: element [0, m, t] is at offset m*T + t.
-            for t in 0..<totalFrames {
-                let base = t * nMels
-                for m in 0..<nMels {
-                    ptr[m * totalFrames + t] = flat[base + m]
+    private func logMel(of audio: [Float]) -> [Float] {
+        let frames = self.frames
+        let padding = Self.fftSize / 2
+        let window = audio + [Float](repeating: 0, count: windowSamples - audio.count)
+        var emphasized = [Float](repeating: 0, count: windowSamples + 2 * padding)
+        emphasized[padding] = window[0]
+        emphasized.withUnsafeMutableBufferPointer { output in
+            window.withUnsafeBufferPointer { input in
+                var factor: Float = -0.97
+                vDSP_vsma(
+                    input.baseAddress!, 1, &factor, input.baseAddress! + 1, 1,
+                    output.baseAddress! + padding + 1, 1, vDSP_Length(windowSamples - 1))
+            }
+        }
+
+        let offset = (Self.fftSize - Self.windowLength) / 2
+        let bins = vDSP_Length(Self.bins)
+        let zeros = [Float](repeating: 0, count: Self.fftSize)
+        var frame = zeros
+        var real = zeros
+        var imaginary = zeros
+        var realSquares = zeros
+        var imaginarySquares = zeros
+        var power = zeros
+        var energies = [Float](repeating: 0, count: Self.mels)
+        var features = [Float](repeating: 0, count: Self.mels * frames)
+        let logFloor: Float = powf(2, -24)
+        for index in 0..<frames {
+            emphasized.withUnsafeBufferPointer { input in
+                frame.withUnsafeMutableBufferPointer { output in
+                    vDSP_vmul(
+                        input.baseAddress! + index * Self.hop + offset, 1, hann, 1,
+                        output.baseAddress! + offset, 1, vDSP_Length(Self.windowLength))
+                }
+            }
+            vDSP_DFT_Execute(fft, frame, zeros, &real, &imaginary)
+            vDSP_vsq(real, 1, &realSquares, 1, bins)
+            vDSP_vsq(imaginary, 1, &imaginarySquares, 1, bins)
+            vDSP_vadd(realSquares, 1, imaginarySquares, 1, &power, 1, bins)
+            vDSP_mmul(filterbank, 1, power, 1, &energies, 1, vDSP_Length(Self.mels), 1, bins)
+            for mel in 0..<Self.mels {
+                features[mel * frames + index] = log(energies[mel] + logFloor)
+            }
+        }
+        return features
+    }
+
+    /// Takes the mean of the row's `valid` frames from them and divides them by their unbiased
+    /// deviation, and zeroes the rest.
+    private static func normalize(_ values: inout [Float], row: Int, frames: Int, valid: Int) {
+        let heard = row..<(row + valid)
+        var mean: Float = 0
+        for index in heard { mean += values[index] }
+        mean /= Float(max(valid, 1))
+        var squares: Float = 0
+        for index in heard {
+            let distance = values[index] - mean
+            squares += distance * distance
+        }
+        let deviation = (squares / Float(max(valid - 1, 1))).squareRoot() + 1e-5
+        for index in row..<(row + frames) {
+            values[index] = index < heard.upperBound ? (values[index] - mean) / deviation : 0
+        }
+    }
+
+    private static func makeHann() -> [Float] {
+        (0..<windowLength).map { index -> Float in
+            let phase = 2.0 * Float.pi * Float(index) / Float(windowLength - 1)
+            return 0.5 * (1.0 - cos(phase))
+        }
+    }
+
+    /// Triangular filters over the FFT's bins, spaced and normalized as librosa does (Slaney):
+    /// linear below 1000 Hz, logarithmic above.
+    private static func makeFilterbank() -> [Float] {
+        let linearStep: Float = 200.0 / 3.0
+        let logHertz: Float = 1000.0
+        let logMel: Float = logHertz / linearStep
+        let logStep: Float = log(6.4) / 27.0
+        let topHertz: Float = 8000
+        let topMel: Float = logMel + log(topHertz / logHertz) / logStep
+        let edges = (0..<(mels + 2)).map { index -> Float in
+            let mel = Float(index) * topMel / Float(mels + 1)
+            return mel < logMel ? linearStep * mel : logHertz * exp(logStep * (mel - logMel))
+        }
+        var filterbank = [Float](repeating: 0, count: mels * bins)
+        for mel in 0..<mels {
+            let (left, center, right) = (edges[mel], edges[mel + 1], edges[mel + 2])
+            let norm = 2.0 / (right - left)
+            for bin in 0..<bins {
+                let hertz = Float(bin) * Float(UnifiedConfig.sampleRate) / Float(fftSize)
+                if hertz >= left && hertz < center {
+                    filterbank[mel * bins + bin] = norm * (hertz - left) / (center - left)
+                } else if hertz >= center && hertz <= right {
+                    filterbank[mel * bins + bin] = norm * (right - hertz) / (right - center)
                 }
             }
         }
-
-        let lengthArray = try MLMultiArray(shape: [1], dataType: .int32)
-        lengthArray[0] = NSNumber(value: validFrames)
-        return (melArray, lengthArray)
-    }
-
-    /// NeMo `normalize_batch(..., normalize_type="per_feature")`: for each mel bin,
-    /// subtract the mean and divide by the unbiased std (`+1e-5`) computed over the
-    /// valid frames, applied to all valid frames; pad frames are zeroed.
-    private func normalizePerFeature(_ x: inout [Float], frames: Int, validFrames: Int) {
-        guard validFrames > 0 else {
-            for i in x.indices { x[i] = 0 }
-            return
-        }
-        let denom = Float(validFrames > 1 ? validFrames - 1 : 1)
-        for m in 0..<nMels {
-            var mean: Float = 0
-            for t in 0..<validFrames { mean += x[t * nMels + m] }
-            mean /= Float(validFrames)
-
-            var varSum: Float = 0
-            for t in 0..<validFrames {
-                let d = x[t * nMels + m] - mean
-                varSum += d * d
-            }
-            let std = (varSum / denom).squareRoot() + 1e-5
-
-            for t in 0..<frames {
-                x[t * nMels + m] = t < validFrames ? (x[t * nMels + m] - mean) / std : 0
-            }
-        }
+        return filterbank
     }
 }

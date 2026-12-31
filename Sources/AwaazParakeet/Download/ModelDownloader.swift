@@ -43,8 +43,8 @@ public actor ModelDownloader {
     private let folder: URL
     private let configuration: URLSessionConfiguration
     private let resumeDelay: Duration
-    private var state = State.idle
-    private var watchers: [UUID: AsyncStream<State>.Continuation] = [:]
+    private var state = Followed(State.idle)
+    private var part: URL { folder.appending(path: archive.partName) }
     private var job: Task<Void, Never>?
 
     /// A downloader for archive from source into folder.
@@ -70,24 +70,13 @@ public actor ModelDownloader {
         return directory
     }
 
-    public var currentState: State { state }
-
     /// The state now and at every change.
-    public func updates() -> AsyncStream<State> {
-        let (stream, continuation) = AsyncStream<State>.makeStream()
-        let id = UUID()
-        continuation.yield(state)
-        watchers[id] = continuation
-        continuation.onTermination = { _ in
-            Task { await self.forgetWatcher(id) }
-        }
-        return stream
-    }
+    public func updates() -> AsyncStream<State> { state.updates() }
 
     /// Starts the download, unless one is running or the model is ready; after a failure it resumes from the part file.
     public func start() {
         guard job == nil else { return }
-        if case .ready = state { return }
+        if case .ready = state.value { return }
         job = Task {
             await run()
             job = nil
@@ -99,85 +88,58 @@ public actor ModelDownloader {
         await job?.value
     }
 
-    private func forgetWatcher(_ id: UUID) {
-        watchers[id] = nil
-    }
-
-    private func set(_ new: State) {
-        guard new != state else { return }
-        state = new
-        for watcher in watchers.values {
-            watcher.yield(new)
-        }
-    }
-
     private func run() async {
-        if let installed = Self.installed(archive, in: folder) {
-            set(.ready(installed))
-            return
+        do {
+            state.set(.ready(try await download()))
+        } catch {
+            Log.parakeet.error("model download failed: \(String(describing: error))")
+            state.set(.failed(error as? Failure ?? .disk(error.localizedDescription)))
         }
+    }
+
+    private func download() async throws -> URL {
+        if let installed = Self.installed(archive, in: folder) { return installed }
         var budget = resumeBudget()
         let begun = partSize()
         var hasDropped = false
-        var freshTries = 1
+        var hasFreshTry = true
         while true {
             do {
                 try FileManager.default.createDirectory(
                     at: folder, withIntermediateDirectories: true)
                 try await fetch()
-                set(.verifying)
-                let part = folder.appending(path: archive.partName)
+                state.set(.verifying)
                 let digest = try await Self.sha256(of: part)
-                guard digest == archive.sha256 else {
-                    // ADR 0014 D18
-                    try? FileManager.default.removeItem(at: part)
-                    Log.parakeet.error(
-                        "model archive damaged, SHA-256 \(digest, privacy: .public) is not the pinned one"
-                    )
-                    guard freshTries > 0 else { throw Failure.damaged }
-                    freshTries -= 1
-                    budget = resumeBudget()
-                    continue
+                if digest == archive.sha256 {
+                    state.set(.unpacking)
+                    let installed = try await install()
+                    Log.parakeet.notice("model downloaded and unpacked")
+                    return installed
                 }
-                set(.unpacking)
-                let installed = try await install(part)
-                set(.ready(installed))
-                Log.parakeet.notice("model downloaded and unpacked")
-                return
+                // ADR 0014 D18
+                try? FileManager.default.removeItem(at: part)
+                Log.parakeet.error(
+                    "model archive damaged, SHA-256 \(digest, privacy: .public) is not the pinned one"
+                )
+                guard hasFreshTry else { throw Failure.damaged }
+                hasFreshTry = false
+                budget = resumeBudget()
             } catch let failure as Failure
                 where failure == .interrupted
                 || failure == .offline && (hasDropped || partSize() != begun)
             {
                 // ADR 0002 D196
                 hasDropped = true
-                guard let delay = budget.delay(having: partSize()) else {
-                    Log.parakeet.error(
-                        "model download failed after its resumes: \(String(describing: failure))")
-                    set(.failed(failure))
-                    return
-                }
+                guard let delay = budget.delay(having: partSize()) else { throw failure }
                 Log.parakeet.notice("model download dropped, resuming")
-                do {
-                    try await Task.sleep(for: delay)
-                } catch {
-                    set(.failed(.interrupted))
-                    return
-                }
-            } catch let failure as Failure {
-                Log.parakeet.error("model download failed: \(String(describing: failure))")
-                set(.failed(failure))
-                return
-            } catch {
-                Log.parakeet.error("model download failed: \(error)")
-                set(.failed(.disk(error.localizedDescription)))
-                return
+                try await Task.sleep(for: delay)
             }
         }
     }
 
     private func partSize() -> Int64 {
-        let part = folder.appending(path: archive.partName).path(percentEncoded: false)
-        return (try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64 ?? 0
+        let path = part.path(percentEncoded: false)
+        return (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64 ?? 0
     }
 
     private func resumeBudget() -> ResumeBudget {
@@ -185,7 +147,6 @@ public actor ModelDownloader {
     }
 
     private func fetch() async throws {
-        let part = folder.appending(path: archive.partName)
         let manager = FileManager.default
         var have = partSize()
         if have > archive.byteCount {
@@ -193,10 +154,9 @@ public actor ModelDownloader {
             have = 0
         }
         if have == archive.byteCount { return }
-        if !manager.fileExists(atPath: part.path(percentEncoded: false)) {
-            guard manager.createFile(atPath: part.path(percentEncoded: false), contents: nil)
-            else { throw Failure.disk("The models folder cannot be written.") }
-        }
+        let path = part.path(percentEncoded: false)
+        guard manager.fileExists(atPath: path) || manager.createFile(atPath: path, contents: nil)
+        else { throw Failure.disk("The models folder cannot be written.") }
         let handle = try FileHandle(forWritingTo: part)
         defer { try? handle.close() }
         var request = URLRequest(url: source, timeoutInterval: Self.silenceLimit)
@@ -204,7 +164,7 @@ public actor ModelDownloader {
             request.setValue("bytes=\(have)-", forHTTPHeaderField: "Range")
         }
         var written = have
-        set(.downloading(fraction(of: written)))
+        state.set(.downloading(fraction(of: written)))
         do {
             for try await event in Transfer.events(for: request, in: configuration) {
                 switch event {
@@ -235,7 +195,7 @@ public actor ModelDownloader {
                     let after = fraction(of: written)
                     // ADR 0014 D20
                     if (after * 100).rounded(.down) != (before * 100).rounded(.down) {
-                        set(.downloading(after))
+                        state.set(.downloading(after))
                     }
                 }
             }
@@ -244,7 +204,7 @@ public actor ModelDownloader {
         }
         // ADR 0002 D30
         guard written == archive.byteCount else { throw Failure.interrupted }
-        set(.downloading(1))
+        state.set(.downloading(1))
     }
 
     private func fraction(of written: Int64) -> Double {
@@ -263,7 +223,7 @@ public actor ModelDownloader {
     }
 
     // ADR 0014 D21
-    private func install(_ part: URL) async throws -> URL {
+    private func install() async throws -> URL {
         let manager = FileManager.default
         let final = folder.appending(path: archive.folderName, directoryHint: .isDirectory)
         let staging = folder.appending(

@@ -6,9 +6,8 @@ import Foundation
 import os
 
 extension Duration {
-    fileprivate var seconds: Double {
-        Double(components.seconds) + Double(components.attoseconds) / 1e18
-    }
+    fileprivate var seconds: Double { self / Duration.seconds(1) }
+    fileprivate var milliseconds: Int { Int((self / Duration.milliseconds(1)).rounded()) }
 }
 
 // ADR 0002 D169
@@ -24,7 +23,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     /// The folder the models sit in, inside the app bundle's Resources/Models.
     public static let folderName = "parakeet-unified-en-0.6b"
     // ADR 0002 D37
-    static func trailingSilence(for latency: UnifiedLatency?) -> Double {
+    static func trailingSilence(for latency: UnifiedLatency) -> Double {
         latency == .millis320 ? 0.24 : 0.5
     }
 
@@ -33,36 +32,36 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
 
     // ADR 0014 D100
     /// The recognizer for the models built into the app, or nil when the build has no Unified models.
-    public static let bundled: UnifiedRecognizer? = {
-        guard let resources = Bundle.main.resourceURL else { return nil }
-        let directory = resources.appending(path: "Models").appending(path: folderName)
-        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else {
-            return nil
-        }
-        return UnifiedRecognizer(modelsDirectory: directory)
-    }()
+    public static let bundled: UnifiedRecognizer? = ModelLocation.bundledDirectory().map {
+        UnifiedRecognizer(modelsDirectory: $0)
+    }
 
     /// Whether Unified hears `locale`: English only.
     public nonisolated static func hears(_ locale: Locale) -> Bool {
         locale.language.languageCode?.identifier == "en"
     }
 
-    private struct Session {
-        // ADR 0002 D39
-        let id = UUID()
-        // ADR 0002 D40
-        var isCancelled = false
-        // ADR 0002 D194
-        var isHeard = false
+    // ADR 0002 D39
+    private final class Session {
+        enum Phase {
+            case hearing
+            // ADR 0002 D194
+            case answered
+            // ADR 0002 D40
+            case cancelled
+        }
+
+        var phase = Phase.hearing
         let continuation: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation
-        let interval: OSSignpostIntervalState
+        let interval = Log.takes.beginInterval("unified")
         // ADR 0002 D41
         let engine: LiveUnifiedEngine
+        let latency: UnifiedLatency
         var samples: [Float] = []
         // ADR 0002 D42
         var work: Task<Void, any Error>?
         var isWorking = false
-        var fedEnds: [Int] = []
+        var fedEnds = [0]
         var worked = 0
         var lastText = ""
         // ADR 0002 D43
@@ -74,21 +73,33 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         // ADR 0002 D46
         var shownWords: Set<Int> = []
         // ADR 0002 D47
-        var headStart: (heard: Int, pass: Task<RollingPass.Heard?, Never>)?
-        var finishPass: Task<RollingPass.Heard?, Never>?
+        var headStart: (heard: Int, pass: WholePass)?
+        // ADR 0002 D180
+        var finishPass: WholePass?
         var rolling: Rolling?
         // ADR 0002 D192
         var tokens: [RollingPass.Token] = []
+        var isFinishing = false
+        // ADR 0002 D82
+        var putAway: Task<Void, Never>?
+
+        init(
+            continuation: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation,
+            engine: LiveUnifiedEngine, latency: UnifiedLatency, rolling: Rolling?
+        ) {
+            self.continuation = continuation
+            self.engine = engine
+            self.latency = latency
+            self.rolling = rolling
+        }
     }
 
+    private typealias WholePass = Task<RollingPass.Heard?, Never>
+
     private struct Rolling {
-        var commit = RollingPass.Commit()
-        // ADR 0002 D48
-        var chain: Task<Void, Never>?
         // ADR 0002 D49
-        var inFlight = false
-        // ADR 0002 D50
-        var failed = false
+        var pass: Task<Void, Never>?
+        var commit = RollingPass.Commit()
         // ADR 0002 D51
         var checkedAt = 0.0
         var triedAt = 0.0
@@ -96,11 +107,16 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         var next: Int?
     }
 
+    // ADR 0002 D54
+    private struct Load {
+        let latency: UnifiedLatency
+        let task: Task<LiveUnifiedEngine, any Error>
+        var engine: LiveUnifiedEngine?
+    }
+
     private let modelsDirectory: URL
     private var session: Session?
     var isHearingLive: Bool { session?.isWorking == true }
-    private var finishing: UUID?
-    private var puttingAway: (take: UUID, done: Task<Void, Never>)?
     // ADR 0002 D52
     private(set) var cancelCalls = 0
     /// For each live word of the last finished take, seconds from spoken to first shown.
@@ -110,12 +126,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     public private(set) var lastFinishWords: [HeardWord]?
     // ADR 0002 D53
     private var usesRollingPass = false
-    private var loading: Task<LiveUnifiedEngine, any Error>?
-    // ADR 0002 D54
-    private var engine: LiveUnifiedEngine?
-    private var loadedLatency: UnifiedLatency?
-    private var readiness = Readiness.preparing
-    private var readinessWatchers: [UUID: AsyncStream<Readiness>.Continuation] = [:]
+    private var load: Load?
+    private var readiness = Followed(Readiness.preparing)
     // ADR 0002 D55
     private var wholeLoading: Task<any WholeTakeHearing, any Error>?
     // ADR 0002 D56
@@ -125,7 +137,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D191
     private var wholeWaiting: [CheckedContinuation<Void, Never>] = []
     var wholeRunsWaiting: Int { wholeWaiting.count }
-    var isRolling: Bool { session?.rolling?.inFlight == true }
+    var isRolling: Bool { session?.rolling?.pass != nil }
     // ADR 0002 D57
     private var usesWholeTake = true
     // ADR 0002 D58
@@ -142,6 +154,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D60
     static let surelyVoice: Float = -40
     private var latency = UnifiedLatency.standard
+    // ADR 0002 D93
+    private var showsTail = false
 
     typealias LiveLoad =
         @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
@@ -163,230 +177,161 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         locale: Locale, vocabulary: [String]
     ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
         // ADR 0002 D194
-        if session?.isHeard == true { await untilPutAway() }
+        if session?.phase == .answered { await untilPutAway() }
         guard session == nil else { throw RecognitionError.alreadyRunning }
         guard Self.hears(locale) else { throw RecognitionError.localeUnsupported(locale) }
-        if loadedLatency != latency {
-            release()
-        }
-        if loading == nil {
-            beginLoad(latency)
-        }
-        if usesWholeTake {
-            beginWholeLoad()
-        }
-        guard let engine else {
+        if load?.latency != latency { release() }
+        beginLoads()
+        guard let engine = load?.engine else {
             Log.parakeet.notice(
-                "unified take refused, the \(self.latency.rawValue, privacy: .public) models are \(self.readiness == .preparing ? "still loading" : "not loaded", privacy: .public)"
+                "unified take refused, the \(self.latency.rawValue, privacy: .public) models are still loading"
             )
             throw RecognitionError.modelsPreparing
         }
         let (stream, continuation) = AsyncThrowingStream<TranscriptUpdate, any Error>.makeStream()
         Log.parakeet.info("unified take at \(self.latency.rawValue, privacy: .public)")
         session = Session(
-            continuation: continuation,
-            interval: Log.takes.beginInterval("unified"), engine: engine,
+            continuation: continuation, engine: engine, latency: latency,
             rolling: usesRollingPass && usesWholeTake && whole != nil ? Rolling() : nil)
         return stream
     }
 
     /// The streaming models' state now.
-    public var currentReadiness: Readiness { readiness }
+    public var currentReadiness: Readiness { readiness.value }
 
     /// The streaming models' state now and at every change, for the app to say when a take would be refused.
-    public func readinessUpdates() -> AsyncStream<Readiness> {
-        let (stream, continuation) = AsyncStream<Readiness>.makeStream()
-        let id = UUID()
-        continuation.yield(readiness)
-        readinessWatchers[id] = continuation
-        continuation.onTermination = { _ in
-            Task { await self.forgetReadinessWatcher(id) }
-        }
-        return stream
+    public func readinessUpdates() -> AsyncStream<Readiness> { readiness.updates() }
+
+    private static func seconds(_ samples: Int) -> Double {
+        Double(samples) / SpeechAudio.sampleRate
     }
 
-    private func forgetReadinessWatcher(_ id: UUID) {
-        readinessWatchers[id] = nil
-    }
-
-    private func setReadiness(_ state: Readiness) {
-        guard state != readiness else { return }
-        readiness = state
-        for watcher in readinessWatchers.values {
-            watcher.yield(state)
-        }
+    private static func silence(_ seconds: Double) -> [Float] {
+        [Float](repeating: 0, count: Int(seconds * SpeechAudio.sampleRate))
     }
 
     // ADR 0002 D61
-    private func checkForCut() {
-        guard var current = session, var rolling = current.rolling, current.headStart == nil,
-            !isRolling, !rolling.failed
-        else { return }
-        let seconds = Double(current.samples.count) / SpeechAudio.sampleRate
+    private func checkForCut(_ take: Session) {
+        guard let rolling = take.rolling, !isRolling, take.headStart == nil else { return }
+        let seconds = Self.seconds(take.samples.count)
         guard seconds - rolling.checkedAt >= 0.1 else { return }
-        rolling.checkedAt = seconds
-        current.rolling = rolling
-        session = current
+        take.rolling?.checkedAt = seconds
         let isDue =
             if let next = rolling.next {
-                next + RollingPass.windowSamples < current.samples.count
+                next + RollingPass.windowSamples < take.samples.count
             } else {
                 seconds - rolling.commit.until >= RollingPass.cutAfter
                     && seconds - rolling.triedAt >= RollingPass.cutRetry
             }
         if isDue {
-            startRolling(end: current.samples.count)
+            startRolling(take, after: rolling.commit, next: rolling.next)
         }
     }
 
     // ADR 0002 D62
-    private func startRolling(end: Int) {
-        guard var current = session, var rolling = current.rolling, let whole else { return }
-        rolling.triedAt = Double(end) / SpeechAudio.sampleRate
+    private func startRolling(_ take: Session, after commit: RollingPass.Commit, next: Int?) {
+        let fed = take.samples.count
         // ADR 0002 D195
-        let full = rolling.next ?? RollingPass.fullWindowStart(after: rolling.commit)
-        let isFull = full + RollingPass.windowSamples < end
+        let full = next ?? RollingPass.fullWindowStart(after: commit)
+        let isFull = full + RollingPass.windowSamples < fed
         // ADR 0002 D63
-        let first =
-            isFull
-            ? full
-            : Int(
-                (RollingPass.windowStart(ending: rolling.triedAt, after: rolling.commit)
-                    * SpeechAudio.sampleRate)
-                    .rounded(.down))
-        let end = min(end, first + RollingPass.windowSamples)
-        let startSeconds = Double(first) / SpeechAudio.sampleRate
-        let endSeconds = Double(end) / SpeechAudio.sampleRate
-        let slice = Array(current.samples[first..<end])
-        rolling.inFlight = true
-        let previous = rolling.chain
-        let take = current.id
-        rolling.chain = Task {
-            await previous?.value
-            let started = ContinuousClock.now
-            let heard = try? await self.onWhole {
-                try self.stillOwn(take)
-                return try await whole.transcribeWithTimings(slice)
-            }
-            self.absorb(
-                heard, into: take, windowStart: startSeconds, end: endSeconds,
-                full: isFull ? first : nil, began: started)
+        let first = isFull ? full : RollingPass.firstSample(ending: fed, after: commit)
+        let end = min(fed, first + RollingPass.windowSamples)
+        let window = Array(take.samples[first..<end])
+        take.rolling?.triedAt = Self.seconds(fed)
+        take.rolling?.pass = Task {
+            let began = ContinuousClock.now
+            let heard = try? await hearWhole(window, at: first) { try stillOwn(take) }
+            absorb(heard, into: take, window: first..<end, isFull: isFull, began: began)
         }
-        current.rolling = rolling
-        session = current
     }
 
     // ADR 0002 D64
     private func absorb(
-        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, into take: UUID,
-        windowStart: Double, end: Double, full: Int?, began: ContinuousClock.Instant
+        _ heard: [RollingPass.Token]?, into take: Session, window: Range<Int>, isFull: Bool,
+        began: ContinuousClock.Instant
     ) {
-        guard var current = session, current.id == take, !current.isCancelled,
-            var rolling = current.rolling
-        else { return }
-        rolling.inFlight = false
-        defer {
-            current.rolling = rolling
-            session = current
-        }
+        guard owns(take), var rolling = take.rolling else { return }
         guard let heard else {
-            rolling.failed = true
+            // ADR 0002 D50
+            take.rolling = nil
             Log.parakeet.error("unified rolling pass failed, the release hears the whole take")
             return
         }
-        let tokens = heard.tokenTimings.map { RollingPass.Token($0, offset: windowStart) }
+        rolling.pass = nil
         let before = rolling.commit
-        Self.debug(
-            "rolling window \(windowStart)..\(end) boundary \(before.boundary): "
-                + tokens.map { "\($0.text)@\(String(format: "%.2f", $0.start))" }.joined())
-        if rolling.next == nil, let cut = RollingPass.cut(tokens, ending: end, after: before) {
+        let end = Self.seconds(window.upperBound)
+        if rolling.next == nil, let cut = RollingPass.cut(heard, ending: end, after: before) {
             rolling.commit = cut
-        } else if let full {
+        } else if isFull {
             // ADR 0002 D195
-            let (commit, next) = RollingPass.goOn(from: full, after: before, hearing: tokens)
-            rolling.commit = commit
-            rolling.next = next
+            let on = RollingPass.goOn(from: window.lowerBound, after: before, hearing: heard)
+            rolling.commit = on.commit
+            rolling.next = on.start
         }
+        take.rolling = rolling
         Log.parakeet.notice(
-            "unified rolling pass heard \(end - windowStart, format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - began).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, committed to \(rolling.commit.until, format: .fixed(precision: 2), privacy: .public) s: \(rolling.commit.text.count - before.text.count) characters"
+            "unified rolling pass heard \(Self.seconds(window.count), format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - began).milliseconds) ms, committed to \(rolling.commit.until, format: .fixed(precision: 2), privacy: .public) s: \(rolling.commit.text.count - before.text.count) characters"
         )
-    }
-
-    // ADR 0002 D65
-    private static func debug(_ line: @autoclosure () -> String) {
-        guard ProcessInfo.processInfo.environment["AWAAZ_ROLLING_DEBUG"] != nil else { return }
-        FileHandle.standardError.write(Data((line() + "\n").utf8))
     }
 
     public func feed(_ buffer: CapturedBuffer) async {
         // ADR 0002 D66
-        guard let manager = session?.engine, let take = session?.id, session?.isCancelled == false
+        guard let take = session, take.phase != .cancelled,
+            let channel = buffer.buffer.floatChannelData?[0]
         else { return }
-        let pcm = buffer.buffer
-        guard let channel = pcm.floatChannelData?[0] else { return }
-        let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
+        let count = Int(buffer.buffer.frameLength)
         // ADR 0002 D67
-        session?.samples.append(contentsOf: chunk)
-        if session?.audioZero == nil {
-            session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
+        take.samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: count))
+        if take.audioZero == nil {
+            take.audioZero = .now - .seconds(Self.seconds(count))
         }
-        let end = session?.samples.count ?? 0
-        session?.fedEnds.append(end)
+        take.fedEnds.append(take.samples.count)
         if !isHearingLive {
-            let previous = session?.work
-            session?.isWorking = true
-            session?.work = Task {
+            let previous = take.work
+            take.isWorking = true
+            take.work = Task {
                 try await previous?.value
-                while let samples = try self.nextFed(of: take) {
-                    try await self.hearLive(samples, of: take, on: manager)
+                while let samples = try nextFed(of: take) {
+                    try await hearLive(samples, of: take)
                 }
             }
         }
-        if session?.rolling != nil {
-            checkForCut()
-        }
+        checkForCut(take)
     }
 
     // ADR 0002 D179
-    private func nextFed(of take: UUID) throws -> [Float]? {
+    private func nextFed(of take: Session) throws -> [Float]? {
         try stillHears(take)
-        guard let current = session, current.worked < current.fedEnds.count else {
-            session?.isWorking = false
+        guard take.worked + 1 < take.fedEnds.count else {
+            take.isWorking = false
             return nil
         }
-        let start = current.worked == 0 ? 0 : current.fedEnds[current.worked - 1]
-        session?.worked += 1
-        return Array(current.samples[start..<current.fedEnds[current.worked]])
+        take.worked += 1
+        return Array(take.samples[take.fedEnds[take.worked - 1]..<take.fedEnds[take.worked]])
     }
 
-    private func hearLive(
-        _ samples: [Float], of take: UUID, on manager: LiveUnifiedEngine
-    ) async throws {
-        guard let audio = Self.buffer(of: samples) else { return }
-        try await manager.appendAudio(audio)
-        try await manager.processBufferedAudio()
-        let timings = await manager.consumeTokenTimings()
+    private func hearLive(_ samples: [Float], of take: Session) async throws {
+        guard !samples.isEmpty else { return }
+        await take.engine.appendAudio(samples)
+        try await take.engine.processBufferedAudio()
+        let timings = await take.engine.consumeTokenTimings()
         // ADR 0002 D192
-        keep(timings, of: take)
+        take.tokens += timings
         // ADR 0002 D194
         try stillHears(take)
-        let spoken = timings.filter { $0.token.hasPrefix(" ") }
-        let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
-        let peeked = showsTail ? (try? await manager.peek()) ?? none : none
+        let tail = showsTail ? (try? await take.engine.peek()) ?? [] : []
         publish(
-            await manager.getPartialTranscript(), tail: peeked.text,
-            confidence: peeked.confidence,
-            words: spoken.map(\.startTime) + peeked.wordStarts)
+            await take.engine.getPartialTranscript(), tail: tail, new: timings + tail, to: take)
     }
 
     // ADR 0002 D68
     public func released() async {
-        guard var current = session, current.headStart == nil,
-            Self.voice(in: current.samples) != .faint || !current.shownWords.isEmpty,
-            let pass = wholeTakePass(over: current.samples)
+        guard let take = session, take.headStart == nil,
+            Self.voice(in: take.samples) != .faint || !take.shownWords.isEmpty,
+            let pass = wholeTakePass(of: take)
         else { return }
-        current.headStart = (current.samples.count, pass)
-        session = current
+        take.headStart = (take.samples.count, pass)
     }
 
     // ADR 0002 D69
@@ -397,11 +342,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         // ADR 0002 D70
         let frame = Int(SpeechAudio.sampleRate / 50)
         var levels: [Float] = []
-        var start = body.startIndex
-        while start + frame <= body.endIndex {
+        for start in stride(from: body.startIndex, through: body.endIndex - frame, by: frame) {
             let power = body[start..<(start + frame)].reduce(0) { $0 + $1 * $1 } / Float(frame)
             if power > 1e-10 { levels.append(10 * log10(power)) }
-            start += frame
         }
         guard levels.count >= 10 else { return false }
         levels.sort()
@@ -424,174 +367,151 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         return loudest < surelyVoice ? .unsure : .clear
     }
 
-    private func keep(_ timings: [TokenTiming], of take: UUID) {
-        guard owns(take) else { return }
-        session?.tokens += timings.map { RollingPass.Token($0) }
-    }
-
     // ADR 0002 D73
-    private func owns(_ take: UUID) -> Bool {
-        session?.id == take && session?.isCancelled == false
+    private func owns(_ take: Session) -> Bool {
+        session === take && take.phase != .cancelled
     }
 
     // ADR 0002 D74
-    private func stillOwn(_ take: UUID) throws {
+    private func stillOwn(_ take: Session) throws {
         guard owns(take) else { throw CancellationError() }
     }
 
     // ADR 0002 D194
-    private func stillHears(_ take: UUID) throws {
-        guard owns(take), session?.isHeard == false else { throw CancellationError() }
+    private func stillHears(_ take: Session) throws {
+        guard session === take, take.phase == .hearing else { throw CancellationError() }
     }
 
     public func finish() async throws -> String {
-        guard let current = session, !current.isCancelled else {
+        guard let take = session, take.phase != .cancelled else {
             throw RecognitionError.notStarted
         }
         lastPasted = nil
-        finishing = current.id
         lastFinishWords = nil
-        var wholeTake: Task<RollingPass.Heard?, Never>?
+        take.isFinishing = true
         defer {
-            if finishing == current.id { finishing = nil }
+            take.isFinishing = false
             // ADR 0002 D180
-            current.headStart?.pass.cancel()
-            wholeTake?.cancel()
-            Log.takes.endInterval("unified", current.interval)
+            take.headStart?.pass.cancel()
+            take.finishPass?.cancel()
+            Log.takes.endInterval("unified", take.interval)
         }
         do {
-            let called = ContinuousClock.now
-            let voice = Self.voice(in: current.samples)
-            let early = current.headStart.flatMap {
-                Self.isQuiet(current.samples[$0.heard...], after: current.samples[..<$0.heard])
-                    ? $0 : nil
-            }
-            // ADR 0002 D191
-            if early == nil { current.headStart?.pass.cancel() }
-            // ADR 0002 D194
-            if voice == .clear || !current.shownWords.isEmpty,
-                let pass = early?.pass ?? wholeTakePass(over: current.samples)
-            {
-                wholeTake = pass
-                // ADR 0002 D180
-                session?.finishPass = pass
-                let live = current.work
-                let heard = await Self.value(of: pass) {
-                    if case .failure? = await live?.result { false } else { true }
-                }
-                if let heard {
-                    try stillOwn(current.id)
-                    Log.parakeet.notice(
-                        "unified whole take: used before the live words caught up, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
-                    )
-                    lastWordLags = session?.wordLags ?? current.wordLags
-                    Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
-                    logDrift(heard.text, source: "whole take")
-                    lastPasted = early == nil ? .wholeTake : .headStart
-                    session?.isHeard = true
-                    return await end(heard.text, of: current, words: heard.words)
-                }
-            }
-            try await current.work?.value
-            try stillOwn(current.id)
-            // ADR 0002 D75
-            let shownLive = !(session?.shownWords.isEmpty ?? true)
-            let trusted = voice == .clear || shownLive
-            wholeTake =
-                voice == .faint && !shownLive
-                ? nil : wholeTake ?? early?.pass ?? wholeTakePass(over: current.samples)
-            // ADR 0002 D180
-            session?.finishPass = wholeTake
-            let manager = current.engine
-            if voice == .faint, !shownLive {
-                Log.parakeet.notice(
-                    "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
-                )
-                lastPasted = .quiet
-                return await end("", of: current)
-            }
-            if trusted, let early,
-                let heard = await Self.value(
-                    of: early.pass, within: Self.budgetLeft(wholeTakeWait, since: called))
-            {
-                try stillOwn(current.id)
-                // ADR 0002 D76
-                Log.parakeet.notice(
-                    "unified whole take: head start used, \(Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0), privacy: .public) ms of quiet tail, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
-                )
-                lastWordLags = session?.wordLags ?? current.wordLags
-                Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
-                logDrift(heard.text, source: "head start")
-                lastPasted = .headStart
-                return await end(heard.text, of: current, words: heard.words)
-            }
-            try stillOwn(current.id)
-            let caughtUp = ContinuousClock.now
-            if let silence = Self.silence(seconds: Self.trailingSilence(for: loadedLatency)) {
-                try await manager.appendAudio(silence)
-                try stillOwn(current.id)
-                try await manager.processBufferedAudio()
-                try stillOwn(current.id)
-            }
-            let padded = ContinuousClock.now
-            var text = try await manager.finish().trimmingCharacters(in: .whitespacesAndNewlines)
-            try stillOwn(current.id)
-            // ADR 0002 D192
-            keep(await manager.consumeTokenTimings(), of: current.id)
-            var words: [HeardWord]?
-            Log.parakeet.notice(
-                "unified finish: caught up in \((caughtUp - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, silence in \((padded - caughtUp).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, last window in \((ContinuousClock.now - padded).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
-            )
-            lastWordLags = session?.wordLags ?? current.wordLags
-            Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
-            var pasted = PastedPass.streaming
-            if let wholeTake {
-                let streamed = ContinuousClock.now
-                let heard = await Self.value(
-                    of: wholeTake, within: Self.budgetLeft(wholeTakeWait, since: called))
-                try stillOwn(current.id)
-                Log.parakeet.notice(
-                    "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms past the streaming finish, \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms since release"
-                )
-                // ADR 0002 D77
-                if let heard, trusted || !text.isEmpty {
-                    logDrift(heard.text, source: "whole take")
-                    text = heard.text
-                    words = heard.words
-                    pasted = early == nil ? .wholeTake : .headStart
-                }
-            }
-            lastPasted = pasted
-            return await end(
-                text, of: current,
-                words: words ?? RollingPass.heardWords(of: session?.tokens ?? []))
+            return try await answer(to: take)
         } catch {
             // ADR 0002 D78
-            guard owns(current.id) else {
+            guard owns(take) else {
                 Log.parakeet.notice("unified finish abandoned: its take was cancelled")
                 throw RecognitionError.analyzerFailed(String(describing: error))
             }
-            current.continuation.finish(throwing: error)
+            take.continuation.finish(throwing: error)
             session = nil
-            release()
-            beginLoad(latency)
+            loadAgain()
             Log.parakeet.error("unified recognition failed: \(error)")
             throw RecognitionError.analyzerFailed(String(describing: error))
         }
     }
 
-    // ADR 0002 D79
-    private func end(_ text: String, of take: Session, words: [HeardWord]? = nil) async -> String {
-        guard owns(take.id) else { return text }
-        lastFinishWords = words
+    private func answer(to take: Session) async throws -> String {
+        let called = ContinuousClock.now
+        let voice = Self.voice(in: take.samples)
+        let early = take.headStart.flatMap {
+            Self.isQuiet(take.samples[$0.heard...], after: take.samples[..<$0.heard])
+                ? $0.pass : nil
+        }
+        // ADR 0002 D191
+        if early == nil { take.headStart?.pass.cancel() }
+        let pasted = early == nil ? PastedPass.wholeTake : .headStart
+        // ADR 0002 D194
+        if voice == .clear || !take.shownWords.isEmpty,
+            let pass = early ?? wholeTakePass(of: take)
+        {
+            take.finishPass = pass
+            let live = take.work
+            let heard = await Race.value(of: pass) {
+                if case .failure? = await live?.result { false } else { true }
+            }
+            if let heard {
+                try stillOwn(take)
+                Log.parakeet.notice(
+                    "unified whole take: used before the live words caught up, ready \((ContinuousClock.now - called).milliseconds) ms after capture ended"
+                )
+                take.phase = .answered
+                return try await end(take, with: heard, by: pasted)
+            }
+        }
+        try await take.work?.value
+        try stillOwn(take)
+        // ADR 0002 D75
+        let trusted = voice == .clear || !take.shownWords.isEmpty
+        if voice == .faint, !trusted {
+            Log.parakeet.notice(
+                "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: take.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
+            )
+            return try await end(take, with: nil, by: .quiet)
+        }
+        take.finishPass = take.finishPass ?? early ?? wholeTakePass(of: take)
+        // ADR 0002 D76
+        if trusted, let early,
+            let heard = await Self.value(
+                of: early, within: Self.budgetLeft(wholeTakeWait, since: called))
+        {
+            Log.parakeet.notice(
+                "unified whole take: head start used, ready \((ContinuousClock.now - called).milliseconds) ms after capture ended"
+            )
+            return try await end(take, with: heard, by: .headStart)
+        }
+        try stillOwn(take)
+        let caughtUp = ContinuousClock.now
+        await take.engine.appendAudio(Self.silence(Self.trailingSilence(for: take.latency)))
+        try stillOwn(take)
+        try await take.engine.processBufferedAudio()
+        try stillOwn(take)
+        let text = try await take.engine.finish()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try stillOwn(take)
         // ADR 0002 D192
-        Log.parakeet.info(
-            "unified finish words: \(words.map { String($0.count) } ?? "none", privacy: .public)")
-        publish(text)
-        session?.continuation.finish()
+        let last = await take.engine.consumeTokenTimings()
+        take.tokens += last
+        let streamed = ContinuousClock.now
+        Log.parakeet.notice(
+            "unified finish: caught up in \((caughtUp - called).milliseconds) ms, silence and last window in \((streamed - caughtUp).milliseconds) ms"
+        )
+        if let pass = take.finishPass {
+            let heard = await Self.value(
+                of: pass, within: Self.budgetLeft(wholeTakeWait, since: called))
+            Log.parakeet.notice(
+                "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).milliseconds) ms past the streaming finish, \((ContinuousClock.now - called).milliseconds) ms since release"
+            )
+            // ADR 0002 D77
+            if let heard, trusted || !text.isEmpty {
+                return try await end(take, with: heard, by: pasted)
+            }
+        }
+        let words = RollingPass.heardWords(of: take.tokens)
+        return try await end(take, with: .init(text: text, words: words), by: .streaming)
+    }
+
+    // ADR 0002 D79
+    private func end(
+        _ take: Session, with heard: RollingPass.Heard?, by pass: PastedPass
+    ) async throws -> String {
+        try stillOwn(take)
+        let text = heard?.text ?? ""
+        lastPasted = pass
+        lastFinishWords = heard?.words
+        // ADR 0002 D192
+        Log.parakeet.info("unified finish words: \(heard?.words.count ?? 0)")
+        if pass != .quiet {
+            lastWordLags = take.wordLags
+            logLags(of: take)
+        }
+        if pass == .headStart || pass == .wholeTake { logDrift(text, of: take, source: pass) }
+        publish(text, to: take)
+        take.continuation.finish()
         let away = putAway(take)
         // ADR 0002 D194
-        if session?.isHeard == false { await away.value }
+        if take.phase == .hearing { await away.value }
         return text
     }
 
@@ -599,73 +519,62 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     /// Ends the take without its words, cancelling a finish still in flight.
     public func cancel() async {
         cancelCalls += 1
-        guard let current = session else { return }
+        guard let take = session else { return }
         // ADR 0002 D80
-        if !current.isCancelled, puttingAway?.take != current.id {
-            session?.isCancelled = true
-            current.work?.cancel()
+        if take.phase != .cancelled, take.putAway == nil {
+            take.phase = .cancelled
+            take.work?.cancel()
             // ADR 0002 D180
-            current.headStart?.pass.cancel()
-            current.finishPass?.cancel()
-            current.continuation.finish()
+            take.headStart?.pass.cancel()
+            take.finishPass?.cancel()
+            take.continuation.finish()
             // ADR 0002 D81
-            if finishing != current.id {
-                Log.takes.endInterval("unified", current.interval)
+            if !take.isFinishing {
+                Log.takes.endInterval("unified", take.interval)
             }
         }
-        await putAway(current).value
+        await putAway(take).value
     }
 
     // ADR 0002 D194
     /// Waits for the engine of a take whose text `finish` gave before the live words caught up.
     public func untilPutAway() async {
-        await puttingAway?.done.value
+        await session?.putAway?.value
     }
 
     // ADR 0002 D82
     private func putAway(_ take: Session) -> Task<Void, Never> {
-        if let putting = puttingAway, putting.take == take.id { return putting.done }
+        if let putting = take.putAway { return putting }
         let done = Task {
             let live = await take.work?.result
             // ADR 0002 D194
-            if owns(take.id), case .failure(let error)? = live, !(error is CancellationError) {
+            if owns(take), case .failure(let error)? = live, !(error is CancellationError) {
                 Log.parakeet.error("unified live words failed after the answer: \(error)")
-                release()
-                beginLoad(latency)
+                loadAgain()
             } else {
-                await recycle(take.engine)
+                await take.engine.reset()
             }
-            if puttingAway?.take == take.id { puttingAway = nil }
-            if session?.id == take.id { session = nil }
+            if session === take { session = nil }
         }
-        puttingAway = (take.id, done)
+        take.putAway = done
         return done
     }
 
     // ADR 0002 D167
     /// Loads the current latency's models and the whole-take pass's, and waits for both.
     public func warmUp() async {
-        if loading == nil {
-            beginLoad(latency)
-        }
-        if usesWholeTake {
-            beginWholeLoad()
-        }
+        beginLoads()
         // ADR 0002 D83
-        if let task = loading, let loaded = try? await task.value {
+        if let task = load?.task, let loaded = try? await task.value {
             adopt(loaded, from: task)
         }
-        if let wholeLoading, let loaded = try? await wholeLoading.value {
-            whole = loaded
-        }
+        _ = await piecesReady()
     }
 
     /// Turns the whole-take pass on or off from the next take, loading its models when on.
     public func setWholeTake(_ uses: Bool) {
         usesWholeTake = uses
-        if uses {
-            beginWholeLoad()
-        }
+        if uses { beginWholeLoad() }
     }
 
     /// Turns the rolling pass on or off from the next take.
@@ -673,23 +582,29 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         usesRollingPass = uses
     }
 
-    /// Whether the build carries the whole-take pass's encoder.
-    public nonisolated var hasWholeTakeModels: Bool {
-        let encoder = modelsDirectory.appending(
-            path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8))
-        return FileManager.default.fileExists(atPath: encoder.path(percentEncoded: false))
+    /// Turns the greyed words on or off from the next update.
+    public func setShowsTail(_ shows: Bool) {
+        showsTail = shows
+    }
+
+    private func beginLoads() {
+        if load == nil { beginLoad() }
+        if usesWholeTake { beginWholeLoad() }
     }
 
     // ADR 0002 D84
     private func beginWholeLoad() {
-        guard wholeLoading == nil, hasWholeTakeModels else { return }
+        let encoder = modelsDirectory.appending(path: UnifiedModels.offlineEncoderFile)
+        guard wholeLoading == nil,
+            FileManager.default.fileExists(atPath: encoder.path(percentEncoded: false))
+        else { return }
         let directory = modelsDirectory
-        let streaming = loading
-        let load = loadWhole
+        let streaming = load?.task
+        let loadWhole = self.loadWhole
         // ADR 0002 D4
         let task = Task(priority: .userInitiated) {
             _ = try? await streaming?.value
-            return try await load(directory)
+            return try await loadWhole(directory)
         }
         wholeLoading = task
         Task {
@@ -703,58 +618,39 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D85
-    private func wholeTakePass(over samples: [Float]) -> Task<RollingPass.Heard?, Never>? {
-        guard usesWholeTake, let whole, !samples.isEmpty else { return nil }
-        let samples =
-            samples
-            + [Float](repeating: 0, count: Int(Self.wholeTakeSilence * SpeechAudio.sampleRate))
-        let rolling = session?.rolling
+    private func wholeTakePass(of take: Session) -> WholePass? {
+        guard usesWholeTake, whole != nil, !take.samples.isEmpty else { return nil }
+        let samples = take.samples + Self.silence(Self.wholeTakeSilence)
         return Task {
             let started = ContinuousClock.now
             do {
+                var commit = RollingPass.Commit()
+                var first = 0
                 // ADR 0002 D86
-                await rolling?.chain?.value
-                let hear: (Range<Int>) async throws -> [RollingPass.Token] = { range in
-                    try Task.checkCancellation()
-                    let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
-                    let heard = try await self.onWhole {
-                        try Task.checkCancellation()
-                        return try await whole.transcribeWithTimings(Array(samples[range]))
-                    }
-                    let tokens = heard.tokenTimings.map { RollingPass.Token($0, offset: offset) }
-                    Self.debug(
-                        "whole window \(offset)..\(Double(range.upperBound) / SpeechAudio.sampleRate): "
-                            + tokens.map { "\($0.text)@\(String(format: "%.2f", $0.start))" }
-                            .joined())
-                    return tokens
-                }
-                let end = Double(samples.count) / SpeechAudio.sampleRate
-                if let rolling = self.session?.rolling, !rolling.failed {
+                await take.rolling?.pass?.value
+                if let rolling = take.rolling {
+                    commit = rolling.commit
                     // ADR 0002 D195
-                    let first =
+                    first =
                         rolling.next
-                        ?? Int(
-                            (RollingPass.windowStart(ending: end, after: rolling.commit)
-                                * SpeechAudio.sampleRate).rounded(.down))
-                    let start = Double(first) / SpeechAudio.sampleRate
-                    let heard = try await RollingPass.hear(
-                        from: first, to: samples.count,
-                        after: rolling.commit, window: hear)
-                    Log.parakeet.notice(
-                        "unified rolling release heard \(end - start, format: .fixed(precision: 1), privacy: .public) s of \(end, format: .fixed(precision: 1), privacy: .public) in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
-                    )
-                    return heard.text.isEmpty ? nil : heard
+                        ?? RollingPass.firstSample(ending: samples.count, after: commit)
                 }
                 // ADR 0002 D87
                 let heard = try await RollingPass.hear(
-                    from: 0, to: samples.count, after: RollingPass.Commit(), window: hear)
+                    from: first, to: samples.count, after: commit
+                ) { range in
+                    try Task.checkCancellation()
+                    return try await self.hearWhole(Array(samples[range]), at: range.lowerBound) {
+                        try Task.checkCancellation()
+                    }
+                }
                 Log.parakeet.notice(
-                    "unified whole take heard \(end, format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
+                    "unified whole take heard \(Self.seconds(samples.count - first), format: .fixed(precision: 1), privacy: .public) s of \(Self.seconds(samples.count), format: .fixed(precision: 1), privacy: .public) in \((ContinuousClock.now - started).milliseconds) ms"
                 )
                 return heard.text.isEmpty ? nil : heard
             } catch is CancellationError {
                 Log.parakeet.notice(
-                    "unified whole take stopped \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms in: its take was cancelled"
+                    "unified whole take stopped \((ContinuousClock.now - started).milliseconds) ms in: its take was cancelled"
                 )
                 return nil
             } catch {
@@ -776,37 +672,47 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D181
     /// Hears one piece of audio, 16 kHz mono and at most `RollingPass.windowSamples` long, on the loaded whole-take engine, with each word's emission time, after waiting for its turn on that engine; refuses while a take runs (at once, or when its turn comes) or before that engine is loaded, and throws `CancellationError` once its task is cancelled.
     public func hear(piece samples: [Float]) async throws -> HeardPiece {
-        try Task.checkCancellation()
-        guard session == nil else { throw RecognitionError.alreadyRunning }
-        let seconds = Double(samples.count) / SpeechAudio.sampleRate
-        guard samples.count <= RollingPass.windowSamples else {
-            throw RecognitionError.pieceTooLong(seconds: seconds)
+        let mayRun: () throws -> Void = {
+            try Task.checkCancellation()
+            guard self.session == nil else { throw RecognitionError.alreadyRunning }
         }
-        guard let whole else { throw RecognitionError.modelsPreparing }
+        try mayRun()
+        let seconds = Self.seconds(samples.count)
+        let room = RollingPass.windowSamples - samples.count
+        guard room >= 0 else { throw RecognitionError.pieceTooLong(seconds: seconds) }
+        guard whole != nil else { throw RecognitionError.modelsPreparing }
         guard !samples.isEmpty else { return HeardPiece(words: []) }
-        let padding = min(
-            Int(Self.wholeTakeSilence * SpeechAudio.sampleRate),
-            RollingPass.windowSamples - samples.count)
-        let padded = samples + [Float](repeating: 0, count: padding)
-        let heard: WholeUnifiedEngine.TranscriptionWithTimings
+        let padded: [Float] = samples + Self.silence(Self.wholeTakeSilence).prefix(room)
         do {
-            heard = try await onWhole {
-                try Task.checkCancellation()
-                guard session == nil else { throw RecognitionError.alreadyRunning }
-                return try await whole.transcribeWithTimings(padded)
-            }
+            let heard = try await onWhole(padded, when: mayRun)
+            try Task.checkCancellation()
+            return Self.piece(of: heard, lasting: seconds)
         } catch {
             try Task.checkCancellation()
             throw error
         }
-        try Task.checkCancellation()
-        return Self.piece(of: heard.tokenTimings, lasting: seconds)
+    }
+
+    // ADR 0002 D65
+    private func hearWhole(
+        _ samples: [Float], at first: Int, when mayRun: () throws -> Void
+    ) async throws -> [RollingPass.Token] {
+        let start = Self.seconds(first)
+        let tokens = try await onWhole(samples, when: mayRun)
+            .map { $0.moved(by: start) }
+        if ProcessInfo.processInfo.environment["AWAAZ_ROLLING_DEBUG"] != nil {
+            let heard = tokens.map { "\($0.text)@\(String(format: "%.2f", $0.start))" }.joined()
+            let line = "whole window \(start)..\(Self.seconds(first + samples.count)): \(heard)\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        return tokens
     }
 
     // ADR 0002 D191
     private func onWhole(
-        _ run: () async throws -> WholeUnifiedEngine.TranscriptionWithTimings
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        _ samples: [Float], when mayRun: () throws -> Void
+    ) async throws -> [RollingPass.Token] {
+        guard let whole else { throw RecognitionError.modelsPreparing }
         if wholeBusy {
             await withCheckedContinuation { wholeWaiting.append($0) }
         } else {
@@ -819,13 +725,14 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 wholeWaiting.removeFirst().resume()
             }
         }
-        return try await run()
+        try mayRun()
+        return try await whole.transcribeWithTimings(samples)
     }
 
     // ADR 0002 D182
-    static func piece(of timings: [TokenTiming], lasting seconds: Double) -> HeardPiece {
+    static func piece(of timings: [RollingPass.Token], lasting seconds: Double) -> HeardPiece {
         HeardPiece(
-            words: RollingPass.heardWords(of: timings.map { RollingPass.Token($0, until: seconds) })
+            words: RollingPass.heardWords(of: timings.map { $0.moved(until: seconds) })
         )
     }
 
@@ -847,220 +754,150 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     ) async -> Value? {
         // ADR 0013 D453
         guard let budget else { return await task.value }
-        return await value(of: task) {
+        return await Race.value(of: task) {
             try? await clock.sleep(for: budget)
             return true
-        }
-    }
-
-    // ADR 0002 D194
-    static func value<Value: Sendable>(
-        of task: Task<Value?, Never>, orUntil ends: @escaping @Sendable () async -> Bool
-    ) async -> Value? {
-        await withCheckedContinuation { continuation in
-            let pending = OSAllocatedUnfairLock<CheckedContinuation<Value?, Never>?>(
-                initialState: continuation)
-            let resume: @Sendable (Value?) -> Void = { value in
-                pending.withLock { waiting in
-                    waiting?.resume(returning: value)
-                    waiting = nil
-                }
-            }
-            Task { resume(await task.value) }
-            Task {
-                if await ends() { resume(nil) }
-            }
         }
     }
 
     // ADR 0002 D166
     /// Sets the latency the next take starts with; a take in progress keeps its own.
     public func setLatency(_ latency: UnifiedLatency) {
-        guard hasModels(for: latency) else { return }
+        guard
+            LiveUnifiedEngine.streamingEncoder(in: modelsDirectory, contextSuffix: latency.rawValue)
+                != nil
+        else { return }
         self.latency = latency
-        if session == nil, loading != nil, loadedLatency != latency {
-            release()
-            beginLoad(latency)
-        }
+        if session == nil, let load, load.latency != latency { loadAgain() }
     }
 
-    /// Whether the build carries the encoder for `latency`.
-    public nonisolated func hasModels(for latency: UnifiedLatency) -> Bool {
-        LiveUnifiedEngine.streamingEncoder(in: modelsDirectory, contextSuffix: latency.rawValue)
-            != nil
+    private func loadAgain() {
+        release()
+        beginLoad()
     }
 
     // ADR 0002 D89
-    @discardableResult
-    private func beginLoad(_ latency: UnifiedLatency) -> Task<LiveUnifiedEngine, any Error> {
+    private func beginLoad() {
         let directory = modelsDirectory
-        let load = loadLive
+        let latency = self.latency
+        let loadLive = self.loadLive
         let task = Task(priority: .userInitiated) {
-            try await load(directory, latency)
+            try await loadLive(directory, latency)
         }
-        loading = task
-        loadedLatency = latency
-        setReadiness(.preparing)
+        load = Load(latency: latency, task: task)
+        readiness.set(.preparing)
         Task {
             do {
                 adopt(try await task.value, from: task)
             } catch {
-                guard loading == task else { return }
-                loading = nil
-                loadedLatency = nil
-                setReadiness(.failed(String(describing: error)))
+                Log.parakeet.error("unified models failed to load: \(error)")
+                guard load?.task == task else { return }
+                load = nil
+                readiness.set(.failed(String(describing: error)))
             }
         }
-        return task
     }
 
     // ADR 0002 D90
     private func adopt(_ loaded: LiveUnifiedEngine, from task: Task<LiveUnifiedEngine, any Error>) {
-        guard loading == task else { return }
-        engine = loaded
-        setReadiness(.ready)
-    }
-
-    // ADR 0002 D91
-    private func publish(
-        _ text: String, tail: String = "", confidence: [Float] = [], words: [TimeInterval] = []
-    ) {
-        guard var current = session else { return }
-        if let zero = current.audioZero {
-            let now = (ContinuousClock.now - zero).seconds
-            for start in words {
-                let frame = Int((start / 0.08).rounded())
-                guard current.shownWords.insert(frame).inserted else { continue }
-                current.wordLags.append(now - start)
-            }
-        }
-        let shown = text + tail
-        guard shown != current.lastText else {
-            session = current
-            return
-        }
-        current.lastText = shown
-        if let last = current.lastChange, ContinuousClock.now - last.at > Self.stallAfter {
-            let gap = current.samples[min(last.fed, current.samples.count)...]
-            let loudest = AudioLevel.loudestWindow(
-                of: Array(gap), sampleRate: SpeechAudio.sampleRate)
-            if loudest >= AudioLevel.speechFloor {
-                Log.parakeet.notice(
-                    "unified live words held \((ContinuousClock.now - last.at).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms over a voice at \(loudest, format: .fixed(precision: 1), privacy: .public) dBFS, \(Double(current.samples.count) / SpeechAudio.sampleRate, format: .fixed(precision: 1), privacy: .public) s into the take"
-                )
-            }
-        }
-        current.lastChange = (ContinuousClock.now, current.samples.count)
-        session = current
-        current.continuation.yield(
-            TranscriptUpdate(committed: text, volatile: tail, volatileConfidence: confidence))
-    }
-
-    static let stallAfter: Duration = .milliseconds(1500)
-
-    // ADR 0002 D92
-    private func logDrift(_ final: String, source: String) {
-        guard let shown = session?.lastText else { return }
-        let live = shown.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        let pasted = final.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        let lost = Set(live).subtracting(pasted).count
-        let added = Set(pasted).subtracting(live).count
-        guard lost + added > 0 else { return }
-        Log.parakeet.notice(
-            "unified \(source, privacy: .public) text strays from the live words: \(lost) of \(live.count) live words gone, \(added) new"
-        )
-    }
-
-    // ADR 0002 D93
-    private var showsTail = false
-
-    /// Turns the greyed words on or off from the next update.
-    public func setShowsTail(_ shows: Bool) {
-        showsTail = shows
-    }
-
-    // ADR 0002 D94
-    private func recycle(_ manager: LiveUnifiedEngine) async {
-        do {
-            try await manager.reset()
-        } catch {
-            Log.parakeet.error("unified reset failed, loading again: \(error)")
-            release()
-            beginLoad(latency)
-        }
+        guard load?.task == task else { return }
+        load?.engine = loaded
+        readiness.set(.ready)
     }
 
     // ADR 0002 D95
     private func release() {
-        guard let loading else { return }
-        self.loading = nil
-        engine = nil
-        loadedLatency = nil
-        setReadiness(.preparing)
-        Task.detached(priority: .utility) {
-            if let manager = try? await loading.value {
-                await manager.cleanup()
-            }
-        }
+        guard let task = load?.task else { return }
+        load = nil
+        readiness.set(.preparing)
+        Task.detached(priority: .utility) { _ = try? await task.value }
     }
 
-    private static func logLags(_ lags: [Double], latency: UnifiedLatency?) {
-        guard !lags.isEmpty else { return }
-        let sorted = lags.sorted()
-        let median = Int(sorted[sorted.count / 2] * 1000)
-        let p90 = Int(sorted[min(sorted.count - 1, sorted.count * 9 / 10)] * 1000)
+    // ADR 0002 D91
+    private func publish(
+        _ text: String, tail: [RollingPass.Token] = [], new: [RollingPass.Token] = [],
+        to take: Session
+    ) {
+        let now = ContinuousClock.now
+        if let zero = take.audioZero {
+            for word in new where word.text.hasPrefix(" ") {
+                let frame = Int((word.start / 0.08).rounded())
+                guard take.shownWords.insert(frame).inserted else { continue }
+                take.wordLags.append((now - zero).seconds - word.start)
+            }
+        }
+        let volatile = tail.map(\.text).joined()
+        guard text + volatile != take.lastText else { return }
+        take.lastText = text + volatile
+        logStall(of: take, until: now)
+        take.lastChange = (now, take.samples.count)
+        var confidence: [Float] = []
+        for token in tail {
+            if token.text.hasPrefix(" ") || confidence.isEmpty {
+                confidence.append(token.confidence)
+            } else {
+                confidence[confidence.count - 1] = min(
+                    confidence[confidence.count - 1], token.confidence)
+            }
+        }
+        take.continuation.yield(
+            TranscriptUpdate(committed: text, volatile: volatile, volatileConfidence: confidence))
+    }
+
+    // ADR 0002 D43
+    private func logStall(of take: Session, until now: ContinuousClock.Instant) {
+        guard let last = take.lastChange, now - last.at > .milliseconds(1500) else { return }
+        let loudest = AudioLevel.loudestWindow(
+            of: Array(take.samples[last.fed...]), sampleRate: SpeechAudio.sampleRate)
+        guard loudest >= AudioLevel.speechFloor else { return }
         Log.parakeet.notice(
-            "unified \(latency?.rawValue ?? "?", privacy: .public) showed \(lags.count) words a median \(median) ms after they were spoken, p90 \(p90) ms"
+            "unified live words held \((now - last.at).milliseconds) ms over a voice at \(loudest, format: .fixed(precision: 1), privacy: .public) dBFS, \(Self.seconds(take.samples.count), format: .fixed(precision: 1), privacy: .public) s into the take"
         )
     }
 
-    private static func silence(seconds: Double) -> AVAudioPCMBuffer? {
-        buffer(of: [Float](repeating: 0, count: Int(seconds * SpeechAudio.sampleRate)))
+    // ADR 0002 D92
+    private func logDrift(_ final: String, of take: Session, source: PastedPass) {
+        let words = [take.lastText, final].map {
+            $0.lowercased().split { !$0.isLetter && !$0.isNumber }
+        }
+        let lost = Set(words[0]).subtracting(words[1]).count
+        let added = Set(words[1]).subtracting(words[0]).count
+        guard lost + added > 0 else { return }
+        Log.parakeet.notice(
+            "unified \(source.rawValue, privacy: .public) text strays from the live words: \(lost) of \(words[0].count) live words gone, \(added) new"
+        )
     }
 
-    // ADR 0002 D96
-    private static func buffer(of samples: [Float]) -> AVAudioPCMBuffer? {
-        let frames = AVAudioFrameCount(samples.count)
-        guard frames > 0,
-            let buffer = AVAudioPCMBuffer(pcmFormat: CaptureStream.format, frameCapacity: frames),
-            let channel = buffer.floatChannelData?[0]
-        else { return nil }
-        buffer.frameLength = frames
-        samples.withUnsafeBufferPointer {
-            guard let base = $0.baseAddress else { return }
-            channel.update(from: base, count: samples.count)
-        }
-        return buffer
+    private func logLags(of take: Session) {
+        let sorted = take.wordLags.sorted()
+        guard !sorted.isEmpty else { return }
+        let median = Int(sorted[sorted.count / 2] * 1000)
+        let p90 = Int(sorted[sorted.count * 9 / 10] * 1000)
+        Log.parakeet.notice(
+            "unified \(take.latency.rawValue, privacy: .public) showed \(sorted.count) words a median \(median) ms after they were spoken, p90 \(p90) ms"
+        )
     }
 
     // ADR 0002 D97
     @concurrent
     private static func loadWhole(from bundled: URL) async throws -> WholeUnifiedEngine {
         let started = ContinuousClock.now
-        let manager = try await LoadRetry.standard.run(
-            on: ContinuousClock(),
-            failed: { error, attempt in
-                Log.parakeet.error(
-                    "unified whole-take models failed to load, attempt \(attempt), trying again: \(error)"
-                )
-            }
-        ) {
-            let manager = WholeUnifiedEngine()
-            try await manager.loadModels(from: await ModelHome.settled(bundled))
-            return manager
+        let engine = try await LoadRetry.standard.run(on: ContinuousClock()) {
+            let engine = WholeUnifiedEngine()
+            try await engine.loadModels(from: await ModelHome.settled(bundled))
+            return engine
         }
         // ADR 0002 D98
         let loaded = ContinuousClock.now
         do {
-            _ = try await manager.transcribe(
-                [Float](repeating: 0, count: Int(SpeechAudio.sampleRate)))
+            _ = try await engine.transcribeWithTimings(silence(1))
         } catch {
             Log.parakeet.error("unified whole-take warm-up failed: \(error)")
         }
         Log.parakeet.notice(
-            "unified whole-take models loaded in \((loaded - started).seconds, format: .fixed(precision: 1), privacy: .public) s, warm in \((ContinuousClock.now - loaded).seconds, format: .fixed(precision: 1), privacy: .public) s"
+            "unified whole-take models loaded in \((loaded - started).milliseconds) ms, warm in \((ContinuousClock.now - loaded).milliseconds) ms"
         )
-        return manager
+        return engine
     }
 
     // ADR 0002 D99
@@ -1071,27 +908,15 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let interval = Log.takes.beginInterval("unified load")
         defer { Log.takes.endInterval("unified load", interval) }
         let started = ContinuousClock.now
-        do {
-            let manager = try await LoadRetry.standard.run(
-                on: ContinuousClock(),
-                failed: { error, attempt in
-                    Log.parakeet.error(
-                        "unified models failed to load, attempt \(attempt), trying again: \(error)"
-                    )
-                }
-            ) {
-                let manager = LiveUnifiedEngine(config: latency.config)
-                try await manager.loadModels(from: await ModelHome.settled(bundled))
-                return manager
-            }
-            Log.parakeet.notice(
-                "unified \(latency.rawValue, privacy: .public) loaded in \((ContinuousClock.now - started).seconds, format: .fixed(precision: 1), privacy: .public) s"
-            )
-            return manager
-        } catch {
-            Log.parakeet.error("unified models failed to load: \(error)")
-            throw error
+        let engine = try await LoadRetry.standard.run(on: ContinuousClock()) {
+            let engine = LiveUnifiedEngine(config: latency.config)
+            try await engine.loadModels(from: await ModelHome.settled(bundled))
+            return engine
         }
+        Log.parakeet.notice(
+            "unified \(latency.rawValue, privacy: .public) loaded in \((ContinuousClock.now - started).milliseconds) ms"
+        )
+        return engine
     }
 }
 

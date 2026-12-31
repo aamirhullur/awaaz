@@ -113,7 +113,7 @@ private final class BreakingEncoder: WindowEncoding {
         let silence = UnifiedRecognizer.trailingSilence(for: UnifiedLatency.standard)
         let tail = [Float](repeating: 0, count: Int(silence * SpeechAudio.sampleRate))
         for buffer in buffers + [tail] where !buffer.isEmpty {
-            try await engine.appendAudio(pcm(buffer))
+            await engine.appendAudio(buffer)
             try await engine.processBufferedAudio()
         }
         _ = try await engine.finish()
@@ -125,7 +125,7 @@ private final class BreakingEncoder: WindowEncoding {
     ) async throws -> UnifiedRecognizer {
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         let vocab = folder.appending(path: "vocab.json")
         try Data(Self.vocab.utf8).write(to: vocab)

@@ -11,7 +11,7 @@ import Testing
 
 private actor ScriptedWhole: WholeTakeHearing {
     let gate = Gate()
-    private let tokens: [TokenTiming]
+    private let tokens: [RollingPass.Token]
     private let holdsFirst: Bool
     private let failure: RecognitionError?
     private(set) var heard: [Int] = []
@@ -19,7 +19,8 @@ private actor ScriptedWhole: WholeTakeHearing {
     private var inEngine = 0
 
     init(
-        _ tokens: [TokenTiming] = [], holdsFirst: Bool = false, failure: RecognitionError? = nil
+        _ tokens: [RollingPass.Token] = [], holdsFirst: Bool = false,
+        failure: RecognitionError? = nil
     ) {
         self.tokens = tokens
         self.holdsFirst = holdsFirst
@@ -28,15 +29,14 @@ private actor ScriptedWhole: WholeTakeHearing {
 
     func transcribeWithTimings(
         _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+    ) async throws -> [RollingPass.Token] {
         heard.append(samples.count)
         inEngine += 1
         mostAtOnce = max(mostAtOnce, inEngine)
         defer { inEngine -= 1 }
         if holdsFirst { await gate.enter() }
         if let failure { throw failure }
-        return WholeUnifiedEngine.TranscriptionWithTimings(
-            text: tokens.map(\.token).joined(), tokenTimings: tokens)
+        return tokens
     }
 }
 
@@ -51,9 +51,9 @@ private final class WholeLoads: Sendable {
 
     private func token(
         _ text: String, _ start: Double, _ end: Double, confidence: Float = 1
-    ) -> TokenTiming {
-        TokenTiming(
-            token: text, tokenId: 0, startTime: start, endTime: end, confidence: confidence)
+    ) -> RollingPass.Token {
+        RollingPass.Token(
+            text: text, start: start, end: end, confidence: confidence)
     }
 
     private func piece(seconds: Double) -> [Float] {
@@ -65,7 +65,7 @@ private final class WholeLoads: Sendable {
             path: "awaaz-piece-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: url.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         return url
     }

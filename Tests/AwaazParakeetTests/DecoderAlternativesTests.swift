@@ -30,13 +30,11 @@ import Testing
     }
 
     @Test func timingsCarryRunnersUpAsTheirPiecesText() {
-        let emission: ChunkProcessor.TokenWindow = (
-            token: 7, timestamp: 10, confidence: 0.4, duration: 0,
-            alternatives: [(token: 8, prob: 0.3), (token: 99, prob: 0.2)]
-        )
-        let timings = WholeUnifiedEngine.tokenTimings(
-            from: [emission], secondsPerFrame: 0.08,
-            vocabulary: [7: "\u{2581}sink", 8: "\u{2581}sync"])
+        let emission = UnifiedRnntDecoder.Emission(
+            token: 7, frame: 10, prob: 0.4,
+            alternatives: [(token: 8, prob: 0.3), (token: 99, prob: 0.2)])
+        var timings: [RollingPass.Token] = []
+        Tokenizer.append([emission], to: &timings, in: [7: "\u{2581}sink", 8: "\u{2581}sync"])
         #expect(timings.first?.alternatives == [HeardWord.Alternative(text: " sync", score: 0.3)])
     }
 

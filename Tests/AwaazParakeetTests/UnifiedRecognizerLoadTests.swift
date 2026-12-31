@@ -61,7 +61,7 @@ private final class Loads: Sendable {
         let models = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: models) }
         let encoder = models.appending(
-            path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8))
+            path: UnifiedModels.offlineEncoderFile)
         try FileManager.default.createDirectory(at: encoder, withIntermediateDirectories: true)
         let wholeLoads = Loads()
         let recognizer = UnifiedRecognizer(
