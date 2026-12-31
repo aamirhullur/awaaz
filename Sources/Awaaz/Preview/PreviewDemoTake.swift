@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import os
 
 struct PreviewDemoTake {
     static let spoken = "um can you send the invoice to priya by friday and uh cc me on it thanks"
@@ -27,7 +26,6 @@ struct PreviewDemoTake {
         model.deviceName = Self.device
         model.isRawMode = false
         model.phase = .armed
-        Logger.app.info("demo take armed")
         var bucket = 1
         var shownWords = 0
         while true {
@@ -50,17 +48,14 @@ struct PreviewDemoTake {
         }
         try? await clock.sleep(until: start.advanced(by: .seconds(release)))
         model.phase = .finalizing
-        Logger.app.info("demo take released")
         let writing = release + Self.writerStart
         try? await clock.sleep(until: start.advanced(by: .seconds(writing)))
         model.phase = .writing
         try? await clock.sleep(until: start.advanced(by: .seconds(writing + Self.firstToken)))
         model.write(Self.written, isFinal: true)
-        Logger.app.info("demo take writing")
         try? await clock.sleep(until: start.advanced(by: .seconds(writing + Self.insertAfter)))
         model.dispatchTarget = target()
         model.phase = .inserted
-        Logger.app.info("demo take inserted")
         let hold = PreviewPhase.inserted.hold(dispatching: true) ?? .zero
         let gone = writing + Self.insertAfter + (hold + DispatchFrame.duration).seconds + 0.4
         try? await clock.sleep(until: start.advanced(by: .seconds(gone)))

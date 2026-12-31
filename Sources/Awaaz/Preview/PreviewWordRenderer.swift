@@ -6,10 +6,7 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
     let now: Date
     let primary: Color.Resolved
     let volatile: Color.Resolved
-    let firm: Brand.Motion.WordMotion
-    let arrive: Brand.Motion.WordMotion
-    let settleOut: Brand.Motion.WordMotion
-    let settleIn: Brand.Motion.WordMotion
+    let motions: PreviewMotions
     let dropped: Int
     let starts: [Int]
     let check: PreviewLineCheck
@@ -52,23 +49,18 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
     }
 
     private func opacity(of word: PreviewText.Word) -> Double {
-        var opacity = 1.0
-        if let arriveStart = word.arriveStart {
-            opacity *= arrive.progress(elapsed: now.timeIntervalSince(arriveStart))
+        func progress(_ motion: Brand.Motion.WordMotion, from start: Date?) -> Double? {
+            start.map { motion.progress(elapsed: now.timeIntervalSince($0)) }
         }
-        if let appearStart = word.appearStart {
-            opacity *= settleIn.progress(elapsed: now.timeIntervalSince(appearStart))
-        }
-        if let leaveStart = word.leaveStart {
-            opacity *= 1 - settleOut.progress(elapsed: now.timeIntervalSince(leaveStart))
-        }
-        return opacity
+        return (progress(motions.arrive, from: word.arriveStart) ?? 1)
+            * (progress(motions.settleIn, from: word.appearStart) ?? 1)
+            * (1 - (progress(motions.settleOut, from: word.leaveStart) ?? 0))
     }
 
     private func color(of word: PreviewText.Word) -> Color.Resolved {
         if word.isVolatile { return volatile }
         guard let firmStart = word.firmStart else { return primary }
-        let progress = Float(firm.progress(elapsed: now.timeIntervalSince(firmStart)))
+        let progress = Float(motions.firm.progress(elapsed: now.timeIntervalSince(firmStart)))
         return Color.Resolved(
             red: volatile.red + (primary.red - volatile.red) * progress,
             green: volatile.green + (primary.green - volatile.green) * progress,

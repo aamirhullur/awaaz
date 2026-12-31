@@ -25,12 +25,8 @@ struct PreviewDrawnWords: View {
             words: tail.words, now: now,
             primary: Brand.Color.textPrimary.resolve(in: environment),
             volatile: volatile.resolve(in: environment),
-            firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
-            arrive: reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive,
-            settleOut: reduceMotion
-                ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
-            settleIn: reduceMotion ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn,
-            dropped: tail.dropped, starts: tail.starts, check: tail.check,
+            motions: PreviewMotions(reduceMotion: reduceMotion), dropped: tail.dropped,
+            starts: tail.starts, check: tail.check,
             lineSpacing: Self.lineSpacing,
             displayScale: environment.displayScale)
     }

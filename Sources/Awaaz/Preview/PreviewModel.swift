@@ -95,19 +95,25 @@ final class PreviewModel {
 
     func write(_ written: String, isFinal: Bool) {
         let motion = Self.motion
-        text.write(written, isFinal: isFinal, at: wordClock(), out: motion.out, in: motion.in)
+        text.write(
+            written, isFinal: isFinal, at: wordClock(), out: motion.settleOut,
+            in: motion.settleIn)
         textChanged()
     }
 
     func showAlone(_ outcome: PreviewPhase) {
+        clear()
+        autoHides = true
+        phase = outcome
+    }
+
+    private func clear() {
         isCard = false
         text.reset()
         textHeight = 0
         levels.reset()
         dispatchTarget = nil
         leavesByDispatch = false
-        autoHides = true
-        phase = outcome
     }
 
     // ADR 0011 D244
@@ -175,16 +181,10 @@ final class PreviewModel {
         }
         switch phase {
         case .idle:
-            delayedShow?.cancel()
-            delayedShow = nil
+            cancelDelayedShow()
             isShown = false
         case .armed:
-            isCard = false
-            text.reset()
-            textHeight = 0
-            levels.reset()
-            dispatchTarget = nil
-            leavesByDispatch = false
+            clear()
             scheduleShow()
         case .listening:
             if text.isEmpty {
@@ -198,12 +198,7 @@ final class PreviewModel {
                 text.firmAll(at: wordClock(), firm: Self.motion.firm)
             }
             // ADR 0011 D249
-            guard isShown || !text.isEmpty else {
-                delayedShow?.cancel()
-                delayedShow = nil
-                break
-            }
-            show()
+            if isShown || !text.isEmpty { show() } else { cancelDelayedShow() }
         case .notice(let notice):
             show()
             if autoHides {
@@ -262,10 +257,13 @@ final class PreviewModel {
     }
 
     private func show() {
+        cancelDelayedShow()
+        if !isShown { isShown = true }
+    }
+
+    private func cancelDelayedShow() {
         delayedShow?.cancel()
         delayedShow = nil
-        guard !isShown else { return }
-        isShown = true
     }
 
     // ADR 0011 D251
@@ -280,21 +278,7 @@ final class PreviewModel {
         )
     }
 
-    private static var motion:
-        (
-            firm: Brand.Motion.WordMotion, arrive: Brand.Motion.WordMotion,
-            out: Brand.Motion.WordMotion, in: Brand.Motion.WordMotion
-        )
-    {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            return (
-                Brand.Motion.Reduced.textFirm, Brand.Motion.Reduced.textArrive,
-                Brand.Motion.Reduced.textSettleOut, Brand.Motion.Reduced.textSettleIn
-            )
-        }
-        return (
-            Brand.Motion.textFirm, Brand.Motion.textArrive, Brand.Motion.textSettleOut,
-            Brand.Motion.textSettleIn
-        )
+    private static var motion: PreviewMotions {
+        PreviewMotions(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }

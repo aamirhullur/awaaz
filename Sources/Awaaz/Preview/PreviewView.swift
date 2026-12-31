@@ -186,28 +186,14 @@ struct CarryActions: View {
     var body: some View {
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             Text("Done")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Brand.Color.textPrimary)
-                .lineLimit(1)
             Text("esc")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(hintColor)
                 .padding(.horizontal, 3)
-                .frame(minWidth: 15, minHeight: 15)
-                .overlay {
-                    RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
-                        .strokeBorder(Brand.Color.separator, lineWidth: 1)
-                }
+                .pillKeyCap(contrast)
                 .layoutProbe("done.esc")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .frame(height: 22)
-        .background(Brand.Color.surface, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+        .pillButton()
         .layoutProbe("done")
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
@@ -220,10 +206,6 @@ struct CarryActions: View {
         .accessibilityAction { model.carryDone?() }
         .accessibilityIdentifier("pill.carryDone")
         .fixedSize()
-    }
-
-    private var hintColor: Color {
-        contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
     }
 }
 

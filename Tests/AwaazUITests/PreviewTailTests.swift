@@ -289,12 +289,7 @@ private struct WholeWords: View {
                 volatile: (contrast == .increased
                     ? Brand.Color.textSecondary : Brand.Color.volatileText)
                     .resolve(in: environment),
-                firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
-                arrive: reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive,
-                settleOut: reduceMotion
-                    ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
-                settleIn: reduceMotion
-                    ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn,
+                motions: PreviewMotions(reduceMotion: reduceMotion),
                 dropped: 0, starts: [], check: PreviewLineCheck(), lineSpacing: 0,
                 displayScale: 1)
         )

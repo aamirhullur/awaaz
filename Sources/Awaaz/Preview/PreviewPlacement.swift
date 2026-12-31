@@ -1,23 +1,17 @@
 import AppKit
 
 struct PreviewPlacement {
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-    }
+    private let defaults = UserDefaults.standard
 
     func origin(for size: CGSize, on screen: NSScreen) -> CGPoint {
         let base = defaultOrigin(for: size, on: screen)
         let offset = offset(on: screen)
-        let bounds = screen.visibleFrame.insetBy(
-            dx: Brand.Panel.edgeMargin, dy: Brand.Panel.edgeMargin)
-        return CGPoint(
-            x: min(
-                max(base.x + offset.width, bounds.minX), max(bounds.minX, bounds.maxX - size.width)),
-            y: min(
-                max(base.y + offset.height, bounds.minY),
-                max(bounds.minY, bounds.maxY - size.height)))
+        let card = CGRect(
+            origin: CGPoint(x: base.x + offset.width, y: base.y + offset.height), size: size)
+        return card.moved(
+            inside: screen.visibleFrame.insetBy(
+                dx: Brand.Panel.edgeMargin, dy: Brand.Panel.edgeMargin)
+        ).origin
     }
 
     func remember(cardFrame frame: CGRect, on screen: NSScreen) {
@@ -61,5 +55,14 @@ struct PreviewPlacement {
             return "display-\(number.intValue)"
         }
         return screen.localizedName
+    }
+}
+
+extension CGRect {
+    func moved(inside bounds: CGRect) -> CGRect {
+        CGRect(
+            x: min(max(minX, bounds.minX), max(bounds.minX, bounds.maxX - width)),
+            y: min(max(minY, bounds.minY), max(bounds.minY, bounds.maxY - height)),
+            width: width, height: height)
     }
 }

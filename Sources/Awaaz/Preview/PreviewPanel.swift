@@ -73,7 +73,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         animationBehavior = .none
         identifier = Self.identifier
         // ADR 0011 D261
-        sharingType = capturable || Self.capturableForRecording ? .readOnly : .none
+        allowCapture(false)
         // ADR 0011 D262
         let container = NSView(frame: CGRect(origin: .zero, size: initial))
         let host = NSHostingView(rootView: PreviewRoot(model: model))
@@ -103,11 +103,8 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
                 return
             }
             let pointer = NSEvent.mouseLocation
-            let moved = CGRect(
-                origin: CGPoint(
-                    x: drag.origin.x + pointer.x - drag.pointer.x,
-                    y: drag.origin.y + pointer.y - drag.pointer.y),
-                size: frame.size)
+            let moved = CGRect(origin: drag.origin, size: frame.size)
+                .offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
             setFrameOrigin(constrainFrameRect(moved, to: screen ?? screenInUse).origin)
         case .leftMouseUp where drag != nil:
             drag = nil
@@ -125,13 +122,22 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         return CGPoint(x: frame.midX, y: frame.minY + Self.inset + height / 2)
     }
 
+    private var card: CGRect {
+        let size = model.contentSize
+        return CGRect(
+            x: (frame.width - size.width) / 2, y: Self.inset, width: size.width,
+            height: size.height)
+    }
+
+    private var pointerInWindow: CGPoint {
+        let pointer = pointer()
+        return CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)
+    }
+
     // ADR 0011 D356
     private func trackCard() {
         guard let contentView else { return }
-        let size = model.contentSize
-        let card = CGRect(
-            x: contentView.bounds.midX - size.width / 2, y: Self.inset, width: size.width,
-            height: size.height)
+        let card = card
         if cardTracking?.rect != card {
             if let cardTracking { contentView.removeTrackingArea(cardTracking) }
             let area = NSTrackingArea(
@@ -139,8 +145,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
             contentView.addTrackingArea(area)
             cardTracking = area
         }
-        let onScreen = card.offsetBy(dx: frame.minX, dy: frame.minY)
-        model.isPointerOnCard = isVisible && onScreen.contains(pointer())
+        model.isPointerOnCard = isVisible && card.contains(pointerInWindow)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -153,22 +158,11 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         model.isPointerOnCard = false
     }
 
-    func place() {
-        placeHome()
-    }
-
     // ADR 0011 D265
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         guard dispatch == nil, let screen else { return frameRect }
-        let bounds = screen.visibleFrame
-            .insetBy(dx: Brand.Panel.edgeMargin, dy: Brand.Panel.edgeMargin)
-            .insetBy(dx: -Self.inset, dy: -Self.inset)
-        var frame = frameRect
-        frame.origin.x = min(
-            max(frame.minX, bounds.minX), max(bounds.minX, bounds.maxX - frame.width))
-        frame.origin.y = min(
-            max(frame.minY, bounds.minY), max(bounds.minY, bounds.maxY - frame.height))
-        return frame
+        let overhang = Brand.Panel.edgeMargin - Self.inset
+        return frameRect.moved(inside: screen.visibleFrame.insetBy(dx: overhang, dy: overhang))
     }
 
     // ADR 0011 D266
@@ -204,11 +198,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
             return
         }
         lastShown = model.isShown
-        if model.isShown {
-            present()
-        } else {
-            dismiss()
-        }
+        if lastShown { present() } else { dismiss() }
     }
 
     private func present() {
@@ -224,27 +214,27 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
                 Brand.Panel.cardWidth,
                 (screen.visibleFrame.width - Brand.Panel.screenMargin).rounded(.down))
         }
-        placeHome()
+        place()
         if !isVisible {
             orderFrontRegardless()
             contentView?.layoutSubtreeIfNeeded()
         }
         trackCard()
-        withAnimation(Self.animation(Brand.Motion.panelShow, Brand.Motion.Reduced.panelShow)) {
+        withAnimation(motion(Brand.Motion.panelShow, Brand.Motion.Reduced.panelShow)) {
             model.isPresented = true
         }
     }
 
     private func dismiss() {
         model.isPointerOnCard = false
-        if model.leavesByDispatch, let target = model.dispatchTarget, !Self.reduceMotion {
+        if model.leavesByDispatch, let target = model.dispatchTarget, !model.reduceMotion() {
             startDispatch(to: target)
             return
         }
         let animation =
             model.leavesByDispatch
             ? Brand.Motion.Reduced.dispatch
-            : Self.animation(Brand.Motion.panelHide, Brand.Motion.Reduced.panelHide)
+            : motion(Brand.Motion.panelHide, Brand.Motion.Reduced.panelHide)
         model.dispatchFinished()
         withAnimation(animation, completionCriteria: .removed) {
             model.isPresented = false
@@ -257,32 +247,22 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
 
     // ADR 0011 D270
     private func followPointerWhileCarrying(_ on: Bool) {
-        guard on != !asideMonitors.isEmpty else {
-            if on { updateAside() }
-            return
+        if on, asideMonitors.isEmpty {
+            acceptsMouseMovedEvents = true
+            let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.updateAside() }
+            }
+            let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) {
+                [weak self] event in
+                self?.updateAside()
+                return event
+            }
+            asideMonitors = [global, local].compactMap { $0 }
         }
         if on {
-            acceptsMouseMovedEvents = true
-            let moved: NSEvent.EventTypeMask = [.mouseMoved]
-            if let global = NSEvent.addGlobalMonitorForEvents(
-                matching: moved,
-                handler: { [weak self] _ in
-                    MainActor.assumeIsolated { self?.updateAside() }
-                })
-            {
-                asideMonitors.append(global)
-            }
-            if let local = NSEvent.addLocalMonitorForEvents(
-                matching: moved,
-                handler: { [weak self] event in
-                    self?.updateAside()
-                    return event
-                })
-            {
-                asideMonitors.append(local)
-            }
             updateAside()
-        } else {
+        } else if !asideMonitors.isEmpty {
             asideMonitors.forEach(NSEvent.removeMonitor)
             asideMonitors = []
             acceptsMouseMovedEvents = false
@@ -293,28 +273,23 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
 
     func updateAside() {
         guard model.phase.isCarrying, isVisible, dispatch == nil else { return }
-        let size = model.contentSize
-        let card = CGRect(
-            x: frame.midX - size.width / 2, y: frame.minY + Self.inset, width: size.width,
-            height: size.height)
         // ADR 0011 D271
         let reported = model.carryDoneFrame
         let done =
             reported.isNull
             ? CGRect.null
             : CGRect(
-                x: frame.minX + reported.minX, y: frame.maxY - reported.maxY,
-                width: reported.width, height: reported.height
+                x: reported.minX, y: frame.height - reported.maxY, width: reported.width,
+                height: reported.height
             ).insetBy(dx: -Brand.Panel.carryDoneSlop, dy: -Brand.Panel.carryDoneSlop)
-        let aside = PreviewModel.standsAside(
-            pointer: pointer(), card: card, done: done)
+        let aside = PreviewModel.standsAside(pointer: pointerInWindow, card: card, done: done)
         if ignoresMouseEvents != aside { ignoresMouseEvents = aside }
         if model.standsAside != aside { model.standsAside = aside }
     }
 
     private func startDispatch(to target: CGPoint) {
-        let center = cardCenter
         guard let contentView else { return }
+        let center = cardCenter
         let link = contentView.displayLink(target: self, selector: #selector(dispatchStep(_:)))
         dispatch = Dispatch(
             link: link, origin: frame.origin,
@@ -341,7 +316,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         orderOut(nil)
         model.isPresented = false
         endDispatch()
-        placeHome()
+        place()
     }
 
     private func endDispatch() {
@@ -350,7 +325,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         model.dispatchFinished()
     }
 
-    private func placeHome() {
+    func place() {
         if let fixedFrame {
             if fixedFrame != frame { setFrame(fixedFrame, display: true) }
             return
@@ -377,11 +352,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
     }
 
-    private static func animation(_ standard: Animation, _ reduced: Animation) -> Animation {
-        Brand.Motion.animation(standard, reduced, reduceMotion: reduceMotion)
-    }
-
-    private static var reduceMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private func motion(_ standard: Animation, _ reduced: Animation) -> Animation {
+        Brand.Motion.animation(standard, reduced, reduceMotion: model.reduceMotion())
     }
 }

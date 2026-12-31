@@ -25,14 +25,11 @@ enum PreviewPhase: Equatable {
     static let undoRefusedCaption = "Could not undo. The text has changed."
     // ADR 0001 D78
     static let undoWaitsCaption = "Not undone. A take is still running."
-    static let carryingCaption = "Copied. Click a text box, or press Cmd-V."
     static let carryMissedCaption = "That was not a text box. Still copied."
     static let carryMissedHold: Duration = .milliseconds(1500)
     static let carryDuration: Duration = .seconds(10)
     static let notCopiedCaption = "The text could not be copied"
     static let nothingToCopyCaption = "Nothing to copy"
-    static let cutShortUnheardCaption = "The microphone went away. Nothing was heard."
-    static let silentUnheardCaption = "The microphone fell silent. Nothing was heard."
 
     static func afterUndo(_ outcome: UndoOutcome) -> PreviewPhase {
         switch outcome {
@@ -51,8 +48,9 @@ enum PreviewPhase: Equatable {
     }
 
     static func unheard(after lapse: Lapse) -> PreviewPhase {
-        if lapse.endedByItself { return .error(cutShortUnheardCaption) }
-        return lapse.missedWords ? .error(silentUnheardCaption) : .nothingHeard
+        if lapse.endedByItself { return .error("The microphone went away. Nothing was heard.") }
+        return lapse.missedWords
+            ? .error("The microphone fell silent. Nothing was heard.") : .nothingHeard
     }
 
     static func delivered(_ delivery: Delivery, after lapse: Lapse = Lapse()) -> PreviewPhase {
@@ -63,8 +61,7 @@ enum PreviewPhase: Equatable {
         case .clipboard: .clipboardFallback
         case .carried: .carrying
         case .landed(let landing): .landed(landing)
-        case .pasted: .inserted
-        case .held: .inserted
+        case .pasted, .held: .inserted
         }
     }
 
@@ -95,7 +92,7 @@ enum PreviewPhase: Equatable {
         case .finalizing, .writing: rawMode ? "Inserting" : "Writing"
         case .inserted: "Inserted"
         case .landed(let landing): landing.caption
-        case .carrying: Self.carryingCaption
+        case .carrying: "Copied. Click a text box, or press Cmd-V."
         case .carryMissed: Self.carryMissedCaption
         case .leftOnClipboard: "Copied, paste with Cmd-V"
         case .clipboardFallback: "Copied to clipboard. No text field was focused."
@@ -157,12 +154,9 @@ enum PreviewPhase: Equatable {
 
     var announcement: String? {
         switch self {
-        case .listening: "Listening"
-        case .inserted: "Inserted"
-        case .undone: "Undone"
-        case .copied: "Copied"
         case .clipboardFallback: "Copied to clipboard"
-        case .landed, .carrying, .carryMissed, .leftOnClipboard, .error:
+        case .listening, .inserted, .undone, .copied, .landed, .carrying, .carryMissed,
+            .leftOnClipboard, .error:
             caption(rawMode: false)
         case .notice(let notice): notice.announcement
         case .idle, .armed, .finalizing, .writing, .nothingHeard: nil
