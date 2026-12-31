@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0009 D159
 @Suite struct TakeLineTests {

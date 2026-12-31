@@ -1,10 +1,10 @@
 import AwaazCore
-import AwaazStore
 import AwaazWriting
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0008 D141
 nonisolated struct TextRulesTests {

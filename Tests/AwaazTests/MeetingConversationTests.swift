@@ -1,8 +1,8 @@
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0011 D361
 @MainActor @Suite struct MeetingConversationTests {

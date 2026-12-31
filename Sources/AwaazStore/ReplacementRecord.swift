@@ -21,31 +21,12 @@ public struct ReplacementRecord: Sendable, Equatable, Codable {
     /// The take whose fix taught a learned rule.
     public var takeID: UUID?
     /// How many times the rule changed a take's text.
-    public var firedCount: Int
+    public var firedCount = 0
     public var lastFiredAt: Date?
     /// How many times the person changed what the rule wrote back.
-    public var timesReverted: Int
+    public var timesReverted = 0
     /// What a learned rule wrote before a later fix taught it another spelling, which undo puts back.
     public var previousWritten: String?
-
-    /// Creates a record.
-    public init(
-        replacement: Replacement, origin: ReplacementOrigin, createdAt: Date? = nil,
-        appBundleID: String? = nil, appName: String? = nil, takeID: UUID? = nil,
-        firedCount: Int = 0, lastFiredAt: Date? = nil, timesReverted: Int = 0,
-        previousWritten: String? = nil
-    ) {
-        self.replacement = replacement
-        self.origin = origin
-        self.createdAt = createdAt
-        self.appBundleID = appBundleID
-        self.appName = appName
-        self.takeID = takeID
-        self.firedCount = firedCount
-        self.lastFiredAt = lastFiredAt
-        self.timesReverted = timesReverted
-        self.previousWritten = previousWritten
-    }
 
     // ADR 0009 D177
     /// Whether the dictionary matcher may use the rule's written side for near misses: always for a typed rule, a learned one until reverted.

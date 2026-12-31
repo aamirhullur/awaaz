@@ -1,10 +1,10 @@
 import AwaazMeetings
 import AwaazSpeakers
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0017 D55
 @MainActor @Suite struct CalendarNamingTests {

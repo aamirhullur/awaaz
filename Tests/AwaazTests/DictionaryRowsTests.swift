@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct DictionaryRowsTests {
     private let vocabulary = Vocabulary(

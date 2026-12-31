@@ -41,30 +41,27 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
 
     // ADR 0007 D114
     static func data(_ voice: [Float]) -> Data {
-        var bytes = Data(capacity: voice.count * 4)
-        for value in voice {
+        voice.reduce(into: Data(capacity: voice.count * 4)) { bytes, value in
             withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
         }
-        return bytes
     }
 
     static func voice(_ data: Data) -> [Float]? {
         guard !data.isEmpty, data.count.isMultiple(of: 4) else { return nil }
-        return stride(from: 0, to: data.count, by: 4).map { offset in
-            let bits = data[data.startIndex + offset..<data.startIndex + offset + 4]
-                .enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
-            return Float(bitPattern: bits)
+        return data.withUnsafeBytes { bytes in
+            stride(from: 0, to: bytes.count, by: 4).map { offset in
+                let bits = bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                return Float(bitPattern: UInt32(littleEndian: bits))
+            }
         }
     }
 
     func record() throws -> MeetingSpeakerRecord {
-        guard let uuid = UUID(uuidString: id) else {
-            throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
-        }
         // ADR 0007 D117
         let source = nameSource.flatMap(MeetingSpeakerRecord.NameSource.init(rawValue:))
         return MeetingSpeakerRecord(
-            id: uuid, label: label, name: name, nameSource: name == nil ? nil : source,
+            id: try UUID(stored: id), label: label, name: name,
+            nameSource: name == nil ? nil : source,
             voiceprintID: voiceprintID.flatMap(UUID.init(uuidString:)),
             voice: voice.flatMap(Self.voice), speech: voice == nil ? nil : speechSeconds,
             clue: clue)

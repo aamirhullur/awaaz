@@ -10,24 +10,12 @@ public enum FolderLock {
     /// The mode of every file in them.
     public static let fileMode: mode_t = 0o600
 
+    // ADR 0007 D83
     // ADR 0007 D122
     @discardableResult
-    static func applyToTop(of directory: URL) -> Int {
-        walk(directory, descends: false, while: { true }, file: { _, _ in })
-    }
-
-    // ADR 0007 D83
-    @discardableResult
     static func apply(
-        to directory: URL, while goesOn: () -> Bool = { true },
+        to directory: URL, descends: Bool = true, while goesOn: () -> Bool = { true },
         file: (_ folder: String, _ name: String) -> Void = { _, _ in }
-    ) -> Int {
-        walk(directory, descends: true, while: goesOn, file: file)
-    }
-
-    private static func walk(
-        _ directory: URL, descends: Bool, while goesOn: () -> Bool,
-        file: (_ folder: String, _ name: String) -> Void
     ) -> Int {
         var changed = 0
         let root = directory.path(percentEncoded: false)

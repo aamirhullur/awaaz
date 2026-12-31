@@ -236,7 +236,7 @@ Unlocks awaaz.sqlite; derived so the database and the audio files never share a 
 
 ### D40. Wrapping key from the enclave key agreeing with itself
 
-Where: `Sources/AwaazStore/EnclaveKeyCustody.swift` (EnclaveKeyCustody.wrappingKey(from:))
+Where: `Sources/AwaazStore/EnclaveKeyCustody.swift` (EnclaveKeyCustody.wrappingKey())
 
 A symmetric key only this enclave key can reproduce: HKDF over its agreement with itself.
 
@@ -266,7 +266,7 @@ Another instance created the key between the read and the add; use theirs.
 
 ### D45. Keychain not-ready statuses are retried
 
-Where: `Sources/AwaazStore/KeychainKeyCustody.swift` (KeychainKeyCustody.isTransient(_:))
+Where: `Sources/AwaazStore/KeychainKeyCustody.swift` (KeychainKeyCustody.read())
 
 Statuses the keychain returns while it is still unlocking at login.
 
@@ -332,7 +332,7 @@ The key bytes as lowercase hex, the form SQLCipher's raw key takes.
 
 ### D56. Take dates stored as reference-date seconds
 
-Where: `Sources/AwaazStore/TakeRow.swift` (TakeRow)
+Where: `Sources/AwaazStore/TakeRow.swift` (TakeRow), `Sources/AwaazStore/StoredColumns.swift` (Row.date(_:))
 
 A row of the takes table: a TakeRecord flattened to columns. Dates are stored as seconds since the reference date so they round-trip exactly; mode, receipt, the dictionary's changes and the landing are JSON text, levels a blob, each NULL when the take has none.
 
@@ -368,15 +368,15 @@ Lets a pair be learned again with its undos forgotten, so every way out of never
 
 ### D62. Pairs let back in start from no undos
 
-Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.forgetUndos(heard:written:_:))
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.deleteNeverLearn(heard:written:_:))
 
-Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo` sums them: a pair let back in starts from no undos, or its next single undo would be counted as the third and put it straight back on never learn.
+Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo` sums them, when a pair leaves never learn: a pair let back in starts from no undos, or its next single undo would be counted as the third and put it straight back on never learn.
 
 ### D63. Undos count by the change alone
 
 Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.undoRows(of:_:))
 
-The undo counts of `pair`'s change in any phrase, which `countUndo` sums and `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too: "squash march" to "squash merge" undone once and "please march" to "please merge" once is the same change undone twice.
+The undo counts of `pair`'s change in any phrase, which `countUndo` sums and `deleteNeverLearn` deletes. Never learn matches the change alone, so undos count by it too: "squash march" to "squash merge" undone once and "please march" to "please merge" once is the same change undone twice.
 
 ### D65. Every open restores owner-only permissions
 
@@ -488,7 +488,7 @@ Each export makes a fresh folder named for the local date, with a unique suffix 
 
 ### D83. Every launch relocks, skips links, tolerates vanishing
 
-Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:while:file:))
+Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:descends:while:file:))
 
 as every launch does so a folder an older build or another tool loosened is put right. Symbolic links are skipped, never followed. An item that vanishes on the way (a journal SQLite just removed) is not an error; one that refuses is logged and the rest go on. The walk reads each folder entry by entry and stops between two when the store closes (D122); the next launch starts it again.
 
@@ -574,7 +574,7 @@ as Keep takes for does, a few takes at a time (D124). Fix outcomes left by takes
 
 Where: `Sources/AwaazStore/TakeStore+Stats.swift` (TakeStore.stats(from:to:calendar:))
 
-The count and the time spoken are summed in SQL. Words, hours and misses are folded in Swift over a narrow projection of the span (start, final text, whether a receipt is there, whether it was cancelled), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
+Count, time spoken, words, hours and misses are folded in Swift over a narrow projection of the span (start, length, final text, whether a receipt is there, whether it was cancelled), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
 
 ### D98. Late receipts: Paste again and carried takes
 
@@ -598,7 +598,7 @@ Layout: `<directory>/awaaz.sqlite` and `<directory>/takes/<uuid>.m4a.enc`. The d
 
 ### D101. Sealed audio owner only, unclaimed files go
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.save(_:audioData:), TakeStore.writeOwnerOnly(_:to:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.removeUnclaimedAudio(among:reached:), TakeStore.sweepUnclaimedAudio(among:givingWay:reached:))
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.save(_:audioData:), TakeStore.writeOwnerOnly(_:to:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.removeUnclaimedAudio(among:changedBefore:reached:), TakeStore.sweepUnclaimedAudio(among:changedBefore:reached:))
 
 A sealed file is created 0600 in one step (an exclusive create), inside the save's transaction, so it is never readable by others and a failed write rolls the row back. A file already at that name can only be a leftover whose row is gone, since the insert before it refuses a take id that is stored: a history undo re-saves a deleted take whose file did not delete, so the save removes the leftover first. A save that fails once its file is begun (a write that stops partway when the disk fills, a commit that fails after the write) removes the file before it throws, so a failed save leaves nothing.
 
@@ -608,7 +608,7 @@ Only the app's store sweeps automatically: opening a store beside it (`sweepsAud
 
 ### D102. Meeting tables hold text only, in the store's column style
 
-Where: `Sources/AwaazStore/Migrations.swift` (v12), `Sources/AwaazStore/MeetingRow.swift` (MeetingRow)
+Where: `Sources/AwaazStore/Migrations.swift` (v12), `Sources/AwaazStore/MeetingRow.swift` (MeetingRecord.init(row:), MeetingRecord.insert(_:))
 
 Five tables in the encrypted database: `meetings`, `meeting_speakers`, `meeting_lines`, `meeting_names` and `meeting_marks`. No column or file holds audio; a meeting's audio never reaches the store. Columns are camelCase like every other table's (`startedAt`, `appBundleID`, `meetingID`), and dates are reference-date seconds as in D56. Times inside a meeting are seconds from its start, in `startSeconds` and `endSeconds`: `end` is an SQL keyword every statement would have to quote, and the unit in the name follows `durationMs`. Writes reject non-finite times and dates that cannot round-trip through the export's ISO 8601 format to millisecond precision. Speakers, lines, names and marks belong to their meeting with ON DELETE CASCADE, so deleting a meeting's row removes everything stored for it in one statement. A line points at its speaker with ON DELETE SET NULL, so a speaker that goes leaves its lines as text with no speaker, and a rename reaches every line of that voice through one row. A label is unique within its meeting. Line ids autoincrement, so a deleted line's id is never given again. The indexes serve the reads: meetings by start for the list, lines by meeting and start for a transcript and the list's counts, lines by speaker so removing a speaker does not scan every line, marks by meeting and start. An unnamed speaker has no name source. An unknown state or track fails its row as `corruptRow`, as a take's mode does; an unknown name source reads leniently instead (D117).
 
@@ -694,7 +694,7 @@ Migration v14 gives each meeting speaker the voice the speaker pass heard, its 2
 
 ### D115. A meeting keeps why it stopped on its own
 
-Where: `Sources/AwaazStore/MeetingRecord.swift` (MeetingRecord.Ending, MeetingRecord.ending), `Sources/AwaazStore/MeetingRow.swift` (MeetingRow), `Sources/AwaazStore/Migrations.swift` (Migrations.migrator), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.endMeeting(id:at:state:ending:)), `Tests/AwaazStoreTests/MeetingStoreTests.swift` (MeetingStoreTests.aMeetingKeepsWhyItEndedOnItsOwn(), MeetingStoreTests.anEndingThisBuildDoesNotKnowReadsAsNoReason())
+Where: `Sources/AwaazStore/MeetingRecord.swift` (MeetingRecord.Ending, MeetingRecord.ending), `Sources/AwaazStore/MeetingRow.swift` (MeetingRecord.init(row:), MeetingRecord.insert(_:)), `Sources/AwaazStore/Migrations.swift` (Migrations.migrator), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.endMeeting(id:at:state:ending:)), `Tests/AwaazStoreTests/MeetingStoreTests.swift` (MeetingStoreTests.aMeetingKeepsWhyItEndedOnItsOwn(), MeetingStoreTests.anEndingThisBuildDoesNotKnowReadsAsNoReason())
 
 A meeting that ends without the person asking (ADR 0017 D53) says why when it is read back, so the reason is stored with the meeting rather than kept only in memory, where a relaunch would lose it. Migration v15 adds a nullable `ending` text column to `meetings`; the one value is `quiet`, and a meeting the person or the call ended stores none, so every earlier meeting reads as before. `endMeeting` writes it with the end time and the state in one statement, and the later move from sorting to ready leaves it alone, so it holds whether or not the voices were sorted. An unknown value, such as one a later build wrote before the person went back to this one, reads as no reason: the reason is only shown, so it must not stop the meeting, the list, Export All or the read before a delete from reading the row, which a corrupt row would. The export carries it on the meeting only when there is one, so earlier exports and an export of meetings that all ended by hand are unchanged.
 
@@ -734,7 +734,7 @@ The migration only adds columns with no foreign key, so it is registered with `f
 
 ### D121. The meetings list reads a meeting again only after a write to it
 
-Where: `Sources/AwaazStore/ListedMeetings.swift` (ListedMeetings), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(limit:before:beforeID:), TakeStore.summary(of:speakers:_:), TakeStore.meeting(id:words:)), `Sources/AwaazStore/MeetingLineRow.swift` (MeetingLineRow.wordless), `Sources/AwaazStore/MeetingSpeakerRow.swift` (MeetingSpeakerRow.voiceless), `Tests/AwaazStoreTests/MeetingStoreTests.swift`
+Where: `Sources/AwaazStore/ListedMeetings.swift` (ListedMeetings), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(limit:before:beforeID:), TakeStore.summary(of:speakers:_:), TakeStore.meeting(id:words:)), `Sources/AwaazStore/MeetingLineRow.swift` (MeetingLineRecord.wordless), `Sources/AwaazStore/MeetingSpeakerRow.swift` (MeetingSpeakerRow.voiceless), `Tests/AwaazStoreTests/MeetingStoreTests.swift`
 
 A row of the list needs the end of the last line, for a meeting with no end time, and which speaker the You track points at. No index holds either, so each reads every line row of the meeting, and for 201 meetings of 600 lines that was most of a 280 to 420 ms read (2026-12-24, on CI's runner). Three things make it cheap. The last line's end is read only for a meeting with no end time, and the You speaker only for one with speakers. The voices, 1 KB each, are not read for the list, which shows none. And the store keeps each summary it has read and gives it back until something is written to that meeting.
 
@@ -746,7 +746,7 @@ Two indexes, on a meeting's line ends and on its You lines with a speaker, would
 
 ### D122. The store is handed over before its files are checked
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.init(directory:custody:sweepsAudio:), TakeStore.removeIfPresent(_:)), `Sources/AwaazStore/TakeStore+Housekeeping.swift` (TakeStore.startHousekeeping(), TakeStore.keepHouse(reached:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.sweepUnclaimedAudio(among:changedBefore:givingWay:reached:), TakeStore.wasChanged(_:before:)), `Sources/AwaazStore/FolderLock.swift` (FolderLock.applyToTop(of:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.open, StoreOpener.Opened.housekeeping), `Sources/Awaaz/App/AppState.swift` (AppState.reloadHistory(after:)), `Tests/AwaazStoreTests/HousekeepingTests.swift` (HousekeepingTests), `Tests/AwaazStoreTests/HousekeepingStressTests.swift` (HousekeepingStressTests)
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.init(directory:custody:sweepsAudio:), TakeStore.removeIfPresent(_:)), `Sources/AwaazStore/TakeStore+Housekeeping.swift` (TakeStore.startHousekeeping(), TakeStore.keepHouse(reached:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.sweepUnclaimedAudio(among:changedBefore:reached:), TakeStore.wasChanged(_:before:)), `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:descends:while:file:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.open, StoreOpener.Opened.housekeeping), `Sources/Awaaz/App/AppState.swift` (AppState.reloadHistory(after:)), `Tests/AwaazStoreTests/HousekeepingTests.swift` (HousekeepingTests), `Tests/AwaazStoreTests/HousekeepingStressTests.swift` (HousekeepingStressTests)
 
 Opening the store checked the mode of every audio file (D83) and swept for audio no take names (D101) before it returned. Until then the Takes and Meetings pages were empty, the dictionary was not loaded, and a take that finished was typed but not saved. On a GitHub runner (run 51700893720) that took 123 ms at 5,000 takes, 1.1 s at 40,000 and 3.5 s at 80,000, and 4.6 to 12 s at 40,000 with a cold disk, where the database and its migrations alone took under 1 ms, and about 0.1 s cold.
 
@@ -770,7 +770,7 @@ A store opened with `TakeStore.init` alone starts nothing, so a test's store has
 
 ### D123. Export All streams from a clone of the database
 
-Where: `Sources/AwaazStore/Exporter.swift` (Exporter.exportAll, Exporter.writeTakes, Exporter.writeMeetings), `Sources/AwaazStore/JSONArrayFile.swift` (JSONArrayFile), `Sources/AwaazStore/TakeStore+Export.swift` (TakeStore.moment()), `Sources/AwaazStore/StoreQueue+Copy.swift` (StoreQueue.copy(_:to:cloning:)), `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.fixOutcomes(takes:), TakeStore.pendingFixes(takes:)), `Tests/AwaazStoreTests/ExportStreamTests.swift`, `Tests/AwaazStoreTests/StoreCloneTests.swift`
+Where: `Sources/AwaazStore/Exporter.swift` (Exporter.exportAll, Exporter.writeTakes, Exporter.writeMeetings), `Sources/AwaazStore/JSONArrayFile.swift` (JSONArrayFile), `Sources/AwaazStore/TakeStore+Export.swift` (TakeStore.moment()), `Sources/AwaazStore/StoreQueue+Copy.swift` (StoreQueue.copy(_:to:cloning:)), `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.fixOutcomes(takes:), TakeStore.pendingFixes(takes:)), `Sources/AwaazStore/StoredColumns.swift` (TakeStore.list(of:)), `Tests/AwaazStoreTests/ExportStreamTests.swift`, `Tests/AwaazStoreTests/StoreCloneTests.swift`
 
 Export All read every line and word of every meeting in one database read, made a second set of records from them and encoded one block of JSON, so its memory grew by about 10 MB for each hour of meetings (+1,979 MB of heap at 200 one-hour meetings of 900 lines, run 51710554738), and the read held the store's one queue, so another read waited 1.7 s at 500 meetings (run 51692948986). `JSONArrayFile` writes `takes.json` and `meetings.json` one part at a time: one meeting, or 100 takes, which are read, encoded and written together because each of those steps cost more one take at a time. It encodes each part as an array and drops that array's brackets, so the encoder does the indenting and the file has the bytes it had when the whole array was encoded at once. That only holds for an encoder that pretty prints, as `Exporter.encoder` does.
 
@@ -782,7 +782,7 @@ The fixes of a list of takes are looked up by one JSON list of ids. One variable
 
 ### D124. Retention lets go of the store between a few takes
 
-Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:), TakeStore.deleteOldestTakes(startedBefore:keeping:), TakeStore.removeAudio(of:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.deleteMeetings(startedBefore:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.prune()), `Tests/AwaazStoreTests/RetentionHoldsTests.swift`
+Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:), TakeStore.deleteOldestTakes(startedBefore:keeping:), TakeStore.removeAudio(of:), TakeStore.remove(_:changedBefore:reached:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.deleteMeetings(startedBefore:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.giveWay()), `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.prune()), `Tests/AwaazStoreTests/RetentionHoldsTests.swift`
 
 A pass deletes the oldest takes past keeping in transactions of at most 50 takes, and starts no further take once 4 ms have gone by. In one transaction a shorter Keep takes for held the store for as long as the whole delete took, since a deleted row's pages are written twice, once to the journal and once as zeros, and every page the app opens or saves waited behind it; removing the audio files under the lock took longer still, 6 s of 10 for 39,000 takes on a GitHub runner. A meeting goes with everything stored for it in a transaction of its own, so the longest meeting is the longest hold. Before each hold the pass lets every access in flight and those waiting go first: the store's lock is not fair, so a thread that lets go and asks again at once can win over one that was waiting.
 

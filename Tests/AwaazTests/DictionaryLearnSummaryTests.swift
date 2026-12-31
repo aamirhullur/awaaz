@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct DictionaryLearnSummaryTests {
     // ADR 0013 D225

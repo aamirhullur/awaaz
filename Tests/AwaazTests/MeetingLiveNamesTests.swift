@@ -1,11 +1,11 @@
 import AwaazMeetings
-import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import Awaaz
 @testable import AwaazSpeakers
+@testable import AwaazStore
 
 // ADR 0017 D55
 @MainActor @Suite struct MeetingLiveNamesTests {
