@@ -105,7 +105,10 @@ public final class HotkeyMonitor: Sendable {
             return stream
         }
         continuation.onTermination = { [weak self] _ in self?.stop() }
-        keys.onWatchChange { [weak self] in self?.pasteWatchChanged() }
+        keys.onWatchChange { [weak self] in
+            guard let self else { return }
+            state.withLock { syncKeyTap(&$0) }
+        }
         let thread = Thread { [self] in run() }
         thread.name = "com.razah.awaaz.hotkey"
         thread.qualityOfService = .userInteractive
@@ -160,14 +163,9 @@ public final class HotkeyMonitor: Sendable {
         }
         guard ready else { return }
         CFRunLoopRun()
-        Log.hotkey.debug("hotkey tap thread finished")
     }
 
     func handle(_ event: TapEvent) {
-        // ADR 0004 D87
-        if event.type == .keyDown, !recordKeyDown(event) {
-            return
-        }
         switch event.type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             Log.hotkey.notice("the system disabled a hotkey tap, re-enabling it")
@@ -176,7 +174,8 @@ public final class HotkeyMonitor: Sendable {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
-        case .keyDown where event.isAutorepeat:
+        // ADR 0004 D87
+        case .keyDown where !recordKeyDown(event) || event.isAutorepeat:
             break
         default:
             // ADR 0004 D39
@@ -198,11 +197,8 @@ public final class HotkeyMonitor: Sendable {
             Log.hotkey.debug("a key Awaaz posted reached the key tap")
             return false
         }
-        if let unit = time?.unit.rawValue {
-            Log.hotkey.debug("a person's key, stamped in \(unit, privacy: .public)")
-        } else {
-            Log.hotkey.debug("a person's key, stamped in neither unit within 10 s: no input")
-        }
+        let unit = time?.unit.rawValue ?? "neither unit within 10 s: no input"
+        Log.hotkey.debug("a person's key, stamped in \(unit, privacy: .public)")
         return true
     }
 
@@ -218,10 +214,9 @@ public final class HotkeyMonitor: Sendable {
         let recent = readings.filter {
             $0.nanoseconds <= now && now - $0.nanoseconds <= keyTimeWindow
         }
-        guard let reading = recent.min(by: { $0.nanoseconds < $1.nanoseconds }) else {
-            return nil
+        return recent.min { $0.nanoseconds < $1.nanoseconds }.map {
+            KeyTime(seconds: Double($0.nanoseconds) / 1e9, unit: $0.unit)
         }
-        return KeyTime(seconds: Double(reading.nanoseconds) / 1e9, unit: reading.unit)
     }
 
     // ADR 0013 D398
@@ -248,12 +243,7 @@ public final class HotkeyMonitor: Sendable {
     // ADR 0004 D40
     private func deliver(_ edge: KeyEdge?, _ state: inout State) {
         syncKeyTap(&state)
-        guard let edge else { return }
-        state.continuation?.yield(edge)
-    }
-
-    private func pasteWatchChanged() {
-        state.withLock { syncKeyTap(&$0) }
+        if let edge { state.continuation?.yield(edge) }
     }
 
     // ADR 0004 D87

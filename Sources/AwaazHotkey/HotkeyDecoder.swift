@@ -38,18 +38,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
 
     /// Whether a take is locked on.
     public var isLocked: Bool {
-        switch state {
-        case .locked, .locking: true
-        default: false
-        }
-    }
-
-    // ADR 0004 D33
-    private var startedTake: Bool {
-        switch state {
-        case .holding, .locking, .lockEnded: true
-        default: false
-        }
+        state == .locked || state == .locking
     }
 
     /// The longest press that still counts as a tap, in seconds.
@@ -70,9 +59,9 @@ public struct HotkeyDecoder: Sendable, Equatable {
     public mutating func decode(_ edge: KeyEdge) -> HotkeyEvent? {
         switch edge {
         case .down(let time, _):
-            return toggle(isDown: true, at: time)
+            return press(at: time)
         case .up(let time, _):
-            return toggle(isDown: false, at: time)
+            return release(at: time)
         case .escape:
             guard watchesEscape else { return nil }
             // ADR 0004 D34
@@ -85,8 +74,14 @@ public struct HotkeyDecoder: Sendable, Equatable {
                 }
             return .escape
         case .otherKey:
-            guard startedTake else { return nil }
-            return abandon()
+            // ADR 0004 D33
+            // ADR 0004 D35
+            switch state {
+            case .holding, .locking, .lockEnded:
+                state = .spent
+                return .abandon
+            case .idle, .tapped, .locked, .escaped, .spent, .ended: return nil
+            }
         }
     }
 
@@ -112,50 +107,25 @@ public struct HotkeyDecoder: Sendable, Equatable {
     // ADR 0004 D73
     /// The tap that saw the key go down stopped, so its release never comes. Returns what the take should hear.
     public mutating func forgetPress() -> HotkeyEvent? {
-        switch state {
-        case .holding, .escaped:
-            state = .idle
-            return .up
-        case .locking:
-            state = .locked
-            return nil
-        case .lockEnded, .spent, .ended:
-            state = .idle
-            return nil
-        case .idle, .tapped, .locked:
-            return nil
-        }
+        release(at: .infinity)
     }
 
-    private mutating func toggle(isDown: Bool, at time: TimeInterval) -> HotkeyEvent? {
-        switch (isDown, isHeld) {
-        case (true, false): press(at: time)
-        case (false, true): release(at: time)
-        default: nil
-        }
-    }
-
-    private mutating func press(at time: TimeInterval) -> HotkeyEvent {
-        if case .locked = state {
+    private mutating func press(at time: TimeInterval) -> HotkeyEvent? {
+        guard !isHeld else { return nil }
+        if state == .locked {
             state = .spent
             return .up
         }
-        if case .tapped(let releasedAt) = state, time - releasedAt <= Self.lockWindow {
-            state = .locking
-            return .lock
-        }
-        if toggles {
+        let isDoubleTap =
+            if case .tapped(let releasedAt) = state {
+                time - releasedAt <= Self.lockWindow
+            } else { false }
+        if toggles || isDoubleTap {
             state = .locking
             return .lock
         }
         state = .holding(pressedAt: time)
         return .down
-    }
-
-    // ADR 0004 D35
-    private mutating func abandon() -> HotkeyEvent {
-        state = .spent
-        return .abandon
     }
 
     private mutating func release(at time: TimeInterval) -> HotkeyEvent? {

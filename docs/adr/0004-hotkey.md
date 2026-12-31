@@ -62,7 +62,7 @@ Records a new push-to-talk key from the window's own key events, for Settings an
 
 ### D10. Recording ends when the app resigns active
 
-Where: `Sources/Awaaz/Hotkey/HotkeyRecorderModel.swift` (HotkeyRecorderModel.resignObserver)
+Where: `Sources/Awaaz/Hotkey/HotkeyRecorderModel.swift` (HotkeyRecorderModel.Recording.resigned)
 
 Ends recording when the app goes to the background, so the hotkey never stays off.
 
@@ -98,7 +98,7 @@ The defaults domain and key System Settings writes the choice to.
 
 ### D16. AppleFnUsageType integer meanings
 
-Where: `Sources/Awaaz/Take/GlobeKeyUsage.swift` (GlobeKeyUsage.init(storedValue:))
+Where: `Sources/Awaaz/Take/GlobeKeyUsage.swift` (GlobeKeyUsage)
 
 The choice for the stored integer: 0 Do Nothing, 1 Change Input Source, 2 Show Emoji and Symbols, 3 Start Dictation, nil or anything else the system default.
 
@@ -140,9 +140,9 @@ The hotkey's modifiers were the start of another shortcut: the take is cancelled
 
 ### D23. Take timings start at the tap's event
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.keyTime(of:))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.keyTime(_:))
 
-When the tap saw the key event behind `event`, so a take's timings count the hop from the tap's thread to here; now when no key event came just before, as for a take the menu or a lock's limit starts or ends.
+When the tap saw the key event behind the press or the release, so a take's timings count the hop from the tap's thread to here; now when no key event came just before, as for a take the menu or a lock's limit starts or ends.
 
 ### D24. Lock ends with its take's recording
 
@@ -200,7 +200,7 @@ The key is held on a press whose take is over, by stopping a lock, by Escape on 
 
 ### D33. Started take is abandoned by other keys
 
-Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (startedTake)
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.decode(_:))
 
 Whether the press held now started a take, which another key would abandon.
 
@@ -212,7 +212,7 @@ Escape cancels the take, and a locked take's lock with it. The press it cancelle
 
 ### D35. Another key abandons the take
 
-Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.abandon)
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.decode(_:))
 
 Another key went down while the hotkey's modifiers were held: they were part of some other shortcut, so the take they started is cancelled, its lock with it, and their release is swallowed. A key Awaaz posted is never another key (D87).
 
@@ -536,6 +536,6 @@ The tap is the one place that sees each event and who made it. The session's key
 
 ### D88. A take that ended by itself no longer listens to keys
 
-Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.endTake), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureEnded(_:heard:take:)), `Tests/AwaazHotkeyTests/HotkeyDecoderTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.endTake), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.captureChanged(_:take:)), `Tests/AwaazHotkeyTests/HotkeyDecoderTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
 
 When the last microphone goes away the take ends as if the key had been released (ADR 0001 D81), but the key is still down, and the decoder still took Escape or any other key for a cancel (D34, D35): one keystroke before the text was saved threw the words away. After a real release neither key does anything to a take on its way, so the same holds here: from the moment the take ends by itself until the key comes up, no key says anything about it, its release included. The press is no tap either, so it cannot lock the next one. A locked take has no press to wait for, unless it is still the locking one, and the next press starts a take.
