@@ -76,7 +76,7 @@ extension TakeStore {
     private func removeAudio(of gone: [(id: String, audio: String?)]) throws {
         guard sweepsAudio else { return }
         do {
-            try inShortHolds(gone) { take, db in
+            try inShortHolds(gone, beforeEach: {}) { take, db in
                 guard let audio = take.audio, try !TakeRow.exists(db, key: take.id) else { return }
                 unlink(directory.appending(path: audio).path(percentEncoded: false))
             }
@@ -87,7 +87,7 @@ extension TakeStore {
 
     // ADR 0007 D124
     private func inShortHolds<Item>(
-        _ items: [Item], beforeEach: () -> Void = {}, _ remove: (Item, Database) throws -> Void
+        _ items: [Item], beforeEach: () -> Void, _ remove: (Item, Database) throws -> Void
     ) throws {
         var left = items[...]
         while !left.isEmpty {
