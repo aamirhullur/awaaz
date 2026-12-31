@@ -266,7 +266,7 @@ What `element` reports about itself, before any judgement.
 
 ### D44. Type id check guards unsafeDowncast
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.selectedRange); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.element, AccessibilityFocusReader.unpack)
 
 The type id check above is the invariant the downcast relies on.
 
@@ -556,7 +556,7 @@ Ends an element's watches together: five minutes after the first of them began, 
 
 ### D92. New paste joins the element's message
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.completeReadBack)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.readBack)
 
 Earlier takes' watches in the element stay, and this one joins their message. Their own reads take this paste as Awaaz's write: beside a region it moves it, inside one it ends it.
 
@@ -1332,7 +1332,7 @@ An object replacement character in the field matches any one pasted character, s
 
 Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.fold)
 
-no-break and other fixed-width spaces become a space, dash variants a hyphen, curly quotes straight ones and the ellipsis three periods. The object replacement character, which stands in for a mention or an emoji, stays as it is.
+dash variants become a hyphen, curly quotes straight ones and the ellipsis three periods. Spaces of every width are left out before the folding. The object replacement character, which stands in for a mention or an emoji, stays as it is.
 
 ### D223. Read-back anchor slack in UTF-16 units
 
@@ -1546,7 +1546,7 @@ The one request off the main thread that still starts at the system-wide element
 
 ### D256. A window read counts only when the length held
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.read, FieldWatchEngine.refresh, FieldWatchEngine.Read)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.read, FieldWatchEngine.reread)
 
 A refresh reads the field's length, then the window around the region at a span made for that length (D93, D110): two Accessibility requests, and the app goes on between them. When it writes in that gap, the window comes from the new text at the old length's span, and the diff takes the mix for an edit that was never made. On 2026-12-15 `script/release.sh` at 6e360343 hung under the address sanitizer for this reason (ADR 0013 D441): "Oh. " written before the region turned the read of "Hi. Hello there." into "Oh. Hi. Hello th", a 16 unit replacement across the region, so the watch ended without a result, as an own write right after Awaaz's write (D89) and as straddled otherwise. A person meets the same gap: a second take pasted into the same field while the watcher reads, or a key typed while it reads, can end the watch on the take before, so its fix is never learned, or move its region by an edit that was not made, so the text it reports is wrong.
 

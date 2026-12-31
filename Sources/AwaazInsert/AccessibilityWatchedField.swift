@@ -24,7 +24,8 @@ final class AccessibilityWatchedField: WatchableField {
     }
 
     func isSame(as other: any WatchableField) -> Bool {
-        (other as? AccessibilityWatchedField).map { CFEqual($0.element, element) } ?? false
+        guard let other = other as? AccessibilityWatchedField else { return false }
+        return other.pid == pid && CFEqual(other.element, element)
     }
 
     func characterCount() throws(FieldReadError) -> Int {
@@ -72,7 +73,11 @@ final class AccessibilityWatchedField: WatchableField {
 
     func isComposing() -> Bool {
         let marked = AccessibilityFocusReader.attribute(element, Self.markedRange)
-        if AccessibilityFocusReader.range(from: marked)?.isEmpty == false { return true }
+        if let range = AccessibilityFocusReader.unpack(marked, .cfRange, CFRange()),
+            range.length > 0
+        {
+            return true
+        }
         return AccessibilityFocusReader.attribute(element, Self.markedMarkerRange) != nil
     }
 

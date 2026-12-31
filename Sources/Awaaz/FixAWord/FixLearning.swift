@@ -52,6 +52,7 @@ final class FixLearning {
 
     // ADR 0009 D9
     private struct Gathered {
+        let bundleID: String?
         var takes: [UUID] = []
         var endedAt: Date
         var taught: [UUID: Taught] = [:]
@@ -273,7 +274,8 @@ final class FixLearning {
     // ADR 0009 D21
     func watched(_ result: FieldWatchResult) {
         let message = result.message
-        var gathered = gathering[message] ?? Gathered(endedAt: result.endedAt)
+        var gathered =
+            gathering[message] ?? Gathered(bundleID: result.bundleID, endedAt: result.endedAt)
         gathered.takes.append(result.take)
         gathered.endedAt = max(gathered.endedAt, result.endedAt)
         gathered.weighing += 1
@@ -327,7 +329,7 @@ final class FixLearning {
         for step in gathered.steps {
             queue(
                 Queued(
-                    message: result.message, takes: gathered.takes, bundleID: result.bundleID,
+                    message: result.message, takes: gathered.takes, bundleID: gathered.bundleID,
                     endedAt: gathered.endedAt, step: step))
         }
         showWhenFree()

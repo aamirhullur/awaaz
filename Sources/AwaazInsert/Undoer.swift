@@ -68,7 +68,10 @@ public struct Undoer: Sendable {
                 return field.replaceSelection(with: "", in: target)
             }
             guard let deleted else { return refused(Self.changed) }
-            guard deleted else { return refused("The field refused the deletion.") }
+            guard deleted else {
+                Log.insert.error("undo failed: the field refused the deletion")
+                return (.refused(reason: "The field refused the deletion."), nil)
+            }
         } else {
             // ADR 0005 D254
             guard
@@ -98,10 +101,10 @@ public struct Undoer: Sendable {
     private func stillSelects(
         _ range: Range<Int>, in target: FieldElement, for receipt: Receipt
     ) -> Bool {
-        let frontmost = field.frontmostBundleID()
-        guard let now = field.focusedField(), now.element == target, now.selection == range
+        guard let bundleID = receipt.bundleID, bundleID == field.frontmostBundleID(),
+            let now = field.focusedField(), now.element == target, now.selection == range
         else { return false }
-        return UndoPolicy.decide(receipt: receipt, frontmostBundleID: frontmost, field: now)
+        return UndoPolicy.decide(receipt: receipt, frontmostBundleID: bundleID, field: now)
             == .delete(range)
     }
 

@@ -209,19 +209,25 @@ final class FieldWatchEngine {
             readBack(at: index, isLast: true)
         }
         let frontmost = watches.isEmpty ? nil : system.frontmostPID()
-        let polled = watches
-        for watch in polled {
-            guard frontmost == watch.field.pid else {
-                watch.attention = .suspended
-                continue
+        var polled = watches
+        while let field = polled.first?.field {
+            for watch in watches(on: field) {
+                poll(watch, frontmost: frontmost)
             }
-            let wasSuspended = watch.attention == .suspended
-            follow(watch, isFocused: watch.field.isFocused())
-            if !wasSuspended { refresh(watch, .poll) }
+            timeOut(watches(on: field), now: now)
+            polled.removeAll { $0.field.isSame(as: field) }
         }
-        for watch in polled {
-            timeOut(watches(on: watch.field), now: now)
+    }
+
+    private func poll(_ watch: Watch, frontmost: pid_t?) {
+        guard watches.contains(where: { $0 === watch }) else { return }
+        guard frontmost == watch.field.pid else {
+            watch.attention = .suspended
+            return
         }
+        let wasSuspended = watch.attention == .suspended
+        follow(watch, isFocused: watch.field.isFocused())
+        if !wasSuspended { refresh(watch, .poll) }
     }
 
     // ADR 0005 D91

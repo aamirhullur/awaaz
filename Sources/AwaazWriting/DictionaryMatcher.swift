@@ -100,8 +100,8 @@ public struct DictionaryMatcher: Sendable {
         gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
         let spoken = (replacements.map(\.spoken) + holding).compactMap(Term.init)
         heldLetters = Set(
-            (dictionary + spoken).map(\.parts).flatMap { parts in
-                (parts + [parts.joined()]).flatMap { part in
+            (dictionary + spoken).map(\.parts).flatMap { parts -> [String] in
+                (parts + [parts.joined()]).flatMap { part -> [String] in
                     part.count > 1 && part.hasSuffix("s")
                         ? [part, String(part.dropLast())] : [part]
                 }

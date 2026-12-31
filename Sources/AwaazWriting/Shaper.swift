@@ -8,16 +8,14 @@ public struct Shaper: Sendable, Equatable {
 
     /// Creates a shaper; an all lowercase written form follows the spoken word's case, other forms and every snippet go in verbatim.
     public init(replacements: [Replacement], snippets: [Snippet]) {
-        let all: [Rule] =
-            replacements.compactMap {
-                Rule(
-                    trigger: $0.spoken, text: $0.written,
-                    adaptsCase: $0.written == $0.written.lowercased(), origin: .replacement($0))
-            }
-            + snippets.compactMap {
-                Rule(
-                    trigger: $0.trigger, text: $0.text, adaptsCase: false, origin: .snippet($0))
-            }
+        var all = replacements.compactMap {
+            Rule(
+                trigger: $0.spoken, text: $0.written,
+                adaptsCase: $0.written == $0.written.lowercased(), origin: .replacement($0))
+        }
+        all += snippets.compactMap {
+            Rule(trigger: $0.trigger, text: $0.text, adaptsCase: false, origin: .snippet($0))
+        }
         // ADR 0008 D80
         rules = all.enumerated().sorted {
             ($1.element.pattern.count, $1.element.length, $0.offset)

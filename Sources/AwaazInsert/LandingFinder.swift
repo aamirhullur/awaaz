@@ -113,9 +113,10 @@ public struct AccessibilityLandingFinder: LandingFinding {
         at point: CGPoint, hit: AXUIElement, isOn focused: AXUIElement, frame: CGRect?
     ) -> Bool {
         if let frame, frame.contains(point) { return true }
-        return AccessibilityFocusReader.lineage(of: hit, upTo: parentSteps + 1).contains {
-            CFEqual($0, focused)
+        let lineage = sequence(first: hit) {
+            AccessibilityFocusReader.element($0, kAXParentAttribute)
         }
+        return lineage.prefix(parentSteps + 1).contains { CFEqual($0, focused) }
     }
 
     public func focus(_ field: LandingField) -> Bool {

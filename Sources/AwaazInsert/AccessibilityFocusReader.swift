@@ -228,7 +228,7 @@ public struct AccessibilityFocusReader: FocusReading {
         range(from: attribute(element, kAXSelectedTextRangeAttribute))
     }
 
-    static func range(from value: CFTypeRef?) -> Range<Int>? {
+    private static func range(from value: CFTypeRef?) -> Range<Int>? {
         guard let range = unpack(value, .cfRange, CFRange()), range.length >= 0 else { return nil }
         return range.location..<(range.location + range.length)
     }

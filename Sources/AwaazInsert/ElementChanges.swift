@@ -4,7 +4,7 @@ import ApplicationServices
 final class ElementChanges: @unchecked Sendable {
     private let observer: AXObserver
     private let element: AXUIElement
-    private let notifications: [String]
+    private var notifications: [String]
     private let pid: pid_t
     fileprivate let changed: AsyncStream<Void>.Continuation
 
@@ -41,12 +41,12 @@ final class ElementChanges: @unchecked Sendable {
         self.notifications = notifications
         self.pid = pid
         self.changed = changed
-        let added = notifications.filter {
+        self.notifications = notifications.filter {
             AXObserverAddNotification(
                 observer, element, $0 as CFString, Unmanaged.passUnretained(self).toOpaque())
                 == .success
         }
-        guard !added.isEmpty else { return nil }
+        guard !self.notifications.isEmpty else { return nil }
         CFRunLoopAddSource(
             CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }

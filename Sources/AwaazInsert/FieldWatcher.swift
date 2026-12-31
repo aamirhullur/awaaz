@@ -81,6 +81,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
 
     /// Ends every watch without a result and stops the thread. Safe to call more than once.
     public func stop() {
+        send { $0.endAll(.stopped) }
         let runLoop: CFRunLoop? = inbox.withLock { inbox in
             inbox.stopped = true
             return inbox.runLoop
