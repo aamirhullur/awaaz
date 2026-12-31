@@ -15,7 +15,7 @@ import Testing
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/CallWatcher.swift": (2, "notification observers on queue .main"),
+        "Awaaz/Meetings/CallWatcher.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Meetings/FrontCallApp.swift": (
             1, "one handler for the workspace's activate and quit notices, on queue .main"
         ),

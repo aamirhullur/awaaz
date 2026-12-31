@@ -87,14 +87,8 @@ extension MeetingCoordinator {
         return offered
     }
 
-    // ADR 0016 D26
-    nonisolated static func liveVoiceprints(in store: TakeStore) async -> [Voiceprint] {
-        // ADR 0012 D75
-        (try? await store.onQueue { store in Self.voiceprints(in: store) }) ?? []
-    }
-
     // ADR 0007 D114
-    private nonisolated static func voiceprints(in store: TakeStore) -> [Voiceprint] {
+    nonisolated static func voiceprints(in store: TakeStore) -> [Voiceprint] {
         do {
             return try store.voiceprints()
         } catch {

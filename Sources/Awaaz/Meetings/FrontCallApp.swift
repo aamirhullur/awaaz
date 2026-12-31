@@ -28,19 +28,6 @@ final class FrontCallApp {
         let pid: pid_t
         let bundleID: String
         let name: String
-
-        init(pid: pid_t, bundleID: String, name: String) {
-            self.pid = pid
-            self.bundleID = bundleID
-            self.name = name
-        }
-
-        init?(_ app: NSRunningApplication) {
-            guard let bundleID = app.bundleIdentifier else { return nil }
-            self.init(
-                pid: app.processIdentifier, bundleID: bundleID,
-                name: app.localizedName ?? bundleID)
-        }
     }
 
     struct Parts {
@@ -93,45 +80,33 @@ final class FrontCallApp {
 
     private func noticed(_ app: NSRunningApplication, quit: Bool) {
         guard let front = parts.read(app) else { return }
-        if quit {
-            self.quit(front)
-        } else {
-            activated(front)
-        }
+        if quit { self.quit(front) } else { activated(front) }
     }
 
     func stop() {
         for observer in observers { parts.workspace.removeObserver(observer) }
-        observers = []
         reading?.cancel()
-        reading = nil
     }
 
     func quit(_ front: Front) {
         guard following == front.pid else { return }
         following = nil
         reading?.cancel()
-        reading = nil
         app = nil
     }
 
     func activated(_ front: Front) {
         guard !AppFlavor.isAwaaz(front.bundleID) else { return }
         reading?.cancel()
-        reading = nil
         following = front.pid
+        self.app = nil
+        guard !CallApp.neverCallIDs.contains(front.bundleID.lowercased()) else { return }
         let app = CallApp(bundleID: front.bundleID, name: front.name)
-        guard !CallApp.neverCallIDs.contains(front.bundleID.lowercased()) else {
-            self.app = nil
-            return
-        }
         if CallApps.service(ofApp: front.bundleID) != nil || Browsers.contains(front.bundleID) {
             self.app = app
             return
         }
-        self.app = nil
-        let isBrowser = parts.isBrowser
-        reading = Task { [weak self] in
+        reading = Task { [weak self, isBrowser = parts.isBrowser] in
             let browser = await isBrowser(front.bundleID, front.pid)
             guard !Task.isCancelled, browser else { return }
             self?.app = app
@@ -140,5 +115,13 @@ final class FrontCallApp {
 
     func settled() async {
         await reading?.value
+    }
+}
+
+extension FrontCallApp.Front {
+    init?(_ app: NSRunningApplication) {
+        guard let bundleID = app.bundleIdentifier else { return nil }
+        self.init(
+            pid: app.processIdentifier, bundleID: bundleID, name: app.localizedName ?? bundleID)
     }
 }
