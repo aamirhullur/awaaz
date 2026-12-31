@@ -9,18 +9,12 @@ struct KeepTakesQuestion: Hashable, Identifiable {
 
     var confirmation: AwaazConfirmation {
         let takes = count == 1 ? "1 take" : "\(count) takes"
-        let title =
-            switch retention.age {
-            case let age?: "Delete \(takes) older than \(age)?"
-            case nil: "Delete \(takes)?"
-            }
+        let older = retention.age.map { " older than \($0)" } ?? ""
         let later =
-            switch retention.age {
-            case let age?: "later takes go once they are \(age) old"
-            case nil: "from now on each take goes once the next one lands"
-            }
+            retention.age.map { "later takes go once they are \($0) old" }
+            ?? "from now on each take goes once the next one lands"
         return AwaazConfirmation(
-            title: title,
+            title: "Delete \(takes)\(older)?",
             message:
                 "Their text and audio are removed, and \(later). Your dictionary stays. This cannot be undone.",
             confirmTitle: "Delete", identifier: "settings.history.keepTakesFor.sheet")
@@ -31,13 +25,7 @@ extension TakeRetention {
     static let choices: [TakeRetention] = [.forever, .thirtyDays, .sevenDays, .oneDay, .dontKeep]
 
     var title: String {
-        switch self {
-        case .forever: "Forever"
-        case .thirtyDays: "30 days"
-        case .sevenDays: "7 days"
-        case .oneDay: "24 hours"
-        case .dontKeep: "Don't keep"
-        }
+        age ?? (self == .forever ? "Forever" : "Don't keep")
     }
 
     var age: String? {

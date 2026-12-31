@@ -890,7 +890,7 @@ A search can open a take older than the list, which moves the shown day there. O
 
 ### D152. Built-in mic line omits its connection
 
-Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneKind)
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.connection)
 
 How the microphone was connected, as the line names it; nil for the built-in one, whose name already says so.
 
@@ -976,7 +976,7 @@ Exports the take the context menu opened on, or the whole selection when it is p
 
 ### D166. Person-driven scrolling lets the list lead the day
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/History/DayTracker.swift` (DayTracker), `Sources/Awaaz/Window/ListScrollWatch.swift` (ListScrollWatch), `Sources/Awaaz/Window/NextWake.swift` (NextWake)
+Where: `Sources/Awaaz/History/DayTracker.swift` (DayTracker), `Sources/Awaaz/Window/ListScrollWatch.swift` (ListScrollWatch), `Sources/Awaaz/Window/NextWake.swift` (NextWake)
 
 After a jump to a day or take, row visibility follows the header until the person scrolls. A centred take can sit under a newer day's rows. The scroll view reports live mouse, trackpad and scroller movement. For keyboard navigation AppKit can move the clip without reporting live scrolling, so a bounds move in the run-loop turn of a navigation key to the table also counts. Constraining the old origin excludes automatic clamping during a resize. The next run-loop wake clears the key intent for any later relayout. ScrollViewReader can apply a jump after the next run-loop wake. An E2E trace on 2026-12-03 showed the jump's bounds move landing 26 ms after the scroll request, releasing the header and sending it back to Today.
 

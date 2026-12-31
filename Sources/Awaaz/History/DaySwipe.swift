@@ -4,8 +4,7 @@ import AppKit
 final class DaySwipe {
     var isActive = false
     private var monitor: Any?
-    private var travel: CGFloat = 0
-    private var hasMoved = false
+    private var travel: CGFloat? = 0
 
     private static let threshold: CGFloat = 40
 
@@ -28,14 +27,13 @@ final class DaySwipe {
         guard isActive, event.hasPreciseScrollingDeltas else { return event }
         if event.phase == .began {
             travel = 0
-            hasMoved = false
         }
         guard event.momentumPhase.isEmpty,
             abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         else { return event }
-        travel += event.scrollingDeltaX
-        if !hasMoved, let step = Self.step(forTravel: travel) {
-            hasMoved = true
+        travel = travel.map { $0 + event.scrollingDeltaX }
+        if let travel, let step = Self.step(forTravel: travel) {
+            self.travel = nil
             move(step)
         }
         return nil

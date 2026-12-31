@@ -16,14 +16,14 @@ import Testing
     }
 
     @Test func theListLeadsWithTheTopVisibleRow() {
-        var tracker = DayTracker()
+        let tracker = DayTracker()
         #expect(tracker.row(rows[2].id, isVisible: true, in: rows) == rows[2])
         #expect(tracker.row(rows[1].id, isVisible: true, in: rows) == rows[1])
         #expect(tracker.row(rows[1].id, isVisible: false, in: rows) == rows[2])
     }
 
     @Test func rowsAHeaderScrollBringsIntoViewNeverLead() {
-        var tracker = DayTracker()
+        let tracker = DayTracker()
         tracker.headerScrolled()
         #expect(tracker.row(rows[0].id, isVisible: true, in: rows) == nil)
         #expect(tracker.row(rows[3].id, isVisible: true, in: rows) == nil)
@@ -31,7 +31,7 @@ import Testing
     }
 
     @Test func aPersonScrollingTakesTheLeadBack() {
-        var tracker = DayTracker()
+        let tracker = DayTracker()
         tracker.headerScrolled()
         _ = tracker.row(rows[1].id, isVisible: true, in: rows)
         _ = tracker.row(rows[2].id, isVisible: true, in: rows)
@@ -40,14 +40,14 @@ import Testing
     }
 
     @Test func aScrollWhileTheListLeadsLeavesTheDayToItsRows() {
-        var tracker = DayTracker()
+        let tracker = DayTracker()
         _ = tracker.row(rows[1].id, isVisible: true, in: rows)
         #expect(tracker.listScrolled(in: rows) == nil)
         #expect(tracker.row(rows[2].id, isVisible: true, in: rows) == rows[1])
     }
 
     @Test func aScrollWithNoRowInViewLeadsNowhere() {
-        var tracker = DayTracker()
+        let tracker = DayTracker()
         tracker.headerScrolled()
         #expect(tracker.listScrolled(in: rows) == nil)
     }

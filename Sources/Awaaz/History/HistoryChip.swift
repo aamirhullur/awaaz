@@ -1,8 +1,6 @@
-struct HistoryChip: Identifiable, Equatable {
+struct HistoryChip: Equatable {
     let filter: HistoryFilter
     let count: Int
-
-    var id: HistoryFilter { filter }
 
     var accessibilityKey: String {
         switch filter {
@@ -13,14 +11,10 @@ struct HistoryChip: Identifiable, Equatable {
     }
 
     var menuTitle: String {
-        filter == .all ? "All apps" : "\(title) (\(count))"
-    }
-
-    var title: String {
         switch filter {
-        case .all: "All"
-        case .app(let label): label
-        case .missed: "Did not land"
+        case .all: "All apps"
+        case .app(let label): "\(label) (\(count))"
+        case .missed: "Did not land (\(count))"
         }
     }
 }

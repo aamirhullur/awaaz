@@ -12,7 +12,7 @@ struct HistoryView: View {
     @State private var copiedTake: HistoryRow.ID?
     @State private var copiedReset: Task<Void, Never>?
     // ADR 0011 D154
-    @State private var scrolling = Scrolling()
+    @State private var scrolling = DayTracker()
     // ADR 0011 D155
     @FocusState private var listFocused: Bool
 
@@ -200,19 +200,20 @@ struct HistoryView: View {
     }
 
     private func rowVisibility(_ id: HistoryRow.ID, isVisible: Bool) {
-        let top = scrolling.days.row(id, isVisible: isVisible, in: model.filteredRows)
-        if let top { model.show(day: top.startedAt, scroll: false) }
+        follow(scrolling.row(id, isVisible: isVisible, in: model.filteredRows))
     }
 
     private func listScrolled() {
-        if let top = scrolling.days.listScrolled(in: model.filteredRows) {
-            model.show(day: top.startedAt, scroll: false)
-        }
+        follow(scrolling.listScrolled(in: model.filteredRows))
+    }
+
+    private func follow(_ top: HistoryRow?) {
+        if let top { model.show(day: top.startedAt, scroll: false) }
     }
 
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
-        scrolling.days.headerScrolled()
+        scrolling.headerScrolled()
         // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true
@@ -220,12 +221,9 @@ struct HistoryView: View {
             switch request {
             case .day(let day):
                 // ADR 0011 D162
-                if day == model.sections.first?.day {
-                    if let first = model.sections.first?.rows.first {
-                        proxy.scrollTo(HistoryEntry.take(first).id, anchor: .top)
-                    } else {
-                        proxy.scrollTo(Self.top(of: day), anchor: .top)
-                    }
+                if let newest = model.sections.first, newest.day == day {
+                    let top = newest.rows.first?.id.uuidString ?? Self.top(of: day)
+                    proxy.scrollTo(top, anchor: .top)
                 } else {
                     proxy.scrollTo(day, anchor: .top)
                 }
@@ -297,10 +295,5 @@ struct HistoryView: View {
         let ids: Set<HistoryRow.ID>
 
         var id: Self { self }
-    }
-
-    // ADR 0011 D166
-    private final class Scrolling {
-        var days = DayTracker()
     }
 }

@@ -104,7 +104,7 @@ The stored trace: one byte per 80 ms bucket.
 
 ### D17. Older takes have no microphone name
 
-Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphone)
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneLabel)
 
 The microphone's name; nil for takes saved before it was kept.
 

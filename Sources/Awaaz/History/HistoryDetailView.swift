@@ -47,9 +47,7 @@ struct HistoryDetailView: View {
                         .transition(.opacity)
                 }
             }
-            if let heard = HistoryHeard(row: row) {
-                heard
-            }
+            HistoryHeard(row: row)
             audioBar
             // ADR 0011 D129
             ViewThatFits(in: .horizontal) {
@@ -164,9 +162,7 @@ struct HistoryDetailView: View {
 
     private var audioBar: some View {
         HStack(spacing: Brand.Spacing.md) {
-            Button {
-                toggle()
-            } label: {
+            Button(action: toggle) {
                 Image(systemName: isPlaying ? Brand.Symbol.pause : Brand.Symbol.play)
                     .font(.system(size: Brand.Journal.playGlyph))
                     .foregroundStyle(Brand.Color.textPrimary)

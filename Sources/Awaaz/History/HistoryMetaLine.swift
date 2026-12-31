@@ -1,3 +1,4 @@
+import AwaazCore
 import SwiftUI
 
 struct HistoryMetaLine: View {
@@ -12,8 +13,10 @@ struct HistoryMetaLine: View {
                 .help(row.windowTitle ?? row.appLabel)
                 .accessibilityIdentifier(isOpen ? "takes.detail.app" : "")
             Text(row.durationLabel)
-            if let badge = row.mode.badge {
-                Text(badge)
+            switch row.mode {
+            case .dictate: EmptyView()
+            case .raw: Text("Raw")
+            case .rewrite: Text("Rewrite")
             }
             if let symbol = row.microphoneSymbol, let label = row.microphoneLabel {
                 Image(systemName: symbol)

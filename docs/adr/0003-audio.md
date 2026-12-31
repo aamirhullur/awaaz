@@ -8,7 +8,7 @@ Context: How AwaazAudio opens the microphone, follows devices, bridges a Bluetoo
 
 ### D1. Bridge: Mac mic covers a Bluetooth start
 
-Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.bridged)
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneLabel)
 
 How much of the start the Mac's microphone carried for a Bluetooth headset; nil when no bridge ran.
 

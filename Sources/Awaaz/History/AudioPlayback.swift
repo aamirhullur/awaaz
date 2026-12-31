@@ -27,30 +27,29 @@ final class AudioPlayback {
     }
 
     func toggle(take id: UUID, audio: () throws -> Data) throws {
-        if takeID == id, let player {
-            if player.isPlaying {
-                pause()
-            } else {
-                resume()
-            }
-            return
+        if takeID != id { try load(id, audio: audio) }
+        guard let player else { return }
+        if player.isPlaying {
+            player.pause()
+            hold(player)
+        } else {
+            player.play()
+            isPlaying = player.isPlaying
         }
-        try play(take: id, audio: audio)
     }
 
-    private func play(take id: UUID, audio: () throws -> Data) throws {
+    private func load(_ id: UUID, audio: () throws -> Data) throws {
         stop()
         weak var made: (any Player)?
         let player = try makePlayer(try audio()) { [weak self] in
             guard let self, let made, made === self.player else { return }
-            finished()
+            isPlaying = false
+            position = 0
         }
         made = player
         self.player = player
         takeID = id
         duration = player.duration
-        position = 0
-        resume()
     }
 
     func seek(to fraction: Double) {
@@ -68,27 +67,13 @@ final class AudioPlayback {
         duration = 0
     }
 
-    private func pause() {
-        guard let player else { return }
-        player.pause()
-        position = player.currentTime
-        isPlaying = false
-    }
-
-    private func resume() {
-        guard let player else { return }
-        player.play()
-        isPlaying = player.isPlaying
-    }
-
     func reconcile() {
         guard isPlaying, let player, !player.isPlaying else { return }
-        position = player.currentTime
-        isPlaying = false
+        hold(player)
     }
 
-    private func finished() {
+    private func hold(_ player: any Player) {
+        position = player.currentTime
         isPlaying = false
-        position = 0
     }
 }

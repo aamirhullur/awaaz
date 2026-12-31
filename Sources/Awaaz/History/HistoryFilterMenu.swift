@@ -44,9 +44,8 @@ struct HistoryFilterMenu: View {
                 "takes.chip." + chip.accessibilityKey)
             menu.addItem(item)
         }
-        let below = view.isFlipped ? view.bounds.maxY + Brand.Spacing.xs : -Brand.Spacing.xs
         // ADR 0012 D69
-        ModalLoop.show(menu, at: NSPoint(x: 0, y: below), in: view)
+        ModalLoop.show(menu, at: NSPoint(x: 0, y: -Brand.Spacing.xs), in: view)
     }
 }
 

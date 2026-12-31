@@ -65,7 +65,7 @@ struct HistoryJournalHeader: View {
     }
 
     private var meta: String {
-        guard model.isSearching else { return model.stats.metaLine }
+        guard model.isSearching else { return model.dayMeta }
         let count = model.filteredRows.count
         let results = count == 1 ? "1 result" : "\(count) results"
         return model.searchIsSlow ? "\(results) so far" : results

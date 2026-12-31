@@ -95,23 +95,15 @@ final class HistoryModel {
         if let dayObserver { center.removeObserver(dayObserver) }
     }
 
-    func reload() {
-        reload(restoring: [])
-    }
-
-    private func reload(restoring restored: [HistoryRow.ID]) {
+    func reload(restoring restored: [HistoryRow.ID] = []) {
         guard let store else {
-            hasStoredHistory = false
-            hasOlder = false
-            find()
-            rows = []
-            outcomes = [:]
+            forgetRows()
             todayStats = nil
             weekStats = nil
             return
         }
         wholeReadDay = nil
-        do {
+        attempt("History could not be read") {
             hasStoredHistory = try store.hasHistory()
             today = calendar.startOfDay(for: AppClock.now)
             let deep = try store.takes(since: min(depth ?? today, today))
@@ -125,14 +117,21 @@ final class HistoryModel {
             rows = records.map(HistoryRow.init)
             find()
             try readStats(from: store)
-            outcomes = Dictionary(
-                grouping: try store.fixOutcomes(takes: (rows + found).map(\.id)), by: \.takeID)
+            outcomes = Self.byTake(try store.fixOutcomes(takes: (rows + found).map(\.id)))
             error = nil
             selection = selection.filter { row(for: $0) != nil }
             wholeReadDay = today
-        } catch {
-            fail("History could not be read", error)
         }
+    }
+
+    private func forgetRows() {
+        hasStoredHistory = false
+        depth = nil
+        hasOlder = false
+        find()
+        rows = []
+        outcomes = [:]
+        selection = []
     }
 
     // ADR 0011 D143
@@ -150,8 +149,7 @@ final class HistoryModel {
         guard records.contains(where: { $0.id == id }),
             try store.countTakes(since: oldest) == rows.count - known + records.count
         else { return false }
-        let fixes = Dictionary(
-            grouping: try store.fixOutcomes(takes: records.map(\.id)), by: \.takeID)
+        let fixes = Self.byTake(try store.fixOutcomes(takes: records.map(\.id)))
         hasOlder = try !store.takes(limit: 1, before: oldest).isEmpty
         try readStats(from: store)
         derivesFrom = calendar.startOfDay(for: newest)
@@ -168,11 +166,7 @@ final class HistoryModel {
         today = calendar.startOfDay(for: AppClock.now)
         derive()
         guard let store else { return }
-        do {
-            try readStats(from: store)
-        } catch {
-            fail("History could not be read", error)
-        }
+        attempt("History could not be read") { try readStats(from: store) }
     }
 
     func loadOlder() {
@@ -187,13 +181,11 @@ final class HistoryModel {
             return
         }
         guard hasOlder, let store, let oldest = rows.last else { return }
-        do {
+        attempt("History could not be read") {
             guard let last = try store.takes(limit: Self.limit, before: oldest.startedAt).last
             else { return }
             depth = last.startedAt
             reload()
-        } catch {
-            fail("History could not be read", error)
         }
     }
 
@@ -205,20 +197,29 @@ final class HistoryModel {
         rows.filter { calendar.isDate($0.startedAt, inSameDayAs: shownDay) }.reversed()
     }
 
-    var stats: HistoryDayStats {
-        HistoryDayStats(shownRows)
+    var dayMeta: String {
+        let day = shownRows
+        let words = day.reduce(0) { $0 + $1.wordCount }
+        let speaking: Duration = day.reduce(.zero) { $0 + $1.duration }
+        let seconds = Int(speaking.seconds.rounded())
+        let minutes = seconds >= 60 ? ["\(seconds / 60) min"] : []
+        let rest = seconds % 60 > 0 || minutes.isEmpty ? ["\(seconds % 60) s"] : []
+        let length = (minutes + rest).joined(separator: " ")
+        return
+            "\(Self.counted(day.count, "take")), \(Self.counted(words, "word")), \(length) of speaking"
+    }
+
+    private static func counted(_ count: Int, _ noun: String) -> String {
+        count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
     }
 
     // ADR 0011 D145
     var chips: [HistoryChip] {
         let day = shownRows
-        var counts: [String: Int] = [:]
-        for row in day {
-            counts[row.appLabel, default: 0] += 1
-        }
-        var chips = counts.sorted { lhs, rhs in
-            lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key
-        }.map { HistoryChip(filter: .app($0.key), count: $0.value) }
+        let counts = Dictionary(grouping: day, by: \.appLabel).mapValues(\.count)
+        var chips = [HistoryChip(filter: .all, count: day.count)]
+        chips += counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            .map { HistoryChip(filter: .app($0.key), count: $0.value) }
         if case .app(let label) = filter, counts[label] == nil {
             chips.append(HistoryChip(filter: filter, count: 0))
         }
@@ -226,7 +227,7 @@ final class HistoryModel {
         if missed > 0 || filter == .missed {
             chips.append(HistoryChip(filter: .missed, count: missed))
         }
-        return [HistoryChip(filter: .all, count: day.count)] + chips
+        return chips
     }
 
     // ADR 0011 D146
@@ -236,9 +237,8 @@ final class HistoryModel {
 
     var shownDayTitle: String {
         let date = shownDay.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        if isToday(shownDay) { return "Today, \(date)" }
-        if isYesterday(shownDay) { return "Yesterday, \(date)" }
-        return date
+        let title = title(for: shownDay)
+        return title == date ? date : "\(title), \(date)"
     }
 
     var canShowNextDay: Bool {
@@ -271,8 +271,7 @@ final class HistoryModel {
     }
 
     var nearestDayWithTakes: Date? {
-        let days = Set(rows.map { calendar.startOfDay(for: $0.startedAt) })
-        return days.min {
+        rows.map { calendar.startOfDay(for: $0.startedAt) }.min {
             abs($0.timeIntervalSince(shownDay)) < abs($1.timeIntervalSince(shownDay))
         }
     }
@@ -301,10 +300,14 @@ final class HistoryModel {
         }
     }
 
-    func focusText(of id: HistoryRow.ID) {
+    func open(_ id: HistoryRow.ID) {
         query = ""
         filter = .all
         select(id, scroll: true)
+    }
+
+    func focusText(of id: HistoryRow.ID) {
+        open(id)
         textFocusRequest = id
     }
 
@@ -332,8 +335,7 @@ final class HistoryModel {
         var failure: (any Error)?
         do {
             // ADR 0011 D149
-            let outcomes = Dictionary(
-                grouping: try store.fixOutcomes(takes: Array(ids)), by: \.takeID)
+            let outcomes = Self.byTake(try store.fixOutcomes(takes: Array(ids)))
             let pending = Dictionary(
                 grouping: try store.pendingFixes(takes: Array(ids)), by: \.takeID)
             // ADR 0007 D125
@@ -407,13 +409,7 @@ final class HistoryModel {
         // ADR 0007 D108
         do {
             try store.deleteHistory()
-            hasStoredHistory = false
-            depth = nil
-            hasOlder = false
-            find()
-            rows = []
-            outcomes = [:]
-            selection = []
+            forgetRows()
             try readStats(from: store)
             error = nil
         } catch {
@@ -447,24 +443,20 @@ final class HistoryModel {
 
     func export(ids: [HistoryRow.ID], to folder: URL) {
         guard let store else { return }
-        do {
+        attempt("The export failed") {
             let target = try Exporter(store: store).export(ids: ids, to: folder)
             error = nil
             Logger.app.info("exported \(ids.count) takes to \(target.path)")
-        } catch {
-            fail("The export failed", error)
         }
     }
 
     func setFinalText(id: HistoryRow.ID, text: String) {
         guard let store else { return }
-        do {
+        attempt("The fix could not be saved") {
             try store.update(id: id, finalText: text)
             error = nil
             // ADR 0011 D150
             reload()
-        } catch {
-            fail("The fix could not be saved", error)
         }
     }
 
@@ -483,11 +475,8 @@ final class HistoryModel {
         pastingAgain = nil
         reload()
         noteReset?.cancel()
-        guard let caption = outcome.caption else {
-            pasteAgainNote = nil
-            return
-        }
-        pasteAgainNote = PasteAgainNote(take: id, caption: caption)
+        pasteAgainNote = outcome.caption.map { PasteAgainNote(take: id, caption: $0) }
+        guard pasteAgainNote != nil else { return }
         noteReset = Task { [weak self] in
             try? await Task.sleep(for: Brand.Timing.pasteAgainNoteHold)
             guard !Task.isCancelled else { return }
@@ -498,32 +487,21 @@ final class HistoryModel {
     // ADR 0007 D108
     func exportAll(
         to folder: URL,
-        using export: @escaping @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
+        using export: @escaping @Sendable (TakeStore, URL) throws -> URL = {
+            try Exporter(store: $0).exportAll(to: $1)
+        }
     ) async {
         guard let store, !isExportingAll, !isDeletingAll else { return }
         isExportingAll = true
         defer { isExportingAll = false }
         do {
-            let target = try await Self.exportAll(from: store, to: folder, using: export)
+            // ADR 0012 D75
+            let target = try await store.onQueue { store in try export(store, folder) }
             error = nil
             Logger.app.info("exported all history to \(target.path)")
         } catch {
             fail("The export failed", error)
         }
-    }
-
-    // ADR 0012 D75
-    private static func exportAll(
-        from store: TakeStore, to folder: URL,
-        using export: @escaping @Sendable (TakeStore, URL) throws -> URL
-    ) async throws -> URL {
-        try await store.onQueue { store in try export(store, folder) }
-    }
-
-    private nonisolated static func writeArchive(
-        from store: TakeStore, to folder: URL
-    ) throws -> URL {
-        try Exporter(store: store).exportAll(to: folder)
     }
 
     private func derive() {
@@ -536,21 +514,12 @@ final class HistoryModel {
         if listed != filteredRows {
             filteredRows = listed
         }
-        var days: [(day: Date, rows: [HistoryRow])] = []
-        for row in filtered {
-            let day = calendar.startOfDay(for: row.startedAt)
-            if days.last?.day == day {
-                days[days.count - 1].rows.append(row)
-            } else {
-                days.append((day, [row]))
-            }
+        var days = Dictionary(grouping: filtered) { calendar.startOfDay(for: $0.startedAt) }
+        if query.isEmpty, shownDay >= derivesFrom {
+            days[shownDay, default: []] += []
         }
-        if query.isEmpty, shownDay >= derivesFrom, !days.contains(where: { $0.day == shownDay }) {
-            let index = days.firstIndex { $0.day < shownDay } ?? days.endIndex
-            days.insert((shownDay, []), at: index)
-        }
-        let derived = days.map {
-            HistorySection(day: $0.day, title: title(for: $0.day), rows: $0.rows)
+        let derived = days.sorted { $0.key > $1.key }.map { day, rows in
+            HistorySection(day: day, title: title(for: day), rows: rows)
         }
         let sections = derived + self.sections.drop { $0.day >= derivesFrom }
         let showsQuiet = filter == .all && query.isEmpty
@@ -590,7 +559,7 @@ final class HistoryModel {
                 let ids = matches.prefix(limit).map(\.id)
                 let read = try await store.onQueue { store in try store.fixOutcomes(takes: ids) }
                 guard !Task.isCancelled else { return }
-                outcomes.merge(Dictionary(grouping: read, by: \.takeID)) { _, new in new }
+                outcomes.merge(Self.byTake(read)) { _, new in new }
                 list(
                     matches.prefix(limit).map(HistoryRow.init), for: query,
                     hasOlder: matches.count > limit)
@@ -604,7 +573,7 @@ final class HistoryModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                list(found.filter { Self.holds($0, query) }, for: query)
+                narrow(to: query)
                 fail("History could not be read", error)
             }
             slowSearch?.cancel()
@@ -613,9 +582,13 @@ final class HistoryModel {
         slowSearch = Task {
             try? await Task.sleep(for: Brand.Timing.searchIsSlow)
             guard !Task.isCancelled else { return }
-            list(found.filter { Self.holds($0, query) }, for: query)
+            narrow(to: query)
             searchIsSlow = true
         }
+    }
+
+    private func narrow(to query: String) {
+        list(found.filter { Self.holds($0, query) }, for: query)
     }
 
     // ADR 0011 D144
@@ -651,12 +624,13 @@ final class HistoryModel {
 
     private func readStats(from store: TakeStore) throws {
         let now = AppClock.now
-        todayStats = try calendar.dateInterval(of: .day, for: now).map {
-            try store.stats(from: $0.start, to: $0.end, calendar: calendar)
+        func stats(of span: Calendar.Component) throws -> TakeStats? {
+            try calendar.dateInterval(of: span, for: now).map {
+                try store.stats(from: $0.start, to: $0.end, calendar: calendar)
+            }
         }
-        weekStats = try calendar.dateInterval(of: .weekOfYear, for: now).map {
-            try store.stats(from: $0.start, to: $0.end, calendar: calendar)
-        }
+        todayStats = try stats(of: .day)
+        weekStats = try stats(of: .weekOfYear)
     }
 
     private func selectionChanged(from previous: Set<HistoryRow.ID>) {
@@ -665,15 +639,23 @@ final class HistoryModel {
     }
 
     private static func matches(_ row: HistoryRow, _ query: String) -> Bool {
-        guard !query.isEmpty else { return true }
-        return row.finalText.localizedCaseInsensitiveContains(query)
-            || row.rawText.localizedCaseInsensitiveContains(query)
-            || row.appLabel.localizedCaseInsensitiveContains(query)
+        query.isEmpty
+            || [row.finalText, row.rawText, row.appLabel].contains {
+                $0.localizedCaseInsensitiveContains(query)
+            }
     }
 
     // ADR 0007 D99
     private static func holds(_ row: HistoryRow, _ query: String) -> Bool {
         [row.finalText, row.rawText, row.appName ?? ""].contains { TakeStore.holds($0, query) }
+    }
+
+    private static func byTake(_ outcomes: [FixOutcome]) -> [HistoryRow.ID: [FixOutcome]] {
+        Dictionary(grouping: outcomes, by: \.takeID)
+    }
+
+    private func attempt(_ what: String, _ work: () throws -> Void) {
+        do { try work() } catch { fail(what, error) }
     }
 
     private func fail(_ what: String, _ error: any Error) {
@@ -683,16 +665,5 @@ final class HistoryModel {
 
     private func title(for day: Date) -> String {
         HistorySection.title(for: day, today: today, calendar: calendar)
-    }
-
-    private func isToday(_ day: Date) -> Bool {
-        calendar.isDate(day, inSameDayAs: today)
-    }
-
-    private func isYesterday(_ day: Date) -> Bool {
-        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else {
-            return false
-        }
-        return calendar.isDate(day, inSameDayAs: yesterday)
     }
 }
