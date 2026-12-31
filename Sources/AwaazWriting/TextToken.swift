@@ -8,7 +8,14 @@ extension Character {
 struct TextToken {
     let text: Substring
     let isWord: Bool
+    // ADR 0009 D76
     let range: Range<Int>
+
+    var string: String { String(text) }
+
+    static func words(in text: String) -> [TextToken] {
+        tokenize(text[...]).filter(\.isWord)
+    }
 
     static func tokenize(_ text: Substring) -> [TextToken] {
         var tokens: [TextToken] = []

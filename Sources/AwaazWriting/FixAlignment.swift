@@ -1,11 +1,5 @@
 // ADR 0009 D75
 struct FixAlignment {
-    // ADR 0009 D76
-    struct Word: Equatable {
-        let text: String
-        let range: Range<Int>
-    }
-
     // ADR 0009 D77
     struct Hunk: Equatable {
         let before: Range<Int>
@@ -14,12 +8,6 @@ struct FixAlignment {
 
     // ADR 0009 D78
     static let mostCells = 1_000_000
-
-    static func words(in text: String) -> [Word] {
-        TextToken.tokenize(text[...]).filter(\.isWord).map {
-            Word(text: String($0.text), range: $0.range)
-        }
-    }
 
     // ADR 0009 D79
     static func hunks(_ before: [String], _ after: [String]) -> [Hunk]? {

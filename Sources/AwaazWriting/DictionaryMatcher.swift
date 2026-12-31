@@ -234,16 +234,14 @@ public struct DictionaryMatcher: Sendable {
 
     // ADR 0008 D130
     private static func standsAlone(_ range: ClosedRange<Int>, in passage: Passage) -> Bool {
-        var neighbors: [(word: Int, separator: Substring)] = []
-        if range.lowerBound > 0 {
-            let before = range.lowerBound - 1
-            neighbors.append((before, passage.separator(after: before)))
-        }
-        if range.upperBound + 1 < passage.words.count {
-            neighbors.append((range.upperBound + 1, passage.separator(after: range.upperBound)))
-        }
-        return neighbors.allSatisfy { word, separator in
+        let sides = [
+            (word: range.lowerBound - 1, gap: range.lowerBound - 1),
+            (word: range.upperBound + 1, gap: range.upperBound),
+        ]
+        return sides.allSatisfy { word, gap in
+            guard passage.words.indices.contains(word) else { return true }
             let neighbor = passage.words[word]
+            let separator = passage.separator(after: gap)
             if joins(separator), neighbor.isCapitals, neighbor.letters.count == 1 { return false }
             return separator.contains(where: \.isWhitespace)
                 || !(neighbor.letters.contains(where: \.isNumber)
@@ -540,7 +538,7 @@ public struct DictionaryMatcher: Sendable {
         !joins(separator) && !separator.contains(where: \.isWhitespace)
     }
 
-    private static func miss(_ heard: String, _ form: String) -> (edits: Int, distance: Double) {
+    static func miss(_ heard: String, _ form: String) -> (edits: Int, distance: Double) {
         let edits = editDistance(heard, form)
         return (edits, Double(edits) / Double(max(heard.count, form.count)))
     }

@@ -458,7 +458,7 @@ The words of a region of text before and after the person edited it, lined up wo
 
 ### D76. Alignment word offsets UTF-16
 
-Where: `Sources/AwaazWriting/FixAlignment.swift` (Word)
+Where: `Sources/AwaazWriting/TextToken.swift` (TextToken.range)
 
 One word of a text and where it sits, in UTF-16 code units.
 

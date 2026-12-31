@@ -39,7 +39,7 @@ enum ProtectedTokens {
 
     static func words(in text: String) -> [String] {
         let straight = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        return TextToken.tokenize(straight[...]).filter(\.isWord).map { String($0.text) }
+        return TextToken.words(in: straight).map(\.string)
     }
 }
 

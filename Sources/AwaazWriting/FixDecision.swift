@@ -132,36 +132,11 @@ public enum FixRejection: Sendable, Equatable {
 
     /// A short stable name for the reason, for the Dev log.
     public var code: String {
-        switch self {
-        case .notEnglish: "not-english"
-        case .fallbackEngine: "fallback-engine"
-        case .writingMode: "writing-mode"
-        case .unchanged: "unchanged"
-        case .provenanceMismatch: "provenance-mismatch"
-        case .tooManyChanges: "too-many-changes"
-        case .tooMuchChanged: "too-much-changed"
-        case .notASubstitution: "not-a-substitution"
-        case .tooManyWords: "too-many-words"
-        case .formattingOnly: "formatting-only"
-        case .snippet: "snippet"
-        case .notHeardTogether: "not-heard-together"
-        case .ruleCaseOnly: "rule-case-only"
-        case .otherScript: "other-script"
-        case .addWrittenAsWord(_, let cause): "add-written-as-word.\(cause.rawValue)"
-        case .commonHeard: "common-heard"
-        case .digits: "digits"
-        case .caseOnlyCommon: "case-only-common"
-        case .everydayWritten: "everyday-written"
-        case .soundsDifferent: "sounds-different"
-        case .noSound: "no-sound"
-        case .typo: "typo"
-        case .neverLearn: "never-learn"
-        case .typedRule: "typed-rule"
-        case .alreadyLearned: "already-learned"
-        case .writtenIsHeardSide: "written-is-heard-side"
-        case .snippetTrigger: "snippet-trigger"
-        case .blastRadius: "blast-radius"
+        if case .addWrittenAsWord(_, let cause) = self {
+            return "add-written-as-word.\(cause.rawValue)"
         }
+        return "\(self)".prefix { $0 != "(" }
+            .map { $0.isUppercase ? "-\($0.lowercased())" : "\($0)" }.joined()
     }
 }
 

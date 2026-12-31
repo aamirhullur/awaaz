@@ -101,7 +101,7 @@ public struct ScreenWords: Sendable, Equatable {
     public init(known names: [String], adding screen: ScreenWords = ScreenWords()) {
         var known = screen.known
         for name in names {
-            for token in TextToken.tokenize(name[...]) where token.isWord {
+            for token in TextToken.words(in: name) {
                 let word = String(Self.withoutPossessive(token.text))
                 guard word.contains(where: \.isLetter),
                     !known.contains(where: { $0.lowercased() == word.lowercased() })
