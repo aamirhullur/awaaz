@@ -58,9 +58,9 @@ enum CentroidLinkage {
             halfNorms = []
             for row in 0..<n { halfNorms.append(Self.halfNorm(rows, row, d)) }
             // ADR 0016 D32
-            slack =
-                4 * Float(d + 8)
-                * (Float.ulpOfOne * (halfNorms.max() ?? 0) + 4 * Float.leastNormalMagnitude)
+            let longest = halfNorms.max() ?? 0
+            let unit = Float.ulpOfOne * longest + 4 * Float.leastNormalMagnitude
+            slack = 4 * Float(d + 8) * unit
             neighbor = [Int](repeating: 0, count: 2 * n - 1)
             minDistance = [Double](repeating: 0, count: 2 * n - 1)
             heapSize = n - 1
@@ -94,13 +94,11 @@ enum CentroidLinkage {
         /// of the nearest, given the products of those places with a point from `first` on. A
         /// distance that is no number is close.
         func close(_ products: [Float], from first: Int = 0, count: Int) -> [Int] {
-            var least = Float.infinity
-            for place in 0..<count where isActive[nodes[place]] {
-                least = min(least, halfNorms[place] - products[first + place])
-            }
-            let limit = least + slack
+            let halves: [Float] = vDSP.subtract(
+                halfNorms[..<count], products[first..<first + count])
+            let limit = vDSP.minimum(halves) + slack
             return (0..<count).filter { place in
-                !(halfNorms[place] - products[first + place] > limit) && isActive[nodes[place]]
+                !(halves[place] > limit) && isActive[nodes[place]]
             }.map { nodes[$0] }
         }
 
@@ -162,6 +160,9 @@ enum CentroidLinkage {
             rows.append(contentsOf: points[(node * d)...].lazy.map { Float($0) })
             halfNorms.append(Self.halfNorm(rows, nodes.count - 1, d))
             // ADR 0016 D32
+            for place in nodes.indices where !isActive[nodes[place]] {
+                halfNorms[place] = .infinity
+            }
             let active = 2 * n - members.count
             guard active * 8 < nodes.count * 7 else { return }
             let kept = nodes.indices.filter { isActive[nodes[$0]] }
