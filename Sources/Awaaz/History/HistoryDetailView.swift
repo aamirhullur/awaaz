@@ -124,27 +124,19 @@ struct HistoryDetailView: View {
     }
 
     private func perform(_ action: TakeLine.Action) {
-        let vocabulary = appState.vocabulary
         switch action {
         case .undoLearned(let spoken):
             appState.coordinator.learning.undoLearned(spoken: spoken)
-        case .setReplacement(let replacement):
-            vocabulary.setReplacement(spoken: replacement.spoken, written: replacement.written)
-        case .removeLearned(let spoken):
-            vocabulary.removeLearned(spoken: spoken)
-        case .removeTyped(let spoken):
-            vocabulary.removeReplacement(spoken: spoken)
-        case .removeWord(let word):
-            vocabulary.removeWord(word)
-        case .undoAddedWord(let word, let heard):
-            vocabulary.undoAddedWord(word, heard: heard)
+        case .edit(let edit):
+            appState.vocabulary.apply([edit])
         }
     }
 
     private func fix(_ fix: FixAWord, always: Bool) {
         if always, let replacement = fix.replacement {
-            appState.vocabulary.setReplacement(
-                spoken: replacement.spoken, written: replacement.written)
+            appState.vocabulary.apply([
+                .setReplacement(spoken: replacement.spoken, written: replacement.written)
+            ])
         }
         model.setFinalText(id: row.id, text: fix.fixedText)
         withAnimation(Brand.Motion.fade) {

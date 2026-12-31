@@ -236,7 +236,8 @@ extension HotkeyTakeTests {
         }
         try await withRig { rig in
             rig.vocabulary.store = rig.store
-            rig.vocabulary.setReplacement(spoken: "hello there", written: "General Kenobi")
+            rig.vocabulary.apply([.setReplacement(spoken: "hello there", written: "General Kenobi")]
+            )
             let shaped = try await rig.coordinator.hear(
                 audio: file, locale: Self.english, shaped: true
             ) { _ in }.get()

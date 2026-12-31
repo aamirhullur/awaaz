@@ -7,11 +7,7 @@ import Foundation
 struct TakeLine: Equatable, Identifiable {
     enum Action: Equatable {
         case undoLearned(spoken: String)
-        case setReplacement(Replacement)
-        case removeLearned(spoken: String)
-        case removeTyped(spoken: String)
-        case removeWord(String)
-        case undoAddedWord(String, heard: String)
+        case edit(DictionaryRows.Edit)
     }
 
     let id: Int
@@ -95,7 +91,7 @@ struct TakeLine: Equatable, Identifiable {
             else { return nil }
             let always = (
                 "Always write \(written)",
-                Action.setReplacement(Replacement(spoken: spoken, written: written))
+                Action.edit(.setReplacement(spoken: spoken, written: written))
             )
             // ADR 0009 D48
             if outcome.noticed { return ("\(written) is in your Dictionary as a word.", always) }
@@ -108,7 +104,7 @@ struct TakeLine: Equatable, Identifiable {
             )
         case .addedDigitWord:
             guard words.contains(written) else { return nil }
-            let undo = ("Undo", Action.undoAddedWord(written, heard: spoken))
+            let undo = ("Undo", Action.edit(.undoAddedWord(written, heard: spoken)))
             if outcome.noticed { return ("\(written) is in your Dictionary as a word.", undo) }
             return (
                 "You changed this to \(outcome.typed) after it was pasted. \(written) is in your Dictionary as a word.",
@@ -123,7 +119,7 @@ struct TakeLine: Equatable, Identifiable {
             guard rules.isEmpty else { return nil }
             return (
                 "You changed \(written) back in \(times(outcome.reverts)) takes, so \(spoken) to \(written) is out of your Dictionary.",
-                ("Add it back", .setReplacement(Replacement(spoken: spoken, written: written)))
+                ("Add it back", .edit(.setReplacement(spoken: spoken, written: written)))
             )
         }
     }
@@ -150,13 +146,14 @@ struct TakeLine: Equatable, Identifiable {
                 "\(lead), \(FixLearning.origin(of: record))",
                 (
                     "Remove",
-                    record.origin == .learned
-                        ? .removeLearned(spoken: spoken) : .removeTyped(spoken: spoken)
+                    .edit(
+                        record.origin == .learned
+                            ? .removeLearned(spoken: spoken) : .removeReplacement(spoken: spoken))
                 )
             )
         }
         if case .matcher(let term) = change.origin, words.contains(term) {
-            return ("\(lead), a word in your Dictionary", ("Remove", .removeWord(term)))
+            return ("\(lead), a word in your Dictionary", ("Remove", .edit(.removeWord(term))))
         }
         return ("\(lead), no longer in your Dictionary", nil)
     }

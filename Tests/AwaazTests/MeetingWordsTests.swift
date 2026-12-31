@@ -604,8 +604,9 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             call.rig.vocabulary.store = call.rig.store
             call.rig.vocabulary.apply([.addWord("Benkat")])
-            call.rig.vocabulary.setReplacement(
-                spoken: "shared the deck", written: "sent the slides")
+            call.rig.vocabulary.apply([
+                .setReplacement(spoken: "shared the deck", written: "sent the slides")
+            ])
             twoLines(call)
             try await call.start()
             call.play(through: 10.5)

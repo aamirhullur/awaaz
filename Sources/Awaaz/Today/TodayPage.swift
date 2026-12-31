@@ -93,7 +93,7 @@ struct TodayPage: View {
         VStack(alignment: .leading, spacing: 0) {
             TodayLearnedList(
                 words: summary.learned, openDictionary: { appState.page = .dictionary },
-                undo: { appState.vocabulary.removeLearned(spoken: $0.heard) })
+                undo: { appState.vocabulary.apply([.removeLearned(spoken: $0.heard)]) })
             if !summary.week.isEmpty {
                 TodayWeekList(facts: summary.week)
                     .padding(.top, Brand.Today.weekTop)

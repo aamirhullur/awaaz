@@ -21,8 +21,35 @@ enum DictionaryRows {
         case setReplacement(spoken: String, written: String)
         case removeReplacement(spoken: String)
         case removeLearned(spoken: String)
+        case removeNeverLearn(NeverLearnPair)
+        // ADR 0009 D63
+        case removeAllLearned
+        // ADR 0009 D62
+        case undoAddedWord(String, heard: String)
         case setSnippet(trigger: String, text: String)
         case removeSnippet(trigger: String)
+
+        func apply(to store: TakeStore) throws {
+            switch self {
+            case .addWord(let word): try store.addWord(word)
+            case .removeWord(let word): try store.removeWord(word)
+            case .removeLearnedWord(let word): try store.removeLearnedWord(word)
+            case .setReplacement(let spoken, let written):
+                let row = DictionaryRow(heard: spoken, written: written).trimmed
+                guard !row.heard.isEmpty, !row.written.isEmpty else { return }
+                try store.setReplacement(Replacement(spoken: row.heard, written: row.written))
+            case .removeReplacement(let spoken): try store.removeReplacement(spoken: spoken)
+            case .removeLearned(let spoken):
+                try store.removeReplacement(spoken: spoken, neverLearn: true)
+            case .removeNeverLearn(let pair):
+                try store.removeNeverLearn(heard: pair.heard, written: pair.written)
+            case .removeAllLearned: try store.removeLearnedReplacements()
+            case .undoAddedWord(let word, let heard): try store.undoAddedWord(word, heard: heard)
+            case .setSnippet(let trigger, let text):
+                try store.setSnippet(Snippet(trigger: trigger, text: text))
+            case .removeSnippet(let trigger): try store.removeSnippet(trigger: trigger)
+            }
+        }
     }
 
     enum Tab: String, CaseIterable {
@@ -155,45 +182,37 @@ enum DictionaryRows {
     }
 
     // ADR 0008 D8
-    static func replacementEdits(
-        from old: DictionaryRow?, to edited: DictionaryRow, among rows: [DictionaryRow]
+    static func edits(
+        _ kind: DictionaryDraft.Kind, from old: DictionaryRow?, to edited: DictionaryRow,
+        among rows: [DictionaryRow]
     ) throws(Taken) -> [Edit] {
         let edited = edited.trimmed
         let new = DictionaryRow(
-            heard: edited.heard, written: edited.written.isEmpty ? edited.heard : edited.written)
-        guard !new.heard.isEmpty, !new.hasSameSides(as: old) else { return [] }
-        try refuseTaken(new.heard, old: old, among: rows)
-        let addition =
-            new.isWord
-            ? Edit.addWord(new.heard) : .setReplacement(spoken: new.heard, written: new.written)
-        guard let old, old.isWord || new.isWord || old.heard != new.heard else {
-            return [addition]
-        }
-        return removal(of: old, neverLearn: false) + [addition]
-    }
-
-    static func snippetEdits(
-        from old: DictionaryRow?, to edited: DictionaryRow, among rows: [DictionaryRow]
-    ) throws(Taken) -> [Edit] {
-        let new = edited.trimmed
+            heard: edited.heard,
+            written: kind == .replacement && edited.written.isEmpty ? edited.heard : edited.written)
         guard !new.heard.isEmpty, !new.written.isEmpty, !new.hasSameSides(as: old) else {
             return []
         }
-        try refuseTaken(new.heard, old: old, among: rows)
-        let addition = Edit.setSnippet(trigger: new.heard, text: new.written)
-        guard let old, old.heard != new.heard else { return [addition] }
-        return [.removeSnippet(trigger: old.heard), addition]
-    }
-
-    private static func refuseTaken(
-        _ heard: String, old: DictionaryRow?, among rows: [DictionaryRow]
-    ) throws(Taken) {
-        guard heard != old?.heard,
-            rows.contains(where: { $0.heard == heard && $0.id != old?.id })
-        else {
-            return
+        if new.heard != old?.heard,
+            rows.contains(where: { $0.heard == new.heard && $0.id != old?.id })
+        {
+            throw Taken(heard: new.heard)
         }
-        throw Taken(heard: heard)
+        switch kind {
+        case .replacement:
+            let addition =
+                new.isWord
+                ? Edit.addWord(new.heard)
+                : .setReplacement(spoken: new.heard, written: new.written)
+            guard let old, old.isWord || new.isWord || old.heard != new.heard else {
+                return [addition]
+            }
+            return removal(of: old, neverLearn: false) + [addition]
+        case .snippet:
+            let addition = Edit.setSnippet(trigger: new.heard, text: new.written)
+            guard let old, old.heard != new.heard else { return [addition] }
+            return [.removeSnippet(trigger: old.heard), addition]
+        }
     }
 
     // ADR 0008 D9

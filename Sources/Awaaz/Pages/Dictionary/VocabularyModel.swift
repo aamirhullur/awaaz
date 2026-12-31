@@ -56,51 +56,8 @@ final class VocabularyModel {
 
     func apply(_ edits: [DictionaryRows.Edit]) {
         for edit in edits {
-            switch edit {
-            case .addWord(let word): change { try $0.addWord(word) }
-            case .removeWord(let word): removeWord(word)
-            case .removeLearnedWord(let word): change { try $0.removeLearnedWord(word) }
-            case .setReplacement(let spoken, let written):
-                setReplacement(spoken: spoken, written: written)
-            case .removeReplacement(let spoken): removeReplacement(spoken: spoken)
-            case .removeLearned(let spoken): removeLearned(spoken: spoken)
-            case .setSnippet(let trigger, let text):
-                change { try $0.setSnippet(Snippet(trigger: trigger, text: text)) }
-            case .removeSnippet(let trigger): change { try $0.removeSnippet(trigger: trigger) }
-            }
+            change { try edit.apply(to: $0) }
         }
-    }
-
-    func removeWord(_ word: String) {
-        change { try $0.removeWord(word) }
-    }
-
-    // ADR 0009 D62
-    func undoAddedWord(_ word: String, heard: String) {
-        change { try $0.undoAddedWord(word, heard: heard) }
-    }
-
-    func setReplacement(spoken: String, written: String) {
-        let row = DictionaryRow(heard: spoken, written: written).trimmed
-        guard !row.heard.isEmpty, !row.written.isEmpty else { return }
-        change { try $0.setReplacement(Replacement(spoken: row.heard, written: row.written)) }
-    }
-
-    func removeReplacement(spoken: String) {
-        change { try $0.removeReplacement(spoken: spoken) }
-    }
-
-    func removeLearned(spoken: String) {
-        change { try $0.removeReplacement(spoken: spoken, neverLearn: true) }
-    }
-
-    func removeNeverLearn(_ pair: NeverLearnPair) {
-        change { try $0.removeNeverLearn(heard: pair.heard, written: pair.written) }
-    }
-
-    // ADR 0009 D63
-    func removeAllLearned() {
-        change { try $0.removeLearnedReplacements() }
     }
 
     private func change(_ edit: (TakeStore) throws -> Void) {

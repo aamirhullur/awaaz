@@ -51,13 +51,7 @@ struct DictionaryDraft: Equatable {
         let row = row
         guard !row.heard.isEmpty, !row.written.isEmpty else { return .failure(.incomplete) }
         do {
-            let edits =
-                switch kind {
-                case .replacement:
-                    try DictionaryRows.replacementEdits(from: original, to: row, among: rows)
-                case .snippet:
-                    try DictionaryRows.snippetEdits(from: original, to: row, among: rows)
-                }
+            let edits = try DictionaryRows.edits(kind, from: original, to: row, among: rows)
             return edits.isEmpty ? .failure(.unchanged) : .success(edits)
         } catch {
             return .failure(.taken(error.heard))

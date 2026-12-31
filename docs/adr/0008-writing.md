@@ -32,7 +32,7 @@ The Replacements table: every replacement and every word, sorted by the heard si
 
 ### D8. Replacement save refuses a taken heard side
 
-Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.replacementEdits)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.edits)
 
 What saving a Replacements row takes: `old` is the row as stored, nil for a new one, and `edited` the row as edited. Equal sides save as a word, an empty Written as side too; changing a row from one kind to the other removes the old entry. A row without a heard side is not saved. `rows` is the table as stored: a heard side that another row already has is refused, since the store would write over that row. Removing a learned row puts its pair on Never learn, an edit never does; a learned row saved with a new written side becomes the person's own.
 

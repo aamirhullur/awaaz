@@ -133,7 +133,7 @@ struct DictionaryPage: View {
                         trailing: .init(text: DictionaryRows.why(item.pair)),
                         removalHelp: "Remove the pair, so it can be learned again")
                 },
-                remove: { item in model.removeNeverLearn(item.pair) },
+                remove: { item in model.apply([.removeNeverLearn(item.pair)]) },
                 reveal: reveal)
         }
     }
@@ -178,7 +178,7 @@ struct DictionaryPage: View {
         .accessibilityIdentifier("dictionary.removeAllLearned")
         .awaazConfirmation(item: $removingAllLearned, confirmation: { $0 }) { _ in
             model.tab = .all
-            model.removeAllLearned()
+            model.apply([.removeAllLearned])
         }
     }
 

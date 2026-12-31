@@ -374,13 +374,13 @@ The Never learn list: the heard and written pairs learning from fixes never turn
 
 ### D62. Second undo of a pair means never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.undoAddedWord)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.Edit.undoAddedWord)
 
 Undoes a word a fix added for `heard`, as the notice's Undo does: the second undo of the same pair puts it on never learn.
 
 ### D63. Clean slate does not fill Never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.removeAllLearned)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.Edit.removeAllLearned)
 
 Removes every learned replacement and every word a fix added, a clean slate: none goes on never learn, so the same fixes can teach them again, and what the person typed stays.
 

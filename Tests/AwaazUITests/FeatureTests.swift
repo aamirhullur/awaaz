@@ -360,7 +360,7 @@ extension OffscreenUI {
                 let vocabulary = world.appState.vocabulary
                 let sheet = AwaazConfirmSheet(
                     confirmation: DictionaryPage.removeAllLearnedConfirmation(learnedCount: 3),
-                    confirm: vocabulary.removeAllLearned)
+                    confirm: { vocabulary.apply([.removeAllLearned]) })
                 try sheet.inspect()
                     .find(
                         viewWithAccessibilityIdentifier: "dictionary.removeAllLearned.sheet.confirm"
