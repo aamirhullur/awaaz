@@ -25,7 +25,7 @@ final class Presence {
     @ObservationIgnored private let defaults: UserDefaults
     // ADR 0013 D20
     @ObservationIgnored private let appliesPolicy: Bool
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var notices: Notices?
     // ADR 0010 D34
     @ObservationIgnored private weak var previousApp: NSRunningApplication?
     // ADR 0010 D35
@@ -46,22 +46,17 @@ final class Presence {
     }
 
     func start() {
-        guard observers.isEmpty else { return }
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
-            NSWindow.didBecomeKeyNotification,
-            NSWindow.didChangeOcclusionStateNotification,
-            NSWindow.didMiniaturizeNotification,
-            NSWindow.willCloseNotification,
-        ]
-        observers = names.map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let window = note.object as? NSWindow
-                let closing = note.name == NSWindow.willCloseNotification
-                MainActor.assumeIsolated {
-                    guard let window, Self.isReal(window) else { return }
-                    self?.windowsChanged(closing: closing ? window : nil)
-                }
+        guard notices == nil else { return }
+        let notices = Notices(queue: .main)
+        self.notices = notices
+        for name in [
+            NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+        ] {
+            notices.hear(name, reading: { $0.object as? NSWindow }) { [weak self] window in
+                guard Self.isReal(window) else { return }
+                self?.windowsChanged(
+                    closing: name == NSWindow.willCloseNotification ? window : nil)
             }
         }
         windowsChanged(closing: nil)

@@ -79,20 +79,11 @@ final class MeetingsModel {
     @ObservationIgnored private var version = 0
 
     private let calendar = AppClock.calendar
-    private let center: NotificationCenter
-    @ObservationIgnored private var dayObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let dayChanges: Notices
 
     init(center: NotificationCenter = .default) {
-        self.center = center
-        dayObserver = center.addObserver(
-            forName: .NSCalendarDayChanged, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dayChanged() }
-        }
-    }
-
-    isolated deinit {
-        if let dayObserver { center.removeObserver(dayObserver) }
+        dayChanges = Notices(in: center, queue: .main)
+        dayChanges.hear(.NSCalendarDayChanged) { [weak self] in self?.dayChanged() }
     }
 
     var hasMeetings: Bool { !rows.isEmpty }

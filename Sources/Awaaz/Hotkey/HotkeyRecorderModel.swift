@@ -12,7 +12,7 @@ final class HotkeyRecorderModel {
         let resumesHotkey: Bool
         let monitor: Any?
         // ADR 0004 D10
-        let resigned: any NSObjectProtocol
+        let resigned: Notices
     }
 
     private(set) var problem: String?
@@ -28,6 +28,8 @@ final class HotkeyRecorderModel {
         problem = nil
         let resumesHotkey = appState.coordinator.isHotkeyActive
         appState.coordinator.stopHotkey()
+        let resigned = Notices(queue: .main)
+        resigned.hear(NSApplication.didResignActiveNotification) { [weak self] in self?.stop() }
         recording = Recording(
             appState: appState, resumesHotkey: resumesHotkey,
             monitor: NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) {
@@ -36,11 +38,7 @@ final class HotkeyRecorderModel {
                 handle(event)
                 return nil
             },
-            resigned: NotificationCenter.default.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.stop() }
-            })
+            resigned: resigned)
     }
 
     func stop() {
@@ -48,7 +46,7 @@ final class HotkeyRecorderModel {
         self.recording = nil
         capture = HotkeyCapture()
         if let monitor = recording.monitor { NSEvent.removeMonitor(monitor) }
-        NotificationCenter.default.removeObserver(recording.resigned)
+        recording.resigned.stop()
         if recording.resumesHotkey { recording.appState.coordinator.startHotkey() }
     }
 

@@ -7,30 +7,21 @@ import Testing
 
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
-        "Awaaz/App/AppState.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
         "Awaaz/FixAWord/FixableTextView.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/CallWatcher.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/FrontCallApp.swift": (
-            1, "one handler for the workspace's activate and quit notices, on queue .main"
-        ),
-        "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/Notices.swift": (
             1,
-            "AppKit's scroll, frame change, bounds change and window occlusion notifications, "
-                + "which it posts on the main thread"
+            "a notification observer on queue .main, or on no queue for AppKit's scroll, frame "
+                + "change, bounds change and window occlusion notifications, which it posts on "
+                + "the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
             1,
             "key-value observations of a scroll view's scroller style, vertical scroller, "
                 + "document view and clip view, each set on the main thread"
         ),
-        "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),

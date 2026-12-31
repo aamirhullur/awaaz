@@ -136,19 +136,19 @@ final class CallWatcher {
     @ObservationIgnored private var apps: [String: App] = [:]
     @ObservationIgnored private var pending: Start?
     @ObservationIgnored private var following: Task<Void, Never>?
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private let notices: Notices
     @ObservationIgnored private var graces: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let logger = Logger.app
 
     init(ownBundleID: String = AppFlavor.prodBundleID, parts: Parts = Parts()) {
         watch = CallWatch(ownBundleID: ownBundleID, recorders: CallApp.neverCallIDs)
         self.parts = parts
+        notices = Notices(in: parts.workspace, queue: .main)
     }
 
     // ADR 0017 D39
     isolated deinit {
         following?.cancel()
-        for observer in observers { parts.workspace.removeObserver(observer) }
         for grace in graces.values { grace.cancel() }
         for id in apps.keys {
             apps[id]?.letGo()
@@ -162,20 +162,11 @@ final class CallWatcher {
         following = Task { [weak self] in
             for await use in changes { self?.saw(use) }
         }
-        let terminated = NSWorkspace.didTerminateApplicationNotification
-        let noticed: @Sendable (Notification) -> Void = { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard let id = app?.bundleIdentifier else { return }
-            let quit = note.name == terminated
-            MainActor.assumeIsolated {
-                if quit { self?.quit(id) } else { self?.launched(id) }
-            }
+        notices.hearApp(NSWorkspace.didLaunchApplicationNotification) { [weak self] app in
+            if let id = app.bundleIdentifier { self?.launched(id) }
         }
-        observers = [
-            NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ].map { name in
-            parts.workspace.addObserver(forName: name, object: nil, queue: .main, using: noticed)
+        notices.hearApp(NSWorkspace.didTerminateApplicationNotification) { [weak self] app in
+            if let id = app.bundleIdentifier { self?.quit(id) }
         }
     }
 
@@ -276,9 +267,8 @@ final class CallWatcher {
     private func startHold(_ bundleID: String) {
         apps[bundleID, default: App()].letGo()
         apps[bundleID]?.hold = .begun(
-            Task { [weak self, clock = parts.clock] in
-                try? await clock.sleep(for: Self.hold)
-                guard !Task.isCancelled, let self else { return }
+            parts.clock.after(Self.hold) { [weak self] in
+                guard let self else { return }
                 apps[bundleID]?.hold = .steady
                 evaluate()
             })
@@ -435,9 +425,7 @@ final class CallWatcher {
 
     // ADR 0017 D49
     private func forget(_ bundleID: String) {
-        apps[bundleID]?.forget = Task { [weak self, clock = parts.clock] in
-            try? await clock.sleep(for: MeetingCoordinator.endGrace)
-            guard !Task.isCancelled else { return }
+        apps[bundleID]?.forget = parts.clock.after(MeetingCoordinator.endGrace) { [weak self] in
             self?.apps[bundleID]?.tab = nil
         }
     }
@@ -445,9 +433,8 @@ final class CallWatcher {
     // ADR 0017 D39
     private func startGrace(of call: CallWatch.Call) {
         graces[call.id]?.cancel()
-        graces[call.id] = Task { [weak self, clock = parts.clock] in
-            try? await clock.sleep(for: MeetingCoordinator.endGrace)
-            guard !Task.isCancelled, let self else { return }
+        graces[call.id] = parts.clock.after(MeetingCoordinator.endGrace) { [weak self] in
+            guard let self else { return }
             graces[call.id] = nil
             act(on: watch.graceEnded(call, rules: rules()))
         }

@@ -77,22 +77,13 @@ final class HistoryModel {
     @ObservationIgnored var pasteAgainAction: ((HistoryRow.ID) async -> PasteAgainOutcome)?
     @ObservationIgnored private(set) var pasteAgainTask: Task<Void, Never>?
     @ObservationIgnored private var noteReset: Task<Void, Never>?
-    private let center: NotificationCenter
-    @ObservationIgnored private var dayObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let dayChanges: Notices
 
     private let calendar = AppClock.calendar
 
     init(center: NotificationCenter = .default) {
-        self.center = center
-        dayObserver = center.addObserver(
-            forName: .NSCalendarDayChanged, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dayChanged() }
-        }
-    }
-
-    isolated deinit {
-        if let dayObserver { center.removeObserver(dayObserver) }
+        dayChanges = Notices(in: center, queue: .main)
+        dayChanges.hear(.NSCalendarDayChanged) { [weak self] in self?.dayChanged() }
     }
 
     func reload(restoring restored: [HistoryRow.ID] = []) {

@@ -107,7 +107,7 @@ final class AppState {
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
     @ObservationIgnored private var demo: PreviewDemo?
-    @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let menus = Notices(queue: .main)
     @ObservationIgnored private var opening: Task<TakeStore?, Never>?
     @ObservationIgnored private var launchObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private var activeObserver: NotificationCenter.ObservationToken?
@@ -384,13 +384,9 @@ final class AppState {
     }
 
     private func watchMenuOpenings() {
-        menuObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.optionHeldAtMenuOpen = NSEvent.modifierFlags.contains(.option)
-                self?.menuOpened()
-            }
+        menus.hear(NSMenu.didBeginTrackingNotification) { [weak self] in
+            self?.optionHeldAtMenuOpen = NSEvent.modifierFlags.contains(.option)
+            self?.menuOpened()
         }
     }
 

@@ -50,7 +50,7 @@ final class FrontCallApp {
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var following: pid_t?
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var notices: Notices?
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     init(parts: Parts = Parts()) {
@@ -60,31 +60,22 @@ final class FrontCallApp {
     isolated deinit { stop() }
 
     func follow() {
-        guard observers.isEmpty else { return }
+        guard notices == nil else { return }
         if let front = parts.front() { activated(front) }
-        let noticed: @Sendable (Notification) -> Void = { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let quit = note.name == NSWorkspace.didTerminateApplicationNotification
-            MainActor.assumeIsolated {
-                guard let app else { return }
-                self?.noticed(app, quit: quit)
-            }
+        let notices = Notices(in: parts.workspace, queue: .main)
+        notices.hearApp(NSWorkspace.didActivateApplicationNotification) { [weak self] app in
+            guard let self, let front = parts.read(app) else { return }
+            activated(front)
         }
-        observers = [
-            NSWorkspace.didActivateApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ].map { name in
-            parts.workspace.addObserver(forName: name, object: nil, queue: .main, using: noticed)
+        notices.hearApp(NSWorkspace.didTerminateApplicationNotification) { [weak self] app in
+            guard let self, let front = parts.read(app) else { return }
+            quit(front)
         }
-    }
-
-    private func noticed(_ app: NSRunningApplication, quit: Bool) {
-        guard let front = parts.read(app) else { return }
-        if quit { self.quit(front) } else { activated(front) }
+        self.notices = notices
     }
 
     func stop() {
-        for observer in observers { parts.workspace.removeObserver(observer) }
+        notices?.stop()
         reading?.cancel()
     }
 
