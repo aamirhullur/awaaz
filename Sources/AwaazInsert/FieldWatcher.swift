@@ -121,13 +121,13 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         }
         engine.system.handler = { [unowned self, unowned engine] event in
             engine.handle(event)
-            reschedule()
+            self.reschedule()
         }
         let timer = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1e9, interval, 0, 0
         ) { [unowned self, unowned engine] _ in
             engine.tick()
-            reschedule()
+            self.reschedule()
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         if let timer { confined.parts = (engine, timer) }

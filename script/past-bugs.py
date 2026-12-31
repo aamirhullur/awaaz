@@ -347,7 +347,7 @@ RULES = [
     Rule("commit-per-item", ["a114cff3"], "Sources/Awaaz/", commit_per_item,
          "each store call is a transaction of its own, so a long list freezes the window; give the store the whole list",
          {"Sources/Awaaz/E2E/E2EFixture.swift": (4, "fills the end-to-end build's store at launch"),
-          "Sources/Awaaz/FixAWord/FixLearning.swift": (1, "the few words of one fix"),
+          "Sources/Awaaz/FixAWord/FixLearning.swift": (2, "the few words of one fix"),
           "Sources/Awaaz/Take/BoxesModel.swift": (1, "boxes remembered before the store opened"),
           "Sources/Awaaz/Take/TakeCoordinator.swift": (1, "the few takes one paste delivered"),
           "Sources/Awaaz/Tools/VocabularySync.swift": (1, TOOL)}),

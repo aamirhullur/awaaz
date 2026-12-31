@@ -571,16 +571,14 @@ final class FixLearning {
     private func undo(_ changes: [LearnedChange], takes: [UUID], step: UUID) async {
         guard store != nil else { return }
         var ruleBack: (heard: String, written: String)?
-        var neverLearn = false
-        for change in changes {
-            let undone = undo(change.saved)
-            neverLearn = neverLearn || undone.neverLearn
-            if let restored = undone.restored, ruleBack == nil {
+        let undone = undo(changes.map(\.saved))
+        for (change, result) in zip(changes, undone) {
+            if let restored = result.restored, ruleBack == nil {
                 ruleBack = (change.pasted, restored.written)
             }
         }
         reloadRules()
-        if neverLearn { return present(.undoneTwice) }
+        if undone.contains(where: \.neverLearn) { return present(.undoneTwice) }
         if let ruleBack {
             return present(.ruleBack(heard: ruleBack.heard, written: ruleBack.written))
         }
@@ -599,35 +597,41 @@ final class FixLearning {
     }
 
     private func undo(
-        _ saved: LearnedChange.Saved
-    ) -> (restored: Replacement?, neverLearn: Bool) {
-        guard let store else { return (nil, false) }
-        var restored: Replacement?
-        var neverLearn = false
-        do {
-            switch saved {
-            case .rule(let spoken):
-                guard case .undone(_, let before, let twice) = try store.undoLearned(spoken: spoken)
-                else { return (nil, false) }
-                (restored, neverLearn) = (before, twice)
-            case .word(let word, heard: nil):
-                try store.removeWord(word)
-            case .word(let word, let heard?):
-                neverLearn = try store.undoAddedWord(word, heard: heard)
+        _ all: [LearnedChange.Saved]
+    ) -> [(restored: Replacement?, neverLearn: Bool)] {
+        guard let store else { return [] }
+        var undone: [(restored: Replacement?, neverLearn: Bool)] = []
+        for saved in all {
+            var restored: Replacement?
+            var neverLearn = false
+            defer { undone.append((restored, neverLearn)) }
+            do {
+                switch saved {
+                case .rule(let spoken):
+                    guard
+                        case .undone(_, let before, let twice) = try store.undoLearned(
+                            spoken: spoken)
+                    else { continue }
+                    (restored, neverLearn) = (before, twice)
+                case .word(let word, heard: nil):
+                    try store.removeWord(word)
+                case .word(let word, let heard?):
+                    neverLearn = try store.undoAddedWord(word, heard: heard)
+                }
+                logger.info(
+                    "undid a learned fix\(restored == nil ? "" : ", the one before is back", privacy: .public)\(neverLearn ? ", never learn" : "", privacy: .public)"
+                )
+            } catch {
+                logger.error("undo of a learned fix failed: \(error)")
             }
-            logger.info(
-                "undid a learned fix\(restored == nil ? "" : ", the one before is back", privacy: .public)\(neverLearn ? ", never learn" : "", privacy: .public)"
-            )
-        } catch {
-            logger.error("undo of a learned fix failed: \(error)")
         }
-        return (restored, neverLearn)
+        return undone
     }
 
     // ADR 0009 D35
     func undoLearned(spoken: String) {
         guard store != nil else { return }
-        _ = undo(.rule(spoken: spoken))
+        _ = undo([.rule(spoken: spoken)])
         reloadRules()
     }
 
