@@ -1,12 +1,8 @@
 import AVFAudio
-import os
 
 // ADR 0003 D22
 struct BridgeHandover {
-    enum Source: Sendable {
-        case bridge
-        case headset
-    }
+    typealias Source = CaptureStream.Source
 
     struct Outcome {
         var send: [(CapturedBuffer, Source)] = []
@@ -36,37 +32,31 @@ struct BridgeHandover {
 
     mutating func receive(_ buffer: CapturedBuffer, from source: Source) -> Outcome {
         // ADR 0003 D27
-        guard let start = Self.start(of: buffer) else {
-            return source == .headset ? goLive(sending: [buffer]) : Outcome()
+        guard buffer.time.isHostTimeValid else {
+            return source == .microphone ? goLive(sending: [buffer]) : Outcome()
         }
         switch (phase, source) {
         case (.live, .bridge):
             return Outcome()
-        case (.live(let resumeAt), .headset):
-            return Outcome(send: live(buffer, start: start, resumeAt: resumeAt))
+        case (.live, .microphone):
+            return Outcome(send: live(buffer))
         case (.bridging, .bridge):
-            return Outcome(send: [bridged(buffer, start: start)])
+            return Outcome(send: [bridged(buffer)])
         case (.waiting(let cutoff, let held), .bridge):
-            let sent = Self.keep(buffer, before: cutoff, start: start).map {
-                [bridged($0, start: start)]
+            var outcome = buffer.end >= cutoff ? goLive(sending: held) : Outcome()
+            if let kept = buffer.keeping(before: cutoff) {
+                outcome.send.insert(bridged(kept), at: 0)
             }
-            guard Self.end(of: buffer, start: start) >= cutoff else {
-                return Outcome(send: sent ?? [])
-            }
-            var outcome = goLive(sending: held)
-            outcome.send.insert(contentsOf: sent ?? [], at: 0)
             return outcome
-        case (.waiting(let cutoff, var held), .headset):
+        case (.waiting(let cutoff, var held), .microphone):
             held.append(buffer)
             // ADR 0003 D28
-            let heldUntil = Self.end(of: buffer, start: start)
-            guard heldUntil > cutoff + Self.hostTicks(seconds: Onset.settle + Self.stall) else {
-                phase = .waiting(cutoff: cutoff, held: held)
-                return Outcome()
-            }
-            return goLive(sending: held)
-        case (.bridging, .headset):
-            return headsetSpeaks(buffer, start: start)
+            let longest = AVAudioTime.hostTime(forSeconds: Onset.settle + Self.stall)
+            guard buffer.end <= cutoff + longest else { return goLive(sending: held) }
+            phase = .waiting(cutoff: cutoff, held: held)
+            return Outcome()
+        case (.bridging, .microphone):
+            return headsetSpeaks(buffer)
         }
     }
 
@@ -74,7 +64,7 @@ struct BridgeHandover {
     mutating func finish() -> [(CapturedBuffer, Source)] {
         guard case .waiting(_, let held) = phase else { return [] }
         phase = .live(resumeAt: nil)
-        return held.map { ($0, .headset) }
+        return held.map { ($0, .microphone) }
     }
 
     // ADR 0003 D228
@@ -88,48 +78,37 @@ struct BridgeHandover {
             let held = onset.held
             phase = .live(resumeAt: bridgeEnd)
             onset = Onset()
-            return live(held)
-        case (_, .headset):
+            return held.flatMap { live($0) }
+        case (_, .microphone):
             phase = .bridging
             onset = Onset()
             return []
         }
     }
 
-    private mutating func bridged(
-        _ buffer: CapturedBuffer, start: UInt64
-    ) -> (CapturedBuffer, Source) {
-        bridgeEnd = Self.end(of: buffer, start: start)
-        bridgedSeconds += Self.seconds(of: buffer)
+    private mutating func bridged(_ buffer: CapturedBuffer) -> (CapturedBuffer, Source) {
+        bridgeEnd = buffer.end
+        bridgedSeconds += buffer.seconds
         return (buffer, .bridge)
     }
 
-    private mutating func live(_ buffers: [CapturedBuffer]) -> [(CapturedBuffer, Source)] {
-        buffers.flatMap { buffer -> [(CapturedBuffer, Source)] in
-            guard case .live(let resumeAt) = phase, let start = Self.start(of: buffer) else {
-                return [(buffer, .headset)]
-            }
-            return live(buffer, start: start, resumeAt: resumeAt)
+    private mutating func live(_ buffer: CapturedBuffer) -> [(CapturedBuffer, Source)] {
+        guard case .live(let resumeAt?) = phase, buffer.time.isHostTimeValid else {
+            return [(buffer, .microphone)]
         }
-    }
-
-    private mutating func live(
-        _ buffer: CapturedBuffer, start: UInt64, resumeAt: UInt64?
-    ) -> [(CapturedBuffer, Source)] {
-        guard let resumeAt else { return [(buffer, .headset)] }
-        guard Self.end(of: buffer, start: start) > resumeAt else { return [] }
+        guard buffer.end > resumeAt else { return [] }
         phase = .live(resumeAt: nil)
-        return Self.trim(buffer, before: resumeAt, start: start).map { [($0, .headset)] } ?? []
+        return buffer.dropping(before: resumeAt).map { [($0, .microphone)] } ?? []
     }
 
     private mutating func goLive(sending held: [CapturedBuffer]) -> Outcome {
         phase = .live(resumeAt: nil)
-        return Outcome(send: held.map { ($0, .headset) }, endsBridge: true)
+        return Outcome(send: held.map { ($0, .microphone) }, endsBridge: true)
     }
 
     // ADR 0003 D30
-    private mutating func headsetSpeaks(_ buffer: CapturedBuffer, start: UInt64) -> Outcome {
-        guard let (cutoff, spoken) = onset.receive(buffer, at: start) else { return Outcome() }
+    private mutating func headsetSpeaks(_ buffer: CapturedBuffer) -> Outcome {
+        guard let (cutoff, spoken) = onset.receive(buffer) else { return Outcome() }
         guard let bridgeEnd else {
             // ADR 0003 D31
             return goLive(sending: spoken)
@@ -137,70 +116,10 @@ struct BridgeHandover {
         guard bridgeEnd < cutoff else {
             // ADR 0003 D32
             phase = .live(resumeAt: bridgeEnd)
-            return Outcome(send: live(spoken), endsBridge: true)
+            return Outcome(send: spoken.flatMap { live($0) }, endsBridge: true)
         }
         phase = .waiting(cutoff: cutoff, held: spoken)
         return Outcome()
-    }
-
-    private static func start(of captured: CapturedBuffer) -> UInt64? {
-        captured.time.isHostTimeValid ? captured.time.hostTime : nil
-    }
-
-    private static func end(of captured: CapturedBuffer, start: UInt64) -> UInt64 {
-        start
-            + hostTicks(
-                frames: Int(captured.buffer.frameLength), rate: captured.buffer.format.sampleRate)
-    }
-
-    private static func seconds(of captured: CapturedBuffer) -> Double {
-        Double(captured.buffer.frameLength) / captured.buffer.format.sampleRate
-    }
-
-    private static func hostTicks(frames: Int, rate: Double) -> UInt64 {
-        hostTicks(seconds: Double(frames) / rate)
-    }
-
-    private static func hostTicks(seconds: Double) -> UInt64 {
-        AVAudioTime.hostTime(forSeconds: seconds)
-    }
-
-    private static func frames(from start: UInt64, to instant: UInt64, rate: Double) -> Int {
-        guard instant > start else { return 0 }
-        return Int((AVAudioTime.seconds(forHostTime: instant - start) * rate).rounded())
-    }
-
-    private static func trim(
-        _ captured: CapturedBuffer, before instant: UInt64, start: UInt64
-    ) -> CapturedBuffer? {
-        slice(
-            captured,
-            from: frames(from: start, to: instant, rate: captured.buffer.format.sampleRate))
-    }
-
-    private static func keep(
-        _ captured: CapturedBuffer, before instant: UInt64, start: UInt64
-    ) -> CapturedBuffer? {
-        let count = frames(from: start, to: instant, rate: captured.buffer.format.sampleRate)
-        return slice(captured, from: 0, count: count)
-    }
-
-    // ADR 0003 D33
-    private static func slice(
-        _ captured: CapturedBuffer, from offset: Int, count: Int? = nil
-    ) -> CapturedBuffer? {
-        let length = Int(captured.buffer.frameLength)
-        let from = min(max(offset, 0), length)
-        let frames = min(count ?? length - from, length - from)
-        guard frames > 0 else { return nil }
-        guard from > 0 || frames < length else { return captured }
-        guard let pcm = captured.buffer.slice(from: from, frames: frames) else {
-            Log.audio.error("a cut buffer could not be copied, \(frames) frames dropped")
-            return nil
-        }
-        let time = AVAudioTime(
-            hostTime: captured.time.hostTime + hostTicks(frames: from, rate: pcm.format.sampleRate))
-        return CapturedBuffer(buffer: pcm, time: time, level: AudioLevel(measuring: pcm))
     }
 }
 
@@ -218,7 +137,7 @@ extension BridgeHandover {
 
         // ADR 0003 D37
         mutating func receive(
-            _ captured: CapturedBuffer, at time: UInt64
+            _ captured: CapturedBuffer
         ) -> (start: UInt64, buffers: [CapturedBuffer])? {
             let pcm = captured.buffer
             let rate = pcm.format.sampleRate
@@ -228,7 +147,8 @@ extension BridgeHandover {
                 guard pcm.isExactZero(at: frame) else {
                     zeros = 0
                     if start == nil {
-                        start = time + BridgeHandover.hostTicks(frames: frame, rate: rate)
+                        let before = AVAudioTime.hostTime(forSeconds: Double(frame) / rate)
+                        start = captured.time.hostTime + before
                         from = frame
                     }
                     continue
@@ -241,13 +161,10 @@ extension BridgeHandover {
                 }
             }
             guard let start else { return nil }
-            if let from {
-                held += BridgeHandover.slice(captured, from: from).map { [$0] } ?? []
-            } else {
-                held.append(captured)
+            if let real = captured.slice(from: from ?? 0) { held.append(real) }
+            guard captured.end - start >= AVAudioTime.hostTime(forSeconds: Self.settle) else {
+                return nil
             }
-            let end = BridgeHandover.end(of: captured, start: time)
-            guard end - start >= BridgeHandover.hostTicks(seconds: Self.settle) else { return nil }
             defer { self = Onset() }
             return (start, held)
         }

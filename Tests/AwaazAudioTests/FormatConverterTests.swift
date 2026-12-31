@@ -23,7 +23,10 @@ import Testing
     @Test func int16VariantKeepsTheLevel() throws {
         let source = try #require(
             Sine.buffer(sampleRate: 48_000, frames: 48_000, amplitudes: [0.5, 0.5]))
-        let converter = try FormatConverter(from: source.format, commonFormat: .pcmFormatInt16)
+        let int16 = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+        let converter = try FormatConverter(from: source.format, to: int16)
         let output = try converter.convert(source)
         #expect(output.format.commonFormat == .pcmFormatInt16)
         #expect(output.format.sampleRate == 16_000)
@@ -53,12 +56,5 @@ import Testing
         let again = try converter.convert(chunk)
         #expect(again.frameLength > 1_000)
         #expect(abs(AudioLevel(measuring: again).rms - sineRMS) < 0.03)
-    }
-
-    @Test func rejectsOtherSampleFormats() throws {
-        let source = try #require(Sine.buffer(sampleRate: 48_000, frames: 480, amplitudes: [0.5]))
-        #expect(throws: ConversionError.unsupportedSampleFormat(.pcmFormatInt32)) {
-            try FormatConverter(from: source.format, commonFormat: .pcmFormatInt32)
-        }
     }
 }

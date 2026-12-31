@@ -41,11 +41,12 @@ public enum SystemAudioProbe {
     }
 
     static func outputLine() -> String {
-        guard let device = SystemAudioGrant.defaultOutput() else { return "none" }
-        let transport = AudioProperty.value(
-            kAudioDevicePropertyTransportType, of: device, initial: UInt32(0))
-        let physical = AudioProperty.streamFormat(kAudioStreamPropertyPhysicalFormat, of: device)
-        let virtual = AudioProperty.streamFormat(kAudioStreamPropertyVirtualFormat, of: device)
+        guard
+            let device = AudioProperty.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
+        else { return "none" }
+        let transport = AudioProperty.number(kAudioDevicePropertyTransportType, of: device)
+        let physical = AudioProperty.outputFormat(kAudioStreamPropertyPhysicalFormat, of: device)
+        let virtual = AudioProperty.outputFormat(kAudioStreamPropertyVirtualFormat, of: device)
         return [
             "transport \(transport.map(AudioProperty.code) ?? "unknown")",
             "physical \(physical.map(SystemAudioGrant.describe) ?? "unreadable")",
@@ -67,24 +68,16 @@ public enum SystemAudioProbe {
         let format = AudioProperty.value(
             kAudioTapPropertyFormat, of: tap, initial: AudioStreamBasicDescription())
         lines.append("\(name) format: \(format.map(SystemAudioGrant.describe) ?? "unreadable")")
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyDescription, mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
+        var address = AudioProperty.address(kAudioTapPropertyDescription)
         var reference = description
         let set = withUnsafeMutablePointer(to: &reference) {
             AudioObjectSetPropertyData(
                 tap, &address, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), $0)
         }
         lines.append("\(name) set description: \(AudioProperty.describe(set))")
-        let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Awaaz Probe",
-            kAudioAggregateDeviceUIDKey: "awaaz-probe-\(UUID().uuidString)",
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
-        ]
         var device = AudioObjectID(kAudioObjectUnknown)
-        let built = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)
+        let built = AudioHardwareCreateAggregateDevice(
+            TapDevice.aggregate(of: description, named: "Awaaz Probe"), &device)
         lines.append("\(name) aggregate: \(AudioProperty.describe(built))")
         guard built == noErr else { return lines }
         defer { AudioHardwareDestroyAggregateDevice(device) }

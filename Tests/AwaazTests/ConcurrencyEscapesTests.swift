@@ -45,7 +45,7 @@ import Testing
     static let uncheckedSendable: Reviewed = [
         "AwaazAudio/CapturedBuffer.swift": (1, "an immutable buffer, never written after capture"),
         "AwaazAudio/DeviceInput.swift": (
-            4,
+            3,
             "the I/O proc's single producer, single consumer ring, and state each touched only "
                 + "on its own thread or queue, as each declaration says"
         ),

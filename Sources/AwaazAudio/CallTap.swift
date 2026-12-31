@@ -42,7 +42,8 @@ public final class CallTap: TrackCapturing {
     @concurrent
     public func start() async throws -> AsyncStream<CapturedBuffer> {
         let target: @Sendable ([AudioProcess]) -> [AudioObjectID]? = { [matches, ownPID] list in
-            Self.target(in: list, matching: matches, ownPID: ownPID)
+            let tapped = list.filter { $0.pid != ownPID && matches($0) }.map(\.object).sorted()
+            return tapped.isEmpty ? nil : tapped
         }
         return try await capture.start(
             watching: lists,
@@ -57,38 +58,25 @@ public final class CallTap: TrackCapturing {
         await capture.beginStop()?.value
     }
 
-    static func target(
-        in list: [AudioProcess], matching matches: (AudioProcess) -> Bool, ownPID: pid_t
-    ) -> [AudioObjectID]? {
-        let tapped = list.filter { $0.pid != ownPID && matches($0) }.map(\.object).sorted()
-        return tapped.isEmpty ? nil : tapped
-    }
-
     // ADR 0003 D190
     static func processLists() -> AsyncStream<[AudioProcess]> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let queue = DispatchQueue(label: "com.razah.awaaz.audio.processes")
-            let system = AudioObjectID(kAudioObjectSystemObject)
-            let watched = AudioObjectPropertyAddress(
-                mSelector: kAudioHardwarePropertyProcessObjectList,
-                mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            var address = watched
-            let listener:
-                @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) ->
-                    Void = { _, _ in
-                        continuation.yield(OtherAudioMuter.processes())
-                    }
-            let status = AudioObjectAddPropertyListenerBlock(system, &address, queue, listener)
+            let watched = AudioProperty.address(kAudioHardwarePropertyProcessObjectList)
+            let publish: @Sendable () -> Void = {
+                continuation.yield(OtherAudioMuter.processes())
+            }
+            let listener: AudioProperty.Listener = { _, _ in publish() }
+            let status = AudioProperty.listen(
+                to: watched, of: AudioProperty.system, on: queue, listener)
             if status != noErr {
                 Log.audio.error("process list listener failed: \(status)")
             }
             continuation.onTermination = { _ in
-                var address = watched
-                AudioObjectRemovePropertyListenerBlock(system, &address, queue, listener)
+                AudioProperty.unlisten(
+                    to: watched, of: AudioProperty.system, on: queue, listener)
             }
-            queue.async {
-                continuation.yield(OtherAudioMuter.processes())
-            }
+            queue.async(execute: publish)
         }
     }
 }

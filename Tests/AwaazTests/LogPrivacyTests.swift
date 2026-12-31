@@ -136,7 +136,7 @@ import Testing
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
                 "String(describing: decision)", "String(describing: route)",
-                "Int((ContinuousClock.now - began) / .milliseconds(1))", "sparing.count", "status",
+                "Int((ContinuousClock.now - began) / .milliseconds(1))", "sparing.count", "error",
                 "status",
             ], "the output route, the decision, counts and statuses"),
         "AwaazAudio/MicrophoneCapture.swift": .init(

@@ -178,20 +178,18 @@ import Testing
         "AwaazAudio/ProcessTap.swift": .init(
             [
                 "var status = AudioHardwareCreateProcessTap(description, &tap)",
-                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
-                "AudioHardwareDestroyProcessTap(tap)",
-                "AudioHardwareDestroyAggregateDevice(device)",
+                "status = AudioHardwareCreateAggregateDevice(Self.aggregate(of: description, named: name), &device)",
                 "AudioHardwareDestroyProcessTap(tap)",
                 "AudioHardwareDestroyAggregateDevice(device)",
                 "AudioHardwareDestroyProcessTap(tap)",
             ],
-            "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch), and the system audio check's and probe's taps on the check's serial Dispatch queue through Blocking.run (SystemAudioGrant.checking)"
+            "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch), the muting tap on the muter's own serial Dispatch queue (OtherAudioMuter), and the system audio check's and probe's taps on the check's serial Dispatch queue through Blocking.run (SystemAudioGrant.checking)"
         ),
         "AwaazAudio/SystemAudioProbe.swift": .init(
             [
                 "let made = AudioHardwareCreateProcessTap(description, &tap)",
                 "defer { AudioHardwareDestroyProcessTap(tap) }",
-                "let built = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
+                "let built = AudioHardwareCreateAggregateDevice(TapDevice.aggregate(of: description, named: ), &device)",
                 "defer { AudioHardwareDestroyAggregateDevice(device) }",
                 "let started = AudioDeviceStart(device, procedure)",
                 "if started == noErr { AudioDeviceStop(device, procedure) }",
@@ -200,13 +198,9 @@ import Testing
         ),
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
-                "var status = AudioHardwareCreateProcessTap(description, &active.tap)",
-                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &active.device)",
-                "status = AudioDeviceStart(active.device, active.proc)",
-                "AudioDeviceStop(active.device, proc)",
-                "AudioHardwareDestroyAggregateDevice(active.device)",
-                "AudioHardwareDestroyProcessTap(active.tap)",
-            ], "starts and ends the muting tap on the muter's own serial Dispatch queue"),
+                "status = AudioDeviceStart(tapped.device, active.proc)",
+                "AudioDeviceStop(active.tapped.device, proc)",
+            ], "starts and stops the muting tap on the muter's own serial Dispatch queue"),
     ]
 
     static var processWait: Regex<AnyRegexOutput> {

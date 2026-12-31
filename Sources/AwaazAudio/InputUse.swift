@@ -81,8 +81,7 @@ public struct InputUse: InputUseWatching {
 
 // ADR 0003 D201
 struct HAL: Sendable {
-    typealias Listener =
-        @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
+    typealias Listener = AudioProperty.Listener
     typealias Action = @Sendable () -> Void
 
     struct Signal: Hashable, Sendable {
@@ -91,17 +90,12 @@ struct HAL: Sendable {
         var scope = kAudioObjectPropertyScopeGlobal
 
         var address: AudioObjectPropertyAddress {
-            AudioObjectPropertyAddress(
-                mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            AudioProperty.address(selector, scope: scope)
         }
 
         // ADR 0003 D201
-        var name: String { "object \(object) \(Self.code(selector)) in \(Self.code(scope))" }
-
-        static func code(_ value: UInt32) -> String {
-            let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
-            guard bytes.allSatisfy({ (0x20..<0x7F).contains($0) }) else { return String(value) }
-            return "'" + String(decoding: bytes, as: UTF8.self) + "'"
+        var name: String {
+            "object \(object) \(AudioProperty.code(selector)) in \(AudioProperty.code(scope))"
         }
     }
 
@@ -109,8 +103,6 @@ struct HAL: Sendable {
         let object: AudioObjectID
         let isRunning: Bool
     }
-
-    static let system = AudioObjectID(kAudioObjectSystemObject)
 
     var processes: @Sendable () -> [AudioProcess]
     var inputDevices: @Sendable () -> [Device]
@@ -124,17 +116,18 @@ struct HAL: Sendable {
         processes: { OtherAudioMuter.processes() },
         inputDevices: {
             AudioDevices.inputIDs().map {
-                Device(object: $0, isRunning: AudioDevices.isRunningSomewhere($0))
+                Device(
+                    object: $0,
+                    isRunning: AudioProperty.isSet(
+                        kAudioDevicePropertyDeviceIsRunningSomewhere, of: $0))
             }
         },
         uptime: { .nanoseconds(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) },
         listen: { signal, queue, listener in
-            var address = signal.address
-            return AudioObjectAddPropertyListenerBlock(signal.object, &address, queue, listener)
+            AudioProperty.listen(to: signal.address, of: signal.object, on: queue, listener)
         },
         unlisten: { signal, queue, listener in
-            var address = signal.address
-            AudioObjectRemovePropertyListenerBlock(signal.object, &address, queue, listener)
+            AudioProperty.unlisten(to: signal.address, of: signal.object, on: queue, listener)
         },
         every: { interval, queue, action in
             let ticker = Ticker(every: interval, on: queue, action)
@@ -214,87 +207,69 @@ private final class InputWatch: Sendable {
 
     func cancel() {
         queue.async { [self] in
-            let (listening, ticking) = state.withLock { state in
-                state.isCancelled = true
-                defer {
-                    state.listening = [:]
-                    state.ticking = nil
+            state.withLock { state in
+                for (signal, listener) in state.listening {
+                    hal.unlisten(signal, queue, listener)
                 }
-                return (state.listening, state.ticking)
+                state.ticking?()
+                state = State(isCancelled: true)
             }
-            for (signal, listener) in listening {
-                hal.unlisten(signal, queue, listener)
-            }
-            ticking?()
         }
     }
 
     private func look(after cause: Cause) {
-        guard !state.withLock({ $0.isCancelled }) else { return }
+        state.withLock { look(after: cause, in: &$0) }
+    }
+
+    private func look(after cause: Cause, in state: inout State) {
+        guard !state.isCancelled else { return }
         let listed = hal.processes()
         let devices = hal.inputDevices()
-        tick(whileRunning: devices.contains(where: \.isRunning))
+        tick(whileRunning: devices.contains(where: \.isRunning), in: &state)
         let wanted = Self.signals(of: listed, devices: devices.map(\.object))
-        let (added, removed) = state.withLock { state in
-            (
-                wanted.subtracting(state.listening.keys),
-                state.listening.filter { !wanted.contains($0.key) }
-            )
-        }
-        var made: [HAL.Signal: HAL.Listener] = [:]
-        var refused: [HAL.Signal: OSStatus] = [:]
-        for signal in added {
+        let removed = state.listening.filter { !wanted.contains($0.key) }
+        let before = state.listening.count
+        var refused: Set<HAL.Signal> = []
+        for signal in wanted.subtracting(state.listening.keys) {
             let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: .signal(signal)) }
             let status = hal.listen(signal, queue, listener)
             // ADR 0003 D201
             guard status == noErr else {
-                refused[signal] = status
+                refused.insert(signal)
+                if !state.refused.contains(signal) {
+                    Log.audio.error(
+                        "input use listener failed on \(signal.name, privacy: .public): \(status, privacy: .public)"
+                    )
+                }
                 continue
             }
-            made[signal] = listener
+            state.listening[signal] = listener
         }
+        state.refused = refused
+        // ADR 0003 D202
+        let found = state.listening.count == before ? listed : hal.processes()
         for (signal, listener) in removed {
             hal.unlisten(signal, queue, listener)
+            state.listening[signal] = nil
         }
-        let unlogged = state.withLock { state in
-            defer { state.refused = Set(refused.keys) }
-            return refused.filter { !state.refused.contains($0.key) }
-        }
-        for (signal, status) in unlogged {
-            Log.audio.error(
-                "input use listener failed on \(signal.name, privacy: .public): \(status, privacy: .public)"
-            )
-        }
-        // ADR 0003 D202
-        let found = made.isEmpty ? listed : hal.processes()
         let read = Read(
             listed: Set(found.map(\.object)),
             running: Set(devices.filter(\.isRunning).map(\.object)), at: hal.uptime())
-        let use = state.withLock { state -> AudioUse? in
-            state.listening.merge(made) { _, new in new }
-            for signal in removed.keys { state.listening[signal] = nil }
-            defer { state.last = read }
-            let use = report(of: found, in: read, after: cause, told: state.told, last: state.last)
-            guard use != state.told else { return nil }
-            state.told = use
-            return use
-        }
-        if let use {
-            tell(use)
-        }
+        let use = report(of: found, in: read, after: cause, told: state.told, last: state.last)
+        state.last = read
+        guard use != state.told else { return }
+        state.told = use
+        tell(use)
     }
 
     // ADR 0003 D221
-    private func tick(whileRunning running: Bool) {
-        let stop = state.withLock { state -> HAL.Action? in
-            guard !running else { return nil }
-            defer { state.ticking = nil }
-            return state.ticking
+    private func tick(whileRunning running: Bool, in state: inout State) {
+        if !running {
+            state.ticking?()
+            state.ticking = nil
+        } else if state.ticking == nil {
+            state.ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
         }
-        stop?()
-        guard running, state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
-        let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
-        state.withLock { $0.ticking = ticking }
     }
 
     // ADR 0003 D220
@@ -304,34 +279,34 @@ private final class InputWatch: Sendable {
         let app: (AudioProcess) -> String? = {
             InputUse.app(of: $0, ownPID: self.ownPID, isRunning: self.isRunning)
         }
-        let recording = Set(found.filter(\.isRecording).compactMap(app))
-        let playing = Set(found.filter(\.isPlaying).compactMap(app))
+        let recording = InputUse.apps(of: found, ownPID: ownPID, isRunning: isRunning)
         let started = recording.subtracting(told?.recording ?? [])
         let heard = started.filter { name in
             guard let last else { return false }
-            let trigger: HAL.Signal
             switch cause {
             case .start: return false
             // ADR 0003 D221
             case .tick: return true
-            case .signal(let signal): trigger = signal
-            }
-            if read.at - last.at <= Self.tie { return true }
-            switch trigger.selector {
-            case kAudioHardwarePropertyProcessObjectList where trigger.object == HAL.system:
-                return found.contains {
-                    $0.isRecording && !last.listed.contains($0.object) && app($0) == name
+            case .signal where read.at - last.at <= Self.tie: return true
+            case .signal(let trigger):
+                switch trigger.selector {
+                case kAudioHardwarePropertyProcessObjectList
+                where trigger.object == AudioProperty.system:
+                    return found.contains {
+                        $0.isRecording && !last.listed.contains($0.object) && app($0) == name
+                    }
+                case kAudioDevicePropertyDeviceIsRunningSomewhere:
+                    return !last.running.contains(trigger.object)
+                        && read.running.contains(trigger.object)
+                default:
+                    return trigger.object != AudioProperty.system
+                        && found.contains { $0.object == trigger.object && app($0) == name }
                 }
-            case kAudioDevicePropertyDeviceIsRunningSomewhere:
-                return !last.running.contains(trigger.object)
-                    && read.running.contains(trigger.object)
-            default:
-                return trigger.object != HAL.system
-                    && found.contains { $0.object == trigger.object && app($0) == name }
             }
         }
         return AudioUse(
-            recording: recording, playing: playing,
+            recording: recording,
+            playing: Set(found.filter(\.isPlaying).compactMap(app)),
             unheard: (told?.unheard ?? []).union(started.subtracting(heard)))
     }
 
@@ -339,23 +314,20 @@ private final class InputWatch: Sendable {
     private static func signals(
         of processes: [AudioProcess], devices: [AudioObjectID]
     ) -> Set<HAL.Signal> {
-        var signals: Set<HAL.Signal> = [
-            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList),
-            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices),
-        ]
-        for process in processes {
-            signals.formUnion([
+        let system = [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDevices]
+        let ofSystem = system.map { HAL.Signal(object: AudioProperty.system, selector: $0) }
+        let ofProcesses = processes.flatMap { process in
+            [
                 HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningInput),
                 HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunning),
                 HAL.Signal(
                     object: process.object, selector: kAudioProcessPropertyDevices,
                     scope: kAudioObjectPropertyScopeWildcard),
-            ])
+            ]
         }
-        for device in devices {
-            signals.insert(
-                HAL.Signal(object: device, selector: kAudioDevicePropertyDeviceIsRunningSomewhere))
+        let ofDevices = devices.map {
+            HAL.Signal(object: $0, selector: kAudioDevicePropertyDeviceIsRunningSomewhere)
         }
-        return signals
+        return Set(ofSystem + ofProcesses + ofDevices)
     }
 }

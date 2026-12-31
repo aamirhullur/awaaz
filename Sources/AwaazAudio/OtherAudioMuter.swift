@@ -29,8 +29,6 @@ public struct AudioProcess: Equatable, Sendable {
     public let object: AudioObjectID
     public let pid: pid_t
     public let bundleID: String
-    /// The path of the process's executable, empty when it cannot be read.
-    public let executable: String
     /// The bundle id of the app the process runs from, its own for an app and the enclosing app's for a helper; empty outside an app.
     public let app: String
     public let isPlaying: Bool
@@ -41,9 +39,12 @@ public struct AudioProcess: Equatable, Sendable {
         object: AudioObjectID, pid: pid_t, bundleID: String, app: String = "", isPlaying: Bool,
         isRecording: Bool = false
     ) {
-        self.init(
-            object: object, pid: pid, bundleID: bundleID, executable: "", app: app,
-            isPlaying: isPlaying, isRecording: isRecording)
+        self.object = object
+        self.pid = pid
+        self.bundleID = bundleID
+        self.app = app
+        self.isPlaying = isPlaying
+        self.isRecording = isRecording
     }
 
     /// A process as the HAL lists it, with its app read from the outermost app bundle around `executable`.
@@ -55,21 +56,8 @@ public struct AudioProcess: Equatable, Sendable {
             Bundle(url: URL(filePath: $0))?.bundleIdentifier
         }
         self.init(
-            object: object, pid: pid, bundleID: bundleID, executable: executable, app: app ?? "",
-            isPlaying: isPlaying, isRecording: isRecording)
-    }
-
-    private init(
-        object: AudioObjectID, pid: pid_t, bundleID: String, executable: String, app: String,
-        isPlaying: Bool, isRecording: Bool
-    ) {
-        self.object = object
-        self.pid = pid
-        self.bundleID = bundleID
-        self.executable = executable
-        self.app = app
-        self.isPlaying = isPlaying
-        self.isRecording = isRecording
+            object: object, pid: pid, bundleID: bundleID, app: app ?? "", isPlaying: isPlaying,
+            isRecording: isRecording)
     }
 
     // ADR 0003 D222
@@ -127,22 +115,18 @@ public enum MuteDecision: Equatable, Sendable {
         calls: Set<String>
     ) -> MuteDecision {
         // ADR 0003 D223
-        let kept =
-            route == .headphones
-            ? exceptions.union(calls).union(callServices) : exceptions
-        let recording = route == .headphones ? processes.filter(\.isRecording) : []
+        let inHeadphones = route == .headphones
+        let kept = inHeadphones ? exceptions.union(calls).union(callServices) : exceptions
+        let recording = inHeadphones ? processes.filter(\.isRecording) : []
         let sparing = processes.filter { process in
             process.pid == ownPID || process.isSpared
                 || kept.contains { process.belongs(to: $0) }
                 || recording.contains { process.isSameApp(as: $0) }
-        }
-        let spareSet = Set(sparing.map(\.object))
-        let playing = processes.filter { $0.isPlaying && $0.pid != ownPID }
+        }.map(\.object)
+        let playing = processes.filter { $0.isPlaying && $0.pid != ownPID }.map(\.object)
         guard !playing.isEmpty else { return .skip(.nothingPlaying) }
-        guard playing.contains(where: { !spareSet.contains($0.object) }) else {
-            return .skip(.onlyKeptPlaying)
-        }
-        return .mute(sparing: sparing.map(\.object))
+        return Set(playing).isSubset(of: sparing)
+            ? .skip(.onlyKeptPlaying) : .mute(sparing: sparing)
     }
 }
 
@@ -150,8 +134,7 @@ public enum MuteDecision: Equatable, Sendable {
 /// `OtherAudioMuting` through a Core Audio process tap whose mute behavior silences what it taps.
 public final class OtherAudioMuter: OtherAudioMuting {
     private struct Active {
-        var tap = AudioObjectID(kAudioObjectUnknown)
-        var device = AudioObjectID(kAudioObjectUnknown)
+        let tapped: TapDevice
         var proc: AudioDeviceIOProcID?
     }
 
@@ -189,37 +172,32 @@ public final class OtherAudioMuter: OtherAudioMuting {
                 return
             }
             guard let active = Self.start(sparing: sparing, muting: true) else { return }
-            let keep = state.withLock { state -> Bool in
+            let isHeld = state.withLock { state -> Bool in
                 guard state.holders > 0 else { return false }
                 state.active = active
                 return true
             }
-            if keep {
-                Log.audio.notice(
-                    "other audio on \(String(describing: route), privacy: .public) muted in \(Int((ContinuousClock.now - began) / .milliseconds(1)), privacy: .public) ms, sparing \(sparing.count, privacy: .public) processes"
-                )
-            } else {
-                Self.stop(active)
-            }
+            // ADR 0003 D103
+            guard isHeld else { return Self.stop(active) }
+            Log.audio.notice(
+                "other audio on \(String(describing: route), privacy: .public) muted in \(Int((ContinuousClock.now - began) / .milliseconds(1)), privacy: .public) ms, sparing \(sparing.count, privacy: .public) processes"
+            )
         }
         return route
     }
 
     public func unmute() {
-        let ended = state.withLock { state -> Active?? in
+        let ended = state.withLock { state -> Active? in
             guard state.holders > 0 else { return nil }
             state.holders -= 1
-            guard state.holders == 0 else { return .some(nil) }
+            guard state.holders == 0 else { return nil }
             defer { state.active = nil }
-            return .some(state.active)
+            return state.active
         }
-        guard case .some(let active) = ended else { return }
+        guard let ended else { return }
         queue.async {
-            // ADR 0003 D103
-            if let active {
-                Self.stop(active)
-                Log.audio.notice("other audio unmuted")
-            }
+            Self.stop(ended)
+            Log.audio.notice("other audio unmuted")
         }
     }
 
@@ -234,30 +212,20 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     private static func start(sparing: [AudioObjectID], muting: Bool) -> Active? {
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: sparing)
-        description.uuid = UUID()
-        description.isPrivate = true
         description.muteBehavior = muting ? .muted : .unmuted
-        var active = Active()
-        var status = AudioHardwareCreateProcessTap(description, &active.tap)
-        guard status == noErr else {
-            Log.audio.error("other audio tap could not be made: \(status, privacy: .public)")
+        let tapped: TapDevice
+        do throws(CaptureError) {
+            tapped = try TapDevice(description, named: "Awaaz Other Audio")
+        } catch {
+            Log.audio.error("other audio tap could not be made: \(error, privacy: .public)")
             return nil
         }
-        let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Awaaz Other Audio",
-            kAudioAggregateDeviceUIDKey: "awaaz-other-audio-\(UUID().uuidString)",
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
-        ]
-        status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &active.device)
-        if status == noErr {
-            status = AudioDeviceCreateIOProcIDWithBlock(&active.proc, active.device, nil) {
-                _, _, _, _, _ in
-            }
+        var active = Active(tapped: tapped)
+        var status = AudioDeviceCreateIOProcIDWithBlock(&active.proc, tapped.device, nil) {
+            _, _, _, _, _ in
         }
         if status == noErr {
-            status = AudioDeviceStart(active.device, active.proc)
+            status = AudioDeviceStart(tapped.device, active.proc)
         }
         guard status == noErr else {
             Log.audio.error("other audio tap could not be read: \(status, privacy: .public)")
@@ -269,64 +237,29 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     private static func stop(_ active: Active) {
         if let proc = active.proc {
-            AudioDeviceStop(active.device, proc)
-            AudioDeviceDestroyIOProcID(active.device, proc)
+            AudioDeviceStop(active.tapped.device, proc)
+            AudioDeviceDestroyIOProcID(active.tapped.device, proc)
         }
-        if active.device != kAudioObjectUnknown {
-            AudioHardwareDestroyAggregateDevice(active.device)
-        }
-        if active.tap != kAudioObjectUnknown {
-            AudioHardwareDestroyProcessTap(active.tap)
-        }
-    }
-
-    private static func address(
-        _ selector: AudioObjectPropertySelector,
-        _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
-    ) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-
-    private static func string(
-        _ selector: AudioObjectPropertySelector, of object: AudioObjectID
-    ) -> String? {
-        var address = address(selector)
-        var value: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr,
-            let value
-        else { return nil }
-        return value.takeRetainedValue() as String
+        active.tapped.destroy()
     }
 
     static func outputInUse() -> Bool {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        guard
-            let device = AudioProperty.value(
-                kAudioHardwarePropertyDefaultOutputDevice, of: system,
-                initial: AudioObjectID(kAudioObjectUnknown)),
-            let running = AudioProperty.value(
-                kAudioDevicePropertyDeviceIsRunningSomewhere, of: device, initial: UInt32(0))
-        else { return false }
-        return running != 0
+        AudioProperty.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice).map {
+            AudioProperty.isSet(kAudioDevicePropertyDeviceIsRunningSomewhere, of: $0)
+        } ?? false
     }
 
     // ADR 0003 D105
     /// Where the default output plays now.
     public static func route() -> OutputRoute {
-        let system = AudioObjectID(kAudioObjectSystemObject)
         guard
-            let device = AudioProperty.value(
-                kAudioHardwarePropertyDefaultOutputDevice, of: system,
-                initial: AudioObjectID(kAudioObjectUnknown)),
-            let transport = AudioProperty.value(
-                kAudioDevicePropertyTransportType, of: device, initial: UInt32(0))
+            let device = AudioProperty.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice),
+            let transport = AudioProperty.number(kAudioDevicePropertyTransportType, of: device)
         else { return .headphones }
         switch transport {
         case kAudioDeviceTransportTypeBuiltIn:
-            let source = AudioProperty.value(
-                kAudioDevicePropertyDataSource, of: device, initial: UInt32(0),
+            let source = AudioProperty.number(
+                kAudioDevicePropertyDataSource, of: device,
                 scope: kAudioObjectPropertyScopeOutput)
             // ADR 0003 D106
             return source == 0x6864_706E ? .headphones : .speakers
@@ -339,34 +272,17 @@ public final class OtherAudioMuter: OtherAudioMuting {
     }
 
     static func processes() -> [AudioProcess] {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var address = address(kAudioHardwarePropertyProcessObjectList)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else {
-            return []
-        }
-        var objects = [AudioObjectID](
-            repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else {
-            return []
-        }
-        return objects.compactMap { object in
-            let isRecording =
-                AudioProperty.value(
-                    kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0)
-                )
-                .map { $0 != 0 } ?? false
+        AudioProperty.objects(
+            kAudioHardwarePropertyProcessObjectList, of: AudioProperty.system
+        ).map { object in
             let pid =
                 AudioProperty.value(kAudioProcessPropertyPID, of: object, initial: pid_t(-1)) ?? -1
             return AudioProcess(
                 object: object, pid: pid,
-                bundleID: string(kAudioProcessPropertyBundleID, of: object) ?? "",
+                bundleID: AudioProperty.string(kAudioProcessPropertyBundleID, of: object) ?? "",
                 executable: executablePath(of: pid) ?? "",
-                isPlaying: AudioProperty.value(
-                    kAudioProcessPropertyIsRunningOutput, of: object, initial: UInt32(0)
-                )
-                .map { $0 != 0 } ?? false,
-                isRecording: isRecording)
+                isPlaying: AudioProperty.isSet(kAudioProcessPropertyIsRunningOutput, of: object),
+                isRecording: AudioProperty.isSet(kAudioProcessPropertyIsRunningInput, of: object))
         }
     }
 
@@ -376,15 +292,12 @@ public final class OtherAudioMuter: OtherAudioMuting {
         return processes().compactMap { process in
             guard process.isPlaying, process.pid != getpid() else { return nil }
             // ADR 0003 D107
-            if process.bundleID.hasPrefix(AudioProcess.webKit) {
-                guard seen.insert(AudioProcess.safari).inserted else { return nil }
-                return PlayingApp(
-                    bundleID: AudioProcess.safari, url: URL(filePath: "/Applications/Safari.app"))
-            }
-            guard !process.app.isEmpty, let url = appURL(of: process.pid),
-                seen.insert(process.app).inserted
-            else { return nil }
-            return PlayingApp(bundleID: process.app, url: url)
+            let isWebKit = process.bundleID.hasPrefix(AudioProcess.webKit)
+            let app = isWebKit ? AudioProcess.safari : process.app
+            let url =
+                isWebKit ? URL(filePath: "/Applications/Safari.app") : appURL(of: process.pid)
+            guard !app.isEmpty, let url, seen.insert(app).inserted else { return nil }
+            return PlayingApp(bundleID: app, url: url)
         }
     }
 
@@ -402,7 +315,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     // ADR 0003 D109
     static func appPath(ofExecutable path: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        let parts = path.split(separator: "/")
         guard let index = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
         return "/" + parts[...index].joined(separator: "/")
     }

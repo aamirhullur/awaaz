@@ -1,4 +1,5 @@
 import AVFAudio
+import os
 
 // ADR 0003 D164
 /// One buffer of a take with its timestamp and level.
@@ -18,23 +19,36 @@ public struct CapturedBuffer: @unchecked Sendable {
 }
 
 extension CapturedBuffer {
-    var end: UInt64 {
-        time.hostTime
-            + AVAudioTime.hostTime(
-                forSeconds: Double(buffer.frameLength) / buffer.format.sampleRate)
-    }
+    var seconds: Double { Double(buffer.frameLength) / buffer.format.sampleRate }
+
+    var end: UInt64 { time.hostTime + AVAudioTime.hostTime(forSeconds: seconds) }
 
     func dropping(before instant: UInt64) -> CapturedBuffer? {
-        guard instant > time.hostTime else { return self }
-        let rate = buffer.format.sampleRate
-        let cut = Int(
-            (AVAudioTime.seconds(forHostTime: instant - time.hostTime) * rate).rounded())
-        let frames = Int(buffer.frameLength) - cut
+        slice(from: frames(until: instant))
+    }
+
+    func keeping(before instant: UInt64) -> CapturedBuffer? {
+        slice(from: 0, count: frames(until: instant))
+    }
+
+    private func frames(until instant: UInt64) -> Int {
+        let elapsed = max(instant, time.hostTime) - time.hostTime
+        return Int((AVAudioTime.seconds(forHostTime: elapsed) * buffer.format.sampleRate).rounded())
+    }
+
+    // ADR 0003 D33
+    func slice(from offset: Int, count: Int = .max) -> CapturedBuffer? {
+        let length = Int(buffer.frameLength)
+        let frames = min(count, length - offset)
         guard frames > 0 else { return nil }
-        guard cut > 0 else { return self }
-        guard let pcm = buffer.slice(from: cut, frames: frames) else { return nil }
-        let start = time.hostTime + AVAudioTime.hostTime(forSeconds: Double(cut) / rate)
+        guard frames < length else { return self }
+        guard let pcm = buffer.slice(from: offset, frames: frames) else {
+            Log.audio.error("a cut buffer could not be copied, \(frames) frames dropped")
+            return nil
+        }
+        let cut = AVAudioTime.hostTime(forSeconds: Double(offset) / pcm.format.sampleRate)
         return CapturedBuffer(
-            buffer: pcm, time: AVAudioTime(hostTime: start), level: AudioLevel(measuring: pcm))
+            buffer: pcm, time: AVAudioTime(hostTime: time.hostTime + cut),
+            level: AudioLevel(measuring: pcm))
     }
 }

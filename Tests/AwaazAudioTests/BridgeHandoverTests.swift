@@ -46,12 +46,12 @@ import Testing
                 case 5: try buffer(at: start, silentMS: 60)
                 default: try buffer(at: start)
                 }
-            sent += handover.receive(headset, from: .headset).send
+            sent += handover.receive(headset, from: .microphone).send
             #expect(handover.isLive == (index >= 10))
         }
         #expect(abs(milliseconds(sent) - 1400) < 0.1)
         #expect(abs(handover.bridgedSeconds - 1.1) < 0.0001)
-        #expect(starts(sent.filter { $0.1 == .headset }) == [1100, 1200, 1300])
+        #expect(starts(sent.filter { $0.1 == .microphone }) == [1100, 1200, 1300])
     }
 
     // ADR 0003 D122
@@ -61,7 +61,7 @@ import Testing
         if let data = speaking.buffer.floatChannelData?[0] {
             for frame in 4800..<4830 { data[frame] = 0 }
         }
-        let outcome = handover.receive(speaking, from: .headset)
+        let outcome = handover.receive(speaking, from: .microphone)
         #expect(outcome.endsBridge)
         #expect(abs(milliseconds(outcome.send) - 600) < 0.1)
     }
@@ -72,7 +72,7 @@ import Testing
         sent += handover.receive(try buffer(at: 0), from: .bridge).send
         for (start, silent) in [(80.0, 40.0), (180, 0), (280, 0), (380, 0), (480, 0), (580, 0)] {
             #expect(
-                handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+                handover.receive(try buffer(at: start, silentMS: silent), from: .microphone)
                     .send.isEmpty)
         }
         let reaches = handover.receive(try buffer(at: 100), from: .bridge)
@@ -80,9 +80,9 @@ import Testing
         sent += reaches.send
         #expect(handover.isLive)
         #expect(handover.receive(try buffer(at: 200), from: .bridge).send.isEmpty)
-        sent += handover.receive(try buffer(at: 680), from: .headset).send
+        sent += handover.receive(try buffer(at: 680), from: .microphone).send
         #expect(abs(milliseconds(sent) - 780) < 0.1)
-        #expect(sent.map(\.1) == [.bridge, .bridge] + Array(repeating: .headset, count: 7))
+        #expect(sent.map(\.1) == [.bridge, .bridge] + Array(repeating: .microphone, count: 7))
         #expect(abs(handover.bridgedSeconds - 0.12) < 0.0001)
     }
 
@@ -93,30 +93,30 @@ import Testing
         for start in stride(from: 0.0, through: 300, by: 100) {
             sent += handover.receive(try buffer(at: start), from: .bridge).send
         }
-        let speaks = handover.receive(try buffer(at: 70, silentMS: 40), from: .headset)
+        let speaks = handover.receive(try buffer(at: 70, silentMS: 40), from: .microphone)
         sent += speaks.send
         for start in [170.0, 270, 370, 470] {
-            sent += handover.receive(try buffer(at: start), from: .headset).send
+            sent += handover.receive(try buffer(at: start), from: .microphone).send
         }
-        let real = handover.receive(try buffer(at: 570), from: .headset)
+        let real = handover.receive(try buffer(at: 570), from: .microphone)
         #expect(real.endsBridge)
         sent += real.send
-        sent += handover.receive(try buffer(at: 670), from: .headset).send
+        sent += handover.receive(try buffer(at: 670), from: .microphone).send
         #expect(abs(milliseconds(sent) - 770) < 0.1)
-        #expect(starts(sent.filter { $0.1 == .headset }) == [400, 470, 570, 670])
+        #expect(starts(sent.filter { $0.1 == .microphone }) == [400, 470, 570, 670])
     }
 
     @Test func aStalledBridgeReleasesTheHeldAudio() throws {
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
-        _ = handover.receive(try buffer(at: 100, silentMS: 40), from: .headset)
+        _ = handover.receive(try buffer(at: 100, silentMS: 40), from: .microphone)
         for start in [200.0, 300, 400, 500, 600] {
-            _ = handover.receive(try buffer(at: start), from: .headset)
+            _ = handover.receive(try buffer(at: start), from: .microphone)
         }
         for start in [700.0, 800] {
-            #expect(!handover.receive(try buffer(at: start), from: .headset).endsBridge)
+            #expect(!handover.receive(try buffer(at: start), from: .microphone).endsBridge)
         }
-        let outcome = handover.receive(try buffer(at: 900), from: .headset)
+        let outcome = handover.receive(try buffer(at: 900), from: .microphone)
         #expect(outcome.endsBridge)
         #expect(outcome.send.count == 9)
         #expect(handover.isLive)
@@ -127,11 +127,11 @@ import Testing
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
         for (start, silent) in [(50.0, 80.0), (150, 0), (250, 0), (350, 0), (450, 0), (550, 0)] {
-            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .microphone)
         }
         let held = handover.finish()
         #expect(held.count == 6)
-        #expect(held.allSatisfy { $0.1 == .headset })
+        #expect(held.allSatisfy { $0.1 == .microphone })
         #expect(abs(milliseconds(held) - 520) < 0.1)
         #expect(handover.finish().isEmpty)
     }
@@ -140,7 +140,7 @@ import Testing
     @Test func aTakeThatEndsBeforeTheHeadsetIsRealIsTheBridges() throws {
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
-        _ = handover.receive(try buffer(at: 0, silentMS: 40), from: .headset)
+        _ = handover.receive(try buffer(at: 0, silentMS: 40), from: .microphone)
         #expect(handover.finish().isEmpty)
         #expect(!handover.isLive)
     }
@@ -150,20 +150,20 @@ import Testing
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
         for (start, silent) in [(50.0, 80.0), (150, 0), (250, 0), (350, 0), (450, 0), (550, 0)] {
-            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .microphone)
         }
         let held = handover.lose(.bridge)
         #expect(abs(milliseconds(held) - 520) < 0.1)
         #expect(handover.isLive)
-        #expect(handover.receive(try buffer(at: 650), from: .headset).send.count == 1)
+        #expect(handover.receive(try buffer(at: 650), from: .microphone).send.count == 1)
     }
 
     // ADR 0003 D228
     @Test func aBridgeLostBeforeTheHeadsetIsKnownToBeRealSendsItsAudioAnyway() throws {
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
-        _ = handover.receive(try buffer(at: 0, silentMS: 40), from: .headset)
-        _ = handover.receive(try buffer(at: 100), from: .headset)
+        _ = handover.receive(try buffer(at: 0, silentMS: 40), from: .microphone)
+        _ = handover.receive(try buffer(at: 100), from: .microphone)
         let held = handover.lose(.bridge)
         #expect(starts(held) == [100])
         #expect(abs(milliseconds(held) - 100) < 0.1)
@@ -175,9 +175,9 @@ import Testing
         var handover = BridgeHandover()
         _ = handover.receive(try buffer(at: 0), from: .bridge)
         for (start, silent) in [(50.0, 80.0), (150, 0), (250, 0), (350, 0), (450, 0), (550, 0)] {
-            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .headset)
+            _ = handover.receive(try buffer(at: start, silentMS: silent), from: .microphone)
         }
-        #expect(handover.lose(.headset).isEmpty)
+        #expect(handover.lose(.microphone).isEmpty)
         #expect(!handover.isLive)
         let bridged = [100.0, 200, 300]
         for start in bridged {
@@ -192,21 +192,21 @@ import Testing
     @Test func aLossAfterTheHandoverSendsNothing() throws {
         var handover = BridgeHandover()
         for start in [0.0, 100, 200, 300, 400, 500] {
-            _ = handover.receive(try buffer(at: start), from: .headset)
+            _ = handover.receive(try buffer(at: start), from: .microphone)
         }
         #expect(handover.isLive)
         #expect(handover.lose(.bridge).isEmpty)
-        #expect(handover.lose(.headset).isEmpty)
+        #expect(handover.lose(.microphone).isEmpty)
         #expect(handover.isLive)
     }
 
     @Test func theBridgeNeverDeliveringLeavesTheHeadsetFromItsRealAudio() throws {
         var handover = BridgeHandover()
-        #expect(!handover.receive(try buffer(at: 0, silentMS: 40), from: .headset).endsBridge)
+        #expect(!handover.receive(try buffer(at: 0, silentMS: 40), from: .microphone).endsBridge)
         for start in [100.0, 200, 300, 400] {
-            #expect(!handover.receive(try buffer(at: start), from: .headset).endsBridge)
+            #expect(!handover.receive(try buffer(at: start), from: .microphone).endsBridge)
         }
-        let real = handover.receive(try buffer(at: 500), from: .headset)
+        let real = handover.receive(try buffer(at: 500), from: .microphone)
         #expect(real.endsBridge)
         #expect(abs(milliseconds(real.send) - 560) < 0.1)
     }
@@ -218,7 +218,7 @@ import Testing
         let untimed = CapturedBuffer(
             buffer: pcm, time: AVAudioTime(sampleTime: 0, atRate: 48_000),
             level: AudioLevel(measuring: pcm))
-        let outcome = handover.receive(untimed, from: .headset)
+        let outcome = handover.receive(untimed, from: .microphone)
         #expect(outcome.endsBridge)
         #expect(outcome.send.count == 1)
     }

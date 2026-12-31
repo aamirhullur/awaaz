@@ -46,13 +46,10 @@ final class FakeCapture: AudioCapturing {
     var preRolls: [Bool] { state.withLock { $0.preRolls } }
 
     func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
+        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
+        changed: @escaping @Sendable (CaptureChange) -> Void
     ) async throws -> AsyncStream<CapturedBuffer> {
         state.withLock { $0.preRolls.append(preRoll) }
-        return try await start(device: device)
-    }
-
-    func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
         let running = state.withLock { state -> Bool in
             guard state.continuation == nil else {

@@ -17,44 +17,21 @@ public struct AudioLevel: Sendable, Equatable {
         self.rms = rms
     }
 
-    /// Measures channel 0 of a tap buffer without allocating; non Float32 data measures as silence.
-    public init(measuring buffer: AVReadOnlyAudioPCMBuffer) {
-        guard case .float(let samples) = buffer.channelData(0) else {
-            self = .silence
-            return
-        }
-        self.init(
-            measuring: samples, stride: samples.count > buffer.frameLength ? buffer.stride : 1)
-    }
-
     /// Measures channel 0 of a Float32 buffer; other sample formats measure as silence.
     public init(measuring buffer: AVAudioPCMBuffer) {
-        guard case .float(let samples) = buffer.channelData(0) else {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
             self = .silence
             return
         }
-        let frames = Int(buffer.frameLength)
-        self.init(measuring: samples, stride: samples.count > frames ? buffer.stride : 1)
-    }
-
-    /// Measures every `stride`th sample, which isolates channel 0 of interleaved data.
-    public init(measuring samples: Span<Float>, stride: Int = 1) {
-        let step = max(stride, 1)
+        let stride = buffer.stride
         var peak: Float = 0
         var sum: Float = 0
-        var count = 0
-        var index = 0
-        while index < samples.count {
-            let sample = samples[index]
-            let magnitude = sample.magnitude
-            if magnitude > peak {
-                peak = magnitude
-            }
+        for frame in 0..<Int(buffer.frameLength) {
+            let sample = samples[frame * stride]
+            peak = max(peak, sample.magnitude)
             sum += sample * sample
-            count += 1
-            index += step
         }
-        self.init(peak: peak, rms: count > 0 ? (sum / Float(count)).squareRoot() : 0)
+        self.init(peak: peak, rms: (sum / Float(buffer.frameLength)).squareRoot())
     }
 
     /// The RMS level in dBFS, never below `silenceDecibels`.
@@ -64,12 +41,6 @@ public struct AudioLevel: Sendable, Equatable {
     public static func decibels(_ amplitude: Float) -> Float {
         guard amplitude > 0 else { return silenceDecibels }
         return max(20 * log10(amplitude), silenceDecibels)
-    }
-
-    /// The RMS level on a 0...1 meter scale where `floor` dB is empty and 0 dB is full.
-    public func normalized(floor: Float = -60) -> Float {
-        precondition(floor < 0, "the meter floor is a negative dB value")
-        return min(max((decibels - floor) / -floor, 0), 1)
     }
 
     /// The loudest 100 ms of a take must reach this RMS, in dBFS, for it to hold a voice: below it the take was a tap or room noise.
@@ -82,14 +53,11 @@ public struct AudioLevel: Sendable, Equatable {
     /// The RMS of the loudest 100 ms of `samples`, in dBFS.
     public static func loudestWindow(of samples: [Float], sampleRate: Double) -> Float {
         let window = max(Int(sampleRate / 10), 1)
-        var loudest: Float = 0
-        var start = 0
-        while start < samples.count {
+        let powers = stride(from: 0, to: samples.count, by: window).map { start -> Float in
             let slice = samples[start..<min(start + window, samples.count)]
-            let power = slice.reduce(0) { $0 + $1 * $1 } / Float(slice.count)
-            loudest = max(loudest, power)
-            start += window
+            return slice.reduce(0) { $0 + $1 * $1 } / Float(slice.count)
         }
+        let loudest = powers.max() ?? 0
         return loudest > 0 ? 10 * log10(loudest) : -.infinity
     }
 }
