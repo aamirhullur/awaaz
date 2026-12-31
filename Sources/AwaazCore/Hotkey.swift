@@ -27,7 +27,6 @@ public enum Hotkey: Sendable, Hashable {
             }
         }
 
-        /// The side, for a name like Right Option; nil for Fn, which has one key.
         var side: String? {
             switch self {
             case .fn: nil

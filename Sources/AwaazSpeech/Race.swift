@@ -2,7 +2,6 @@ import os
 
 package enum Race {
     // ADR 0002 D105
-    /// What `task` gives, or nil once `ends` returns true before it; neither is waited for after the other.
     package static func value<Value: Sendable>(
         of task: Task<Value?, Never>, orUntil ends: @escaping @Sendable () async -> Bool
     ) async -> Value? {

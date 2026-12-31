@@ -2,44 +2,33 @@ import AwaazCore
 import Foundation
 
 // ADR 0002 D163
-/// The rules of the rolling pass, which hears a long take whole as it goes instead of all at once at the release.
 enum RollingPass {
     // ADR 0002 D162
-    /// Samples the offline encoder decodes in one run: 187 frames of 80 ms, 14.96 s.
     static let windowSamples = 239_360
     static let sampleRate = 16_000.0
-    /// `windowSamples` in seconds.
     static let window = Double(windowSamples) / sampleRate
     // ADR 0002 D161
-    /// How far a word's emission moves between two windows, in seconds.
     static let jitter: Double = 0.12
     // ADR 0002 D160
     static let reachOneWord: Double = 0.5
     static let reach: Double = 1.0
     // ADR 0002 D159
-    /// Seconds of uncommitted take before a pass hears it and commits up to a gap between words.
     static let cutAfter: Double = 12
-    /// Seconds before a pass that found no gap to cut at is tried again.
     static let cutRetry: Double = 2
     // ADR 0002 D158
-    /// At a cut, words that ended this close to the window's end stay uncommitted.
     static let forcedCutMargin: Double = 2
-    /// Seconds of committed speech a window hears again before its first kept word, at least.
     static let context: Double = 2
     // ADR 0002 D155
     static let clearGap = 0.2
 
-    /// One token as an engine heard it: text starts with a space when it begins a word; start and end are its emission times in seconds; confidence is the engine's, 0 to 1.
     struct Token: Sendable, Equatable {
         let text: String
         var start: Double
         var end: Double
         var confidence: Float = 1
         // ADR 0002 D193
-        /// The pieces the engine ranked next at this token, most likely first.
         var alternatives: [HeardWord.Alternative] = []
 
-        /// The token `offset` seconds later, neither end past `limit`.
         func moved(by offset: Double = 0, until limit: Double = .infinity) -> Token {
             var moved = self
             moved.start = min(start + offset, limit)
@@ -89,22 +78,16 @@ enum RollingPass {
         }
     }
 
-    /// What the take has committed so far, and how the next window finds where to go on.
     struct Commit: Sendable {
         var text = ""
-        /// Seconds into the take the committed words reach; the audio before it is heard again only as context.
         var until = 0.0
-        /// When the last committed word was emitted.
         var boundary = 0.0
-        /// The last committed words, by their letters, for finding them in the next window.
         var tail: [String] = []
         // ADR 0002 D192
         var heard: [Word] = []
     }
 
-    /// What a window adds after the commit.
     struct Kept {
-        /// The punctuation the window put after the last committed word, nil when it heard no committed word.
         let punctuation: String?
         // ADR 0002 D192
         let heard: [Word]
@@ -112,25 +95,21 @@ enum RollingPass {
         var words: String {
             heard.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        /// When the last kept word was emitted, nil when none was.
         var lastStart: Double? { heard.last?.start }
         var keys: [String] { heard.map(\.key).filter { !$0.isEmpty } }
     }
 
     // ADR 0002 D192
-    /// What a pass heard: its text, and its words with their evidence.
     struct Heard: Sendable, Equatable {
         let text: String
         let words: [HeardWord]
     }
 
     // ADR 0002 D177
-    /// Where a window ending at end starts: window back, or further when the uncommitted stretch and its context need more.
     static func windowStart(ending end: Double, after commit: Commit) -> Double {
         max(0, min(end - window, commit.boundary - context))
     }
 
-    /// `windowStart` in samples, for a window ending at sample `end`.
     static func firstSample(ending end: Int, after commit: Commit) -> Int {
         let start = windowStart(ending: Double(end) / sampleRate, after: commit)
         return Int((start * sampleRate).rounded(.down))
@@ -142,7 +121,6 @@ enum RollingPass {
     }
 
     // ADR 0002 D157
-    /// The window's words after the committed ones, found by the last committed words' text, else by time.
     static func keep(_ tokens: [Token], after commit: Commit) -> Kept {
         let words = words(of: tokens)
         let first: Int
@@ -160,7 +138,6 @@ enum RollingPass {
             heard: Array(words[first...]))
     }
 
-    /// The commit after a window's `kept` words, heard up to `until`.
     static func commit(_ kept: Kept, after commit: Commit, until: Double) -> Commit {
         Commit(
             text: join(commit.text, punctuation: kept.punctuation, kept.words), until: until,
@@ -177,7 +154,6 @@ enum RollingPass {
     }
 
     // ADR 0002 D156
-    /// committed with words after it; the later window's punctuation after the committed words wins.
     static func join(_ committed: String, punctuation: String?, _ words: String) -> String {
         var text = committed.trimmingCharacters(in: .whitespacesAndNewlines)
         if let punctuation, !punctuation.isEmpty {
@@ -194,7 +170,6 @@ enum RollingPass {
         return text.isEmpty ? words : text + " " + words
     }
 
-    /// The commit a cut makes from a window, up to the widest gap before end less the margin, or the latest clear gap with latest.
     static func cut(
         _ tokens: [Token], ending end: Double, after commit: Commit, latest: Bool = false
     ) -> Commit? {
@@ -223,7 +198,6 @@ enum RollingPass {
     }
 
     // ADR 0002 D153
-    /// The text of samples start..<total of a take joined to commit, heard in windows of at most windowSamples, with its words.
     static func hear(
         from start: Int, to total: Int, after commit: Commit,
         window hear: (Range<Int>) async throws -> [Token]

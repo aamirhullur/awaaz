@@ -60,7 +60,6 @@ public enum SpeechAssets {
         await SpeechTranscriber.supportedLocales
     }
 
-    /// A transcriber for the closest supported locale to `locale`, and that locale, once its model is installed and reserved.
     static func readyTranscriber(
         for locale: Locale, fastResults: Bool = true
     ) async throws(RecognitionError) -> (SpeechTranscriber, Locale) {

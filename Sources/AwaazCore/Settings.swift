@@ -175,7 +175,6 @@ public struct Settings: Sendable, Equatable, Codable {
     }
 
     // ADR 0007 D38
-    /// The defaults with what an older build's keys stand for.
     private init(olderKeysIn stored: [String: Any]) {
         self.init()
         // ADR 0007 D37

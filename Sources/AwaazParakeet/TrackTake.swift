@@ -352,7 +352,6 @@ public struct TrackTake: Sendable {
 
     // ADR 0002 D188
     private static func align(_ seam: Seam, _ placed: [Placed]) -> [(seam: Int, placed: Int)] {
-        // One pair outweighs how far every word moved.
         let pair = 1 << 20
         let paired = { (best: Int, old: Placed, new: Placed) -> Int? in
             let moved = new.start - old.start
@@ -421,7 +420,6 @@ public struct TrackTake: Sendable {
     }
 
     // ADR 0002 D185
-    /// How many of `words` a window commits while its phrase goes on: up to a gap after one that ends by `limit`, a sentence's end past `middle` first; nil when a rolling window finds none.
     private static func commits(
         _ words: [Placed], upTo limit: Int, endingAfter middle: Int, from: Int, in window: Window
     ) -> Int? {

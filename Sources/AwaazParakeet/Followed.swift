@@ -1,4 +1,3 @@
-/// A value, and a stream of it for each reader who follows its changes.
 struct Followed<Value: Equatable & Sendable> {
     private(set) var value: Value
     private var followers: [AsyncStream<Value>.Continuation] = []
@@ -15,7 +14,6 @@ struct Followed<Value: Equatable & Sendable> {
         }
     }
 
-    /// The value now and at every change.
     mutating func updates() -> AsyncStream<Value> {
         let (stream, follower) = AsyncStream<Value>.makeStream()
         follower.yield(value)

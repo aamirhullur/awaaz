@@ -35,7 +35,6 @@ struct CutTokenizer: Sendable {
         let merges: [Merge]
     }
 
-    /// The two sides of a merge, which a file writes as a pair or as one text with a space between.
     private struct Merge: Decodable {
         let sides: [String]
 

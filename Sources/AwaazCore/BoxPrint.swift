@@ -28,7 +28,6 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         self.domClasses = Array(Set(domClasses.filter { !$0.isEmpty })).sorted()
     }
 
-    /// How sure a match is, weakest first: the box's classes alone, its name, its DOM id.
     enum Likeness: Comparable {
         case classes
         case name
@@ -36,7 +35,6 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
     }
 
     // ADR 0005 D208
-    /// How `other` is the same box, or nil: same role, then same DOM id, a placeholder or label alike enough, or mostly the same DOM classes.
     func likeness(to other: BoxPrint) -> Likeness? {
         guard role == other.role, subrole == other.subrole else { return nil }
         if let domID, domID == other.domID { return .id }

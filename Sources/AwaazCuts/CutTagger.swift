@@ -101,7 +101,6 @@ public actor CutTagger: WordCutting {
     }
 
     // ADR 0019 D14
-    /// The loaded tagger, nil inside when it is still loading at the deadline; nil when the last load failed.
     private func ready(
         from directory: URL, by deadline: ContinuousClock.Instant
     ) async -> Result<WordTagger?, any Error>? {
@@ -160,7 +159,6 @@ public actor CutTagger: WordCutting {
     }
 
     // ADR 0019 D13
-    /// Empties the state once `delay` passes: an idle model unloads, and a failed load may be tried again.
     private func forget(after delay: Duration) {
         forgetting?.cancel()
         forgetting = Task { [clock] in
