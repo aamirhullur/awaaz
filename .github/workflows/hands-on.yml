@@ -26,6 +26,7 @@ jobs:
       - name: Loopback microphone
         run: |
           brew install --cask blackhole-2ch blackhole-16ch || true
+          brew install ffmpeg || true
           ls /Library/Audio/Plug-Ins/HAL || true
           sudo killall coreaudiod || true
           sleep 5
@@ -38,6 +39,7 @@ jobs:
       - name: Build the real app
         run: |
           sed -i '' 's/&& \[ "$FLAVOR" != "e2e" \]; then/\&\& [ "$FLAVOR" = "prod" ]; then/' script/build.sh
+          python3 script/hands-on/stand-in.py
           git diff --stat
           AWAAZ_FLAVOR=dev AWAAZ_BUNDLE_MODELS=0 AWAAZ_DIST_DIR="$RUNNER_TEMP/dist" script/build.sh
       - name: Drive it

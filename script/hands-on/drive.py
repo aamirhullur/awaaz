@@ -306,6 +306,22 @@ def click(x, y):
         time.sleep(0.05)
 
 
+def refuse_prompt():
+    """Presses Don't Allow in a permission prompt of the system, never Allow."""
+    listed = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+    for window in listed:
+        if window["kCGWindowOwnerPID"] == app.process.pid or window["kCGWindowLayer"] == 0:
+            continue
+        element = AX.AXUIElementCreateApplication(window["kCGWindowOwnerPID"])
+        for found, _ in walk(element, limit=12):
+            if get(found, "AXRole") == "AXButton" and re.fullmatch(
+                    "Don.t Allow", get(found, "AXTitle") or ""):
+                press(found)
+                return window.get("kCGWindowOwnerName")
+    return None
+
+
 # Microphones: public aggregate devices over a loopback driver come and go like a USB one
 
 SYSTEM = 1
@@ -695,9 +711,12 @@ def speech(note):
         block_apple(False)
         use_proxy(False)
     app.press(**button)
+    time.sleep(1)
+    shot("speech-retrying")
     wait("Installed after Retry",
          lambda: app.find(containing="Installed", role="AXStaticText"), 420, 1)
     note("Retry with the network back: Installed")
+    shot("speech-installed")
 
 
 use_proxy(False)
@@ -881,26 +900,46 @@ def hangs(note):
     inputs = CA.kAudioHardwarePropertyDefaultInputDevice
     built_in = number(SYSTEM, inputs)
     assert number(built_in, CA.kAudioDevicePropertyTransportType) == kind, "no built-in input"
-    relaunch(microphonePriority=[DESK, "Apple Virtual Sound Device", TRAVEL])
-    app.tab("microphone")
-    shot("hangs-order")
     hog = CA.kAudioDevicePropertyHogMode
     held = [d for d in range(2, 600) if number(d, CA.kAudioDevicePropertyTransportType) == kind]
     for each in held:
         put(each, hog, os.getpid().to_bytes(4, sys.byteorder))
         note(f"built-in {each} held by another program, holder {number(each, hog)}")
 
-    def pull():
-        unplug(DESK)
-        time.sleep(8)
-
+    missed = []
     try:
-        captions = interrupted(note, pull)
-        assert any("not heard" in c for c in captions), "the pill does not say words were missed"
+        for pause in (8, 16, 8):
+            plug(DESK)
+            relaunch(microphonePriority=[DESK, "Apple Virtual Sound Device", TRAVEL])
+            app.tab("microphone")
+            shot(f"hangs-order-{pause}")
+            path = f"{OUT}/witness-{len(missed)}-{pause}.wav"
+            witness = subprocess.Popen(
+                ["ffmpeg", "-loglevel", "error", "-y", "-f", "avfoundation", "-i",
+                 ":BlackHole 2ch", "-ac", "1", "-ar", "16000", path],
+                stdin=subprocess.PIPE, stderr=open(f"{path}.log", "w"))
+            time.sleep(2)
+
+            def pull():
+                unplug(DESK)
+                time.sleep(pause)
+
+            note(f"second sentence {pause} s after the loss:")
+            wrong = None
+            try:
+                captions = interrupted(note, pull)
+                if not any("not heard" in c for c in captions):
+                    wrong = "the pill does not say words were missed"
+            except AssertionError as error:
+                wrong = str(error)
+            witness.communicate(b"q", timeout=20)
+            missed.append(wrong)
+            note(f"another program recorded: {sh(COMMAND, 'transcribe', path).strip()!r}")
     finally:
         for each in held:
             put(each, hog, (0xFFFFFFFF).to_bytes(4, sys.byteorder))
         plug(DESK, TRAVEL)
+    assert not any(missed), str(missed)
 
 
 @check("74 a dictation right after cancelling a two-hour file is not held up")
@@ -946,7 +985,9 @@ def undo(note):
     needs_loopback()
     app.page("meetings")
     app.press(identifier="meetings.record")
-    # The call's own sound needs a grant nobody gives here; the app goes on without it after 90 s
+    # The call's own sound needs a grant; it is refused, and the meeting goes on without it
+    refused = wait("the system audio prompt", refuse_prompt, 60, 1)
+    note(f"system audio refused in the prompt of {refused}")
     wait("the recording to start", lambda: app.find(identifier="meetings.row"), 150, 1)
     time.sleep(5)
     shot("meeting-recording")
