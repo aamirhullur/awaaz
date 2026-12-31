@@ -17,7 +17,7 @@ public enum Hotkey: Sendable, Hashable {
         case leftCommand, rightCommand
 
         /// The modifier this key presses, either side.
-        var modifier: Modifier {
+        public var modifier: Modifier {
             switch self {
             case .fn: .fn
             case .leftControl, .rightControl: .control
