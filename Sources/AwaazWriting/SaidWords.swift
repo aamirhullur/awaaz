@@ -11,9 +11,8 @@ struct SaidWords {
 
         static func all(_ raw: Substring) -> [Said] {
             let text = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-            let isWordy = { (character: Character) in character.isLetter || character.isNumber }
-            guard let first = text.firstIndex(where: isWordy),
-                let last = text.lastIndex(where: isWordy)
+            guard let first = text.firstIndex(where: \.isLetterOrNumber),
+                let last = text.lastIndex(where: \.isLetterOrNumber)
             else { return [] }
             let tail = text[text.index(after: last)...]
             let parts = text[first...last].split(separator: "-").map(String.init)
@@ -183,11 +182,10 @@ struct SaidWords {
             guard saysSomething, said[end].setOff else { continue }
             for cue in Self.cues where phrase(cue, at: end + 1) {
                 guard cue != ["no"] || said[end + 1].setOff else { continue }
-                var after = end + 1 + cue.count
-                lengths.append(Correction(length: after - index, run: index..<end + 1))
-                while after < words.count, Self.fillers.contains(words[after]) {
-                    after += 1
-                    lengths.append(Correction(length: after - index, run: index..<end + 1))
+                let after = end + 1 + cue.count
+                let fillers = words[after...].prefix(while: Self.fillers.contains).count
+                lengths += (0...fillers).map {
+                    Correction(length: after + $0 - index, run: index..<end + 1)
                 }
             }
         }
@@ -207,18 +205,9 @@ struct SaidWords {
     }
 
     static func restates(_ run: [String], in repair: [String]) -> Bool {
-        var previous = Array(0...repair.count)
-        for (row, word) in run.enumerated() {
-            var current = [row + 1] + Array(repeating: 0, count: repair.count)
-            for column in repair.indices {
-                current[column + 1] = min(
-                    previous[column + 1] + 1, current[column] + 1,
-                    previous[column] + (word == repair[column] ? 0 : 1))
-            }
-            previous = current
-        }
-        return previous.indices.contains { length in
-            previous[length] <= 1 && (length >= run.count || run.first == repair.first)
+        let distances = DictionaryMatcher.editDistances(run, repair)
+        return distances.indices.contains { length in
+            distances[length] <= 1 && (length >= run.count || run.first == repair.first)
         }
     }
 

@@ -106,7 +106,11 @@ public struct FixLearner: Sendable {
         let before = Self.normalized(fix.before)
         let after = Self.normalized(fix.after)
         func rejected(_ rejection: FixRejection) -> [FixCandidate] {
-            [FixCandidate(pasted: fix.before, typed: fix.after, decision: .reject(rejection))]
+            [
+                FixCandidate(
+                    pasted: fix.before, typed: fix.after, decision: .reject(rejection), range: nil,
+                    heard: nil)
+            ]
         }
         guard DictionaryMatcher.applies(to: fix.locale) else { return rejected(.notEnglish) }
         guard !fix.fromFallback else { return rejected(.fallbackEngine) }
@@ -166,31 +170,24 @@ public struct FixLearner: Sendable {
         before: [FixAlignment.Word], after: [FixAlignment.Word], shaped: String, final: String
     ) -> [Neighbour] {
         guard !hunk.before.isEmpty, !hunk.after.isEmpty else { return [] }
-        let sides = [
-            (hunk.before.lowerBound - 1, hunk.after.lowerBound - 1),
-            (hunk.before.upperBound, hunk.after.upperBound),
+        let sides: [(Range<Int>, Range<Int>, Int)] = [
+            (
+                hunk.before.lowerBound - 1..<hunk.before.upperBound,
+                hunk.after.lowerBound - 1..<hunk.after.upperBound, hunk.before.lowerBound - 1
+            ),
+            (
+                hunk.before.lowerBound..<hunk.before.upperBound + 1,
+                hunk.after.lowerBound..<hunk.after.upperBound + 1, hunk.before.upperBound - 1
+            ),
         ]
-        return sides.compactMap { word, typed -> Neighbour? in
-            guard before.indices.contains(word), after.indices.contains(typed),
-                !hunks.contains(where: { $0.before.contains(word) })
-            else { return nil }
-            let shapedWords = before[
-                min(
-                    word, hunk.before.lowerBound)...max(
-                        word, hunk.before.upperBound - 1)]
-            let typedWords = after[
-                min(
-                    typed, hunk.after.lowerBound)...max(
-                        typed, hunk.after.upperBound - 1)]
-            guard let shapedRange = range(of: shapedWords), let typedRange = range(of: typedWords)
+        return sides.compactMap { words, typed, gap -> Neighbour? in
+            guard words.lowerBound >= 0, words.upperBound <= before.count, typed.lowerBound >= 0,
+                typed.upperBound <= after.count,
+                !hunks.contains(where: { $0 != hunk && $0.before.overlaps(words) }),
+                let shapedRange = range(of: before[words]), let typedRange = range(of: after[typed])
             else { return nil }
             // ADR 0009 D83
-            let between =
-                word < hunk.before.lowerBound
-                ? before[word].range.upperBound..<before[hunk.before.lowerBound].range.lowerBound
-                : before[hunk.before.upperBound - 1].range
-                    .upperBound..<before[word].range
-                    .lowerBound
+            let between = before[gap].range.upperBound..<before[gap + 1].range.lowerBound
             guard ShapedText(heard: shaped).text(in: between).allSatisfy(\.isWhitespace)
             else { return nil }
             return Neighbour(
@@ -220,15 +217,13 @@ public struct FixLearner: Sendable {
         for span in spans {
             // ADR 0008 D146
             if caseOnly, span.origin == .cleanup { return .reject(.ruleCaseOnly) }
-            let misfire: FixMisfire? =
-                switch span.origin {
-                case .replacement(let replacement): .replacement(replacement)
-                case .matcher(let term): .matcher(term: term)
-                case .heard, .command, .snippet, .cleanup: nil
-                }
-            if let misfire {
-                return caseOnly ? .reject(.ruleCaseOnly) : .misfire(misfire, typed: change.typed)
+            let misfire: FixMisfire
+            switch span.origin {
+            case .replacement(let replacement): misfire = .replacement(replacement)
+            case .matcher(let term): misfire = .matcher(term: term)
+            case .heard, .command, .snippet, .cleanup: continue
             }
+            return caseOnly ? .reject(.ruleCaseOnly) : .misfire(misfire, typed: change.typed)
         }
         guard let heardRange = fix.shaped.heardRange(of: shapedRange) else {
             return .reject(.notHeardTogether)
@@ -253,7 +248,9 @@ public struct FixLearner: Sendable {
             return .reject(.addWrittenAsWord(written, because: .digits))
         }
         let heardIsCommon = heardWords.allSatisfy { CommonWords.contains($0.lowercased()) }
+        var rule = (heard: heard, written: written)
         var oneFixEnough = !heardIsCommon
+        var repeated: Replacement?
         if caseOnly {
             // ADR 0009 D86
             guard Self.worthAWord(writtenWords) else { return .reject(.caseOnlyCommon) }
@@ -272,33 +269,30 @@ public struct FixLearner: Sendable {
             // ADR 0009 D88
             let resplits = Self.resplitsEverydayWords(
                 writtenWords, heard: heardWords, pasted: change.before)
-            let repeated = heardIsCommon || resplits
+            let needsRepeats = heardIsCommon || resplits
             switch sound {
             case nil: return .reject(.noSound)
             // ADR 0009 D89
-            case false where !(repeated && oneSoundApart):
+            case false where !(needsRepeats && oneSoundApart):
                 return .reject(.soundsDifferent)
             default: break
             }
             if typo { return .reject(.typo) }
             // ADR 0009 D90
             if heardWords.allSatisfy(spellChecker.knows) { oneFixEnough = false }
-            if repeated {
+            if needsRepeats {
                 // ADR 0009 D91
                 guard let phrase = Self.phrase(of: change, in: fix.shaped) else {
                     return .reject(resplits ? .everydayWritten : .commonHeard)
                 }
-                return try weigh(
-                    heard: Replacement.key(phrase.heard), written: phrase.written,
-                    oneFixEnough: false,
-                    repeated: Replacement(spoken: Replacement.key(heard), written: written),
-                    in: fix, knowing: knowledge, transcripts: transcripts)
+                rule = phrase
+                oneFixEnough = false
+                repeated = Replacement(spoken: Replacement.key(heard), written: written)
             }
         }
         return try weigh(
-            heard: Replacement.key(heard), written: written,
-            oneFixEnough: oneFixEnough, repeated: nil, in: fix, knowing: knowledge,
-            transcripts: transcripts)
+            heard: Replacement.key(rule.heard), written: rule.written, oneFixEnough: oneFixEnough,
+            repeated: repeated, in: fix, knowing: knowledge, transcripts: transcripts)
     }
 
     // ADR 0009 D92
@@ -348,35 +342,36 @@ public struct FixLearner: Sendable {
         let conflicting =
             earlier.contains { $0.written != written } || !learned.isEmpty
         let fixTakes = Set(earlier.filter { $0.written == written }.map(\.takeID) + [fix.takeID])
+        let (takesNeeded, radius, reason, kind) =
+            repeated == nil
+            ? (2, Self.blastRadiusLimit, FixPendingReason.needsSecondFix, FixLearnKind.secondFix)
+            : (
+                Self.repeatedFixes, Self.repeatedBlastRadiusLimit,
+                FixPendingReason.needsRepeatedFix, FixLearnKind.repeatedFix
+            )
         let changes = try Self.changed(
             by: Replacement(spoken: heard, written: written), except: fixTakes, transcripts)
-        guard
-            changes.count
-                <= (repeated == nil ? Self.blastRadiusLimit : Self.repeatedBlastRadiusLimit)
-        else {
-            return .reject(.blastRadius(changes.count))
-        }
+        guard changes.count <= radius else { return .reject(.blastRadius(changes.count)) }
         if oneFixEnough, !conflicting {
             return .learn(heard: heard, written: written, kind: .oneFix)
         }
-        guard fixTakes.count >= (repeated == nil ? 2 : Self.repeatedFixes) else {
+        guard fixTakes.count >= takesNeeded else {
             return .pending(
                 heard: heard, written: written,
-                reason: conflicting
-                    ? .conflictingSpelling
-                    : repeated == nil ? .needsSecondFix : .needsRepeatedFix)
+                reason: conflicting ? .conflictingSpelling : reason)
         }
-        var exposed = changes
-        if let repeated {
-            exposed = try Self.changed(by: repeated, except: fixTakes, transcripts)
-        }
+        let exposed =
+            if let repeated {
+                try Self.changed(by: repeated, except: fixTakes, transcripts)
+            } else {
+                changes
+            }
         let untouched = exposed.filter { $0.startedAt >= since }.count
         let fixes = Double(fixTakes.count)
         guard fixes / (fixes + Double(untouched)) >= Self.fixShare else {
             return .pending(heard: heard, written: written, reason: .fixRatio)
         }
-        return .learn(
-            heard: heard, written: written, kind: repeated == nil ? .secondFix : .repeatedFix)
+        return .learn(heard: heard, written: written, kind: kind)
     }
 
     // ADR 0009 D203
@@ -421,12 +416,10 @@ public struct FixLearner: Sendable {
     static func soundAlike(_ a: String, _ b: String) -> Bool? {
         let lettersA = a.lowercased().filter(\.isLetter)
         let lettersB = b.lowercased().filter(\.isLetter)
-        let keyA = PhoneticKey.of(lettersA)
-        let keyB = PhoneticKey.of(lettersB)
+        let keyA = PhoneticKey.accentFolded(PhoneticKey.of(lettersA))
+        let keyB = PhoneticKey.accentFolded(PhoneticKey.of(lettersB))
         guard !keyA.isEmpty, !keyB.isEmpty else { return nil }
-        if keyA == keyB || PhoneticKey.accentFolded(keyA) == PhoneticKey.accentFolded(keyB) {
-            return true
-        }
+        if keyA == keyB { return true }
         let edits = DictionaryMatcher.editDistance(lettersA, lettersB)
         return Double(edits) / Double(max(lettersA.count, lettersB.count)) <= closeSpelling
     }
@@ -474,12 +467,11 @@ public struct FixLearner: Sendable {
     }
 
     private static func isTransposition(_ a: String, _ b: String) -> Bool {
-        let a = Array(a)
-        let b = Array(b)
-        guard a.count == b.count, a != b else { return false }
-        let differ = a.indices.filter { a[$0] != b[$0] }
-        return differ.count == 2 && differ[1] == differ[0] + 1 && a[differ[0]] == b[differ[1]]
-            && a[differ[1]] == b[differ[0]]
+        guard a.count == b.count else { return false }
+        let differ = zip(a, b).enumerated().filter { $0.element.0 != $0.element.1 }
+        return differ.count == 2 && differ[1].offset == differ[0].offset + 1
+            && differ[0].element.0 == differ[1].element.1
+            && differ[0].element.1 == differ[1].element.0
     }
 
     private static func isLatinOrNotLetter(_ character: Character) -> Bool {

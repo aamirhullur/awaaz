@@ -16,16 +16,9 @@ struct FixAlignment {
     static let mostCells = 1_000_000
 
     static func words(in text: String) -> [Word] {
-        var words: [Word] = []
-        var offset = 0
-        for token in TextToken.tokenize(text[...]) {
-            let length = token.text.utf16.count
-            if token.isWord {
-                words.append(Word(text: String(token.text), range: offset..<(offset + length)))
-            }
-            offset += length
+        TextToken.tokenize(text[...]).filter(\.isWord).map {
+            Word(text: String($0.text), range: $0.range)
         }
-        return words
     }
 
     // ADR 0009 D79
@@ -111,14 +104,11 @@ struct FixAlignment {
     // ADR 0009 D81
     private static func expansion(of word: String) -> String {
         let lowered = word.lowercased()
-        var expanded = specialContractions[lowered]
-        if expanded == nil {
-            for (ending, written) in contractionEndings where lowered.hasSuffix(ending) {
-                expanded = word.dropLast(ending.count) + written
-                break
-            }
-        }
-        guard let expanded else { return word }
+        let ending = contractionEndings.first { lowered.hasSuffix($0.0) }
+        guard
+            let expanded = specialContractions[lowered]
+                ?? ending.map({ String(word.dropLast($0.0.count)) + $0.1 })
+        else { return word }
         guard word.first?.isUppercase == true, expanded.first?.isUppercase == false else {
             return expanded
         }
