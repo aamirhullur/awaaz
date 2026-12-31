@@ -15,6 +15,15 @@ One unit suite may run on the maintainer's Mac, only through `script/when_away.p
 - Read the results with gh: `gh pr checks <number>`, `gh run list --branch <branch>`, `gh run view <run-id> --log-failed`, and `gh run download <run-id>` for the logs and screenshots a run uploads.
 - Lint locally, which builds nothing: `python3 -I script/lint-repo.py` for the repo's text, ADR pointers and Markdown, and the source-scan registries of Tests/AwaazTests (IdleFreeTests, ConcurrencyEscapesTests and the rest, ADR 0014 D125), and a mutating call as the whole condition of `#expect` or `#require`, which does not compile (ADR 0014 D129), and a closure whose only `try` is inside `#expect(...)` or `#require(...)`, which Swift infers as non-throwing so the build fails (ADR 0014 D135), and a declaration in Sources that only Tests use (ADR 0014 D130), and an `exclude:` entry in Package.swift that names no file (ADR 0014 D132), and a module a file uses and does not import, or a main-actor constant that `@Test(arguments:)` reads (ADR 0014 D138), and a kind of mistake that once reached main (`script/past-bugs.py`, ADR 0014 D144), on any machine with Python 3. Run it before every push: a registry left unchanged fails CI's Mac job about 10 minutes later. `--commit <rev>` lints a commit's tree instead of the working tree. On a Mac with Xcode 27, CI's format check is `xcrun swift-format format --configuration .swift-format -i <files>` on the Swift files you changed and then `git diff --exit-code`, and its lint is `xcrun swift-format lint --strict --configuration .swift-format <files>`.
 
+## Regress: the app before and after a change
+
+Regress (`.github/workflows/regress.yml`, ADR 0013 D458) builds the app before and after a change, uses both on one Mac as a person does, and reports what got worse in features, looks, speed and the words heard. Run it for a change that is large or that touches takes, pages or performance.
+
+1. Add the label `regress` to the pull request, or run `gh workflow run Regress --ref main -f head=<branch>`. It takes over an hour, and a push while the label is on starts it again, so add the label once the work is finished.
+2. Read the summary of its report job, then `gh run download <run-id> -n regress-report` and open `report.html`, which shows every picture before and after.
+3. `broken` must be fixed. `different` is fine only when the change meant it: look at each one. `unknown` means the run did not see it. `already` was so before the change.
+4. A new page, setting or feature gets a step in `script/regress/collect.py`. After a change to those scripts, add the label `regress-faults`: it breaks the app on purpose and fails unless the report notices.
+
 ## Changelog
 
 A pull request says what it changes for the person in a change file of its own, never in CHANGELOG.md: two pull requests that each add a line to the same CHANGELOG.md list conflict on GitHub, which then runs no CI on them and will not merge them (ADR 0014 D136).

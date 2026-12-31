@@ -578,7 +578,9 @@ import Testing
         #expect(try !PointerScan.findings(at: "script/tool", isLink: false) { strange }.isEmpty)
         #expect(try PointerScan.findings(at: "Tests/a.png", isLink: false) { strange }.isEmpty)
         #expect(try !PointerScan.findings(at: "script/tool", isLink: false) { post }.isEmpty)
-        #expect(try PointerScan.findings(at: PointerScan.exempt, isLink: false) { post }.isEmpty)
+        for path in PointerScan.exempt {
+            #expect(try PointerScan.findings(at: path, isLink: false) { post }.isEmpty, "\(path)")
+        }
     }
 
     @Test func notificationsAndNoticesAreNotFlagged() throws {
@@ -639,7 +641,11 @@ nonisolated final class Unread: Sendable {
 // ADR 0013 D342
 nonisolated enum PointerScan {
     static let folders = ["Tests", "script", ".claude"]
-    static let exempt = "Tests/AwaazE2ETests/Harness/" + "Presence.swift"
+    static let exempt: Set<String> = [
+        "Tests/AwaazE2ETests/Harness/" + "Presence.swift",
+        // ADR 0013 D458
+        "script/regress/" + "hand.swift",
+    ]
     static let patterns = [
         "CGWarp" + "MouseCursorPosition", "CGDisplay" + "MoveCursorToPoint",
         "mouseCursor" + "Position", "mouseEvent" + "Source", "mouse" + "Type:", "CGEvent" + "Post",
@@ -699,7 +705,7 @@ nonisolated enum PointerScan {
     {
         if isLink { return ["a link the scan does not follow"] }
         if flaggedByName(path) { return ["a compiled AppleScript"] }
-        guard path != exempt, !isKnownBinary(path) else { return [] }
+        guard !exempt.contains(path), !isKnownBinary(path) else { return [] }
         guard let text = String(data: try contents(), encoding: .utf8) else {
             return ["not UTF-8 and not a known binary type"]
         }
