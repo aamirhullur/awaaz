@@ -16,8 +16,9 @@ struct MenuContent: View {
         if appState.permissionsMissing {
             Button("Grant Permissions...") { appState.showPermissions() }
         } else {
-            Button(appState.isPaused ? "Resume Listening" : "Pause Listening") {
-                appState.isPaused.toggle()
+            let isPaused = appState.isPaused
+            Button(isPaused ? "Resume Listening" : "Pause Listening") {
+                appState.isPaused = !isPaused
             }
         }
 

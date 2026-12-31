@@ -126,12 +126,10 @@ final class HistoryModel {
 
     private func forgetRows() {
         hasStoredHistory = false
-        depth = nil
         hasOlder = false
         find()
         rows = []
         outcomes = [:]
-        selection = []
     }
 
     // ADR 0011 D143
@@ -409,7 +407,9 @@ final class HistoryModel {
         // ADR 0007 D108
         do {
             try store.deleteHistory()
+            depth = nil
             forgetRows()
+            selection = []
             try readStats(from: store)
             error = nil
         } catch {
