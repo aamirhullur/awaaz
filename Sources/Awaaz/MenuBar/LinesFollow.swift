@@ -205,13 +205,13 @@ nonisolated struct LinesFollow: Equatable {
 
     private mutating func ended(at place: Place) -> Scroll {
         read(to: place)
-        guard let read = reading else { return .stay }
+        guard let ending = reading else { return .stay }
         if let toward {
-            isFollowing = toward == .bottom && (read.bottomed || place.isAtBottom)
+            isFollowing = toward == .bottom && (ending.bottomed || place.isAtBottom)
         } else {
             isFollowing =
-                read.wasFollowing
-                && (place.isAtBottom || read.start - place.offset < Self.jitter)
+                ending.wasFollowing
+                && (place.isAtBottom || ending.start - place.offset < Self.jitter)
         }
         reading = nil
         toward = nil
