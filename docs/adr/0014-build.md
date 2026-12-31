@@ -234,7 +234,7 @@ A server that sends more than the pinned size is cut off at it, never filling th
 
 Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.aConnectionThatKeepsDroppingFailsAsInterrupted)
 
-A connection that keeps dropping is resumed a few times, then the download fails with the bytes so far kept for the next try.
+A connection that keeps dropping without getting further is resumed a few times, then the download fails with the bytes so far kept for the next try. One that gets further goes on (ADR 0002 D196).
 
 ### D39. Model rebuild leaves settled files alone
 
