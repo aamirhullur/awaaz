@@ -267,8 +267,9 @@ final class CallWatcher {
     private func startHold(_ bundleID: String) {
         apps[bundleID, default: App()].letGo()
         apps[bundleID]?.hold = .begun(
-            parts.clock.after(Self.hold) { [weak self] in
-                guard let self else { return }
+            Task { [weak self, clock = parts.clock] in
+                try? await clock.sleep(for: Self.hold)
+                guard !Task.isCancelled, let self else { return }
                 apps[bundleID]?.hold = .steady
                 evaluate()
             })
@@ -425,7 +426,9 @@ final class CallWatcher {
 
     // ADR 0017 D49
     private func forget(_ bundleID: String) {
-        apps[bundleID]?.forget = parts.clock.after(MeetingCoordinator.endGrace) { [weak self] in
+        apps[bundleID]?.forget = Task { [weak self, clock = parts.clock] in
+            try? await clock.sleep(for: MeetingCoordinator.endGrace)
+            guard !Task.isCancelled else { return }
             self?.apps[bundleID]?.tab = nil
         }
     }
@@ -433,8 +436,9 @@ final class CallWatcher {
     // ADR 0017 D39
     private func startGrace(of call: CallWatch.Call) {
         graces[call.id]?.cancel()
-        graces[call.id] = parts.clock.after(MeetingCoordinator.endGrace) { [weak self] in
-            guard let self else { return }
+        graces[call.id] = Task { [weak self, clock = parts.clock] in
+            try? await clock.sleep(for: MeetingCoordinator.endGrace)
+            guard !Task.isCancelled, let self else { return }
             graces[call.id] = nil
             act(on: watch.graceEnded(call, rules: rules()))
         }
