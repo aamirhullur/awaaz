@@ -245,18 +245,6 @@ class App:
             AX.AXUIElementSetAttributeValue(self.element, "AXFrontmost", True)
             time.sleep(1)
 
-    def offered(self):
-        """What the open Edit menu shows for Undo."""
-        edit = self.menu("Edit")
-        press(edit)
-        time.sleep(1)
-        shot("edit-menu")
-        item = self.menu("Undo")
-        shown = text(item) if item else None
-        stroke(53)
-        time.sleep(0.5)
-        return shown
-
     def menu(self, title):
         for element, _ in walk(get(self.element, "AXMenuBar"), limit=6):
             if (get(element, "AXTitle") or "").startswith(title):
@@ -889,7 +877,16 @@ def rate(note):
             say(f"rate {value} -> {error}")
             time.sleep(2)
 
-    interrupted(note, change)
+    missed = {"no change": [], "rate change": []}
+    for turn in range(10):
+        kind = "rate change" if turn % 2 else "no change"
+        note(f"{turn + 1}, {kind}:")
+        try:
+            interrupted(note, change if turn % 2 else lambda: time.sleep(4))
+        except AssertionError as error:
+            missed[kind].append(f"{turn + 1}: {error}")
+    note(f"missed: {missed}")
+    assert not missed["rate change"], "words were missed in takes with a rate change"
 
 
 def relaunch(**changed):
@@ -935,8 +932,11 @@ def hangs(note):
 
     def hold(on):
         for each in held:
-            put(each, hog, (os.getpid() if on else 0xFFFFFFFF).to_bytes(4, sys.byteorder))
-        say(f"built-in devices held by {[number(each, hog) for each in held]}")
+            if (number(each, hog) == os.getpid()) != on:
+                put(each, hog, os.getpid().to_bytes(4, sys.byteorder))
+        holders = [number(each, hog) for each in held]
+        say(f"built-in devices held by {holders}")
+        assert all((h == os.getpid()) == on for h in holders), f"hold {on} gave {holders}"
 
     missed = []
     try:
@@ -1037,7 +1037,6 @@ def undo(note):
     app.press(identifier="meetings.delete", timeout=60)
     wait("the meeting to go", lambda: app.find(identifier="meetings.empty"), 15)
     app.front()
-    note(f"the menu offers {app.offered()!r}")
     shot("meeting-deleted")
     store = next(
         os.path.join(root, name) for root, _, files in os.walk(SUPPORT)
@@ -1057,7 +1056,7 @@ def undo(note):
     finally:
         for handle in held:
             handle.close()
-    note(f"afterwards the menu offers {app.offered()!r}")
+    time.sleep(1)
     command("z")
     wait("the meeting back", lambda: app.find(identifier="meetings.row")
          or app.find(identifier="meetings.title"), 15)
