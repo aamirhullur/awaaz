@@ -59,6 +59,13 @@ dictate() {
   sleep 0.6
   "$work/person" tap ropt
 }
+# Waits until the pill has written what it heard, and says how long that took: a shared Mac can be slow.
+landed() {
+  local from=$SECONDS
+  person gone "Writing" 30
+  echo "  written after about $((SECONDS - from)) s"
+  sleep 1
+}
 
 part "The Mac"
 sw_vers -productVersion
@@ -174,7 +181,7 @@ part "Into another app"
 open -a TextEdit
 sleep 4
 dictate "Could we move the review to Thursday morning instead?" textedit-listening
-sleep 5
+landed
 shot textedit
 "$work/person" tap cmd+a
 "$work/person" tap cmd+c
@@ -246,7 +253,7 @@ sleep 0.6
 "$work/person" up rcmd
 sleep 0.4
 shot pill-after
-sleep 4
+landed
 shot held-landed
 "$work/person" tap cmd+a
 "$work/person" tap cmd+c
