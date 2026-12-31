@@ -72,18 +72,18 @@ extension OffscreenUI {
 
         @Test func thePeopleLineKeepsTheListFormat() {
             #expect(
-                MeetingPeopleLine.items(of: MeetingPeopleLine.pieces(of: ["You", "Priya", "Dev"]))
+                MeetingPeopleLine.items(of: ["You", "Priya", "Dev"])
                     == [
                         .init(before: "With ", person: 0, after: ", "),
                         .init(person: 1, after: ", and "),
                         .init(person: 2),
                     ])
             #expect(
-                MeetingPeopleLine.items(of: MeetingPeopleLine.pieces(of: ["You", "Them"])) == [
+                MeetingPeopleLine.items(of: ["You", "Them"]) == [
                     .init(before: "With ", person: 0, after: " and "), .init(person: 1),
                 ])
             #expect(
-                MeetingPeopleLine.items(of: MeetingPeopleLine.pieces(of: ["You"])) == [
+                MeetingPeopleLine.items(of: ["You"]) == [
                     .init(before: "With ", person: 0)
                 ])
         }

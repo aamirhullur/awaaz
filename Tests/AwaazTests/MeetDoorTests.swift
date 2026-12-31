@@ -67,7 +67,7 @@ import Testing
             #expect(calls.live?.turns.count == 1)
             app.settings.otherAppsMay = []
             #expect(calls.live == nil)
-            #expect(calls.meetings.values.allSatisfy { $0.turns.allSatisfy { $0.end != nil } })
+            #expect(calls.meetings.allSatisfy { $0.signals.turns.allSatisfy { $0.end != nil } })
             AppHearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1, in: app)
             #expect(calls.live == nil)
         }
@@ -113,7 +113,7 @@ import Testing
             #expect(live.turns.last?.end == nil)
             try helper.write(Self.frame(#"{"type":"left"}"#))
             #expect(await eventually { calls.live == nil }, "\(helper.reportSoFar)")
-            let ended = try #require(calls.meetings.values.first, "\(helper.reportSoFar)")
+            let ended = try #require(calls.meetings.first?.signals, "\(helper.reportSoFar)")
             #expect(ended.leftAt != nil)
             #expect(ended.turns.allSatisfy { $0.end != nil })
             #expect(await eventually { !helper.isRunning }, "\(helper.reportSoFar)")

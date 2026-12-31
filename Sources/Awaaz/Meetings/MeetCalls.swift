@@ -7,145 +7,96 @@ import os
 // ADR 0017 D37
 @Observable
 final class MeetCalls {
-    enum Key: Hashable {
-        case code(String)
-        case call(Int)
+    struct Meeting {
+        var code: String?
+        var connections: Set<Int>
+        let began: Date
+        var signals = MeetSignals()
     }
 
     static let limit = 8
 
-    private(set) var meetings: [Key: MeetSignals] = [:]
+    private(set) var meetings: [Meeting] = []
     // ADR 0017 D47
     @ObservationIgnored var now: () -> Date = { AppClock.now }
     // ADR 0017 D45
     @ObservationIgnored var changed: (() -> Void)?
-    @ObservationIgnored private var keys: [Int: Key] = [:]
-    @ObservationIgnored private var members: [Key: Set<Int>] = [:]
-    @ObservationIgnored private var order: [Key: Int] = [:]
-    @ObservationIgnored private var began: [Key: Date] = [:]
-    @ObservationIgnored private var begun = 0
 
-    var live: MeetSignals? {
-        meetings.filter { $0.value.leftAt == nil }.max {
-            order[$0.key, default: 0] < order[$1.key, default: 0]
-        }?
-        .value
-    }
+    var live: MeetSignals? { meetings.last { $0.signals.leftAt == nil }?.signals }
 
     // ADR 0017 D44
     func record(from start: Date, to end: Date) -> MeetSignals? {
-        meetings.filter { key, record in
-            began[key].map { $0 <= end } == true && (record.leftAt.map { $0 >= start } ?? true)
-        }
-        .max { order[$0.key, default: 0] < order[$1.key, default: 0] }?
-        .value
+        meetings.last {
+            $0.began <= end && ($0.signals.leftAt ?? .distantFuture) >= start
+        }?
+        .signals
     }
 
     func receive(_ signal: MeetSignal, call: Int) {
-        let key: Key
-        if let known = keys[call] {
-            key = settle(call, from: known, on: signal)
-        } else {
-            guard signal != .left else { return }
-            key = join(call, at: Self.key(for: signal, call: call))
-        }
+        guard let index = place(call, on: signal) else { return }
         switch signal {
         // ADR 0015 D27
         case .roster(let names, let code):
-            meetings[key]?.list(names, code: code)
+            meetings[index].signals.list(names, code: code)
         case .speaking(let name, let start):
-            let before = meetings[key]?.turns.count
-            meetings[key]?.speaking(name, at: Self.date(start))
+            let before = meetings[index].signals.turns.count
+            meetings[index].signals.speaking(name, at: Self.date(start))
             // ADR 0017 D44
-            if before == 0, meetings[key]?.turns.count == 1 {
+            if before == 0, meetings[index].signals.turns.count == 1 {
                 Logger.app.notice("a Meet call's first speaking mark arrived")
             }
         case .stopped(let name, let end):
-            meetings[key]?.stopped(name, at: Self.date(end))
+            meetings[index].signals.stopped(name, at: Self.date(end))
         case .muted(let value):
-            meetings[key]?.mute(value)
+            meetings[index].signals.mute(value)
         case .left:
-            depart(call, from: key)
+            meetings[index].connections.remove(call)
+            guard meetings[index].connections.isEmpty else { break }
+            meetings[index].signals.leave(at: now())
+            // ADR 0017 D44
+            let ended = meetings[index].signals
+            Logger.app.notice(
+                "a Meet call ended with \(ended.roster.count, privacy: .public) names on its roster and \(ended.turns.count, privacy: .public) speaking marks"
+            )
         }
         changed?()
     }
 
     func end() {
         let time = now()
-        for key in meetings.keys { meetings[key]?.leave(at: time) }
-        keys = [:]
-        members = [:]
+        for index in meetings.indices {
+            meetings[index].signals.leave(at: time)
+            meetings[index].connections = []
+        }
         changed?()
     }
 
-    private static func key(for signal: MeetSignal, call: Int) -> Key {
-        guard case .roster(_, let code?) = signal else { return .call(call) }
-        return .code(code)
-    }
-
     // ADR 0017 D38
-    private func join(_ call: Int, at key: Key) -> Key {
-        if meetings[key]?.leftAt != nil || meetings[key] == nil {
-            begin(key)
+    private func place(_ call: Int, on signal: MeetSignal) -> Int? {
+        var code: String?
+        if case .roster(_, let named) = signal { code = named }
+        let known = meetings.firstIndex { $0.connections.contains(call) }
+        if let known, code == nil || meetings[known].code != nil { return known }
+        let same = meetings.firstIndex {
+            code != nil && $0.code == code && $0.signals.leftAt == nil
         }
-        keys[call] = key
-        members[key, default: []].insert(call)
-        return key
-    }
-
-    private func begin(_ key: Key) {
-        for (stale, record) in meetings where record.leftAt != nil { forget(stale) }
-        if meetings.count >= Self.limit,
-            let oldest = meetings.keys.min(by: { order[$0, default: 0] < order[$1, default: 0] })
-        {
-            forget(oldest)
-        }
-        begun += 1
-        order[key] = begun
-        began[key] = now()
-        meetings[key] = MeetSignals()
-        Logger.app.notice("a Meet call began sending names")
-    }
-
-    private func forget(_ key: Key) {
-        meetings[key] = nil
-        order[key] = nil
-        began[key] = nil
-        for call in members.removeValue(forKey: key) ?? [] { keys[call] = nil }
-    }
-
-    private func settle(_ call: Int, from known: Key, on signal: MeetSignal) -> Key {
-        guard case .call = known, case .code(let code) = Self.key(for: signal, call: call) else {
-            return known
-        }
-        let found = Key.code(code)
-        let record = meetings[known] ?? MeetSignals()
-        let position = order[known]
-        let start = began[known]
-        forget(known)
-        if let target = meetings[found], target.leftAt == nil {
-            meetings[found]?.merge(record)
+        if let same {
+            meetings[same].connections.insert(call)
+            guard let known else { return same }
+            let before = meetings[known].signals
+            meetings[same].signals.merge(before)
+            meetings.remove(at: known)
+        } else if let known {
+            meetings[known].code = code
+            meetings.removeAll { $0.code == code && $0.signals.leftAt != nil }
         } else {
-            meetings[found] = record
-            order[found] = position ?? begun
-            began[found] = start ?? now()
+            guard signal != .left else { return nil }
+            meetings.removeAll { $0.signals.leftAt != nil }
+            if meetings.count >= Self.limit { meetings.removeFirst() }
+            meetings.append(Meeting(code: code, connections: [call], began: now()))
+            Logger.app.notice("a Meet call began sending names")
         }
-        keys[call] = found
-        members[found, default: []].insert(call)
-        return found
-    }
-
-    private func depart(_ call: Int, from key: Key) {
-        keys[call] = nil
-        members[key]?.remove(call)
-        guard members[key]?.isEmpty ?? true else { return }
-        members[key] = nil
-        meetings[key]?.leave(at: now())
-        // ADR 0017 D44
-        let record = meetings[key]
-        Logger.app.notice(
-            "a Meet call ended with \(record?.roster.count ?? 0, privacy: .public) names on its roster and \(record?.turns.count ?? 0, privacy: .public) speaking marks"
-        )
+        return meetings.firstIndex { $0.connections.contains(call) }
     }
 
     private static func date(_ milliseconds: Int64) -> Date {

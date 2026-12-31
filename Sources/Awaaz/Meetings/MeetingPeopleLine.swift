@@ -2,9 +2,10 @@ import SwiftUI
 
 // ADR 0011 D373
 struct MeetingPeopleLine: View {
-    enum Piece: Equatable {
-        case text(String)
-        case person(Int)
+    struct Item: Equatable {
+        var before = ""
+        let person: Int
+        var after = ""
     }
 
     let people: [MeetingConversation.Person]
@@ -19,33 +20,28 @@ struct MeetingPeopleLine: View {
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
-        let pieces = Self.pieces(of: people.map(\.name))
         WrappingLine {
-            ForEach(Array(Self.items(of: pieces).enumerated()), id: \.offset) { _, item in
+            ForEach(Self.items(of: people.map(\.name)), id: \.person) { item in
                 HStack(spacing: 0) {
                     if !item.before.isEmpty {
                         Text(item.before)
                     }
-                    if let index = item.person, people.indices.contains(index) {
-                        let person = people[index]
-                        let offered = SpeakerSuggestion(
-                            for: person.voice, in: suggestions, canRename: canRename,
-                            accept: accept, show: show)
-                        SpeakerNameButton(
-                            name: person.name, trailing: offered == nil ? item.after : "",
-                            isEveryoneElse: person.voice == .them,
-                            lines: lines[person.voice] ?? 0, canRename: canRename,
-                            isRenaming: binding(for: person.voice), suggestion: offered
-                        ) { name in
-                            rename(person.voice, name)
-                        }
-                        .layoutPriority(1)
-                        if let offered {
-                            SpeakerSuggestionButton(
-                                suggestion: offered, speaker: person.name, trailing: item.after)
-                        }
-                    } else if !item.after.isEmpty {
-                        Text(item.after)
+                    let person = people[item.person]
+                    let offered = SpeakerSuggestion(
+                        for: person.voice, in: suggestions, canRename: canRename,
+                        accept: accept, show: show)
+                    SpeakerNameButton(
+                        name: person.name, trailing: offered == nil ? item.after : "",
+                        isEveryoneElse: person.voice == .them,
+                        lines: lines[person.voice] ?? 0, canRename: canRename,
+                        isRenaming: binding(for: person.voice), suggestion: offered
+                    ) { name in
+                        rename(person.voice, name)
+                    }
+                    .layoutPriority(1)
+                    if let offered {
+                        SpeakerSuggestionButton(
+                            suggestion: offered, speaker: person.name, trailing: item.after)
                     }
                 }
                 .lineLimit(1)
@@ -60,46 +56,17 @@ struct MeetingPeopleLine: View {
         Binding {
             renaming == voice
         } set: { isOn in
-            if isOn {
-                renaming = voice
-            } else if renaming == voice {
-                renaming = nil
-            }
+            if isOn { renaming = voice } else if renaming == voice { renaming = nil }
         }
     }
 
-    static func pieces(of names: [String]) -> [Piece] {
+    static func items(of names: [String]) -> [Item] {
         let mark = "\u{1}"
-        let formatted = names.indices.map { "\(mark)\($0)\(mark)" }.formatted(.list(type: .and))
-        let parts = ("With " + formatted).components(separatedBy: mark)
-        return parts.enumerated().compactMap { offset, part in
-            if offset.isMultiple(of: 2) {
-                return part.isEmpty ? nil : .text(part)
-            }
-            return Int(part).map(Piece.person)
+        let texts = ("With " + names.map { _ in mark }.formatted(.list(type: .and)))
+            .components(separatedBy: mark)
+        return names.indices.map {
+            Item(before: $0 == 0 ? texts[0] : "", person: $0, after: texts[$0 + 1])
         }
-    }
-
-    struct Item: Equatable {
-        var before = ""
-        var person: Int?
-        var after = ""
-    }
-
-    static func items(of pieces: [Piece]) -> [Item] {
-        var items: [Item] = []
-        var leading = ""
-        for piece in pieces {
-            switch piece {
-            case .text(let words) where items.isEmpty:
-                leading += words
-            case .text(let words):
-                items[items.count - 1].after += words
-            case .person(let index):
-                items.append(Item(before: items.isEmpty ? leading : "", person: index))
-            }
-        }
-        return items.isEmpty && !leading.isEmpty ? [Item(before: leading)] : items
     }
 }
 

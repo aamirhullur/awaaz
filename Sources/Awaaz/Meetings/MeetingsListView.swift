@@ -14,39 +14,25 @@ struct MeetingsListView: View {
             }
         }
         .flavorTitle(Page.meetings.title)
-        .safeAreaInset(edge: .bottom) {
-            if let error = model.error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
-    }
-
-    @ViewBuilder private var header: some View {
-        if model.hasMeetings {
-            withStart(subtitle: Text(count))
-                .padding(.horizontal, Brand.Window.pageMargin)
-                .padding(.top, Brand.PageHeader.top)
-                .overlay(alignment: .bottom) { Divider() }
-        } else {
-            withStart(subtitle: nil)
-                .padding(.horizontal, Brand.Window.pageMargin)
-                .padding(.top, Brand.PageHeader.top)
-        }
+        .meetingsError(model.error)
     }
 
     // ADR 0011 D398
-    private func withStart(subtitle: Text?) -> some View {
+    private var header: some View {
         ViewThatFits(in: .horizontal) {
-            PageHeader(Page.meetings.title, subtitle: subtitle) {
-                MeetingStartButton(arrangement: .sideBySide)
-            }
-            PageHeader(Page.meetings.title, subtitle: subtitle) {
-                MeetingStartButton(arrangement: .stacked)
-            }
+            titled(starts: HStackLayout(alignment: .top, spacing: Brand.PageHeader.actionsGap))
+            titled(starts: VStackLayout(alignment: .trailing, spacing: Brand.PageHeader.actionsGap))
+        }
+        .padding(.horizontal, Brand.Window.pageMargin)
+        .padding(.top, Brand.PageHeader.top)
+        .overlay(alignment: .bottom) {
+            if model.hasMeetings { Divider() }
+        }
+    }
+
+    private func titled(starts: some Layout) -> some View {
+        PageHeader(Page.meetings.title, subtitle: model.hasMeetings ? Text(count) : nil) {
+            MeetingStartButton(arrangement: AnyLayout(starts))
         }
     }
 
@@ -100,4 +86,18 @@ struct MeetingsListView: View {
 
     private static let inset =
         Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
+}
+
+extension View {
+    func meetingsError(_ error: String?) -> some View {
+        safeAreaInset(edge: .bottom) {
+            if let error {
+                Text(error)
+                    .font(Brand.Font.historyMeta)
+                    .foregroundStyle(Brand.Color.danger)
+                    .lineLimit(2)
+                    .padding(Brand.Spacing.sm)
+            }
+        }
+    }
 }

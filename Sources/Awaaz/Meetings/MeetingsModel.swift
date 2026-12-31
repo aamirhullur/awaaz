@@ -95,23 +95,17 @@ final class MeetingsModel {
         if let dayObserver { center.removeObserver(dayObserver) }
     }
 
-    var hasMeetings: Bool {
-        !rows.isEmpty
-    }
+    var hasMeetings: Bool { !rows.isEmpty }
 
     var isSearching: Bool {
         !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     // ADR 0011 D365
-    var canDeleteOpen: Bool {
-        isOpenSettled
-    }
+    var canDeleteOpen: Bool { isOpenSettled }
 
     // ADR 0011 D373
-    var canRenameOpen: Bool {
-        isOpenSettled
-    }
+    var canRenameOpen: Bool { isOpenSettled }
 
     private var isOpenSettled: Bool {
         conversation?.transcript.meeting.state.isSettled == true
@@ -130,18 +124,31 @@ final class MeetingsModel {
             rows = []
             sections = []
             hasOlder = false
-            conversation = nil
-            found = []
-            suggestions = [:]
-            suggesting?.cancel()
-            suggesting = nil
+            dropConversation()
             return
         }
-        do {
+        attempt("Meetings could not be read") {
             show(try Page(asked, from: store), from: store)
+        }
+    }
+
+    private func dropConversation() {
+        conversation = nil
+        found = []
+        suggestions = [:]
+        suggesting?.cancel()
+        suggesting = nil
+    }
+
+    @discardableResult
+    private func attempt(_ what: String, _ work: () throws -> Void) -> Bool {
+        do {
+            try work()
             error = nil
+            return true
         } catch {
-            fail("Meetings could not be read", error)
+            fail(what, error)
+            return false
         }
     }
 
@@ -176,13 +183,9 @@ final class MeetingsModel {
         hasOlder = page.hasOlder
         if page.rows != rows { rows = page.rows }
         if page.sections != sections { sections = page.sections }
-        if openID != nil {
-            if page.conversation == nil {
-                close()
-            } else if page.isConversationNew, let conversation = page.conversation {
-                show(conversation, from: store)
-            }
-        }
+        guard openID != nil else { return }
+        guard let conversation = page.conversation else { return close() }
+        if page.isConversationNew { show(conversation, from: store) }
     }
 
     func loadOlder() {
@@ -216,12 +219,8 @@ final class MeetingsModel {
     func close() {
         version += 1
         openID = nil
-        conversation = nil
+        dropConversation()
         query = ""
-        found = []
-        suggestions = [:]
-        suggesting?.cancel()
-        suggesting = nil
         revealed = nil
     }
 
@@ -232,9 +231,7 @@ final class MeetingsModel {
         scrollRequest = conversation?.turn(holding: line)?.id
     }
 
-    var markdown: String? {
-        conversation?.markdown()
-    }
+    var markdown: String? { conversation?.markdown() }
 
     // ADR 0011 D365
     func deleteOpen(undo: UndoManager?) {
@@ -252,8 +249,8 @@ final class MeetingsModel {
     func delete(_ id: UUID) -> StoredMeeting? {
         guard let store else { return nil }
         do {
-            guard let stored = try store.storedMeeting(id: id) else { return nil }
-            guard stored.meeting.state.isSettled else { return nil }
+            guard let stored = try store.storedMeeting(id: id), stored.meeting.state.isSettled
+            else { return nil }
             try store.deleteMeeting(id: id)
             if openID == id { close() }
             error = nil
@@ -267,11 +264,10 @@ final class MeetingsModel {
 
     private func restore(_ stored: StoredMeeting, undo: UndoManager?) {
         guard let store else { return }
-        do {
+        let restored = attempt("The meeting could not be put back") {
             try store.restore(stored)
-            error = nil
-        } catch {
-            fail("The meeting could not be put back", error)
+        }
+        guard restored else {
             // ADR 0011 D365
             Task { registerRestore(of: stored, undo: undo) }
             return
@@ -286,7 +282,7 @@ final class MeetingsModel {
         let name = Self.speakerName(name)
         guard !name.isEmpty, name != conversation.name(of: voice) else { return }
         let meeting = conversation.transcript.meeting.id
-        do {
+        let renamed = attempt("The speaker could not be renamed") {
             switch voice {
             case .speaker(let id):
                 try store.renameSpeaker(id: id, to: name)
@@ -296,11 +292,8 @@ final class MeetingsModel {
             case .them:
                 try store.nameUnsortedLines(of: meeting, track: .call, to: name)
             }
-            error = nil
-        } catch {
-            fail("The speaker could not be renamed", error)
-            return
         }
+        guard renamed else { return }
         reload()
         registerUndo(to: SpeakerNames(conversation.transcript), undo: undo)
     }

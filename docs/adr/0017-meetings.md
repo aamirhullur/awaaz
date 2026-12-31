@@ -268,7 +268,7 @@ Each connection from the helper speaks for one call, and connections that name t
 
 ### D38. Two tabs on one call make one record
 
-Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls.join, MeetCalls.settle), `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals.speaking, MeetSignals.merge)
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls.place(_:on:)), `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals.speaking, MeetSignals.merge)
 
 The same call can be open in two tabs or two browsers, and each opens its own connection. Keyed by connection, they made two records and the app read whichever was newer, losing the other's marks (found by review on 2026-12-07). Now the roster is the latest from any connection, the mute the latest said, and the record ends only when the last connection leaves or drops. Both tabs report the same speakers about 250 ms apart, so a `speaking` is ignored while that name's turn is open or when its last turn already covers that time, a `stopped` without an open turn is ignored, and turns are kept in order of their start. A connection that sent marks before its roster named the code brings them along when it joins. That any connection may set the roster is ADR 0015 D27.
 

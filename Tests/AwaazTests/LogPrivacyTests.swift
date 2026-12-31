@@ -102,7 +102,7 @@ import Testing
             "meeting ids, speaker counts, how many speakers Meet, the calendar and voiceprints named and how many the talk suggests a name for"
         ),
         "Awaaz/Meetings/MeetCalls.swift": .init(
-            ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
+            ["ended.roster.count", "ended.turns.count"],
             "how many names and speaking marks a Meet call had, counts only"),
         "Awaaz/Meetings/SpeakerWorker.swift": .init(
             [

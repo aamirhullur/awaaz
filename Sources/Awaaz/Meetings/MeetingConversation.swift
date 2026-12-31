@@ -35,11 +35,9 @@ nonisolated struct MeetingConversation: Equatable {
         }
     }
 
-    struct Person: Identifiable, Equatable {
+    struct Person: Equatable {
         let voice: Voice
         let name: String
-
-        var id: Voice { voice }
     }
 
     let transcript: MeetingTranscript
@@ -96,8 +94,7 @@ nonisolated struct MeetingConversation: Equatable {
     var starts: Set<Int64> { Set(turns.map(\.id)) }
 
     var lineCounts: [Voice: Int] {
-        turns.reduce(into: [:]) { counts, turn in counts[turn.voice, default: 0] += turn.lines.count
-        }
+        turns.reduce(into: [:]) { $0[$1.voice, default: 0] += $1.lines.count }
     }
 
     func name(of voice: Voice) -> String? {
@@ -137,9 +134,9 @@ nonisolated struct MeetingConversation: Equatable {
         speaker.name ?? "Speaker \(speaker.label)"
     }
 
-    var title: String {
-        MeetingListRow.title(of: transcript.meeting)
-    }
+    var isRecording: Bool { transcript.meeting.state == .recording }
+
+    var title: String { MeetingListRow.title(of: transcript.meeting) }
 
     var duration: TimeInterval {
         let meeting = transcript.meeting
@@ -180,9 +177,7 @@ nonisolated struct MeetingConversation: Equatable {
             "# \(title)",
             "\(when), \(MeetingListRow.durationLabel(duration)). With \(with).",
         ]
-        if let note {
-            parts.append("_\(note)_")
-        }
+        if let note { parts.append("_\(note)_") }
         parts += turns.map { turn in
             "**\(Self.escaped(turn.speaker))** (\(Self.clock(turn.start))): \(turn.text)"
         }
@@ -191,22 +186,14 @@ nonisolated struct MeetingConversation: Equatable {
 
     // ADR 0011 D363
     static func escaped(_ name: String) -> String {
-        var escaped = ""
-        for character in name {
-            if "\\*_`[".contains(character) {
-                escaped.append("\\")
-            }
-            escaped.append(character)
-        }
-        return escaped
+        name.map { "\\*_`[".contains($0) ? "\\\($0)" : String($0) }.joined()
     }
 
     static func clock(_ seconds: TimeInterval) -> String {
         let whole = max(Int(seconds.rounded(.down)), 0)
-        let hours = whole / 3600
-        let minutes = whole % 3600 / 60
-        let rest = String(format: "%02d", whole % 60)
+        let (hours, minutes, rest) = (whole / 3600, whole % 3600 / 60, whole % 60)
         return hours > 0
-            ? "\(hours):\(String(format: "%02d", minutes)):\(rest)" : "\(minutes):\(rest)"
+            ? String(format: "%d:%02d:%02d", hours, minutes, rest)
+            : String(format: "%d:%02d", minutes, rest)
     }
 }

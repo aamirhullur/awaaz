@@ -5,6 +5,8 @@ import Foundation
 
 // ADR 0016 D15
 nonisolated struct SpeakerAssignment: Equatable, Sendable {
+    private typealias Source = MeetingSpeakerRecord.NameSource
+
     let speakers: [MeetingSpeakerRecord]
     let lines: [Int64: UUID]
 
@@ -13,8 +15,7 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         _ lines: [MeetingLineRecord], by sorting: SpeakerSorting?, marks: MeetMarks? = nil,
         invited: String? = nil, voiceprints: [Voiceprint] = []
     ) {
-        let calls = lines.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) })
-            .filter { $0.track == .call }
+        let calls = Self.calls(in: lines)
         let voices = calls.map { sorting?.speaker(from: $0.start, to: $0.end) }
         let naming = marks.map { marks in
             marks.names(
@@ -22,13 +23,11 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
                     MeetMarks.Line(start: $0.start, end: $0.end, voice: $1)
                 })
         }
-        var named: [Int: (name: String, source: MeetingSpeakerRecord.NameSource)] = [:]
+        var named: [Int: (name: String, source: Source)] = [:]
         let owners = Set(voices.compactMap { $0 })
         // ADR 0017 D55
         let meetNamed =
-            naming.map { naming in
-                !naming.voices.isEmpty || naming.lines.contains { name in name != nil }
-            } ?? false
+            naming?.voices.isEmpty == false || naming?.lines.contains { $0 != nil } == true
         let calendar = meetNamed ? nil : invited
         for source in SpeakerNameOrder.sources {
             switch source {
@@ -68,52 +67,43 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
             case voice(Int)
             case name(String)
         }
-        var keys: [Key: Int] = [:]
-        var groups:
-            [(name: String?, voices: Set<Int>, unvoiced: MeetingSpeakerRecord.NameSource?)] =
-                []
+        struct Group {
+            let key: Key
+            var voices: Set<Int> = []
+            var unvoiced: Source?
+        }
+        var groups: [Group] = []
         var assigned: [Int64: Int] = [:]
         var unvoiced = naming?.lines.makeIterator()
         for (line, voice) in zip(calls, voices) {
             let key: Key
-            var unvoicedSource: MeetingSpeakerRecord.NameSource?
+            var source: Source?
             if let voice {
                 key = named[voice].map { Key.name($0.name) } ?? Key.voice(voice)
             } else {
-                let offered: [MeetingSpeakerRecord.NameSource: String?] = [
+                let offered: [Source: String?] = [
                     .meet: unvoiced?.next() ?? nil, .calendar: calendar,
                 ]
                 guard let given = SpeakerNameOrder.first(offered.compactMapValues(\.self))
                 else { continue }
                 key = .name(given.name)
-                unvoicedSource = given.source
+                source = given.source
             }
-            let group =
-                keys[key]
-                ?? {
-                    let name: String? = if case .name(let name) = key { name } else { nil }
-                    groups.append((name, [], nil))
-                    keys[key] = groups.count - 1
-                    return groups.count - 1
-                }()
-            if let voice {
-                groups[group].voices.insert(voice)
-            } else if groups[group].unvoiced == nil {
-                groups[group].unvoiced = unvoicedSource
-            }
+            let group = groups.firstIndex { $0.key == key } ?? groups.endIndex
+            if group == groups.endIndex { groups.append(Group(key: key)) }
+            if let voice { groups[group].voices.insert(voice) }
+            groups[group].unvoiced = groups[group].unvoiced ?? source
             assigned[line.id] = group
         }
         let speakers = groups.enumerated().map { index, group in
+            let name: String? = if case .name(let name) = group.key { name } else { nil }
             // ADR 0007 D114
             let voiced = group.voices.compactMap { named[$0]?.source }
             let sources = voiced.isEmpty ? [group.unvoiced].compactMap(\.self) : voiced
-            let source = group.name.flatMap { name in
-                SpeakerNameOrder.first(
-                    Dictionary(sources.map { ($0, name) }) { first, _ in first })?.source
-            }
             let heard = sorting.flatMap { Self.voice(of: group.voices, in: $0) }
             return MeetingSpeakerRecord(
-                label: index + 1, name: group.name, nameSource: source,
+                label: index + 1, name: name,
+                nameSource: SpeakerNameOrder.sources.first { sources.contains($0) },
                 voice: heard?.voice, speech: heard?.speech)
         }
         self.speakers = speakers
@@ -125,21 +115,18 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         _ lines: [MeetingLineRecord], keeping kept: [MeetingSpeakerRecord], marks: MeetMarks?,
         invited: String?
     ) {
-        let calls = lines.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) })
-            .filter { $0.track == .call }
+        let calls = Self.calls(in: lines)
         let meet =
             marks?.names(of: calls.map { MeetMarks.Line(start: $0.start, end: $0.end) }).lines
             ?? []
         let calendar = meet.contains { $0 != nil } ? nil : invited
         let shown = Dictionary(uniqueKeysWithValues: kept.map { ($0.id, $0) })
         var next = kept.map(\.label).max() ?? 0
-        var speakers: [MeetingSpeakerRecord] = []
-        var named: [String: Int] = [:]
-        var sources: [Set<MeetingSpeakerRecord.NameSource>] = []
+        var named: [(speaker: MeetingSpeakerRecord, sources: Set<Source>)] = []
         var assigned: [Int64: UUID] = [:]
         for (index, line) in calls.enumerated() {
             let panel = line.speakerID.flatMap { shown[$0] }
-            var offered: [MeetingSpeakerRecord.NameSource: String] = [:]
+            var offered: [Source: String] = [:]
             if let calendar { offered[.calendar] = calendar }
             if let name = panel?.name, let source = panel?.nameSource { offered[source] = name }
             if meet.indices.contains(index), let name = meet[index] { offered[.meet] = name }
@@ -147,41 +134,35 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
                 if let panel { assigned[line.id] = panel.id }
                 continue
             }
-            let group =
-                named[given.name]
-                ?? {
-                    let record =
-                        kept.first { $0.name == given.name }
-                        ?? {
-                            next += 1
-                            return MeetingSpeakerRecord(label: next, name: given.name)
-                        }()
-                    speakers.append(record)
-                    sources.append([])
-                    named[given.name] = speakers.count - 1
-                    return speakers.count - 1
-                }()
-            sources[group].insert(given.source)
-            assigned[line.id] = speakers[group].id
+            let group = named.firstIndex { $0.speaker.name == given.name } ?? named.endIndex
+            if group == named.endIndex {
+                let known = kept.first { $0.name == given.name }
+                if known == nil { next += 1 }
+                named.append((known ?? MeetingSpeakerRecord(label: next, name: given.name), []))
+            }
+            named[group].sources.insert(given.source)
+            assigned[line.id] = named[group].speaker.id
         }
         let used = Set(assigned.values)
         let numbered = kept.filter { $0.name == nil && used.contains($0.id) }
-        let names = speakers.enumerated().map { group, speaker in
+        let names = named.map { speaker, sources in
             MeetingSpeakerRecord(
                 id: speaker.id, label: speaker.label, name: speaker.name,
-                nameSource: SpeakerNameOrder.sources.first { sources[group].contains($0) },
+                nameSource: SpeakerNameOrder.sources.first { sources.contains($0) },
                 voiceprintID: speaker.voiceprintID, voice: speaker.voice, speech: speaker.speech)
         }
         self.speakers = (numbered + names).sorted { $0.label < $1.label }
         self.lines = assigned
     }
 
+    private static func calls(in lines: [MeetingLineRecord]) -> [MeetingLineRecord] {
+        lines.filter { $0.track == .call }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    }
+
     // ADR 0007 D114
     static func voice(
         of voices: Set<Int>, in sorting: SpeakerSorting
-    ) -> (
-        voice: [Float], speech: TimeInterval
-    )? {
+    ) -> (voice: [Float], speech: TimeInterval)? {
         var sum: [Double] = []
         var speech = 0.0
         for voice in voices.sorted() where sorting.centroids.indices.contains(voice) {
