@@ -111,7 +111,6 @@ final class CallWatcher {
             dropRead()
             schedule = .unread
         }
-
     }
 
     // ADR 0017 D39
