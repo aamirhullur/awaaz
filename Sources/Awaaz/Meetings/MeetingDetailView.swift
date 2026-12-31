@@ -31,7 +31,7 @@ struct MeetingDetailView: View {
     }
 
     private var header: some View {
-        HistoryHeaderLayout {
+        SearchHeaderLayout(fullSearch: Brand.Journal.searchWidth) {
             title
             actions
             PageSearchField(

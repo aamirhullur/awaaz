@@ -19,7 +19,6 @@ extension Brand {
         static let subtitleGap: CGFloat = 6
         static let headerBottom: CGFloat = 16
         static let searchWidth: CGFloat = 210
-        static let searchNarrowWidth: CGFloat = 150
         static let dayHeading: SwiftUI.Font = .system(size: 13, weight: .semibold)
         static let heardPadding = EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
         static let heardRadius: CGFloat = 8

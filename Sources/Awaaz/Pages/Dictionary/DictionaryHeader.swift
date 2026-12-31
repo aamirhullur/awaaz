@@ -7,7 +7,7 @@ struct DictionaryHeader: View {
     let add: () -> Void
 
     var body: some View {
-        DictionaryHeaderLayout {
+        SearchHeaderLayout(fullSearch: Brand.Window.searchFieldWidth) {
             title
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 filterMenu
@@ -40,12 +40,12 @@ struct DictionaryHeader: View {
 
     private var filterMenu: some View {
         let inForce = model.tab.showsReplacements ? model.filter : .all
-        return DictionaryChoiceMenu(
+        return ChoiceMenu(
             label: "Show", title: inForce.title, identifier: "dictionary.filter",
             choices: DictionaryFilter.allCases.map { filter in
                 .init(
                     title: filter.menuTitle(count: model.filterCounts[filter] ?? 0),
-                    key: filter.rawValue, isOn: filter == inForce,
+                    identifier: "dictionary.filter.\(filter.rawValue)", isOn: filter == inForce,
                     isSetApart: filter == .unused
                 ) { [model] in
                     model.filter = filter
@@ -58,10 +58,13 @@ struct DictionaryHeader: View {
 
     private var sortMenu: some View {
         let inForce = model.tab.sort(for: model.sort)
-        return DictionaryChoiceMenu(
+        return ChoiceMenu(
             label: "Sort", title: inForce.title, identifier: "dictionary.sort",
             choices: model.tab.sorts.map { sort in
-                .init(title: sort.title, key: sort.rawValue, isOn: sort == inForce) {
+                .init(
+                    title: sort.title, identifier: "dictionary.sort.\(sort.rawValue)",
+                    isOn: sort == inForce
+                ) {
                     [model, defaults] in
                     model.sort = sort
                     sort.save(to: defaults)

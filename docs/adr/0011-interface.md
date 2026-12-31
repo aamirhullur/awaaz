@@ -758,19 +758,19 @@ The day's takes, newest first, with a quiet rule between two an hour or more apa
 
 ### D133. Takes filter is a custom button with NSMenu
 
-Where: `Sources/Awaaz/History/HistoryFilterMenu.swift` (HistoryFilterMenu)
+Where: `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.filterMenu)
 
 The Takes header's filter, a button in the app's own chrome that opens a menu: All apps, then one choice per app used on the shown day with its count, then Did not land when any of the day's takes did not. It narrows the list.
 
 ### D134. Menu item keeps its action alive
 
-Where: `Sources/Awaaz/History/HistoryFilterMenu.swift` (MenuAction)
+Where: `Sources/Awaaz/Components/ChoiceMenu.swift` (MenuAction)
 
 What a menu item runs: a closure behind a target and action. The item keeps it alive as its represented object.
 
 ### D135. Takes header collapses in three tiers
 
-Where: `Sources/Awaaz/History/HistoryHeaderLayout.swift` (HistoryHeaderLayout)
+Where: `Sources/Awaaz/Components/SearchHeaderLayout.swift` (SearchHeaderLayout)
 
 The Takes header's row, over three views in this order: the day, the filter and the search. With room, one row, the day leading and the filter and the search trailing, bottoms aligned, the search at its full width; with less, the search at its narrow width; with less still, the day over a second row of the filter and the search filling the rest. The day and the filter are never squeezed, except a title wider than the header itself, such as a call's from the calendar (D423).
 
@@ -784,7 +784,7 @@ What an open take heard, shown only where it differs in its words from what was 
 
 Where: `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader)
 
-The Takes page's header, a view of its own so the day, its numbers and the search redraw without the list under them: scrolling the list moves the shown day, and that must not cost the list an update. Its three arrangements are one `HistoryHeaderLayout` over the same three views, not a `ViewThatFits`, which builds every arrangement again whenever the window asks for its smallest size, as it does on each row the list lays out (measured 2026-10-07: nearly half the cost of scrolling the list).
+The Takes page's header, a view of its own so the day, its numbers and the search redraw without the list under them: scrolling the list moves the shown day, and that must not cost the list an update. Its three arrangements are one `SearchHeaderLayout` over the same three views, not a `ViewThatFits`, which builds every arrangement again whenever the window asks for its smallest size, as it does on each row the list lays out (measured 2026-10-07: nearly half the cost of scrolling the list).
 
 ### D138. Header search yields before the day name
 
@@ -1152,13 +1152,13 @@ A confirmation about one thing or a count (the profile to delete, the Keep takes
 
 Where: `Sources/Awaaz/Pages/Dictionary/DictionaryHeader.swift` (DictionaryHeader)
 
-The Dictionary page's header, a view of its own so the search, the filter and the sort redraw without the lists under them: the title over the word count, then the filter, the sort, the search and Add a word, arranged by `DictionaryHeaderLayout`. The filter narrows the Replacements rows and is off on Snippets and Never learn; the sort offers what the tab in front can sort by, and the one picked is remembered in `defaults`.
+The Dictionary page's header, a view of its own so the search, the filter and the sort redraw without the lists under them: the title over the word count, then the filter, the sort, the search and Add a word, arranged by `SearchHeaderLayout`. The filter narrows the Replacements rows and is off on Snippets and Never learn; the sort offers what the tab in front can sort by, and the one picked is remembered in `defaults`.
 
 ### D203. Dictionary header uses one Layout
 
-Where: `Sources/Awaaz/Pages/Dictionary/DictionaryHeaderLayout.swift` (DictionaryHeaderLayout)
+Where: `Sources/Awaaz/Components/SearchHeaderLayout.swift` (SearchHeaderLayout)
 
-The Dictionary header's row, over four views in this order: the title with the line under it, the filter and the sort, the search, and Add a word. With room, one row, the title leading and the rest trailing, bottoms aligned, the search at its full width; with less, the search at its narrow width; with less still, the title over a second row of the menus, the search filling the middle, and Add a word. Only the search is ever squeezed. One `Layout` rather than a `ViewThatFits`, as the Takes header is, since the list scrolls past it.
+The Dictionary header's row, over four views in this order: the title with the line under it, the filter and the sort, the search, and Add a word. With room, one row, the title leading and the rest trailing, bottoms aligned, the search at its full width; with less, the search at its narrow width; with less still, the title over a second row of the menus, the search filling the middle, and Add a word. Only the search is ever squeezed. One `Layout` rather than a `ViewThatFits`, the same one the Takes header is, since the list scrolls past it.
 
 ### D204. Dictionary rows sit in a lazy stack
 
@@ -2430,7 +2430,7 @@ A voice with under 30 s of speech is asked about under the calendar's name even 
 
 ### D423. A call the calendar named goes by that title in the list, the live panel and the menu
 
-Where: `Sources/Awaaz/Meetings/MeetingRowView.swift` (MeetingRowView.titled(_:)), `Sources/Awaaz/Meetings/MeetingListRow.swift` (MeetingListRow.title), `Sources/Awaaz/Brand/Brand+Meetings.swift` (Brand.Meetings.rowTitle, Brand.Meetings.rowLine), `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MeetingPanelContent.title), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu.name(_:_:)), `Sources/Awaaz/MenuBar/MeetingWindow.swift` (MeetingWindow.init(reach:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.eventTitle), `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.Progress.title), `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView.title), `Sources/Awaaz/History/HistoryHeaderLayout.swift` (HistoryHeaderLayout), `Tests/AwaazTests/MeetingsModelTests.swift` (MeetingsModelTests.aRowLeadsWithTheTitleTheCalendarGaveTheCall(), MeetingsModelTests.theCalendarsTitleReachesTheListAndTheOpenCallBeforeAWordIsSaid()), `Tests/AwaazTests/MeetingMenuTests.swift` (MeetingMenuTests.aCallTheCalendarNamedIsSaidByItsTitleCutAsTheLastTakeIs()), `Tests/AwaazTests/MeetingSpeakersTests.swift` (MeetingSpeakersTests.theCalendarsTitleIsSaidUntilTheVoicesAreSorted()), `Tests/AwaazUITests/MainWindowSnapshotTests.swift`, `Tests/AwaazUITests/MeetingLiveSnapshots.swift` (MeetingLive.aPanelNamedByTheCalendar(name:title:)), `Tests/AwaazE2ETests/CalendarNamesTests.swift`
+Where: `Sources/Awaaz/Meetings/MeetingRowView.swift` (MeetingRowView.titled(_:)), `Sources/Awaaz/Meetings/MeetingListRow.swift` (MeetingListRow.title), `Sources/Awaaz/Brand/Brand+Meetings.swift` (Brand.Meetings.rowTitle, Brand.Meetings.rowLine), `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MeetingPanelContent.title), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu.name(_:_:)), `Sources/Awaaz/MenuBar/MeetingWindow.swift` (MeetingWindow.init(reach:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.eventTitle), `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.Progress.title), `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView.title), `Sources/Awaaz/Components/SearchHeaderLayout.swift` (SearchHeaderLayout), `Tests/AwaazTests/MeetingsModelTests.swift` (MeetingsModelTests.aRowLeadsWithTheTitleTheCalendarGaveTheCall(), MeetingsModelTests.theCalendarsTitleReachesTheListAndTheOpenCallBeforeAWordIsSaid()), `Tests/AwaazTests/MeetingMenuTests.swift` (MeetingMenuTests.aCallTheCalendarNamedIsSaidByItsTitleCutAsTheLastTakeIs()), `Tests/AwaazTests/MeetingSpeakersTests.swift` (MeetingSpeakersTests.theCalendarsTitleIsSaidUntilTheVoicesAreSorted()), `Tests/AwaazUITests/MainWindowSnapshotTests.swift`, `Tests/AwaazUITests/MeetingLiveSnapshots.swift` (MeetingLive.aPanelNamedByTheCalendar(name:title:)), `Tests/AwaazE2ETests/CalendarNamesTests.swift`
 
 The calendar's title was on the open meeting, on what is copied and exported from it, and on the cards that ask about a call or say it is being kept. Where a person looks for a meeting it was missing: the Meetings list showed the first thing said, and the panel and the menu of the call being recorded said Zoom call. A person looking for the weekly sync had to know how it began (review of a real call against a real calendar, 2026-12-22).
 
