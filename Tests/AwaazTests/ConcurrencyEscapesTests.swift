@@ -14,8 +14,8 @@ import Testing
         "Awaaz/Window/Notices.swift": (
             1,
             "a notification observer on queue .main, or on no queue for AppKit's scroll, frame "
-                + "change, bounds change and window occlusion notifications, which it posts on "
-                + "the main thread"
+                + "change, bounds change, window occlusion and app activation notifications, "
+                + "which it posts on the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
             1,
