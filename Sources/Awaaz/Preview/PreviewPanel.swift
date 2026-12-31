@@ -94,7 +94,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
                 // ADR 0011 D264
                 let point = event.locationInWindow
                 let flipped = CGPoint(x: point.x, y: contentView.bounds.height - point.y)
-                if model.tapNotice(at: flipped) || model.tapCarryDone(at: flipped) { return }
+                if model.tap(at: flipped) { return }
             }
             drag = Drag(pointer: NSEvent.mouseLocation, origin: frame.origin)
         case .leftMouseDragged:

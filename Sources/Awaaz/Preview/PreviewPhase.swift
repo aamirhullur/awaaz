@@ -84,24 +84,69 @@ enum PreviewPhase: Equatable {
         return "\(reason) \(ending)"
     }
 
-    func caption(rawMode: Bool) -> String {
+    private struct Look {
+        let caption: String
+        let indicator: PreviewIndicator
+        var hold: Duration?
+        var announcement: String?
+    }
+
+    private static func outcome(
+        _ caption: String, _ indicator: PreviewIndicator, for hold: Duration
+    ) -> Look {
+        Look(caption: caption, indicator: indicator, hold: hold, announcement: caption)
+    }
+
+    private var look: Look {
         switch self {
-        case .idle: ""
+        case .idle: Look(caption: "", indicator: .trace(.live))
         // ADR 0011 D394
-        case .armed, .listening: "Listening"
-        case .finalizing, .writing: rawMode ? "Inserting" : "Writing"
-        case .inserted: "Inserted"
-        case .landed(let landing): landing.caption
-        case .carrying: "Copied. Click a text box, or press Cmd-V."
-        case .carryMissed: Self.carryMissedCaption
-        case .leftOnClipboard: "Copied, paste with Cmd-V"
-        case .clipboardFallback: "Copied to clipboard. No text field was focused."
-        case .nothingHeard: "Nothing heard"
-        case .undone: "Undone"
-        case .copied: "Copied"
-        case .error(let message): message
-        case .notice(let notice): notice.caption
+        case .armed: Look(caption: "Listening", indicator: .trace(.live))
+        case .listening:
+            Look(caption: "Listening", indicator: .trace(.live), announcement: "Listening")
+        case .finalizing, .writing: Look(caption: "Writing", indicator: .trace(.draining))
+        case .nothingHeard:
+            Look(
+                caption: "Nothing heard", indicator: .trace(.resting),
+                hold: Brand.Timing.nothingHeardHold)
+        case .inserted: Self.outcome("Inserted", .inserted, for: Brand.Timing.insertedHold)
+        case .undone: Self.outcome("Undone", .inserted, for: Brand.Timing.insertedHold)
+        case .copied: Self.outcome("Copied", .clipboard, for: Brand.Timing.insertedHold)
+        // ADR 0011 D272
+        case .landed(let landing):
+            Self.outcome(landing.caption, .inserted, for: Brand.Timing.clipboardHold)
+        // ADR 0011 D273
+        case .carrying:
+            Self.outcome(
+                "Copied. Click a text box, or press Cmd-V.", .countdown,
+                for: Self.carryDuration + .seconds(1))
+        case .carryMissed:
+            Self.outcome(Self.carryMissedCaption, .countdown, for: Self.carryMissedHold)
+        case .leftOnClipboard:
+            Self.outcome("Copied, paste with Cmd-V", .clipboard, for: Brand.Timing.clipboardHold)
+        case .clipboardFallback:
+            Look(
+                caption: "Copied to clipboard. No text field was focused.", indicator: .clipboard,
+                hold: Brand.Timing.clipboardHold, announcement: "Copied to clipboard")
+        case .error(let message): Self.outcome(message, .error, for: Brand.Timing.errorHold)
+        case .notice(let notice):
+            Look(
+                caption: notice.caption, indicator: .inserted, hold: notice.hold,
+                announcement: notice.announcement)
         }
+    }
+
+    func caption(rawMode: Bool) -> String {
+        rawMode && (self == .finalizing || self == .writing) ? "Inserting" : look.caption
+    }
+
+    var indicator: PreviewIndicator { look.indicator }
+    var hold: Duration? { look.hold }
+    var announcement: String? { look.announcement }
+
+    // ADR 0011 D392
+    func hold(dispatching: Bool) -> Duration? {
+        self == .inserted && dispatching ? Brand.Timing.dispatchHold : hold
     }
 
     var dispatches: Bool {
@@ -117,49 +162,5 @@ enum PreviewPhase: Equatable {
 
     var notice: PreviewNotice? {
         if case .notice(let notice) = self { notice } else { nil }
-    }
-
-    var indicator: PreviewIndicator {
-        switch self {
-        case .idle, .armed, .listening: .trace(.live)
-        case .finalizing, .writing: .trace(.draining)
-        case .nothingHeard: .trace(.resting)
-        case .inserted, .landed, .undone, .notice: .inserted
-        case .clipboardFallback, .copied, .leftOnClipboard: .clipboard
-        case .carrying, .carryMissed: .countdown
-        case .error: .error
-        }
-    }
-
-    var hold: Duration? {
-        switch self {
-        case .inserted, .undone, .copied: Brand.Timing.insertedHold
-        // ADR 0011 D272
-        case .landed: Brand.Timing.clipboardHold
-        // ADR 0011 D273
-        case .carrying: Self.carryDuration + .seconds(1)
-        case .carryMissed: Self.carryMissedHold
-        case .clipboardFallback, .leftOnClipboard: Brand.Timing.clipboardHold
-        case .nothingHeard: Brand.Timing.nothingHeardHold
-        case .error: Brand.Timing.errorHold
-        case .notice(let notice): notice.hold
-        case .idle, .armed, .listening, .finalizing, .writing: nil
-        }
-    }
-
-    // ADR 0011 D392
-    func hold(dispatching: Bool) -> Duration? {
-        self == .inserted && dispatching ? Brand.Timing.dispatchHold : hold
-    }
-
-    var announcement: String? {
-        switch self {
-        case .clipboardFallback: "Copied to clipboard"
-        case .listening, .inserted, .undone, .copied, .landed, .carrying, .carryMissed,
-            .leftOnClipboard, .error:
-            caption(rawMode: false)
-        case .notice(let notice): notice.announcement
-        case .idle, .armed, .finalizing, .writing, .nothingHeard: nil
-        }
     }
 }

@@ -107,13 +107,7 @@ struct PreviewNoticeView: View {
     private func button(_ label: String) -> some View {
         Text(label)
             .padding(.horizontal, 10)
-            .pillButton()
-            .layoutProbe("button")
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { frame in
-                model.noticeActionFrame = frame
-            }
+            .pillButton(probe: "button") { model.noticeActionFrame = $0 }
             .accessibilityAddTraits(.isButton)
     }
 }
@@ -129,13 +123,20 @@ extension View {
             }
     }
 
-    func pillButton() -> some View {
+    // ADR 0011 D254
+    func pillButton(probe: String, moved: @escaping (CGRect) -> Void) -> some View {
         font(.system(size: 12, weight: .medium))
             .foregroundStyle(Brand.Color.textPrimary)
             .lineLimit(1)
             .frame(height: 22)
             .outlined(Brand.Color.surface, edge: Brand.Color.separator, width: 1, in: .capsule)
             .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+            .layoutProbe(probe)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                moved(frame)
+            }
     }
 }
 

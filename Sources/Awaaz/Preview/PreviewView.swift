@@ -186,13 +186,7 @@ struct CarryActions: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .pillButton()
-        .layoutProbe("done")
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            model.carryDoneFrame = frame
-        }
+        .pillButton(probe: "done") { model.carryDoneFrame = $0 }
         .accessibilityElement()
         .accessibilityLabel("Done, keep it copied")
         .accessibilityAddTraits(.isButton)

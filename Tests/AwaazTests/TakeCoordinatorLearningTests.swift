@@ -205,7 +205,7 @@ import Testing
             #expect(!notice.showsKeys)
             #expect(await !rig.coordinator.learning.undoKeyPressed())
             rig.preview.noticeActionFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
-            #expect(rig.preview.tapNotice(at: CGPoint(x: 5, y: 5)))
+            #expect(rig.preview.tap(at: CGPoint(x: 5, y: 5)))
             #expect(rig.records.isEmpty)
             #expect(try rig.store.neverLearnPairs().map(\.heard) == ["etme"])
             #expect(rig.notice?.caption == "Removed from your dictionary")

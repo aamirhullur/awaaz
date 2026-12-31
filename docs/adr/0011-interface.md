@@ -1396,11 +1396,11 @@ Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.announce)
 
 Says a state change to VoiceOver; the panel never takes focus. Tests listen in.
 
-### D244. Notice tap returns whether it handled it
+### D244. Drawn button tap returns whether it handled it
 
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.tapNotice(at:))
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.tap(at:))
 
-Runs the notice's button when `point`, in the panel's content coordinates, is on it and a notice with a button is up; returns whether it did, so the panel drags otherwise.
+Runs the drawn button that is up when `point`, in the panel's content coordinates, is on it: Done while a take is carried, else the button of a notice that has one. Returns whether it did, so the panel drags otherwise.
 
 ### D245. standsAside needs one coordinate space
 
@@ -1566,13 +1566,13 @@ Done's frame is reported from the top left of the content; the window is borderl
 
 ### D272. Landed hold long enough to read
 
-Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold)
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.look)
 
 Long enough to read where it went.
 
 ### D273. Carrying hold outlasts the carry by 1s
 
-Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold)
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.look)
 
 The carry ends the state itself; the hold only outlasts it in case it never does.
 
@@ -2322,7 +2322,7 @@ The card's growth is its entrance: what arrives in it does not stagger or come i
 
 ### D394. No Starting caption
 
-Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.caption)
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.look)
 
 The pill says Listening from the moment it shows, with no Starting caption for a slow start, because Listening is true from the press: the microphone stays ready between takes (ADR 0003 D8) and a ready one keeps the audio from before the press (ADR 0003 D156), a Bluetooth start is covered by the Mac's microphone (ADR 0003 D1), and a closed one opens in about 70 ms (ADR 0003 D12), inside the 150 ms the pill waits before it shows (D83). A Starting caption would tell people to wait when nothing they say is lost.
 
