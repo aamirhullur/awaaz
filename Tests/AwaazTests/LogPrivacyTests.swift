@@ -48,14 +48,11 @@ import Testing
             ["meeting", "changed"], "a meeting id and a count of changed words"),
         "Awaaz/FixAWord/FixLearning.swift": .init(
             [
-                "source.message", "id", "result.take", "result.take", "result.take",
+                "source.message", "id", "result.take", "result.take",
                 "result.appName ?? \"?\"", "String(describing: result.ending)", "result.pasted",
                 "result.final", "result.take", "result.take", "result.take", "result.take", "take",
                 "code", "take", "code", "heard", "written", "take", "code", "notice.message",
-                "next.message", "neverLearn ? \", never learn\" : \"\"",
-                "restored == nil ? \"\" : \", the one before is back\"",
-                "neverLearn ? \", never learn\" : \"\"",
-                "restored == nil ? \"\" : \", the one before is back\"",
+                "next.message", "restored == nil ? \"\" : \", the one before is back\"",
                 "neverLearn ? \", never learn\" : \"\"",
             ],
             "take ids, the app's name, decision codes and notices; the pasted, final, heard and written text only in Dev"

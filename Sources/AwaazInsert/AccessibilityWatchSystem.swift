@@ -45,7 +45,7 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
         guard let field = field as? AccessibilityWatchedField,
             var entry = observed[field.pid] ?? observedApp(field.pid)
         else { return }
-        if !entry.fields.contains(where: field.isSame(as:)) {
+        if !entry.fields.contains(where: { $0.isSame(as: field) }) {
             add(fieldEvents.keys, to: field.element, observer: entry.observer)
         }
         entry.fields.append(field)
@@ -68,10 +68,10 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
 
     func unobserve(_ field: any WatchableField) {
         guard let field = field as? AccessibilityWatchedField, var entry = observed[field.pid],
-            let index = entry.fields.firstIndex(where: field.isSame(as:))
+            let index = entry.fields.firstIndex(where: { $0.isSame(as: field) })
         else { return }
         entry.fields.remove(at: index)
-        if !entry.fields.contains(where: field.isSame(as:)) {
+        if !entry.fields.contains(where: { $0.isSame(as: field) }) {
             remove(fieldEvents.keys, from: field.element, observer: entry.observer)
         }
         observed[field.pid] = entry.fields.isEmpty ? nil : entry
