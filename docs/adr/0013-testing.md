@@ -2574,10 +2574,12 @@ The suites check what someone thought to write down. A change that cuts thousand
 
 Regress builds two commits and uses both on the same Mac, so nothing it compares depends on another day's runner. It has four parts. The walk starts each app as a person does, with no end-to-end flags: setup with a real model download, takes spoken through a virtual microphone and typed into TextEdit, every page, a meeting, a quit, a crash, and the changed app opening the data the one before it left. Screens draws every page with made-up data and compares each pixel. Speed takes the two apps by turns. Words hears the same recordings with both. The report calls a finding broken, different, unknown or already: the last did not work before the change either.
 
+`hand.swift` stays running and answers one JSON line for each it is given: it reads windows through Accessibility, posts keys and pointer moves, and times what follows. `stage.swift` is a small app for the places TextEdit lacks, a window with nothing focused and a password field. Both apps are built in one folder, one after the other, so the second build compiles only what differs.
+
 What differs between two pictures of the same app is noise, so the app before is drawn twice and those pixels are left out. A number counts as slower only when it is a sixth higher, more than a person can miss, and nearly every sample is above every sample from before.
 
 The keys and the pointer are real, which D342 forbids outside its harness, because a scripted press hid that a port of this app never heard a key (2026-12-30). So `hand.swift` is the one other file the pointer scan lets pass, and it refuses to run outside GitHub's runners.
 
-A check that has never failed proves little, so a run with `faults`, or a pull request with the label `regress-faults`, breaks the changed app in one way of each kind and fails unless the report finds them all.
+A check that has never failed proves little, so a run with `faults`, or a pull request with the label `regress-faults`, breaks the changed app in one way of each kind (`FAULTS` in `collect.py`) and fails unless the report finds them all.
 
 It cannot show what a virtual Mac lacks: the Secure Enclave (one call is changed so that both apps keep their key in a file), the speed of the Neural Engine, a real microphone, the permission prompts, and other people on a call. It takes over an hour of a Mac, so it runs only when asked for.

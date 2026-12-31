@@ -25,7 +25,6 @@ import numpy as np
 from PIL import Image
 
 WORSE = ("broken", "different", "unknown")
-# How much slower counts, on top of a sixth: under this many of its unit nobody can tell.
 FLOORS = {"_ms": 25, "_mb": 15, "cpu_ms_per_s": 8, "wakeups_per_s": 15, "p95_ms": 8, "worst_ms": 60}
 EXPECTED = {"look": ("different", "screens"), "feature": ("broken", "copy"), "words": ("broken", "take-fillers"),
             "feel": ("broken", "press_to_pill_ms")}
@@ -41,9 +40,6 @@ NAMES = {
 
 def finding(kind, where, name, what):
     return {"kind": kind, "where": where, "name": name, "what": what}
-
-
-# ---- The walk
 
 
 def compare_steps(base, head, where):
@@ -91,9 +87,6 @@ def compare_facts(base, head):
         if isinstance(one, list) and one != two:
             found.append(finding("different", "walk", name, f"It lists {two}, before {one}"))
     return found
-
-
-# ---- The screens
 
 
 def spread(mask, by):
@@ -154,9 +147,6 @@ def compare_screens(folder, problems, pictures):
     return found
 
 
-# ---- The speed
-
-
 def floor_of(name):
     return next(limit for end, limit in sorted(FLOORS.items(), key=lambda pair: -len(pair[0])) if name.endswith(end))
 
@@ -169,7 +159,6 @@ def compare_speed(samples):
             found.append(finding("broken" if base else "already", "speed", name, "no number after the change" if base else "no number before the change"))
             continue
         old, new = statistics.median(base), statistics.median(head)
-        # The share of pairs, one number from each app, in which the changed one is the higher: 1 when they never overlap.
         above = sum((b > a) + 0.5 * (b == a) for a in base for b in head) / (len(base) * len(head))
         is_far = abs(new - old) > max(floor_of(name), old / 6)
         verdict = "slower" if is_far and above >= 0.94 else "faster" if is_far and above <= 0.06 else "same"
@@ -186,9 +175,6 @@ def compare_speed(samples):
         elif before:
             found.append(finding("already", "speed", name, f"It failed {len(before)} times before the change and {len(after)} after: {before[0]}"))
     return found, table
-
-
-# ---- The words
 
 
 def spoken(text):
@@ -226,9 +212,6 @@ def compare_words(words):
         if one != two:
             found.append(finding("different", "words", name, f"It wrote \"{two}\", before \"{one}\""))
     return found, table
-
-
-# ---- The report
 
 
 def compare(out):
@@ -368,9 +351,6 @@ def main():
     (arguments.out / "report.html").write_text(page(results, found, tables, pictures, arguments.out))
     print(text)
     sys.exit(bool(missed(found)) if arguments.faults else any(one["kind"] in WORSE for one in found))
-
-
-# ---- Self-test
 
 
 def self_test():

@@ -1,8 +1,5 @@
+// ADR 0013 D458
 import AppKit
-
-/// A small app for script/regress/collect.py to dictate into, for the places TextEdit has none of: a window where nothing has the focus, and a password field.
-///   stage open        a text box that starts without the focus
-///   stage secret      a password field with the focus
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let isSecret = CommandLine.arguments.contains("secret")

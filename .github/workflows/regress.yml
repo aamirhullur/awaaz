@@ -67,7 +67,6 @@ jobs:
           key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
       - name: Fetch speaker models
         run: AWAAZ_MODELS_DIR="$HOME/awaaz-models" script/fetch-models.sh speakers
-      # One folder and one build folder for both, so the second build compiles only what differs.
       - name: Build both apps
         env:
           BASE: ${{ steps.commits.outputs.base }}

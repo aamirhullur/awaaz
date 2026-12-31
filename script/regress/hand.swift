@@ -1,9 +1,8 @@
+// ADR 0013 D458
 import AVFoundation
 import AppKit
 import ApplicationServices
 import CryptoKit
-
-/// A person's eyes and hands for script/regress/collect.py: it reads the screen through Accessibility, uses the real pointer and keyboard, and times what follows. One JSON request a line comes in on standard input, one JSON answer a line goes out. Only for GitHub's runners.
 
 struct Refusal: Error { let why: String }
 typealias Request = [String: Any]
@@ -14,8 +13,6 @@ guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
 }
 
 func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
-
-// MARK: Reading
 
 struct Seen {
     let element: AXUIElement
@@ -102,8 +99,6 @@ func matches(_ seen: Seen, _ request: Request) -> Bool {
     if let part = request["has"] as? String, !seen.texts.contains(where: { $0.range(of: part, options: .caseInsensitive) != nil }) { return false }
     return true
 }
-
-/// What the request names, the thing a person can press before the label that carries the same name.
 func find(_ request: Request, first: Bool = false) throws -> [Seen] {
     var found: [Seen] = []
     for root in roots(of: try pid(request), request["part"] as? String ?? "windows") {
@@ -157,8 +152,6 @@ func windows() -> [Shown] {
             box: box)
     }
 }
-
-// MARK: Acting
 
 let source = CGEventSource(stateID: .hidSystemState)
 let modifiers: [String: (code: CGKeyCode, flags: UInt64)] = [
@@ -238,8 +231,6 @@ func type(_ text: String) {
         }
     }
 }
-
-/// The middle of what the request names, once a scrolled page has brought it into view, and only where its own app is in front.
 func target(_ request: Request) throws -> CGPoint {
     let nth = request["nth"] as? Int ?? 0
     var found = try find(request)
@@ -308,10 +299,6 @@ func act(_ request: Request) throws {
     case let other: throw Refusal(why: "cannot \(other ?? "nothing")")
     }
 }
-
-// MARK: Waiting
-
-/// Whether the screen is as the request says. A window is only asked of the window server, which is quick enough to time by.
 func holds(_ until: Request) -> Bool {
     if let panel = until["window"] as? Request {
         guard let owner = try? pid(until) else { return false }
@@ -343,8 +330,6 @@ func wait(_ until: Request, from began: Double) throws -> Double {
     throw Refusal(why: "after \(Int(limit / 1000)) s, still not so: \(until["gone"] as? Bool == true ? "gone: " : "")\(until["window"] != nil ? "a window" : name(until))")
 }
 
-// MARK: Counting
-
 func usage(_ pid: pid_t) throws -> (cpu: Double, footprint: Double, peak: Double, wakeups: Double) {
     var info = rusage_info_v4()
     let answer = withUnsafeMutablePointer(to: &info) { pointer in
@@ -359,8 +344,6 @@ func usage(_ pid: pid_t) throws -> (cpu: Double, footprint: Double, peak: Double
         Double(info.ri_lifetime_max_phys_footprint) / 1_048_576, Double(info.ri_interrupt_wkups)
     )
 }
-
-/// Scrolls over the app for a while and asks it a small question all along: how late it answers is how long its main thread was busy.
 func scroll(_ request: Request) throws -> Request {
     let owner = try pid(request)
     let point = try target(request)
@@ -388,8 +371,6 @@ func scroll(_ request: Request) throws -> Request {
     late.sort()
     return ["cpu_ms_per_s": (after.cpu - before.cpu) / (now() - began) * 1000, "worst_ms": late.last ?? 0, "p95_ms": late[late.count * 95 / 100]]
 }
-
-/// How far this file's own count of its work is from the one getrusage gives, whose unit is certain: 1 when they agree.
 func clockRatio() throws -> Double {
     func known() -> Double {
         var use = rusage()

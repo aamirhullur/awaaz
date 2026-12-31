@@ -100,9 +100,6 @@ class Hand:
         self.process.wait(timeout=10)
 
 
-# ---- Building
-
-
 def has_enclave(work):
     hand = Hand(tool(work, "hand"))
     try:
@@ -131,7 +128,6 @@ def with_file_key(checkout):
     source.write_text(text.replace(old, new))
 
 
-# What `build --faults` breaks on purpose, one of each kind, to see that the report says so: file, text, its replacement.
 FAULTS = {
     "look": ("Sources/Awaaz/Brand/Brand+Shell.swift", "static let bottom: CGFloat = 22", "static let bottom: CGFloat = 30"),
     "feature": ("Sources/Awaaz/Take/TakeCoordinator.swift", "    func copyLastTake() {\n",
@@ -192,20 +188,15 @@ def everyday(scripted, app, work):
         entitlements, app)
 
 
-# ---- One app in use
-
-
 class App:
     def __init__(self, side, work, out, hand):
         self.side, self.work, self.out, self.hand = side, work, out, hand
         self.apps = work / "apps" / side
         self.steps, self.facts = [], {}
-        # Whether the key is held for a take, as `held` sets it, or tapped, as a new app has it.
         self.holds = False
         self.shots = out / "walk" / side
         self.shots.mkdir(parents=True, exist_ok=True)
 
-    # The app itself
 
     def install(self):
         self.stop()
@@ -286,7 +277,6 @@ class App:
         if state() != on:
             raise Failed(f"{id} did not turn {'on' if on else 'off'}")
 
-    # What the walk leaves
 
     def fact(self, name, value):
         self.facts[name] = value
@@ -319,7 +309,6 @@ class App:
             with contextlib.suppress(Failed):
                 self.tap("escape")
 
-    # Dictating
 
     def dictate(self, sentence, field, hold=False, key="ropt", live=None):
         """Speaks a sentence between two taps of the key, or while it is held. It gives the new text of the field and the two waits a person feels."""
@@ -383,9 +372,6 @@ def has_words(text, *wanted):
     missing = [word for word in wanted if word not in norm(text)]
     if missing:
         raise Failed(f"\"{text[:200]}\" has no {', '.join(missing)}")
-
-
-# ---- The walk
 
 
 def setup(app):
@@ -819,9 +805,6 @@ def bring_back(kept):
     run("defaults", "import", BUNDLE, kept / "defaults.plist")
 
 
-# ---- The screens
-
-
 def scripted(app, folder, moment, appearance):
     """The app with its made-up data, on a page of its own folder. It stays behind and takes no real key."""
     root = Path("/tmp") / f"screens-{app.side}-{appearance}"
@@ -890,9 +873,6 @@ def screens(apps, out):
     return problems
 
 
-# ---- The speed
-
-
 def speed(apps, keep, rounds):
     samples = []
 
@@ -945,9 +925,6 @@ def speed(apps, keep, rounds):
     return samples
 
 
-# ---- The words
-
-
 def words(apps, work, keep, clips):
     listed = []
     references = {}
@@ -983,9 +960,6 @@ def words(apps, work, keep, clips):
 def speak(voice, text, file):
     done = subprocess.run(["say", "-v", voice, "-o", str(file), "--data-format=LEI16@16000", text], capture_output=True, text=True)
     return done.returncode == 0 and file.exists() and file.stat().st_size > 20000
-
-
-# ---- The Mac
 
 
 def prepare(work):
