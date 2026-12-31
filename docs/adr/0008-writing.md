@@ -74,25 +74,25 @@ A heard span is copied unit for unit, so an offset into it is the same offset in
 
 ### D15. Common words list from wordfreq, binary searched
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords)
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords), `Sources/AwaazWriting/SortedWords.swift` (SortedWords)
 
-The most frequent English words, for the dictionary matcher's guard: a run of the text made only of these is ordinary English, which a near miss never replaces and a single dictionary word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude" too, which then stay as the recognizer wrote them. The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0, github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. They are one sorted string, searched by halves: an array literal this long slows the build, and hashing every word into a set took 30 ms, too long for the main actor at hotkey down.
+The most frequent English words, for the dictionary matcher's guard: a run of the text made only of these is ordinary English, which a near miss never replaces and a single dictionary word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude" too, which then stay as the recognizer wrote them. The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0, github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. The 4,972 most frequent of them are `EverydayWords` (0017 D25), so `CommonWords` holds only the other 24,693 and looks in both. Each part is one sorted string, searched by halves: an array literal this long slows the build, and hashing every word into a set took 30 ms, too long for the main actor at hotkey down.
 
 ### D16. Common words lookup needs lowercase
 
 Where: `Sources/AwaazWriting/CommonWords.swift` (contains)
 
-Whether `word`, lowercase, is in the list.
+Whether `word`, lowercase, is in either part of the list.
 
 ### D17. Split the word list as bytes
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.all)
+Where: `Sources/AwaazWriting/SortedWords.swift` (SortedWords.init)
 
 Split as bytes, which is far faster than as characters; nearly every word is short enough to be a small string, stored inline.
 
 ### D18. Word list kept in code point order
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.list)
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.rest)
 
 In code point order, which is how Swift orders these ASCII words.
 
