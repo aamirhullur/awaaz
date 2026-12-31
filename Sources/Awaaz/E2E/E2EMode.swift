@@ -34,18 +34,20 @@ nonisolated enum E2EMode {
     // ADR 0013 D35
     static var staysInBackground: Bool { isActive }
 
-    static var carries: Bool { isActive && CommandLine.arguments.contains(carryFlag) }
+    static func has(_ flag: String) -> Bool {
+        isActive && CommandLine.arguments.contains(flag)
+    }
 
-    static var readsFocus: Bool { isActive && CommandLine.arguments.contains(readsFocusFlag) }
+    static var carries: Bool { has(carryFlag) }
+
+    static var readsFocus: Bool { has(readsFocusFlag) }
 
     static var isE2EBundle: Bool { Bundle.main.bundleIdentifier == bundleID }
 
     static func root(bundleID: String?, arguments: [String]) -> URL? {
         guard bundleID == Self.bundleID, AppFlavor(bundleID: bundleID) == .dev,
-            let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1)
+            let path = arguments.absolutePath(after: flag)
         else { return nil }
-        let path = arguments[index + 1]
-        guard path.hasPrefix("/"), path.count > 1 else { return nil }
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
@@ -54,10 +56,8 @@ nonisolated enum E2EMode {
 
     static func exportFolder(bundleID: String?, arguments: [String]) -> URL? {
         guard root(bundleID: bundleID, arguments: arguments) != nil,
-            let index = arguments.firstIndex(of: exportFlag), arguments.indices.contains(index + 1)
+            let path = arguments.absolutePath(after: exportFlag)
         else { return nil }
-        let path = arguments[index + 1]
-        guard path.hasPrefix("/"), path.count > 1 else { return nil }
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
@@ -104,16 +104,12 @@ nonisolated enum E2EMode {
     }
 
     static func heard(arguments: [String] = CommandLine.arguments) -> String {
-        guard let index = arguments.firstIndex(of: heardFlag), arguments.indices.contains(index + 1)
-        else { return defaultHeard }
-        return arguments[index + 1]
+        arguments.argument(after: heardFlag) ?? defaultHeard
     }
 
     static func fixtureNow(arguments: [String] = CommandLine.arguments) -> Date {
-        guard let index = arguments.firstIndex(of: nowFlag), arguments.indices.contains(index + 1),
-            let seconds = TimeInterval(arguments[index + 1])
-        else { return .now }
-        return Date(timeIntervalSince1970: seconds)
+        arguments.argument(after: nowFlag).flatMap { TimeInterval($0) }
+            .map(Date.init(timeIntervalSince1970:)) ?? .now
     }
 
     // ADR 0013 D38
@@ -141,14 +137,13 @@ nonisolated enum E2EMode {
         if !FileManager.default.fileExists(atPath: store.path(percentEncoded: false)) {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
             E2EFixture.seedDefaults(UserDefaults.standard)
-            let holds = CommandLine.arguments.contains(holdToTalkFlag)
-            let answers = CommandLine.arguments.contains(answersOtherAppsFlag)
-            let meetNames = CommandLine.arguments.contains(meetNamesFlag)
-            if holds || answers || meetNames {
+            let holds = has(holdToTalkFlag)
+            var others: Set<Access> = has(answersOtherAppsFlag) ? [.hearFiles, .readTakes] : []
+            if has(meetNamesFlag) { others.insert(.meetNames) }
+            if holds || !others.isEmpty {
                 var settings = Settings()
                 settings.tapsToToggle = !holds
-                settings.otherAppsMay = answers ? [.hearFiles, .readTakes] : []
-                if meetNames { settings.otherAppsMay.insert(.meetNames) }
+                settings.otherAppsMay = others
                 settings.save(to: .standard)
             }
             seedsFixture = true
@@ -158,27 +153,22 @@ nonisolated enum E2EMode {
 
     // ADR 0013 D40
     @MainActor static func applyAppearance() {
-        guard isActive, let index = CommandLine.arguments.firstIndex(of: appearanceFlag),
-            CommandLine.arguments.indices.contains(index + 1)
-        else { return }
-        switch CommandLine.arguments[index + 1] {
+        guard isActive else { return }
+        switch CommandLine.arguments.argument(after: appearanceFlag) {
         case "dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         case "light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
         default: break
         }
     }
 
-    @MainActor static var seedsFixture = false
+    @MainActor private static var seedsFixture = false
 
     @MainActor static func seedIfFresh(_ store: TakeStore) {
         guard seedsFixture, let root else { return }
         seedsFixture = false
         do {
-            try E2EFixture(
-                now: fixtureNow(),
-                asksNames: CommandLine.arguments.contains(E2EFixture.asksNamesFlag)
-            )
-            .seed(into: store, scratch: root.appending(path: "seed"))
+            try E2EFixture(now: fixtureNow(), asksNames: has(E2EFixture.asksNamesFlag)).seed(
+                into: store, scratch: root.appending(path: "seed"))
             Logger.app.notice("E2E fixture seeded")
         } catch {
             Logger.app.error("E2E fixture failed: \(error)")

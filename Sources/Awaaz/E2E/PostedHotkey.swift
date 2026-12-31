@@ -130,22 +130,20 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
                 type: .flagsChanged, at: time)
             return
         }
-        state.withLock { state in
-            guard let continuation = state.continuation,
-                let edge = state.reader.comboKey(isDown: isDown, at: time, seen: .now)
-            else { return }
-            continuation.yield(edge)
-        }
+        post { $0.comboKey(isDown: isDown, at: time, seen: .now) }
+    }
+
+    private func post(keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval)
+    {
+        post { $0.edge(keyCode: keyCode, flags: flags, type: type, at: time, seen: .now) }
     }
 
     // ADR 0013 D52
-    private func post(keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval)
-    {
+    private func post(_ read: (inout KeyEdgeReader) -> KeyEdge?) {
         state.withLock { state in
-            guard let continuation = state.continuation,
-                let edge = state.reader.edge(
-                    keyCode: keyCode, flags: flags, type: type, at: time, seen: .now)
-            else { return }
+            guard let continuation = state.continuation, let edge = read(&state.reader) else {
+                return
+            }
             continuation.yield(edge)
         }
     }

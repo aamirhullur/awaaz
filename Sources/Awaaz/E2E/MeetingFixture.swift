@@ -40,23 +40,32 @@ nonisolated enum MeetingFixture {
         parts.open = { [CallApp.OpenApp(pid: 0, bundleID: bundleID, policy: .regular)] }
         parts.name = { _ in appName }
         // ADR 0013 D358
-        let asks = isBrowser
-        parts.isBrowser = { _, _ in asks }
-        parts.site = { _ in asks ? askHost : nil }
+        parts.isBrowser = { _, _ in isBrowser }
+        parts.site = { _ in isBrowser ? askHost : nil }
         return parts
     }
 
+    @MainActor static func standIn(for parts: inout MeetingCoordinator.Parts) {
+        parts.inputUse = Input()
+        parts.callTrack = { _ in Audio(loudness: unheard ? 0 : 0.3) }
+        parts.systemAudio = { !unheard }
+        // ADR 0011 D398
+        parts.youTrack = { _ in
+            if refused { return Refused() }
+            return Audio(loudness: 0.2)
+        }
+        parts.route = { .headphones }
+        // ADR 0013 D358
+        parts.isBrowser = { _, _ in isBrowser }
+    }
+
     static let askFlag = "--e2e-ask-call"
-    static var isBrowser: Bool { CommandLine.arguments.contains(askFlag) }
+    static var isBrowser: Bool { E2EMode.has(askFlag) }
     static let askHost = "meet.google.com"
 
-    static var enabled: Bool {
-        E2EMode.isActive && CommandLine.arguments.contains(flag)
-    }
+    static var enabled: Bool { E2EMode.has(flag) }
 
-    static var unheard: Bool {
-        enabled && CommandLine.arguments.contains(unheardFlag)
-    }
+    static var unheard: Bool { E2EMode.has(unheardFlag) }
 
     // ADR 0011 D398
     static let frontFlag = "--e2e-front-app"
@@ -68,8 +77,8 @@ nonisolated enum MeetingFixture {
 
     @MainActor static var frontParts: FrontCallApp.Parts {
         var parts = FrontCallApp.Parts.quiet
-        let wide = CommandLine.arguments.contains(wideFrontFlag)
-        guard wide || CommandLine.arguments.contains(frontFlag) else { return parts }
+        let wide = E2EMode.has(wideFrontFlag)
+        guard wide || E2EMode.has(frontFlag) else { return parts }
         let name = wide ? wideFrontName : frontName
         parts.front = { FrontCallApp.Front(pid: 1, bundleID: frontBundleID, name: name) }
         parts.isBrowser = { _, _ in true }
@@ -79,9 +88,7 @@ nonisolated enum MeetingFixture {
     // ADR 0011 D398
     static let refusedFlag = "--e2e-microphone-refused"
 
-    static var refused: Bool {
-        enabled && CommandLine.arguments.contains(refusedFlag)
-    }
+    static var refused: Bool { E2EMode.has(refusedFlag) }
 
     struct Refused: TrackCapturing {
         func start() async throws -> AsyncStream<CapturedBuffer> {
@@ -115,17 +122,12 @@ nonisolated enum MeetingFixture {
             name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
     ]
 
-    static func calendar(arguments: [String] = CommandLine.arguments) -> Schedule {
-        let named = arguments.firstIndex(of: calendarFlag).flatMap { index in
-            arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+    static func calendar() -> Schedule {
+        switch CommandLine.arguments.argument(after: calendarFlag) {
+        case "undecided": Schedule(access: .undecided)
+        case "granted": Schedule(access: .granted)
+        default: Schedule(access: .denied)
         }
-        let access: CalendarAccess =
-            switch named {
-            case "undecided": .undecided
-            case "granted": .granted
-            default: .denied
-            }
-        return Schedule(access: access)
     }
 
     final class Schedule: MeetingCalendar {

@@ -134,7 +134,21 @@ struct LaunchFlag {
 
     static func refuseUnreadable() {
         guard let refusal = refusal(of: CommandLine.arguments) else { return }
-        FileHandle.standardError.write(Data("Awaaz did not start: \(refusal).\n".utf8))
+        Quit.complain("Awaaz did not start: \(refusal).")
         Quit.end(64)
+    }
+}
+
+nonisolated extension [String] {
+    func argument(after flag: String) -> String? {
+        guard let index = firstIndex(of: flag), indices.contains(index + 1) else { return nil }
+        return self[index + 1]
+    }
+
+    func absolutePath(after flag: String) -> String? {
+        guard let path = argument(after: flag), path.hasPrefix("/"), path.count > 1 else {
+            return nil
+        }
+        return path
     }
 }

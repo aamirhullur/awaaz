@@ -20,12 +20,10 @@ nonisolated final class ToneCapture: AudioCapturing {
         changed: @escaping @Sendable (CaptureChange) -> Void
     ) async throws -> AsyncStream<CapturedBuffer> {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let running = open.withLock { open -> Bool in
-            guard open == nil else { return true }
+        try open.withLock { open in
+            guard open == nil else { throw CaptureError.alreadyRunning }
             open = continuation
-            return false
         }
-        if running { throw CaptureError.alreadyRunning }
         for buffer in Self.tone(seconds: seconds) {
             continuation.yield(buffer)
         }
