@@ -39,9 +39,12 @@ enum VBxClustering {
         let logNorms = rhoFeatures.map { -0.5 * (vDSP.sumOfSquares($0) + logConstant) }
 
         var gamma = initialClusters.flatMap { cluster -> [Double] in
-            let start = softmax((0..<speakers).map { $0 == cluster ? 7 : 0 }).weights
-            let scale = 1 / vDSP.sum(start)
-            return start.map { $0 * scale }
+            softmax((0..<speakers).map { $0 == cluster ? 7 : 0 }).weights
+        }
+        for first in stride(from: 0, to: gamma.count, by: speakers) {
+            // Added up in place: where a row starts in memory can change its sum's rounding.
+            let scale = 1 / vDSP.sum(gamma[first..<first + speakers])
+            for place in first..<first + speakers { gamma[place] *= scale }
         }
         let ones = [Double](repeating: 1, count: voices)
         func perSpeaker(_ gamma: [Double]) -> [Double] {
@@ -94,9 +97,10 @@ enum VBxClustering {
             let scale = 1 / vDSP.sum(spoken)
             pi = spoken.map { $0 * scale }
 
-            let spread =
-                vDSP.sum(vForce.log(inverse)) - vDSP.sum(inverse) - vDSP.sumOfSquares(alpha)
-                + Double(inverse.count)
+            let sumOfLogs: Double = vDSP.sum(vForce.log(inverse))
+            let sumOfInverse: Double = vDSP.sum(inverse)
+            let sumOfSquares: Double = vDSP.sumOfSquares(alpha)
+            let spread = sumOfLogs - sumOfInverse - sumOfSquares + Double(inverse.count)
             let elbo = logLikelihood + config.Fb * 0.5 * spread
             if abs(elbo - previousElbo) < 1e-4 { break }
             previousElbo = elbo

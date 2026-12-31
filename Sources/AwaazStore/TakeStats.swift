@@ -18,6 +18,20 @@ public struct TakeStats: Sendable, Equatable {
     /// How many did not land: no paste receipt, not cancelled, and a final text with something in it.
     public var notLanded = 0
 
+    /// Creates stats for the span from `from` up to `to`; the counts default to none.
+    public init(
+        from: Date, to: Date, takes: Int = 0, words: Int = 0, durationMs: Int = 0,
+        takesByHour: [Int] = Array(repeating: 0, count: 24), notLanded: Int = 0
+    ) {
+        self.from = from
+        self.to = to
+        self.takes = takes
+        self.words = words
+        self.durationMs = durationMs
+        self.takesByHour = takesByHour
+        self.notLanded = notLanded
+    }
+
     /// Whether `date` falls in the span.
     public func covers(_ date: Date) -> Bool {
         from <= date && date < to

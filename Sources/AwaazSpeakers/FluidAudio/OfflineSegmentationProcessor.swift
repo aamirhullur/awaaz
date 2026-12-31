@@ -16,13 +16,22 @@ enum OfflineSegmentationProcessor {
         let audio = try MLMultiArray.aligned(
             Array(windows.joined()), shape: [windows.count, 1, windows[0].count])
         // Never Core ML's async prediction. ADR 0016 D27
-        let output = try model.predictionNow(
-            from: MLDictionaryFeatureProvider(["audio": audio]), options: MLPredictionOptions()
-        ).array("segments", "log_probs")
+        let result = try model.predictionNow(
+            from: MLDictionaryFeatureProvider(["audio": audio]), options: MLPredictionOptions())
+        let names = ["segments", "log_probs"] + Array(result.featureNames)
+        let arrays = names.compactMap { result.featureValue(for: $0)?.multiArrayValue }
+        guard let output = arrays.first, output.shape.count >= 2 else {
+            throw OfflineDiarizationError.processingFailed(
+                "no scores among \(result.featureNames)")
+        }
         let shape = output.shape.map(\.intValue)
         let frames = shape[shape.count - 2]
         let classes = shape[shape.count - 1]
         let scores = output.floats
+        guard scores.count >= windows.count * frames * classes else {
+            throw OfflineDiarizationError.processingFailed(
+                "scores of shape \(shape) for \(windows.count) windows")
+        }
         return windows.indices.map { window in
             (0..<frames).map { frame in
                 let first = (window * frames + frame) * classes
@@ -30,7 +39,7 @@ enum OfflineSegmentationProcessor {
                 for place in 1..<classes where scores[first + place] > scores[first + best] {
                     best = place
                 }
-                return powerset[best]
+                return powerset[min(best, powerset.count - 1)]
             }
         }
     }

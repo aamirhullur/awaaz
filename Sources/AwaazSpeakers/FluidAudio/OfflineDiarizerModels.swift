@@ -4,6 +4,7 @@
 
 @preconcurrency import CoreML
 import Foundation
+import OSLog
 
 struct OfflineDiarizerModels: Sendable {
     let segmentationModel: MLModel
@@ -45,9 +46,14 @@ struct OfflineDiarizerModels: Sendable {
             let data = Data(
                 base64Encoded: parameters.tensors.psi.data_base64,
                 options: .ignoreUnknownCharacters),
-            data.count == VBxClustering.dimension * MemoryLayout<Float>.stride
+            data.count >= MemoryLayout<Float>.stride
         else {
             throw OfflineDiarizationError.processingFailed("cannot read the PLDA psi parameters")
+        }
+        let count = data.count / MemoryLayout<Float>.stride
+        guard count == VBxClustering.dimension else {
+            Log.speakers.warning("\(count) PLDA psi values do not fit; every one is taken as 1")
+            return [Double](repeating: 1, count: VBxClustering.dimension)
         }
         return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             bytes.bindMemory(to: Float.self).map { Double($0) }

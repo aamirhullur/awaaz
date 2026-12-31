@@ -1,30 +1,39 @@
 import Foundation
 import GRDB
 
-extension MeetingLineRecord {
+struct MeetingLineRow: Codable, FetchableRecord {
+    static let databaseTableName = "meeting_lines"
     // ADR 0007 D121
     static let wordless =
         "id, meetingID, track, speakerID, startSeconds, endSeconds, heard, text, edited"
 
-    init(row: Row) throws {
-        let id: Int64 = row["id"]
-        let track: String = row["track"]
-        guard let known = Track(rawValue: track) else {
+    var id: Int64
+    var meetingID: String
+    var track: String
+    var speakerID: String?
+    var startSeconds: Double
+    var endSeconds: Double
+    var heard: String
+    var text: String
+    var words: Data?
+    var edited: Bool
+
+    func record() throws -> MeetingLineRecord {
+        guard let track = MeetingLineRecord.Track(rawValue: track) else {
             throw TakeStoreError.corruptRow(id: "\(id)", reason: "unknown track \(track)")
         }
         let words: [MeetingWord]
         do {
             words =
-                try (row["words"] as Data?).map {
-                    try JSONDecoder().decode(StoredWords.self, from: $0).words
-                } ?? []
+                try self.words.map { try JSONDecoder().decode(StoredWords.self, from: $0) }?
+                .words ?? []
         } catch let error as DecodingError {
             throw TakeStoreError.corruptRow(id: "\(id)", reason: "\(error)")
         }
-        self.init(
-            id: id, track: known, speakerID: row.uuid("speakerID"), start: row["startSeconds"],
-            end: row["endSeconds"], heard: row["heard"], text: row["text"], words: words,
-            edited: row["edited"])
+        return MeetingLineRecord(
+            id: id, track: track, speakerID: speakerID.flatMap(UUID.init(uuidString:)),
+            start: startSeconds, end: endSeconds, heard: heard, text: text, words: words,
+            edited: edited)
     }
 
     static func data(_ words: [MeetingWord]) throws -> Data? {

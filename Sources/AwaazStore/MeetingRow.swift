@@ -2,30 +2,43 @@ import Foundation
 import GRDB
 
 // ADR 0007 D102
-extension MeetingRecord {
-    init(row: Row) throws {
-        let id: String = row["id"]
-        let state: String = row["state"]
-        guard let known = State(rawValue: state) else {
-            throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting state \(state)")
-        }
-        self.init(
-            id: try UUID(stored: id),
-            startedAt: Date(timeIntervalSinceReferenceDate: row["startedAt"]),
-            endedAt: row.date("endedAt"), title: row["title"], appBundleID: row["appBundleID"],
-            appName: row["appName"], state: known, locale: row["locale"],
-            // ADR 0007 D115
-            ending: (row["ending"] as String?).flatMap(Ending.init(rawValue:)))
+struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "meetings"
+
+    var id: String
+    var startedAt: Double
+    var endedAt: Double?
+    var title: String?
+    var appBundleID: String?
+    var appName: String?
+    var state: String
+    var locale: String
+    // ADR 0007 D115
+    var ending: String?
+
+    init(_ record: MeetingRecord) {
+        id = record.id.uuidString
+        startedAt = record.startedAt.timeIntervalSinceReferenceDate
+        endedAt = record.endedAt?.timeIntervalSinceReferenceDate
+        title = record.title
+        appBundleID = record.appBundleID
+        appName = record.appName
+        state = record.state.rawValue
+        locale = record.locale
+        ending = record.ending?.rawValue
     }
 
-    func insert(_ db: Database) throws {
-        try db.execute(
-            literal: """
-                INSERT INTO meetings
-                    (id, startedAt, endedAt, title, appBundleID, appName, state, locale, ending)
-                VALUES (\(id.uuidString), \(startedAt.timeIntervalSinceReferenceDate),
-                    \(endedAt?.timeIntervalSinceReferenceDate), \(title), \(appBundleID),
-                    \(appName), \(state.rawValue), \(locale), \(ending?.rawValue))
-                """)
+    func record() throws -> MeetingRecord {
+        guard let uuid = UUID(uuidString: id) else {
+            throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
+        }
+        guard let state = MeetingRecord.State(rawValue: state) else {
+            throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting state \(state)")
+        }
+        return MeetingRecord(
+            id: uuid, startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
+            endedAt: endedAt.map(Date.init(timeIntervalSinceReferenceDate:)), title: title,
+            appBundleID: appBundleID, appName: appName, state: state, locale: locale,
+            ending: ending.flatMap(MeetingRecord.Ending.init(rawValue:)))
     }
 }

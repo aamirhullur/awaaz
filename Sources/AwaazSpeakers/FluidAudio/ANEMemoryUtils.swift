@@ -9,7 +9,10 @@ extension MLMultiArray {
     /// `values` in memory the Neural Engine reads directly: 64-byte aligned, each row padded to 16
     /// values. The rows are copied in one piece, so give one row, or rows that need no padding.
     static func aligned(_ values: [Float], shape: [Int]) throws -> MLMultiArray {
-        precondition(values.count == shape.reduce(1, *), "the values fill the shape")
+        guard values.count == shape.reduce(1, *) else {
+            throw OfflineDiarizationError.processingFailed(
+                "\(values.count) values do not fill \(shape)")
+        }
         let padded = Array(shape.dropLast()) + [(shape[shape.count - 1] + 15) / 16 * 16]
         var strides = [1]
         for size in padded.dropFirst().reversed() { strides.insert(strides[0] * size, at: 0) }
@@ -36,11 +39,10 @@ extension MLDictionaryFeatureProvider {
 }
 
 extension MLFeatureProvider {
-    /// The first of `names` this holds.
-    func array(_ names: String...) throws -> MLMultiArray {
-        for name in names {
-            if let array = featureValue(for: name)?.multiArrayValue { return array }
+    func array(_ name: String) throws -> MLMultiArray {
+        guard let array = featureValue(for: name)?.multiArrayValue else {
+            throw OfflineDiarizationError.processingFailed("no \(name) among \(featureNames)")
         }
-        throw OfflineDiarizationError.processingFailed("no \(names) among \(featureNames)")
+        return array
     }
 }
