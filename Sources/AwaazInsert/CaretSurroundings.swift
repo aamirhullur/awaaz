@@ -9,12 +9,6 @@ public struct CaretSurroundings: Sendable, Equatable {
     /// The character just after; nil at the end of the field.
     public var after: Character?
 
-    /// Creates the surroundings of one caret.
-    public init(before: Character? = nil, after: Character? = nil) {
-        self.before = before
-        self.after = after
-    }
-
     // ADR 0005 D60
     static func read(from field: any WatchableField) -> CaretSurroundings? {
         guard let selection = field.selection(), let count = try? field.characterCount(),

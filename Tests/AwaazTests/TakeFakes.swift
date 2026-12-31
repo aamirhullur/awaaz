@@ -3,7 +3,6 @@ import ApplicationServices
 import AwaazAudio
 import AwaazContext
 import AwaazCore
-import AwaazInsert
 import AwaazSpeech
 import AwaazTestSupport
 import AwaazWriting
@@ -12,6 +11,7 @@ import Synchronization
 import Testing
 
 @testable import Awaaz
+@testable import AwaazInsert
 
 // ADR 0013 D240
 final class FakeCapture: AudioCapturing {
@@ -1039,32 +1039,22 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
 
 @MainActor
 final class FakeCarryEvents: CarryEvents {
-    private var onClick: (@MainActor (CGPoint) -> Void)?
-    private var onEscape: (@MainActor () -> Void)?
-    private var onPaste: (@MainActor () -> Void)?
+    private var hear: (@MainActor (CarryEvent) -> Void)?
     private(set) var isListening = false
 
-    func start(
-        onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void,
-        onPaste: @escaping @MainActor () -> Void
-    ) {
-        self.onClick = onClick
-        self.onEscape = onEscape
-        self.onPaste = onPaste
+    func start(_ hear: @escaping @MainActor (CarryEvent) -> Void) {
+        self.hear = hear
         isListening = true
     }
 
     func stop() {
-        onClick = nil
-        onEscape = nil
-        onPaste = nil
+        hear = nil
         isListening = false
     }
 
-    func click(at point: CGPoint = .zero) { onClick?(point) }
-    func escape() { onEscape?() }
-    func paste() { onPaste?() }
+    func click(at point: CGPoint = .zero) { hear?(.click(point)) }
+    func escape() { hear?(.escape) }
+    func paste() { hear?(.paste) }
 }
 
 final class MovableFocus: FocusReading, @unchecked Sendable {

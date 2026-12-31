@@ -9,10 +9,11 @@ public struct LandingField: @unchecked Sendable {
     /// What the field is remembered by.
     public let print: BoxPrint
     /// Whether the field hides its contents, such as a password field.
-    public let isSecure: Bool
+    public var isSecure = false
     /// The field's frame in Accessibility coordinates (the top left of the primary display, y down), when it reports one.
-    public let frame: CGRect?
-    let element: AXUIElement?
+    public var frame: CGRect?
+    // ADR 0005 D123
+    var element: AXUIElement?
 
     // ADR 0005 D241
     /// The smallest box a take lands in by itself, in points.
@@ -22,19 +23,6 @@ public struct LandingField: @unchecked Sendable {
     public var isLandable: Bool {
         guard let frame else { return element == nil }
         return frame.width >= Self.smallest.width && frame.height >= Self.smallest.height
-    }
-
-    // ADR 0005 D123
-    /// A field, and the element it was read from; tests have none.
-    public init(
-        pid: pid_t, print: BoxPrint, isSecure: Bool = false, frame: CGRect? = nil,
-        element: AXUIElement? = nil
-    ) {
-        self.pid = pid
-        self.print = print
-        self.isSecure = isSecure
-        self.frame = frame
-        self.element = element
     }
 }
 

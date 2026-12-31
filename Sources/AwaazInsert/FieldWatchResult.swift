@@ -19,7 +19,7 @@ public struct FieldWatchResult: Sendable, Equatable {
     public var take: UUID
     // ADR 0009 D174
     /// Shared by the results of every take pasted into the same element, which end together.
-    public var message: UUID
+    public var message = UUID()
     /// The bundle identifier of the app the text went to.
     public var bundleID: String?
     /// The display name of that app.
@@ -53,27 +53,5 @@ public struct FieldWatchResult: Sendable, Equatable {
     /// When the watch ended, as near as the paste's time and the watch's length tell.
     public var endedAt: Date {
         pastedAt.addingTimeInterval(endedAfter)
-    }
-
-    /// `message` defaults to one of the result's own, a message of one take.
-    public init(
-        take: UUID, message: UUID = UUID(), bundleID: String?, appName: String?, pasted: String,
-        final: String, isAllUser: Bool, ending: Ending, pastedAt: Date,
-        lastEditAfter: TimeInterval?, endedAfter: TimeInterval, range: Range<Int>? = nil,
-        pid: pid_t? = nil
-    ) {
-        self.take = take
-        self.message = message
-        self.bundleID = bundleID
-        self.appName = appName
-        self.pasted = pasted
-        self.final = final
-        self.isAllUser = isAllUser
-        self.ending = ending
-        self.pastedAt = pastedAt
-        self.lastEditAfter = lastEditAfter
-        self.endedAfter = endedAfter
-        self.range = range
-        self.pid = pid
     }
 }

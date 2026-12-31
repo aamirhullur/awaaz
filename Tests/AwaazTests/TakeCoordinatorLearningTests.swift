@@ -1,7 +1,6 @@
 import AppKit
 import AwaazCore
 import AwaazHotkey
-import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
 import AwaazWriting
@@ -10,6 +9,7 @@ import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazInsert
 
 // ADR 0009 D124
 @Suite(.serialized) struct TakeCoordinatorLearningTests {

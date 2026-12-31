@@ -1,13 +1,17 @@
 import AppKit
 
+/// What a carried take hears in any app.
+public enum CarryEvent: Sendable, Equatable {
+    case click(CGPoint)
+    case escape
+    case paste
+}
+
 // ADR 0005 D218
 /// Hears the clicks, the Escape and the Command V that end a carried take, in any app.
 @MainActor
 public protocol CarryEvents: AnyObject {
-    func start(
-        onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void,
-        onPaste: @escaping @MainActor () -> Void)
+    func start(_ hear: @escaping @MainActor (CarryEvent) -> Void)
     func stop()
 }
 
@@ -20,11 +24,7 @@ public final class GlobalCarryEvents: CarryEvents {
 
     public init() {}
 
-    public func start(
-        onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void,
-        onPaste: @escaping @MainActor () -> Void
-    ) {
+    public func start(_ hear: @escaping @MainActor (CarryEvent) -> Void) {
         stop()
         // ADR 0005 D63
         let pasteCode = Self.pasteKeyCode(in: KeyLayout.current())
@@ -47,13 +47,9 @@ public final class GlobalCarryEvents: CarryEvents {
                     guard let point, let down = self.down,
                         hypot(point.x - down.x, point.y - down.y) <= Self.dragDistance
                     else { return }
-                    onClick(point)
+                    hear(.click(point))
                 default:
-                    switch key {
-                    case .escape: onEscape()
-                    case .paste: onPaste()
-                    case nil: break
-                    }
+                    if let key { hear(key) }
                 }
             }
         }
@@ -67,16 +63,9 @@ public final class GlobalCarryEvents: CarryEvents {
         monitor = nil
     }
 
-    enum Key: Equatable {
-        case escape
-        case paste
-    }
-
     nonisolated static func key(
         code: UInt16, flags: NSEvent.ModifierFlags, pasteCode: UInt16
-    )
-        -> Key?
-    {
+    ) -> CarryEvent? {
         let held = flags.intersection([.command, .option, .control, .shift])
         if code == escapeKeyCode { return .escape }
         if code == pasteCode, held == .command { return .paste }
@@ -165,17 +154,19 @@ public final class Carrier {
         let carry = Carry(
             attempt: attempt, missed: missed, ended: ended, retries: Self.retries(settle: settle))
         self.carry = carry
-        events.start(
-            onClick: { [weak self] point in
-                guard let self, self.carry === carry else { return }
+        events.start { [weak self] event in
+            guard let self, self.carry === carry else { return }
+            switch event {
+            case .click(let point):
                 carry.pending = point
                 carry.clicks += 1
                 if carry.checking == nil {
                     carry.checking = Task { await self.check(carry) }
                 }
-            },
-            onEscape: { [weak self] in self?.end(carry, .escape) },
-            onPaste: { [weak self] in self?.end(carry, .pastedByHand) })
+            case .escape: self.end(carry, .escape)
+            case .paste: self.end(carry, .pastedByHand)
+            }
+        }
         startDeadline(carry)
     }
 
