@@ -82,7 +82,10 @@ def compare_facts(base, head):
     found = []
     for name in sorted(base.keys() & head.keys()):
         one, two = base[name], head[name]
-        if isinstance(one, str) and spoken(one) != spoken(two):
+        if name == "meeting":
+            if errors(one, two) > 0.15 * max(len(spoken(one)), 1):
+                found.append(finding("different", "walk", name, f"The meeting reads \"{two}\", before \"{one}\""))
+        elif isinstance(one, str) and spoken(one) != spoken(two):
             found.append(finding("different", "walk", name, f"It wrote \"{two}\", before \"{one}\""))
         if isinstance(one, list) and one != two:
             found.append(finding("different", "walk", name, f"It lists {two}, before {one}"))
@@ -219,10 +222,10 @@ def compare_words(words):
 def compare(out):
     results = json.loads((out / "results.json").read_text())
     found, tables, pictures = [], {"speed": [], "words": []}, {}
-    before = sum(one["side"] == "base" for one in results.get("crashes", []))
+    before = [(one["exception"], one["at"][:3]) for one in results.get("crashes", []) if one["side"] == "base"]
     for one in results.get("crashes", []):
         if one["side"] == "head":
-            found.append(finding("already" if before else "broken", "crash", one["file"], f"{one['exception']} in {', '.join(one['at'])}"))
+            found.append(finding("already" if (one["exception"], one["at"][:3]) in before else "broken", "crash", one["file"], f"{one['exception']} in {', '.join(one['at'])}"))
     for part in results["parts"]:
         if part not in results or "why" in results[part]:
             found.append(finding("unknown", part, part, results.get(part, {}).get("why", "it never ran")))
@@ -403,13 +406,14 @@ def self_test():
                 Image.fromarray(picture).save(out / "screens" / side / f"{name}.png")
         note = {"commit": "0" * 40, "subject": "s", "app_mb": 1}
         (out / "results.json").write_text(json.dumps({
+            "crashes": [{"side": side, "file": side, "exception": "SIGTRAP", "at": [at]} for side, at in (("base", "a"), ("head", "a"), ("head", "b"))],
             "parts": ["walk", "screens", "speed", "words"], "apps": {"base": note, "head": note},
             "walk": {"base": {"steps": [step("copy"), step("page")], "facts": {}}, "head": {"steps": [step("copy", False), step("page")], "facts": {}},
                      "update": {"steps": [step("open", False)]}},
             "screens": {"base": [], "head": [{"screen": "gone", "why": "no"}], "again": []},
             "speed": samples("press_to_pill_ms", [40, 41, 42, 43], [190, 191, 192, 193])}))
         results, found, tables, pictures = compare(out)
-        assert kinds(found) == [("broken", "copy"), ("broken", "gone"), ("broken", "open"), ("broken", "press_to_pill_ms"), ("different", "moved"),
+        assert kinds(found) == [("already", "head"), ("broken", "copy"), ("broken", "gone"), ("broken", "head"), ("broken", "open"), ("broken", "press_to_pill_ms"), ("different", "moved"),
                                 ("different", "page"), ("unknown", "words")], kinds(found)
         assert missed(found) == ["words"]
         assert "moved" in page(results, found, tables, pictures, out) and "## Broken" in markdown(results, found, tables)

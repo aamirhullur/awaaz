@@ -340,11 +340,20 @@ class App:
 
     def menu(self, title=None, has=None):
         """Opens the menu bar item with the pointer, and chooses from it when told what. It gives what the menu says."""
+        def is_open():
+            return any(one["box"][3] > 5 for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"])
         for tries in range(1, 5):
             self.click(part="item", role="AXMenuBarItem")
-            time.sleep(0.6)
-            if any(one["box"][3] > 5 for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"]):
+            until = time.monotonic() + 3
+            while not (opened := is_open()) and time.monotonic() < until:
+                time.sleep(0.15)
+            if opened:
                 break
+            self.look(f"menu-closed-{len(self.steps)}-{tries}")
+            mine = self.hand("pid", app=BUNDLE)["pid"]
+            place = [one["box"] for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuBarItem")["found"]]
+            say(f"    click {tries} at {place} opened no menu; windows {[(one['layer'], one['box']) for one in self.hand('windows')['windows'] if one['pid'] == mine]}")
+            self.tap("escape")
             time.sleep(1)
         else:
             raise Failed("the menu did not open in four clicks")
@@ -441,7 +450,7 @@ class App:
         time.sleep(0.5)
         note = folder / f"note-{self.side}-{time.monotonic_ns()}.txt"
         note.write_text(text)
-        run("open", "-a", "TextEdit", note)
+        run("open", "-F", "-a", "TextEdit", note)
         self.hand("wait", app=EDITOR, role="AXTextArea", seconds=20)
         self.front(EDITOR)
         self.hand("click", app=EDITOR, role="AXTextArea")
@@ -776,15 +785,30 @@ def held(app):
         has_words(landed, "picnic", "noon", "lake")
     with app.step("lock", "Set to hold, a double tap keeps it listening"):
         field = app.notes()
-        app.tap("ropt", 60)
-        time.sleep(0.12)
-        app.tap("ropt", 60)
+        app.hand("tap", key="ropt", hold=60.0, times=2, gap=100.0)
         app.wait(5, id="pill.lockBadge")
         run("afplay", app.work / "speech" / "review.wav")
         time.sleep(0.6)
         app.tap("ropt", 60)
         app.hand("wait", **field, not_value="", seconds=90)
         has_words(app.hand("value", **field)["value"], "review", "thursday")
+    with app.step("microphone-lost", "The microphone goes away in the middle and another takes over: the words before it are kept"):
+        field = app.notes()
+        app.hand("down", key="ropt")
+        try:
+            time.sleep(1)
+            run("afplay", app.work / "speech" / "picnic.wav")
+            time.sleep(1)
+            run("SwitchAudioSource", "-t", "input", "-s", "Null Audio Device")
+            time.sleep(3)
+        finally:
+            app.hand("up", key="ropt")
+            run("SwitchAudioSource", "-t", "input", "-s", "BlackHole 2ch")
+        app.hand("wait", **field, not_value="", seconds=60)
+        landed = app.hand("value", **field)["value"]
+        app.fact("microphone-lost", landed)
+        has_words(landed, "picnic", "lake")
+        time.sleep(3)
     with app.step("mute", "Sound that plays when the key goes down is muted while it listens, and comes back"):
         field = app.notes()
         tone = subprocess.Popen(["afplay", str(app.work / "speech" / "long.wav")])
@@ -814,7 +838,13 @@ def meeting(app):
         time.sleep(3)
         run("afplay", app.work / "speech" / "long.wav")
         time.sleep(3)
-        run("afplay", app.work / "speech" / "names.wav")
+        for number, (voice, name) in enumerate((("Samantha", "names"), ("Daniel", "invoice"), ("Samantha", "ferns"), ("Daniel", "review"),
+                                                ("Samantha", "picnic"), ("Daniel", "address"))):
+            file = app.work / "speech" / f"talk-{number}.wav"
+            if not speak(voice, SENTENCES[name], file):
+                raise Failed(f"the Mac has no voice {voice}")
+            run("afplay", file)
+            time.sleep(0.7)
         time.sleep(3)
     with app.step("meeting-stop", "It stops from the page and the meeting is listed"):
         app.page("meetings")
@@ -827,8 +857,9 @@ def meeting(app):
         app.wait(30, id="meetings.turn")
         time.sleep(2)
         text = " ".join(" ".join(one["texts"]) for one in app.hand("find", app=BUNDLE, id="meetings.turn")["found"])
-        app.fact("meeting_words", len(norm(text)))
-        has_words(text, "cabin", "station", "garden")
+        app.fact("meeting", text)
+        app.fact("meeting_people", [text for one in rows(app, "meetings.person") for text in one["texts"][:1]])
+        has_words(text, "cabin", "station", "garden", "jonathan", "ferns", "lake")
 
 
 def command(app):
@@ -899,6 +930,8 @@ def walk(apps, keep):
     for side in ("base", "head"):
         say(f"== walk, {side}")
         app = apps[side]
+        subprocess.run(["pkill", "-x", "TextEdit"], check=False)
+        subprocess.run(["pkill", "-x", "stage"], check=False)
         results[side] = {"steps": app.steps, "facts": app.facts}
         try:
             for part in WALK:
@@ -1066,34 +1099,42 @@ def speed(apps, keep, rounds):
 
 
 def words(apps, work, keep, clips):
-    listed = []
-    references = {}
+    heard_how = {"whole": ["--whole-take-wait"], "live": ["--streaming-only"], "rolling": ["--whole-take-wait", "--rolling"]}
+    listed, long, references = [], [], {}
     for voice in ("Samantha", "Daniel", "Karen", "Moira"):
         for name, text in SENTENCES.items():
             file = work / "speech" / f"{name}-{voice}.wav"
             if speak(voice, text, file):
                 listed.append(file)
                 references[file.name] = {"text": text, "kind": "spoken by the Mac"}
+    for voice, times in (("Samantha", 1), ("Daniel", 1), ("Samantha", 3)):
+        file = work / "speech" / f"minutes-{times}-{voice}.wav"
+        if speak(voice, " [[slnc 700]] ".join([*SENTENCES.values()] * times), file):
+            long.append(file)
+            references[file.name] = {"text": " ".join([*SENTENCES.values()] * times), "kind": "of a minute or more"}
     if clips and (clips / "clips.jsonl").is_file():
         for line in (clips / "clips.jsonl").read_text().splitlines():
             clip = json.loads(line)
             listed.append(clips / clip["wav"])
-            references[clip["wav"]] = {"text": clip["reference"], "kind": "people"}
-    paths = work / "clips.txt"
-    paths.write_text("".join(f"{file}\n" for file in listed))
-    results = {"references": references}
+            references[clip["wav"]] = {"text": clip["reference"], "kind": "of people"}
+    results = {"references": {f"{how}/{name}": {**one, "kind": f"{one['kind']}, {how}"} for how in heard_how for name, one in references.items()}}
     for side, app in apps.items():
-        say(f"== words, {side}: {len(listed)} recordings")
         app.install()
         bring_back(keep / side)
-        began = time.monotonic()
-        done = subprocess.run([str(INSTALLED / "Contents/MacOS" / PROGRAM), "--transcribe-list", str(paths), "--locale", "en_US", "--whole-take-wait"],
-                              text=True, capture_output=True, timeout=2400)
-        lines = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
-        results[side] = {"heard": {Path(one["file"]).name: one for one in lines}, "seconds": round(time.monotonic() - began)}
-        if done.returncode or len(lines) != len(listed):
-            results[side]["why"] = f"left with {done.returncode} after {len(lines)} of {len(listed)}: {done.stderr[-300:]}"
-        say(f"  {len(lines)} heard in {results[side]['seconds']} s")
+        results[side] = {"heard": {}, "why": None}
+        for how, flags in heard_how.items():
+            files = long if how == "rolling" else listed + long
+            say(f"== words, {side}, {how}: {len(files)} recordings")
+            paths = work / "clips.txt"
+            paths.write_text("".join(f"{file}\n" for file in files))
+            began = time.monotonic()
+            done = subprocess.run([str(INSTALLED / "Contents/MacOS" / PROGRAM), "--transcribe-list", str(paths), "--locale", "en_US", *flags],
+                                  text=True, capture_output=True, timeout=2400)
+            lines = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+            results[side]["heard"].update({f"{how}/{Path(one['file']).name}": one for one in lines})
+            if done.returncode or len(lines) != len(files):
+                results[side]["why"] = f"{how} left with {done.returncode} after {len(lines)} of {len(files)}: {done.stderr[-300:]}"
+            say(f"  {len(lines)} heard in {time.monotonic() - began:.0f} s")
     return results
 
 

@@ -280,7 +280,11 @@ func act(_ request: Request) throws {
     switch request["do"] as? String {
     case "down": try modifier(request["key"] as? String ?? "", down: true, held: 0)
     case "up": try modifier(request["key"] as? String ?? "", down: false, held: 0)
-    case "tap": try tap(request["key"] as? String ?? "", hold: request["hold"] as? Double ?? 40)
+    case "tap":
+        for count in 0..<(request["times"] as? Int ?? 1) {
+            if count > 0 { pause(request["gap"] as? Double ?? 100) }
+            try tap(request["key"] as? String ?? "", hold: request["hold"] as? Double ?? 40)
+        }
     case "type": type(request["string"] as? String ?? "")
     case "click": click(try target(request), times: request["times"] as? Int ?? 1)
     case "press":
