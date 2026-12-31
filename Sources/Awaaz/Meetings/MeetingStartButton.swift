@@ -2,7 +2,12 @@ import SwiftUI
 
 // ADR 0011 D398
 struct MeetingStartButton: View {
-    let arrangement: AnyLayout
+    enum Arrangement {
+        case sideBySide
+        case stacked
+    }
+
+    let arrangement: Arrangement
 
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,7 +18,7 @@ struct MeetingStartButton: View {
             byHand: appState.frontApp.start, failed: appState.meetings.failed,
             minute: appState.meetings.minute)
         VStack(alignment: .trailing, spacing: Brand.PageHeader.subtitleGap) {
-            arrangement { buttons(control) }
+            starts(control)
             Text(control.line)
                 .font(Brand.PageHeader.subtitle)
                 .foregroundStyle(Brand.Color.textSecondary)
@@ -25,12 +30,25 @@ struct MeetingStartButton: View {
         .animation(reduceMotion ? nil : Brand.Motion.fade, value: control)
     }
 
+    @ViewBuilder private func starts(_ control: MeetingStartControl) -> some View {
+        switch arrangement {
+        case .sideBySide:
+            HStack(alignment: .top, spacing: Brand.PageHeader.actionsGap) { buttons(control) }
+        case .stacked:
+            VStack(alignment: .trailing, spacing: Brand.PageHeader.actionsGap) {
+                buttons(control)
+            }
+        }
+    }
+
     @ViewBuilder private func buttons(_ control: MeetingStartControl) -> some View {
         // ADR 0017 D50
         if let byHand = control.byHand {
             column(byHand, of: control, id: "meetings.recordByHand") {
-                Button(byHand.title) { press(byHand.press) }
-                    .buttonStyle(.awaaz)
+                Button(byHand.title) {
+                    press(byHand.press)
+                }
+                .buttonStyle(.awaaz)
             }
         }
         column(control.main, of: control, id: "meetings.record") {

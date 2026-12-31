@@ -20,8 +20,8 @@ struct MeetingsListView: View {
     // ADR 0011 D398
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            titled(starts: HStackLayout(alignment: .top, spacing: Brand.PageHeader.actionsGap))
-            titled(starts: VStackLayout(alignment: .trailing, spacing: Brand.PageHeader.actionsGap))
+            titled(starts: .sideBySide)
+            titled(starts: .stacked)
         }
         .padding(.horizontal, Brand.Window.pageMargin)
         .padding(.top, Brand.PageHeader.top)
@@ -30,9 +30,9 @@ struct MeetingsListView: View {
         }
     }
 
-    private func titled(starts: some Layout) -> some View {
+    private func titled(starts: MeetingStartButton.Arrangement) -> some View {
         PageHeader(Page.meetings.title, subtitle: model.hasMeetings ? Text(count) : nil) {
-            MeetingStartButton(arrangement: AnyLayout(starts))
+            MeetingStartButton(arrangement: starts)
         }
     }
 
