@@ -46,8 +46,12 @@ INSTALLED = HOME / "Applications" / "Awaaz Dev.app"
 DATA = HOME / "Library/Application Support/Awaaz Dev"
 CUSTODY = ("Sources/Awaaz/App/StoreOpener.swift", "EnclaveKeyCustody(directory: directory)", "E2EMode.custody(in: directory)")
 PARTS = ("walk", "screens", "speed", "words")
-PAGES = ("today", "takes", "meetings", "dictionary", "privacy", "settings")
+PAGES = {"today": "today.headline", "takes": "takes.dayTitle", "meetings": "meetings.recordLine", "dictionary": "dictionary.tab.all",
+         "privacy": "privacy.exportAll", "settings": "settings.tab.general"}
 TABS = ("general", "keys", "microphone", "models", "dictionary", "meetings", "history")
+SCREENS = tuple(f"{name}-{size}" for size in ("standard", "small") for name in (
+    *PAGES, *(f"settings-{tab}" for tab in TABS), *(f"dictionary-{tab}" for tab in ("learned", "snippets", "neverLearn", "all")))) + (
+    "add-word", "add-word-closed", "delete-everything")
 SENTENCES = {
     "review": "Could we move the review to Thursday morning instead?",
     "ferns": "Remember to water the ferns before the weekend.",
@@ -88,14 +92,21 @@ def crashes():
     time.sleep(5)
     found = []
     for file in sorted((HOME / "Library/Logs/DiagnosticReports").glob("Awaaz*.ips")):
-        report = json.loads(file.read_text().split("\n", 1)[1])
+        try:
+            report = json.loads(file.read_text().split("\n", 1)[1])
+        except (ValueError, IndexError):
+            found.append({"side": "head", "file": file.name, "exception": "a report that cannot be read", "at": [], "top": []})
+            continue
         if (report.get("termination") or {}).get("byProc", "").lower().startswith("python"):
             continue
         when = datetime.strptime(report["captureTime"][:19] + report["captureTime"][-6:], "%Y-%m-%d %H:%M:%S %z").timestamp()
         sides = [side for began, side in TURNS if began <= when]
         frames = report["threads"][report["faultingThread"]]["frames"] if "faultingThread" in report else []
+        images = report.get("usedImages", [])
+        own = [frame.get("symbol", f"+{frame.get('imageOffset', 0)}") for frame in frames
+               if "awaaz" in images[frame["imageIndex"]].get("name", "").lower()] if images else []
         found.append({"side": sides[-1] if sides else "base", "file": file.name, "exception": report.get("exception", {}).get("signal", ""),
-                      "at": [frame["symbol"] for frame in frames if "symbol" in frame][:6]})
+                      "at": own[:6], "top": [frame["symbol"] for frame in frames if "symbol" in frame][:6]})
     return found
 
 
@@ -156,6 +167,7 @@ FAULTS = {
     "words": ("Sources/AwaazWriting/SpokenCleanup.swift", '["um", "uh", "er",', '["um", "er",'),
     "feel": ("Sources/Awaaz/Preview/PreviewPanel.swift", "    private func present() {\n",
              "    private func present() {\n        Thread.sleep(forTimeInterval: 0.15)\n"),
+    "hearing": ("Sources/AwaazParakeet/FluidAudio/Tokenizer.swift", "for id in ids {", "for id in ids.dropLast(ids.count > 60 ? 12 : 0) {"),
 }
 
 
@@ -176,7 +188,7 @@ def reuse(checkout, work):
     """The change leaves the app alone, so the build of the app before serves for both."""
     run("cp", "-cR", work / "apps/base", work / "apps/head")
     note = work / "apps/head/note.json"
-    note.write_text(json.dumps({**json.loads(note.read_text()), **commit_of(checkout)}))
+    note.write_text(json.dumps({**json.loads(note.read_text()), **commit_of(checkout), "same": True}))
     say("the app is the same in both, so one build serves for both")
 
 
@@ -823,7 +835,6 @@ def held(app):
             tone.wait()
         time.sleep(12)
         leaked = norm(app.hand("value", **field)["value"])
-        app.fact("mute", " ".join(leaked))
         if len(leaked) > 4:
             raise Failed(f"it heard the sound that was playing: \"{' '.join(leaked)[:200]}\"")
         app.tap("escape")
@@ -968,6 +979,7 @@ def bring_back(kept):
         raise Failed(f"{kept.name} did not get through its setup, so there is no app to compare with")
     shutil.rmtree(DATA, ignore_errors=True)
     run("cp", "-cR", kept / "data", DATA)
+    run("defaults", "delete", BUNDLE, check=False)
     run("defaults", "import", BUNDLE, kept / "defaults.plist")
 
 
@@ -1004,6 +1016,24 @@ def scripted(app, folder, moment, appearance):
             problems.append({"screen": f"{name}-{appearance}", "why": str(error)})
             say(f"  {app.side} NO  {name}-{appearance}: {error}")
 
+    def turn_to(page):
+        for tries in range(3):
+            hand("choose", app=SCRIPTED, id=f"sidebar.{page}")
+            with contextlib.suppress(Failed):
+                hand("wait", app=SCRIPTED, id=PAGES[page], seconds=5)
+                return
+            say(f"    {page} did not come at choice {tries + 1}")
+        raise Failed(f"{page} did not come")
+
+    def on(page, name, *acts, wait=None):
+        try:
+            turn_to(page)
+        except Failed as error:
+            problems.append({"screen": f"{name}-{appearance}", "why": str(error)})
+            say(f"  {app.side} NO  {name}-{appearance}: {error}")
+            return
+        screen(name, *acts, wait=wait)
+
     try:
         hand("wait", app=SCRIPTED, id="sidebar.today", seconds=30)
         hand("choose", app=SCRIPTED, id="sidebar.takes")
@@ -1011,15 +1041,15 @@ def scripted(app, folder, moment, appearance):
         for size, (width, height) in (("standard", (980.0, 680.0)), ("small", (760.0, 520.0))):
             hand("resize", app=SCRIPTED, width=width, height=height)
             for page in PAGES:
-                screen(f"{page}-{size}", ("choose", {"id": f"sidebar.{page}"}))
+                on(page, f"{page}-{size}")
             for tab in TABS:
-                screen(f"settings-{tab}-{size}", ("choose", {"id": "sidebar.settings"}), ("press", {"id": f"settings.tab.{tab}"}))
+                on("settings", f"settings-{tab}-{size}", ("press", {"id": f"settings.tab.{tab}"}))
             for tab in ("learned", "snippets", "neverLearn", "all"):
-                screen(f"dictionary-{tab}-{size}", ("choose", {"id": "sidebar.dictionary"}), ("press", {"id": f"dictionary.tab.{tab}"}))
+                on("dictionary", f"dictionary-{tab}-{size}", ("press", {"id": f"dictionary.tab.{tab}"}))
         hand("resize", app=SCRIPTED, width=980.0, height=680.0)
-        screen("add-word", ("choose", {"id": "sidebar.dictionary"}), ("press", {"id": "dictionary.addWord"}), wait={"id": "dictionary.addWord.sheet"})
+        on("dictionary", "add-word", ("press", {"id": "dictionary.addWord"}), wait={"id": "dictionary.addWord.sheet"})
         screen("add-word-closed", ("press", {"id": "dictionary.addWord.sheet.cancel"}))
-        screen("delete-everything", ("choose", {"id": "sidebar.privacy"}), ("press", {"id": "privacy.deleteAll"}))
+        on("privacy", "delete-everything", ("press", {"id": "privacy.deleteAll"}))
     except Failed as error:
         problems.append({"screen": f"all-{appearance}", "why": str(error)})
         say(f"  {app.side} NO  the screens: {error}")
@@ -1039,7 +1069,7 @@ def scripted(app, folder, moment, appearance):
 
 def screens(apps, out):
     moment = datetime.now().replace(second=0, microsecond=0).timestamp()
-    problems = {}
+    problems = {"planned": [f"{name}-{appearance}" for appearance in ("light", "dark") for name in SCREENS]}
     for take, side in (("base", "base"), ("head", "head"), ("again", "base")):
         say(f"== screens, {take}")
         problems[take] = [one for appearance in ("light", "dark") for one in scripted(apps[side], out / "screens" / take, moment, appearance)]
@@ -1116,14 +1146,16 @@ def words(apps, work, keep, clips):
         for line in (clips / "clips.jsonl").read_text().splitlines():
             clip = json.loads(line)
             listed.append(clips / clip["wav"])
-            references[clip["wav"]] = {"text": clip["reference"], "kind": "of people"}
-    results = {"references": {f"{how}/{name}": {**one, "kind": f"{one['kind']}, {how}"} for how in heard_how for name, one in references.items()}}
-    for side, app in apps.items():
+            references[Path(clip["wav"]).name] = {"text": clip["reference"], "kind": "of people"}
+    files_of = {how: long if how == "rolling" else listed + long for how in heard_how}
+    results = {"references": {f"{how}/{file.name}": {**references[file.name], "kind": f"{references[file.name]['kind']}, {how}"}
+                              for how, files in files_of.items() for file in files}}
+    for side, app in (*apps.items(), ("again", apps["base"])):
         app.install()
-        bring_back(keep / side)
+        bring_back(keep / app.side)
         results[side] = {"heard": {}, "why": None}
         for how, flags in heard_how.items():
-            files = long if how == "rolling" else listed + long
+            files = files_of[how]
             say(f"== words, {side}, {how}: {len(files)} recordings")
             paths = work / "clips.txt"
             paths.write_text("".join(f"{file}\n" for file in files))
@@ -1203,6 +1235,8 @@ def main():
         reuse(arguments.checkout.resolve(), work)
         return
     parts = [part for part in arguments.parts.split(",") if part]
+    if not parts:
+        sys.exit(f"no part to run; there are {', '.join(PARTS)}")
     if unknown := set(parts) - set(PARTS):
         sys.exit(f"no part {', '.join(sorted(unknown))}; there are {', '.join(PARTS)}")
     if arguments.clips:
@@ -1241,10 +1275,11 @@ def main():
             results["took_s"][part] = round(time.monotonic() - began)
             (out / "results.json").write_text(json.dumps(results, indent=1))
     finally:
-        apps["head"].stop()
-        hand.close()
-    results["crashes"] = crashes()
-    (out / "results.json").write_text(json.dumps(results, indent=1))
+        with contextlib.suppress(Failed, subprocess.SubprocessError, OSError, ValueError):
+            apps["head"].stop()
+            hand.close()
+        results["crashes"] = crashes()
+        (out / "results.json").write_text(json.dumps(results, indent=1))
 
 
 if __name__ == "__main__":

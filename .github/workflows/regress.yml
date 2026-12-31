@@ -83,6 +83,10 @@ jobs:
           commit() { git rev-parse --verify --quiet "origin/$1^{commit}" || git rev-parse --verify "$1^{commit}"; }
           head=$(commit "$HEAD_REF")
           if [ -n "$BASE_REF" ]; then base=$(commit "$BASE_REF"); else base=$(git merge-base origin/main "$head"); fi
+          if [ -z "$BASE_REF" ] && [ "$base" = "$head" ]; then
+            echo "::error::$HEAD_REF is on main already, so there is no app before it: name one as base"
+            exit 1
+          fi
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
           builder=$(sed -n '/^def has_enclave/,/^class App/p' script/regress/collect.py | shasum | cut -c1-12)
           { echo "base=$base"; echo "head=$head"; echo "built=regress-v2-$toolchain-$builder"; } | tee -a "$GITHUB_OUTPUT"
@@ -100,14 +104,24 @@ jobs:
           key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
       - name: Fetch speaker models
         run: AWAAZ_MODELS_DIR="$HOME/awaaz-models" script/fetch-models.sh speakers
-      - name: Build both apps
+      - name: Build the app before
         env:
           BASE: ${{ steps.commits.outputs.base }}
-          HEAD: ${{ steps.commits.outputs.head }}
           HAS_BASE: ${{ steps.base.outputs.cache-hit }}
         run: |
           git worktree add --quiet --detach "$WORK/app" "$BASE"
           if [ "$HAS_BASE" != true ]; then python3 -I script/regress/collect.py build base "$WORK/app" "$WORK"; fi
+      - name: Save the app before
+        if: steps.base.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/regress/apps/base
+          key: ${{ steps.commits.outputs.built }}-base-${{ steps.commits.outputs.base }}
+      - name: Build the app after
+        env:
+          BASE: ${{ steps.commits.outputs.base }}
+          HEAD: ${{ steps.commits.outputs.head }}
+        run: |
           git -C "$WORK/app" checkout --quiet --force --detach "$HEAD"
           broken=()
           if [ "$FAULTS" = true ]; then broken=(--faults); fi
@@ -116,12 +130,6 @@ jobs:
             exit
           fi
           python3 -I script/regress/collect.py build head "$WORK/app" "$WORK" ${broken[@]+"${broken[@]}"}
-      - name: Save the app before
-        if: steps.base.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/regress/apps/base
-          key: ${{ steps.commits.outputs.built }}-base-${{ steps.commits.outputs.base }}
       - name: Restore clips
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -135,13 +143,13 @@ jobs:
           PARTS: ${{ inputs.parts || 'walk,screens,speed,words' }}
         run: python3 -I script/regress/collect.py run "$WORK" "$WORK/out" --parts "$PARTS" --clips clips
       - name: What the app logged
-        if: ${{ !cancelled() }}
+        if: always()
         run: |
           mkdir -p "$WORK/out"
           log show --last 3h --info --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > "$WORK/out/app.log" || true
           cp ~/Library/Logs/DiagnosticReports/*waaz* "$WORK/out/" 2>/dev/null || true
       - name: What was seen
-        if: ${{ !cancelled() }}
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: regress-seen

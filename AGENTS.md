@@ -20,8 +20,8 @@ One unit suite may run on the maintainer's Mac, only through `script/when_away.p
 Regress (`.github/workflows/regress.yml`, ADR 0013 D458) builds the app before and after a change, uses both on one Mac as a person does, and reports what got worse in features, looks, speed and the words heard. Run it for a change that is large or that touches takes, pages or performance.
 
 1. Add the label `regress` to the pull request, or run `gh workflow run Regress --ref main -f head=<branch>`. It takes over an hour, and a push while the label is on starts it again, so add the label once the work is finished.
-2. Read the summary of its report job, then `gh run download <run-id> -n regress-report` and open `report.html`, which shows every picture before and after.
-3. `broken` must be fixed. `different` is fine only when the change meant it: look at each one. `unknown` means the run did not see it. `already` was so before the change.
+2. Read the summary of its report job (in the run itself: another label on the pull request adds a newer run that is skipped), then `gh run download <run-id> -n regress-report` and open `report.html`, which shows every picture before and after.
+3. `broken` must be fixed. `different` is fine only when the change meant it: look at each one. `unknown` was not seen, or failed before and after in two ways: run it again or look yourself. `already` failed before the change for the same reason.
 4. A new page, setting or feature gets a step in `script/regress/collect.py`. After a change to those scripts, add the label `regress-faults`: it breaks the app on purpose and fails unless the report notices.
 
 ## Changelog
