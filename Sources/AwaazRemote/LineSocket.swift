@@ -372,16 +372,16 @@ final class LineSocket: Sendable {
 
     // ADR 0015 D11
     private func shut() {
-        let last = io.withLock { io -> IO? in
-            guard io.phase != .closed else { return nil }
+        let (first, onClose) = io.withLock { io -> (Bool, (@Sendable () -> Void)?) in
+            guard io.phase != .closed else { return (false, nil) }
+            for file in io.arrived + io.outbox.compactMap(\.file) { Darwin.close(file) }
             io.stopReading()
             io.writer?.cancel()
             defer { io = IO(inbox: LineBuffer(limit: 0), phase: .closed) }
-            return io
+            return (true, io.onClose)
         }
-        guard let last else { return }
-        for file in last.arrived + last.outbox.compactMap(\.file) { Darwin.close(file) }
+        guard first else { return }
         sources.notify(queue: queue) { [fd] in Darwin.close(fd) }
-        last.onClose?()
+        onClose?()
     }
 }

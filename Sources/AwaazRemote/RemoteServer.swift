@@ -354,7 +354,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private func meet(_ signal: MeetSignal, from id: Int, on socket: LineSocket) {
         let overflowed = state.withLock { state in
             guard let peer = state.peers[id], peer.meet?.left != true else { return false }
-            var call = peer.meet ?? openCall(id, caller: peer.caller, on: socket)
+            var call = peer.meet ?? openCall(id, on: socket)
             let fits = call.pending < meetBacklog && state.meetPending < meetBudget
             guard signal == .left || fits, case .enqueued = call.signals.yield(signal) else {
                 return true
@@ -370,13 +370,13 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         socket.close()
     }
 
-    private func openCall(_ id: Int, caller: String?, on socket: LineSocket) -> MeetCall {
+    private func openCall(_ id: Int, on socket: LineSocket) -> MeetCall {
         let (signals, sink) = AsyncStream.makeStream(
             of: MeetSignal.self, bufferingPolicy: .bufferingOldest(meetBacklog + 1))
         let call = MeetCall(signals: sink)
         Task { [self, permit = call.permit] in
             // ADR 0015 D29
-            let allowed = await hearing.allows(Ask(.meetCall, caller: caller))
+            let allowed = await hearing.allows(Ask(.meetCall, caller: caller(of: id)))
             if permit.answer(allowed) { socket.close() }
             for await signal in signals {
                 state.withLock { state -> Void in state.peers[id]?.meet?.pending -= 1 }

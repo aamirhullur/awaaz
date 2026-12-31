@@ -16,7 +16,8 @@ public enum Wire {
     public static func line(_ event: Event) -> [UInt8] { line(Message.event(event)) }
 
     private static func line(_ message: Message) -> [UInt8] {
-        json(message) + [UInt8(ascii: "\n")]
+        let bytes = json(message)
+        return bytes.isEmpty ? [] : bytes + [UInt8(ascii: "\n")]
     }
 
     /// Parses a line, newline excluded, into a request, or says why it cannot be one.
