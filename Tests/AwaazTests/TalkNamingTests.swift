@@ -1,10 +1,10 @@
 import AwaazCore
-import AwaazMeetings
 import AwaazSpeakers
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 @testable import AwaazStore
 
 // ADR 0017 D72

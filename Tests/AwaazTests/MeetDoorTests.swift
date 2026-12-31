@@ -1,5 +1,4 @@
 import AwaazCore
-import AwaazMeetings
 import AwaazRemote
 import AwaazTestSupport
 import Darwin
@@ -7,6 +6,7 @@ import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 // ADR 0013 D354
 @MainActor @Suite struct MeetDoorTests {

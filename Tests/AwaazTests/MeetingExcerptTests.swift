@@ -1,7 +1,7 @@
-import AwaazMeetings
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 @testable import AwaazSpeakers
 
 // ADR 0017 D22

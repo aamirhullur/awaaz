@@ -1,9 +1,9 @@
-import AwaazMeetings
 import AwaazRemote
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 @MainActor @Suite struct MeetCallsTests {
     static func at(_ milliseconds: Int) -> Date {

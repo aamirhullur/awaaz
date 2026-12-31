@@ -10,13 +10,6 @@ public struct MeetSignals: Sendable, Equatable {
         public let start: Date
         /// When they went quiet, or nil while they still speak.
         public var end: Date?
-
-        /// Makes a turn.
-        public init(name: String, start: Date, end: Date? = nil) {
-            self.name = name
-            self.start = start
-            self.end = end
-        }
     }
 
     // ADR 0017 D36

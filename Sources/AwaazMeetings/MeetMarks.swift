@@ -9,15 +9,7 @@ public struct MeetMarks: Sendable, Equatable {
         public let end: Double
         // ADR 0017 D45
         /// Whether Meet still showed them speaking when the marks were read, so the mark ends there only for now.
-        public let open: Bool
-
-        /// Creates a mark.
-        public init(name: String, start: Double, end: Double, open: Bool = false) {
-            self.name = name
-            self.start = start
-            self.end = end
-            self.open = open
-        }
+        public var open = false
     }
 
     /// One call line: when it was said and, once the call's voices are sorted, whose voice it is.

@@ -1,9 +1,9 @@
-import AwaazMeetings
 import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 @testable import AwaazSpeakers
 @testable import AwaazStore
 

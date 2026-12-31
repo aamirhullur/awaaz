@@ -32,12 +32,6 @@ public struct CallWatch: Sendable {
         public let appName: String
         public let service: CallApps.Service?
 
-        public init(bundleID: String, appName: String, service: CallApps.Service?) {
-            self.bundleID = bundleID
-            self.appName = appName
-            self.service = service
-        }
-
         /// How the call is named, as in Record Slack Huddle or Record Parley Call.
         public var name: String { service?.callName ?? "\(appName) Call" }
 
