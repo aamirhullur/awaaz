@@ -230,9 +230,8 @@ final class RecognizerLine {
         _ id: UUID, of user: String, until end: Task<Void, Never>
     ) -> Task<Void, Never> {
         putAways[id] = .running
-        let stuck = Task { [clock, releaseDeadline, logger] in
-            try? await clock.sleep(for: releaseDeadline)
-            guard !Task.isCancelled, putAways[id] == .running else { return }
+        let stuck = clock.after(releaseDeadline) { [self, releaseDeadline] in
+            guard putAways[id] == .running else { return }
             logger.error(
                 "\(user, privacy: .public) \(id, privacy: .public) was not put away \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s after it ended: the recognizer is stuck, and meeting pieces stop waiting for it"
             )

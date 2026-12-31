@@ -213,9 +213,7 @@ final class PreviewModel {
             let dispatches = phase.dispatches && dispatchTarget != nil
             if autoHides, let duration = phase.hold(dispatching: dispatches && !reduceMotion()) {
                 let next: PreviewPhase = phase == .carryMissed ? .carrying : .idle
-                hold = Task {
-                    try? await clock.sleep(for: duration)
-                    guard !Task.isCancelled else { return }
+                hold = clock.after(duration) { [self] in
                     leavesByDispatch = dispatches
                     phase = next
                 }
@@ -231,11 +229,7 @@ final class PreviewModel {
     private func runNoticeHold() {
         guard let left = noticeLeft, noticeElapsed == nil, !isPointerOnCard else { return }
         noticeElapsed = stopwatch()
-        hold = Task {
-            try? await clock.sleep(for: left)
-            guard !Task.isCancelled else { return }
-            phase = .idle
-        }
+        hold = clock.after(left) { [self] in phase = .idle }
     }
 
     private func pauseNoticeHold() {
@@ -249,11 +243,7 @@ final class PreviewModel {
     // ADR 0011 D250
     private func scheduleShow() {
         guard !isShown, delayedShow == nil else { return }
-        delayedShow = Task {
-            try? await clock.sleep(for: Brand.Timing.armedShowDelay)
-            guard !Task.isCancelled else { return }
-            show()
-        }
+        delayedShow = clock.after(Brand.Timing.armedShowDelay) { [self] in show() }
     }
 
     private func show() {

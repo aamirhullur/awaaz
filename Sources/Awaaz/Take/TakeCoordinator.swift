@@ -415,9 +415,7 @@ final class TakeCoordinator {
 
     private func openMicrophoneWindow() {
         microphoneWindow?.cancel()
-        microphoneWindow = Task { [weak self, clock = parts.clock] in
-            try? await clock.sleep(for: Self.microphoneReadyFor)
-            guard !Task.isCancelled else { return }
+        microphoneWindow = parts.clock.after(Self.microphoneReadyFor) { [weak self] in
             self?.closeMicrophoneWindow()
         }
         keepMicrophoneReady()
@@ -754,9 +752,8 @@ final class TakeCoordinator {
             logger.notice("take \(take.id, privacy: .public) muted other audio")
         }
         if locked {
-            take.jobs[.lockLimit] = Task { [weak self, clock = parts.clock] in
-                try? await clock.sleep(for: Self.lockLimit)
-                guard !Task.isCancelled, let self, take === current else { return }
+            take.jobs[.lockLimit] = parts.clock.after(Self.lockLimit) { [weak self] in
+                guard let self, take === current else { return }
                 logger.notice("take \(take.id, privacy: .public) reached the lock limit, stopping")
                 handle(.hotkeyUp, take: take)
             }
@@ -1109,9 +1106,8 @@ final class TakeCoordinator {
         take.jobs[.lockLimit]?.cancel()
         // ADR 0001 D57
         let deadline = parts.releaseDeadline
-        take.jobs[.deadline] = Task { [clock = parts.clock] in
-            try? await clock.sleep(for: deadline)
-            guard !Task.isCancelled, !take.isOver else { return }
+        take.jobs[.deadline] = parts.clock.after(deadline) { [self] in
+            guard !take.isOver else { return }
             logger.error(
                 "take \(take.id, privacy: .public) did not end \(deadline.seconds, format: .fixed(precision: 0), privacy: .public) s after its release while \(Self.name(of: take.machine.phase), privacy: .public), dropping it"
             )
@@ -1918,10 +1914,8 @@ final class TakeCoordinator {
     private func show(_ failure: TakeFailure) {
         preview.phase = .error(Self.caption(for: failure))
         errorReset?.cancel()
-        errorReset = Task { [clock = parts.clock] in
-            try? await clock.sleep(for: Brand.Timing.errorHold)
-            guard !Task.isCancelled, case .error = activity else { return }
-            activity = .idle
+        errorReset = parts.clock.after(Brand.Timing.errorHold) { [self] in
+            if case .error = activity { activity = .idle }
         }
     }
 

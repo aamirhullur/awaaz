@@ -526,12 +526,7 @@ final class MeetingCoordinator {
         excerpt.mark(at: at)
         markedMinute = shown
         self.live?.run(
-            .tag,
-            Task { [weak self, clock = parts.clock] in
-                try? await clock.sleep(for: Self.tagHold)
-                guard !Task.isCancelled else { return }
-                self?.markedMinute = nil
-            })
+            .tag, parts.clock.after(Self.tagHold) { [weak self] in self?.markedMinute = nil })
     }
 
     // ADR 0017 D20
@@ -1115,9 +1110,8 @@ final class MeetingCoordinator {
         live?.endHeld = hold > .zero
         live?.run(
             .end,
-            Task { [weak self, clock = parts.clock] in
-                try? await clock.sleep(for: hold + Self.endGrace)
-                guard !Task.isCancelled, let self else { return }
+            parts.clock.after(hold + Self.endGrace) { [weak self] in
+                guard let self else { return }
                 live?.jobs[.end] = nil
                 logger.notice(
                     "meeting \(recording.id, privacy: .public) ends: the call app left the microphone and the call went quiet"
