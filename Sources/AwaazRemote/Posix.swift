@@ -48,19 +48,13 @@ enum Posix {
         }
     }
 
-    enum Entry: Equatable {
-        case nothing
-        case socket
-        case other
-    }
-
-    static func entry(at path: String) throws(RemoteError) -> Entry {
+    static func requireFreeOrSocket(_ path: String) throws(RemoteError) {
         var info = stat()
         guard lstat(path, &info) == 0 else {
-            if errno == ENOENT { return .nothing }
+            if errno == ENOENT { return }
             throw failure("lstat")
         }
-        return info.st_mode & S_IFMT == S_IFSOCK ? .socket : .other
+        guard info.st_mode & S_IFMT == S_IFSOCK else { throw .occupied(path) }
     }
 
     static func folder(of path: String) -> String {

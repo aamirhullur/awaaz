@@ -264,9 +264,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     // ADR 0015 D2
     private func listen() throws(RemoteError) -> any DispatchSourceRead {
         let staging = path + ".new"
-        for place in [staging, path] {
-            guard try Posix.entry(at: place) != .other else { throw .occupied(place) }
-        }
+        for place in [staging, path] { try Posix.requireFreeOrSocket(place) }
         unlink(staging)
         let fd = try Posix.streamSocket()
         do throws(RemoteError) {

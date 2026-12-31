@@ -12,7 +12,7 @@ final class LineSocket: Sendable {
     private struct Outgoing {
         var bytes: ArraySlice<UInt8>
         var file: Int32?
-        let replaceable: Bool
+        var replaceable = false
         var answer = false
         var started = false
     }
@@ -27,18 +27,22 @@ final class LineSocket: Sendable {
         var inbox: LineBuffer
         var phase = Phase.open
         var arrived: [Int32] = []
-        var outbox: [Outgoing] = []
+        var outbox: ArraySlice<Outgoing> = []
         var outboxBytes = 0
-        var feed: ArraySlice<[UInt8]> = []
-        var feedBytes = 0
-        var answerLines = 0
         var drained: (@Sendable () -> Void)?
         var reader: (any DispatchSourceRead)?
         var writer: (any DispatchSourceWrite)?
         var held = false
         var onClose: (@Sendable () -> Void)?
 
-        func fits(_ size: Int, in limit: Int) -> Bool { outboxBytes + feedBytes + size <= limit }
+        mutating func queue(_ lines: [Outgoing], within limit: Int) -> Queued {
+            guard phase == .open else { return .closed }
+            let size = lines.reduce(0) { $0 + $1.bytes.count }
+            guard outboxBytes + size <= limit else { return .full }
+            outbox += lines
+            outboxBytes += size
+            return .queued
+        }
 
         mutating func stopReading() {
             if held { reader?.resume() }
@@ -72,8 +76,8 @@ final class LineSocket: Sendable {
     // ADR 0015 D5
     static let outboxLimit = 2 * eventLineLimit
     // ADR 0015 D15
-    static let feedLowWater = 64 * 1024
-    static let turnLimit = 4 * feedLowWater
+    static let lowWater = 64 * 1024
+    static let turnLimit = 4 * lowWater
     static let filesPerRead = 4
     // ADR 0015 D21
     static let finishLimit = DispatchTimeInterval.seconds(1)
@@ -132,23 +136,16 @@ final class LineSocket: Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         let queued = io.withLock { io -> Queued in
-            guard io.phase == .open else { return .closed }
             // ADR 0015 D9
-            if kind != .event, let last = io.outbox.last, last.replaceable, !last.started {
+            if io.phase == .open, kind != .event, let last = io.outbox.last, last.replaceable,
+                !last.started
+            {
                 io.outboxBytes -= last.bytes.count
                 io.outbox.removeLast()
             }
-            guard io.fits(bytes.count, in: outboxLimit) else { return .full }
-            // ADR 0015 D15
-            if !io.feed.isEmpty, copy == nil {
-                io.feed.append(bytes)
-                io.feedBytes += bytes.count
-                return .queued
-            }
-            let replaceable = kind == .update && copy == nil
-            io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replaceable))
-            io.outboxBytes += bytes.count
-            return .queued
+            let line = Outgoing(
+                bytes: bytes[...], file: copy, replaceable: kind == .update && copy == nil)
+            return io.queue([line], within: outboxLimit)
         }
         if queued != .queued, let copy { Darwin.close(copy) }
         switch queued {
@@ -169,16 +166,13 @@ final class LineSocket: Sendable {
     ) {
         queue.async { [self] in
             guard let behind = accepted() else { return }
-            let size = (lines + behind).reduce(0) { $0 + $1.count }
+            let answer = lines.map { Outgoing(bytes: $0[...], answer: true) }
             let queued = io.withLock { io -> Queued in
-                guard io.phase == .open else { return .closed }
-                guard io.fits(size, in: outboxLimit) else { return .full }
-                assert(io.feed.isEmpty && io.answerLines == 0, "an earlier answer is still queued")
-                io.feed += lines + behind
-                io.feedBytes += size
-                io.answerLines = lines.count
-                io.drained = drained
-                return .queued
+                assert(io.drained == nil, "an earlier answer is still queued")
+                let queued = io.queue(
+                    answer + behind.map { Outgoing(bytes: $0[...]) }, within: outboxLimit)
+                if queued == .queued { io.drained = drained }
+                return queued
             }
             switch queued {
             case .queued:
@@ -197,19 +191,10 @@ final class LineSocket: Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         io.withLock { io in
             let unsent = { (line: Outgoing) in line.answer && !line.started }
-            let place = io.outbox.firstIndex(where: unsent) ?? io.outbox.endIndex
-            guard place < io.outbox.endIndex || io.answerLines > 0 else { return }
+            guard let place = io.outbox.firstIndex(where: unsent) else { return }
             let behind = io.outbox[place...].filter { !unsent($0) }
-            guard behind.allSatisfy({ $0.file == nil }) else {
-                return assertionFailure("a file queued behind an answer")
-            }
-            io.outboxBytes -= io.outbox[place...].reduce(0) { $0 + $1.bytes.count }
-            io.outbox.removeSubrange(place...)
-            io.feedBytes -= io.feed.prefix(io.answerLines).reduce(0) { $0 + $1.count }
-            let rest = io.feed.dropFirst(io.answerLines)
-            io.answerLines = 0
-            io.feed = [ending] + behind.map { Array($0.bytes) } + rest
-            io.feedBytes += ending.count + behind.reduce(0) { $0 + $1.bytes.count }
+            io.outbox.replaceSubrange(place..., with: [Outgoing(bytes: ending[...])] + behind)
+            io.outboxBytes = io.outbox.reduce(0) { $0 + $1.bytes.count }
         }
     }
 
@@ -337,9 +322,7 @@ final class LineSocket: Sendable {
     private func flush() {
         var sent = 0
         let flushed = io.withLock { io -> Flushed in
-            while true {
-                Self.refill(&io)
-                guard var head = io.outbox.first else { break }
+            while var head = io.outbox.first {
                 // ADR 0015 D16
                 guard sent < Self.turnLimit else { return .paused }
                 let count =
@@ -355,7 +338,7 @@ final class LineSocket: Sendable {
                     head.bytes = head.bytes.dropFirst(count)
                     io.outboxBytes -= count
                     sent += count
-                    io.outbox[0] = head
+                    io.outbox[io.outbox.startIndex] = head
                     if head.bytes.isEmpty { io.outbox.removeFirst() }
                     continue
                 }
@@ -376,24 +359,15 @@ final class LineSocket: Sendable {
             return .sent
         }
         let (drained, finished) = io.withLock { io -> ((@Sendable () -> Void)?, Bool) in
-            guard io.feed.isEmpty else { return (nil, false) }
+            // ADR 0015 D16
+            let ahead = io.outboxBytes - (io.outbox.last?.bytes.count ?? 0)
+            guard ahead < Self.lowWater else { return (nil, false) }
             defer { io.drained = nil }
             return (io.drained, io.phase == .finishing && io.outbox.isEmpty)
         }
         drained?()
         if flushed == .failed || finished { shut() }
         if flushed == .paused { queue.async { [self] in flush() } }
-    }
-
-    private static func refill(_ io: inout IO) {
-        while io.outboxBytes < feedLowWater, let line = io.feed.popFirst() {
-            io.feedBytes -= line.count
-            let answer = io.answerLines > 0
-            io.answerLines = max(io.answerLines - 1, 0)
-            io.outbox.append(
-                Outgoing(bytes: line[...], file: nil, replaceable: false, answer: answer))
-            io.outboxBytes += line.count
-        }
     }
 
     // ADR 0015 D11

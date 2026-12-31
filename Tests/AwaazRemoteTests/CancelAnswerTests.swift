@@ -43,7 +43,7 @@ import Testing
         let piece = String(repeating: "a", count: 1023)
         let answer = Array(repeating: Self.line(piece), count: 40) + [Self.line("done")]
         let size = answer.reduce(0) { $0 + $1.count }
-        try #require(size < LineSocket.feedLowWater)
+        try #require(size < LineSocket.lowWater)
         socket.write(answer: answer, accepted: { [] }, drained: {})
         let sent = await withCheckedContinuation { continuation in
             queue.async {
