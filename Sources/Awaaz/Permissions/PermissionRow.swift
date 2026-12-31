@@ -54,22 +54,13 @@ struct PermissionRow: View {
             } else {
                 Button(label, action: action).buttonStyle(.awaazSmall)
             }
-        case .downloading: working("Downloading")
+        case .downloading: WorkingLabel(title: "Downloading").font(Brand.Font.historyMeta)
         case .progress(let fraction): DownloadProgress(fraction: fraction)
-        case .preparing: working("Preparing")
+        case .preparing: WorkingLabel(title: "Preparing").font(Brand.Font.historyMeta)
         case .unavailable(let reason):
             Text(reason)
                 .font(Brand.Font.historyMeta)
                 .foregroundStyle(Brand.Color.textTertiary)
-        }
-    }
-
-    private func working(_ label: String) -> some View {
-        HStack(spacing: Brand.Spacing.xs) {
-            ProgressView().controlSize(.small)
-            Text(label)
-                .font(Brand.Font.historyMeta)
-                .foregroundStyle(Brand.Color.textSecondary)
         }
     }
 }

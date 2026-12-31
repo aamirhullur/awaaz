@@ -182,8 +182,8 @@ struct MeetingPanelContent: View {
                 .font(Brand.Meeting.keycap)
                 .foregroundStyle(Brand.Color.textSecondary)
                 .frame(width: Brand.Meeting.keycapSize, height: Brand.Meeting.keycapSize)
-                .background(Brand.Color.selection, in: shape)
-                .overlay { shape.strokeBorder(Brand.Color.hairline, lineWidth: 0.5) }
+                .outlined(
+                    Brand.Color.selection, edge: Brand.Color.hairline, width: 0.5, in: shape)
             }
         }
         .accessibilityHidden(true)

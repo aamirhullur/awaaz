@@ -72,18 +72,29 @@ struct AwaazButtonStyle: ButtonStyle {
 
 private struct PressScale: ViewModifier {
     let isPressed: Bool
+    let scale: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(isPressed && !reduceMotion ? Brand.Control.pressedScale : 1)
+            .scaleEffect(isPressed && !reduceMotion ? scale : 1)
             .animation(reduceMotion ? nil : Brand.Control.press, value: isPressed)
     }
 }
 
 extension View {
-    func pressScale(_ isPressed: Bool) -> some View {
-        modifier(PressScale(isPressed: isPressed))
+    func pressScale(
+        _ isPressed: Bool, to scale: CGFloat = Brand.Control.pressedScale
+    ) -> some View {
+        modifier(PressScale(isPressed: isPressed, scale: scale))
+    }
+}
+
+struct PressScaleButtonStyle: ButtonStyle {
+    var scale = Brand.Control.pressedScale
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressScale(configuration.isPressed, to: scale)
     }
 }
 

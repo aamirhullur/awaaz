@@ -140,15 +140,16 @@ struct MeetingPanelLines: View {
                 .font(Brand.Meeting.latestGlyph)
                 .foregroundStyle(Brand.Color.textPrimary)
                 .frame(width: Brand.Meeting.latestSize, height: Brand.Meeting.latestSize)
-                .background(Brand.Color.floating, in: .circle)
-                .overlay { Circle().strokeBorder(Brand.Color.floatingEdge, lineWidth: 0.5) }
+                .outlined(
+                    Brand.Color.floating, edge: Brand.Color.floatingEdge, width: 0.5, in: .circle
+                )
                 .shadow(
                     color: .black.opacity(Brand.Meeting.latestShadowOpacity),
                     radius: Brand.Meeting.latestShadowRadius, y: 1
                 )
                 .contentShape(.circle)
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressScaleButtonStyle())
         .help("Jump to the latest line")
         .accessibilityLabel("Jump to Latest")
         .accessibilityIdentifier("meeting.latest")
@@ -181,12 +182,6 @@ struct MeetingPanelLines: View {
     // ADR 0011 D384
     private func scroll(_ request: LinesFollow.Scroll) {
         lander.apply(request, following: follow.isFollowing)
-    }
-
-    private struct PressStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.pressScale(configuration.isPressed)
-        }
     }
 }
 

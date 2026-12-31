@@ -52,25 +52,21 @@ struct HistoryView: View {
                 // ADR 0011 D158
                 ForEach(model.sections) { section in
                     Group {
+                        // ADR 0011 D160
                         if section.day != model.sections.first?.day {
-                            dayHeading(section)
-                                .id(section.day)
-                                .selectionDisabled()
+                            JournalDayHeading(
+                                title: section.title, count: section.rows.count, noun: "take"
+                            )
+                            .id(section.day)
+                            .selectionDisabled()
                         }
                         rows(of: section)
                     }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(
-                        EdgeInsets(top: 0, leading: Self.inset, bottom: 0, trailing: Self.inset))
+                    .journalRow()
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
-            .background { ListSelectionHighlightOff() }
+            .journalList()
             .background { ListScrollWatch(scrolled: listScrolled) }
-            .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
             .accessibilityIdentifier("takes.list")
             .focused($listFocused)
             // ADR 0011 D159
@@ -92,32 +88,7 @@ struct HistoryView: View {
                 .padding(.bottom, Brand.Journal.selectionBarBottom)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if let error = model.error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
-    }
-
-    // ADR 0011 D160
-    private func dayHeading(_ section: HistorySection) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
-            Text(section.title)
-                .font(Brand.Journal.dayHeading)
-                .foregroundStyle(Brand.Color.textPrimary)
-            Text(section.rows.count == 1 ? "1 take" : "\(section.rows.count) takes")
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textTertiary)
-        }
-        .padding(.leading, Brand.Journal.rowPadding)
-        .padding(.top, Brand.Spacing.md)
-        .padding(.bottom, Brand.Spacing.xxs)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .journalError(model.error)
     }
 
     @ViewBuilder private func rows(of section: HistorySection) -> some View {
@@ -187,9 +158,6 @@ struct HistoryView: View {
     private static func top(of day: Date) -> String {
         "empty.\(day.timeIntervalSinceReferenceDate)"
     }
-
-    private static let inset =
-        Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
 
     private func opened() {
         guard model.hasTakes, model.selection.isEmpty else { return }

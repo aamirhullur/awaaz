@@ -58,6 +58,14 @@ struct AwaazCardDivider: View {
 }
 
 extension View {
+    func outlined(
+        _ fill: Color, edge: Color, width: CGFloat = Brand.Panel.edgeWidth,
+        in shape: some InsettableShape
+    ) -> some View {
+        background(fill, in: shape)
+            .overlay { shape.strokeBorder(edge, lineWidth: width) }
+    }
+
     func awaazCardSurface() -> some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Card.radius, style: .continuous)
         return background(Brand.Color.card, in: shape)
@@ -145,15 +153,5 @@ struct SettingToggle: View {
                 .controlSize(.small)
                 .labelsHidden()
         }
-    }
-}
-
-struct AwaazRowBackground: View {
-    let isSelected: Bool
-    let isHovered: Bool
-
-    var body: some View {
-        Rectangle()
-            .fill(isSelected ? Brand.Color.selection : isHovered ? Brand.Color.hover : .clear)
     }
 }

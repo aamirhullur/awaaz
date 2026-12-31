@@ -118,14 +118,10 @@ struct HoverToolbar<Actions: View>: View {
     var body: some View {
         HStack(spacing: Brand.Spacing.xxs) { actions }
             .padding(Brand.Spacing.xxs)
-            .background(
-                Brand.Color.surfaceElevated,
-                in: .rect(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-                    .strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth / 2)
-            }
+            .outlined(
+                Brand.Color.surfaceElevated, edge: Brand.Color.hairline,
+                width: Brand.Panel.edgeWidth / 2,
+                in: .rect(cornerRadius: Brand.Today.actionsRadius, style: .continuous))
     }
 }
 

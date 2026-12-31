@@ -34,10 +34,7 @@ struct SettingsEnglishModelRow: View {
         case .downloading(let fraction):
             DownloadProgress(fraction: fraction)
         case .preparing:
-            HStack(spacing: Brand.Spacing.xs) {
-                ProgressView().controlSize(.small)
-                Text("Preparing").foregroundStyle(Brand.Color.textSecondary)
-            }
+            WorkingLabel(title: "Preparing")
         case .failed:
             startButton("Retry")
         }

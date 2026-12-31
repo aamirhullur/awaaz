@@ -134,10 +134,7 @@ extension View {
             .foregroundStyle(Brand.Color.textPrimary)
             .lineLimit(1)
             .frame(height: 22)
-            .background(Brand.Color.surface, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
-            }
+            .outlined(Brand.Color.surface, edge: Brand.Color.separator, width: 1, in: .capsule)
             .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
     }
 }

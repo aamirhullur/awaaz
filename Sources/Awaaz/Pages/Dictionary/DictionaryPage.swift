@@ -6,12 +6,13 @@ import SwiftUI
 struct DictionaryPage: View {
     @Environment(AppState.self) private var appState
     @State private var wordSheet: DictionaryWordSheet.Request?
-    @State private var removingAllLearned: RemoveAllLearnedQuestion?
+    @State private var removingAllLearned: AwaazConfirmation?
     @State private var removeAllIsShort = false
 
     // ADR 0013 D402
     init(removingAllLearned learnedCount: Int? = nil) {
-        _removingAllLearned = State(initialValue: learnedCount.map(RemoveAllLearnedQuestion.init))
+        _removingAllLearned = State(
+            initialValue: learnedCount.map { Self.removeAllLearnedConfirmation(learnedCount: $0) })
     }
 
     var body: some View {
@@ -167,17 +168,15 @@ struct DictionaryPage: View {
     private var removeAllLearnedButton: some View {
         // ADR 0011 D212
         Button(removeAllIsShort ? "Remove All..." : "Remove All Learned Words...") {
-            removingAllLearned = RemoveAllLearnedQuestion(learnedCount: model.learnedCount)
+            removingAllLearned = Self.removeAllLearnedConfirmation(
+                learnedCount: model.learnedCount)
         }
         .accessibilityLabel("Remove All Learned Words...")
         .buttonStyle(.awaazSmallDestructive)
         .help("Remove every word learned from your fixes")
         .disabled(model.learnedCount == 0)
         .accessibilityIdentifier("dictionary.removeAllLearned")
-        .awaazConfirmation(
-            item: $removingAllLearned,
-            confirmation: { Self.removeAllLearnedConfirmation(learnedCount: $0.learnedCount) }
-        ) { _ in
+        .awaazConfirmation(item: $removingAllLearned, confirmation: { $0 }) { _ in
             model.tab = .all
             model.removeAllLearned()
         }
@@ -194,12 +193,6 @@ struct DictionaryPage: View {
         return model.tab == .learned
             ? "Fix a misheard word where awaaz pasted it, and it is learned here."
             : "Add a name or a product awaaz should spell your way."
-    }
-
-    struct RemoveAllLearnedQuestion: Hashable, Identifiable {
-        let learnedCount: Int
-
-        var id: Self { self }
     }
 
     static func removeAllLearnedConfirmation(learnedCount: Int) -> AwaazConfirmation {

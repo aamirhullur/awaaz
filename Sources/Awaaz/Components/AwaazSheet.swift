@@ -57,11 +57,13 @@ struct AwaazSheet<Content: View>: View {
     }
 }
 
-struct AwaazConfirmation: Equatable {
+struct AwaazConfirmation: Hashable, Identifiable {
     let title: String
     let message: String
     let confirmTitle: String
     let identifier: String
+
+    var id: Self { self }
 }
 
 struct AwaazConfirmSheet: View {
@@ -89,15 +91,6 @@ struct AwaazConfirmSheet: View {
 }
 
 extension View {
-    func awaazConfirmation(
-        _ confirmation: AwaazConfirmation, isPresented: Binding<Bool>,
-        confirm: @escaping () -> Void
-    ) -> some View {
-        sheet(isPresented: isPresented) {
-            AwaazConfirmSheet(confirmation: confirmation, confirm: confirm)
-        }
-    }
-
     // ADR 0011 D196
     func awaazConfirmation<Item: Identifiable>(
         item: Binding<Item?>, confirmation: @escaping (Item) -> AwaazConfirmation,

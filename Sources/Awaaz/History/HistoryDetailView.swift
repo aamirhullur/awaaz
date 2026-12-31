@@ -167,11 +167,7 @@ struct HistoryDetailView: View {
                     .font(.system(size: Brand.Journal.playGlyph))
                     .foregroundStyle(Brand.Color.textPrimary)
                     .frame(width: Brand.Journal.playSize, height: Brand.Journal.playSize)
-                    .background(Brand.Color.control, in: Circle())
-                    .overlay {
-                        Circle().strokeBorder(
-                            Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
-                    }
+                    .outlined(Brand.Color.control, edge: Brand.Color.hairline, in: .circle)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

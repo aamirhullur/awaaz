@@ -97,23 +97,11 @@ struct CappedWidth: Layout {
 
 struct SpeakerSuggestionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration)
-    }
-
-    private struct Styled: View {
-        let configuration: Configuration
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-        var body: some View {
-            let reach = Brand.Meetings.nameReach
-            configuration.label
-                .padding(.vertical, reach)
-                .contentShape(Rectangle())
-                .padding(.vertical, -reach)
-                .scaleEffect(
-                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
-                )
-                .animation(Brand.Control.press, value: configuration.isPressed)
-        }
+        let reach = Brand.Meetings.nameReach
+        configuration.label
+            .padding(.vertical, reach)
+            .contentShape(Rectangle())
+            .padding(.vertical, -reach)
+            .pressScale(configuration.isPressed)
     }
 }

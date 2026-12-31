@@ -80,7 +80,10 @@ struct DictionaryListRow: View, Equatable {
             .font(Brand.Font.settingsBody)
             .padding(.vertical, Brand.Spacing.xs)
             .frame(minHeight: Brand.Window.dictionaryRowHeight)
-            .background(AwaazRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .background {
+                Rectangle().fill(
+                    isSelected ? Brand.Color.selection : isHovered ? Brand.Color.hover : .clear)
+            }
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
             .onTapGesture(perform: select)

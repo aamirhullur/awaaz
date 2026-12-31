@@ -14,7 +14,7 @@ struct MeetingsListView: View {
             }
         }
         .flavorTitle(Page.meetings.title)
-        .meetingsError(model.error)
+        .journalError(model.error)
     }
 
     // ADR 0011 D398
@@ -46,7 +46,8 @@ struct MeetingsListView: View {
         List {
             ForEach(model.sections) { section in
                 Group {
-                    dayHeading(section)
+                    JournalDayHeading(
+                        title: section.title, count: section.rows.count, noun: "meeting")
                     ForEach(section.rows) { row in
                         MeetingRowView(row: row) { model.open(row.id) }
                             .onAppear {
@@ -54,50 +55,10 @@ struct MeetingsListView: View {
                             }
                     }
                 }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(
-                    EdgeInsets(top: 0, leading: Self.inset, bottom: 0, trailing: Self.inset))
+                .journalRow()
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
-        .background { ListSelectionHighlightOff() }
-        .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
+        .journalList()
         .accessibilityIdentifier("meetings.list")
-    }
-
-    private func dayHeading(_ section: MeetingSection) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
-            Text(section.title)
-                .font(Brand.Journal.dayHeading)
-                .foregroundStyle(Brand.Color.textPrimary)
-            Text(section.rows.count == 1 ? "1 meeting" : "\(section.rows.count) meetings")
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textTertiary)
-        }
-        .padding(.leading, Brand.Journal.rowPadding)
-        .padding(.top, Brand.Spacing.md)
-        .padding(.bottom, Brand.Spacing.xxs)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private static let inset =
-        Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
-}
-
-extension View {
-    func meetingsError(_ error: String?) -> some View {
-        safeAreaInset(edge: .bottom) {
-            if let error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
     }
 }

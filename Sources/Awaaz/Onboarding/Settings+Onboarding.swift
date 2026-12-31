@@ -3,8 +3,8 @@ import AwaazCore
 extension Settings.Hotkey {
     func onboardingInstruction(toggles: Bool) -> String {
         toggles
-            ? "Tap \(keyName) to dictate. Tap it again to type."
-            : "Hold \(keyName) to dictate. Let go to type."
+            ? "Tap \(name) to dictate. Tap it again to type."
+            : "Hold \(name) to dictate. Let go to type."
     }
 
     static func onboardingSwitch(recording: Bool) -> String {
@@ -15,11 +15,11 @@ extension Settings.Hotkey {
 
     func onboardingTryIt(toggles: Bool) -> String {
         toggles
-            ? "Click in the box, tap \(keyName), say something, tap it again."
-            : "Click in the box, hold \(keyName), say something, let go."
+            ? "Click in the box, tap \(name), say something, tap it again."
+            : "Click in the box, hold \(name), say something, let go."
     }
 
     func onboardingDone(toggles: Bool) -> String {
-        "awaaz lives in the menu bar. \(toggles ? "Tap" : "Hold") \(keyName) in any text field."
+        "awaaz lives in the menu bar. \(toggles ? "Tap" : "Hold") \(name) in any text field."
     }
 }

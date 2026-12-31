@@ -22,3 +22,14 @@ struct DownloadProgress: View {
         .accessibilityValue(percent)
     }
 }
+
+struct WorkingLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: Brand.Spacing.xs) {
+            ProgressView().controlSize(.small)
+            Text(title).foregroundStyle(Brand.Color.textSecondary)
+        }
+    }
+}

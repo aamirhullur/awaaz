@@ -934,7 +934,7 @@ The list plays AppKit's own row removal and insertion inside an animated transac
 
 ### D160. Newest day gets no list heading
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.dayHeading)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal), `Sources/Awaaz/Components/JournalList.swift` (JournalDayHeading)
 
 A later day's name and take count over its takes. The newest day has none, the page's header naming it already.
 

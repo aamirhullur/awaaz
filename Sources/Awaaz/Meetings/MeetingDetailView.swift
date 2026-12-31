@@ -27,7 +27,7 @@ struct MeetingDetailView: View {
         .background { MenuAnchor(holder: anchor) }
         .flavorTitle(model.conversation?.title ?? Page.meetings.title)
         .onExitCommand { model.close() }
-        .meetingsError(model.error)
+        .journalError(model.error)
     }
 
     private var header: some View {
