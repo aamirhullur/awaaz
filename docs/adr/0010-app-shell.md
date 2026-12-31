@@ -344,7 +344,7 @@ Once, at launch: makes the menu bar item, hands the app a way to open the window
 
 ### D58. Preview lab only in Awaaz Dev
 
-Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.previewLab)
+Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent)
 
 Awaaz Dev's lab, from the next take. Awaaz has no lab.
 
