@@ -84,7 +84,8 @@ jobs:
           head=$(commit "$HEAD_REF")
           if [ -n "$BASE_REF" ]; then base=$(commit "$BASE_REF"); else base=$(git merge-base origin/main "$head"); fi
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
-          { echo "base=$base"; echo "head=$head"; echo "built=regress-v2-$toolchain"; } | tee -a "$GITHUB_OUTPUT"
+          builder=$(sed -n '/^def has_enclave/,/^class App/p' script/regress/collect.py | shasum | cut -c1-12)
+          { echo "base=$base"; echo "head=$head"; echo "built=regress-v2-$toolchain-$builder"; } | tee -a "$GITHUB_OUTPUT"
           mkdir -p "$WORK/apps"
       - name: Restore the app before
         id: base
@@ -111,8 +112,7 @@ jobs:
           broken=()
           if [ "$FAULTS" = true ]; then broken=(--faults); fi
           if [ "$FAULTS" != true ] && git diff --quiet "$BASE" "$HEAD" -- Sources Resources Package.swift Package.resolved script/build.sh; then
-            echo "the app is the same in both, so one build serves for both"
-            cp -cR "$WORK/apps/base" "$WORK/apps/head"
+            python3 -I script/regress/collect.py reuse "$WORK/app" "$WORK"
             exit
           fi
           python3 -I script/regress/collect.py build head "$WORK/app" "$WORK" ${broken[@]+"${broken[@]}"}

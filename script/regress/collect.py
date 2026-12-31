@@ -4,6 +4,7 @@
 script/regress/report.py to compare. `base` is the app before a change and `head` the app after it.
 
     collect.py build SIDE CHECKOUT WORK           builds CHECKOUT's app into WORK/apps/SIDE
+    collect.py reuse CHECKOUT WORK                takes base's build for head too, when the change leaves the app alone
     collect.py run WORK OUT [--parts a,b]         needs both sides built; fills OUT
 
 The parts, in order:
@@ -146,10 +147,22 @@ def break_on_purpose(checkout):
         (checkout / path).write_text(text.replace(old, new))
 
 
+def commit_of(checkout):
+    return {"commit": run("git", "-C", checkout, "log", "-1", "--format=%H").strip(),
+            "subject": run("git", "-C", checkout, "log", "-1", "--format=%s").strip()}
+
+
+def reuse(checkout, work):
+    """The change leaves the app alone, so the build of the app before serves for both."""
+    run("cp", "-cR", work / "apps/base", work / "apps/head")
+    note = work / "apps/head/note.json"
+    note.write_text(json.dumps({**json.loads(note.read_text()), **commit_of(checkout)}))
+    say("the app is the same in both, so one build serves for both")
+
+
 def build(side, checkout, work, faults):
     apps = work / "apps" / side
-    note = {"commit": run("git", "-C", checkout, "log", "-1", "--format=%H").strip(),
-            "subject": run("git", "-C", checkout, "log", "-1", "--format=%s").strip(), "file_key": not has_enclave(work)}
+    note = {**commit_of(checkout), "file_key": not has_enclave(work)}
     if faults:
         break_on_purpose(checkout)
         note["faults"] = list(FAULTS)
@@ -164,6 +177,7 @@ def build(side, checkout, work, faults):
         say((work / f"build-{side}.log").read_text()[-6000:])
         raise Failed(f"{side} did not build")
     note["build_s"] = round(time.monotonic() - began, 1)
+    same_commit(apps / "Awaaz E2E.app", work)
     everyday(apps / "Awaaz E2E.app", apps / "Awaaz Dev.app", work)
     files = [f for f in (apps / "Awaaz E2E.app").rglob("*") if f.is_file() and not f.is_symlink()]
     note["app_mb"] = round(sum(f.stat().st_size for f in files) / 1048576, 2)
@@ -182,10 +196,26 @@ def everyday(scripted, app, work):
     speakers = Path(os.environ.get("AWAAZ_MODELS_DIR", HOME / "awaaz-models")) / "speaker-diarization"
     if speakers.is_dir():
         run("ditto", speakers, app / "Contents/Resources/Models/speaker-diarization")
+    sign(app, BUNDLE, scripted, work)
+
+
+def sign(app, bundle, like, work):
     entitlements = work / "entitlements.plist"
-    entitlements.write_text(run("codesign", "-d", "--entitlements", "-", "--xml", scripted))
-    run("codesign", "--force", "--sign", "-", "--identifier", BUNDLE, "--options", "runtime", "--timestamp=none", "--entitlements",
+    entitlements.write_text(run("codesign", "-d", "--entitlements", "-", "--xml", like))
+    run("codesign", "--force", "--sign", "-", "--identifier", bundle, "--options", "runtime", "--timestamp=none", "--entitlements",
         entitlements, app)
+
+
+def same_commit(app, work):
+    """The app shows its commit and build number in Settings, and that alone would make every pair of pictures differ."""
+    like = work / "like.app"
+    shutil.rmtree(like, ignore_errors=True)
+    run("ditto", app, like)
+    plist = app / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info.update(AwaazCommit="compared", CFBundleVersion="1")
+    plist.write_bytes(plistlib.dumps(info))
+    sign(app, SCRIPTED, like, work)
 
 
 class App:
@@ -1021,6 +1051,9 @@ def main():
     verb.add_argument("checkout", type=Path)
     verb.add_argument("work", type=Path)
     verb.add_argument("--faults", action="store_true", help="break the app in known ways first, to test the report")
+    verb = verbs.add_parser("reuse")
+    verb.add_argument("checkout", type=Path)
+    verb.add_argument("work", type=Path)
     verb = verbs.add_parser("run")
     verb.add_argument("work", type=Path)
     verb.add_argument("out", type=Path)
@@ -1035,11 +1068,14 @@ def main():
     if arguments.verb == "build":
         build(arguments.side, arguments.checkout.resolve(), work, arguments.faults)
         return
-    if arguments.clips:
-        arguments.clips = arguments.clips.resolve()
+    if arguments.verb == "reuse":
+        reuse(arguments.checkout.resolve(), work)
+        return
     parts = [part for part in arguments.parts.split(",") if part]
     if unknown := set(parts) - set(PARTS):
         sys.exit(f"no part {', '.join(sorted(unknown))}; there are {', '.join(PARTS)}")
+    if arguments.clips:
+        arguments.clips = arguments.clips.resolve()
     out = arguments.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {"parts": parts, "took_s": {}, "apps": {side: json.loads((work / "apps" / side / "note.json").read_text()) for side in ("base", "head")},
