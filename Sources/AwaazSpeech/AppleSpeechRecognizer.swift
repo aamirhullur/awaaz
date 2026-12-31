@@ -2,49 +2,28 @@ import AVFAudio
 import AwaazAudio
 import Foundation
 import Speech
-import Synchronization
 import os
 
 // ADR 0002 D172
 /// Streams SpeechTranscriber results from a SpeechAnalyzer, with volatile results on and the vocabulary as contextual strings.
 public actor AppleSpeechRecognizer: SpeechRecognizing {
-    // ADR 0002 D100
-    private final class Committed: Sendable {
-        private let text = Mutex("")
-
-        func append(_ more: String) -> String {
-            text.withLock {
-                $0 += more
-                return $0
-            }
-        }
-
-        var value: String {
-            text.withLock { $0 }
-        }
-    }
-
-    // ADR 0002 D101
-    private final class Latch: Sendable {
-        private let taken = Mutex(false)
-
-        func take() -> Bool {
-            taken.withLock { taken in
-                defer { taken = true }
-                return !taken
-            }
-        }
-    }
-
     private struct Session {
         let analyzer: SpeechAnalyzer
         let converter: AnalyzerInputConverter
         let input: AsyncStream<AnalyzerInput>.Continuation
         let drain: Task<Void, any Error>
-        let committed: Committed
+        // ADR 0002 D100
+        let committed: OSAllocatedUnfairLock<String>
         let interval: OSSignpostIntervalState
         // ADR 0002 D102
         var fed = 0
+
+        mutating func hear(_ inputs: some Sequence<AnalyzerInput>) {
+            for input in inputs {
+                self.input.yield(input)
+                fed += 1
+            }
+        }
     }
 
     // ADR 0002 D103
@@ -66,25 +45,8 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         guard session == nil else {
             throw RecognitionError.alreadyRunning
         }
-        guard let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
-            throw RecognitionError.localeUnsupported(locale)
-        }
-        let transcriber = SpeechAssets.transcriber(for: resolved)
-        let status = await SpeechAssets.status(locale: resolved)
-        guard status == .installed else {
-            throw RecognitionError.assetsMissing(resolved, status)
-        }
-        try await SpeechAssets.ensureReserved(resolved)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        if !vocabulary.isEmpty {
-            let context = AnalysisContext()
-            context.contextualStrings[.general] = vocabulary
-            do {
-                try await analyzer.setContext(context)
-            } catch {
-                throw RecognitionError.analyzerFailed("context: \(error)")
-            }
-        }
+        let (transcriber, resolved) = try await SpeechAssets.readyTranscriber(for: locale)
+        let analyzer = try await Self.analyzer(for: [transcriber], vocabulary: vocabulary)
         guard
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(
                 compatibleWith: [transcriber], considering: preferredFormat)
@@ -93,7 +55,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         }
         let (inputs, input) = AsyncStream<AnalyzerInput>.makeStream()
         let (updates, output) = AsyncThrowingStream<TranscriptUpdate, Error>.makeStream()
-        let committed = Committed()
+        let committed = OSAllocatedUnfairLock(initialState: "")
         let drain = Self.drain(transcriber.results, into: output, committed: committed)
         do {
             try await analyzer.start(inputSequence: inputs)
@@ -117,9 +79,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         do {
             // ADR 0002 D104
             let time = buffer.time.isSampleTimeValid ? buffer.time : nil
-            for input in try converter.convert(buffer.buffer, at: time) {
-                yield(input)
-            }
+            session?.hear(try converter.convert(buffer.buffer, at: time))
         } catch {
             Log.speech.error("dropping a buffer the converter refused: \(error)")
         }
@@ -133,10 +93,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         self.session = nil
         defer { Log.takes.endInterval("recognition", session.interval) }
         if let tail = try? session.converter.flush() {
-            for input in tail {
-                session.input.yield(input)
-                session.fed += 1
-            }
+            session.hear(tail)
         }
         session.input.finish()
         guard session.fed > 0 else {
@@ -151,37 +108,25 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
             session.drain.cancel()
             throw RecognitionError.analyzerFailed(String(describing: error))
         }
-        if await Self.ended(session.drain, within: Self.drainGrace) {
-            try await session.drain.value
+        let drain = session.drain
+        let drained = Task<Bool?, Never> {
+            _ = await drain.result
+            return true
+        }
+        let endedInTime = await Race.value(of: drained) {
+            try? await Task.sleep(for: Self.drainGrace)
+            return true
+        }
+        if endedInTime == true {
+            try await drain.value
         } else {
             Log.speech.error("results still open \(Self.drainGrace) after the analyzer finished")
             await session.analyzer.cancelAndFinishNow()
-            session.drain.cancel()
+            drain.cancel()
         }
-        let committed = session.committed.value
+        let committed = session.committed.withLock { $0 }
         Log.speech.info("recognition finished characters=\(committed.count)")
         return committed.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func yield(_ input: AnalyzerInput) {
-        session?.input.yield(input)
-        session?.fed += 1
-    }
-
-    // ADR 0002 D105
-    private static func ended(_ drain: Task<Void, any Error>, within grace: Duration) async -> Bool
-    {
-        await withCheckedContinuation { continuation in
-            let latch = Latch()
-            Task {
-                _ = try? await drain.value
-                if latch.take() { continuation.resume(returning: true) }
-            }
-            Task {
-                try? await Task.sleep(for: grace)
-                if latch.take() { continuation.resume(returning: false) }
-            }
-        }
     }
 
     public func cancel() async {
@@ -219,21 +164,15 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         let collected: Task<String, any Error>
         switch engine {
         case .transcriber(let fastResults):
-            guard let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
-            else {
-                throw RecognitionError.localeUnsupported(locale)
-            }
-            let transcriber = SpeechAssets.transcriber(for: resolved, fastResults: fastResults)
-            let status = await SpeechAssets.status(locale: resolved)
-            guard status == .installed else {
-                throw RecognitionError.assetsMissing(resolved, status)
-            }
-            try await SpeechAssets.ensureReserved(resolved)
+            let (transcriber, resolved) = try await SpeechAssets.readyTranscriber(
+                for: locale, fastResults: fastResults)
             Log.speech.info(
                 "file pass transcriber locale=\(resolved.identifier, privacy: .public) asked=\(locale.identifier, privacy: .public)"
             )
-            analyzer = SpeechAnalyzer(modules: [transcriber])
-            collected = Self.collect(transcriber.results)
+            analyzer = try await Self.analyzer(for: [transcriber], vocabulary: vocabulary)
+            collected = Self.collect(transcriber.results) {
+                $0.isFinal ? String($0.text.characters) : ""
+            }
         case .dictation(let atypicalSpeech):
             guard let resolved = await DictationTranscriber.supportedLocale(equivalentTo: locale)
             else {
@@ -260,17 +199,9 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
                 throw RecognitionError.analyzerFailed("dictation assets \(status)")
             }
             Log.speech.info("file pass dictation locale=\(resolved.identifier, privacy: .public)")
-            analyzer = SpeechAnalyzer(modules: [transcriber])
-            collected = Self.collect(transcriber.results)
-        }
-        if !vocabulary.isEmpty {
-            let context = AnalysisContext()
-            context.contextualStrings[.general] = vocabulary
-            do {
-                try await analyzer.setContext(context)
-            } catch {
-                collected.cancel()
-                throw RecognitionError.analyzerFailed("context: \(error)")
+            analyzer = try await Self.analyzer(for: [transcriber], vocabulary: vocabulary)
+            collected = Self.collect(transcriber.results) {
+                $0.isFinal ? String($0.text.characters) : ""
             }
         }
         do {
@@ -290,18 +221,19 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
     private static func drain(
         _ results: some AsyncSequence<SpeechTranscriber.Result, any Error> & Sendable,
         into output: AsyncThrowingStream<TranscriptUpdate, Error>.Continuation,
-        committed: Committed
+        committed: OSAllocatedUnfairLock<String>
     ) -> Task<Void, any Error> {
         Task {
             do {
                 for try await result in results {
                     let text = String(result.text.characters)
-                    if result.isFinal {
-                        output.yield(
-                            TranscriptUpdate(committed: committed.append(text), volatile: ""))
-                    } else {
-                        output.yield(TranscriptUpdate(committed: committed.value, volatile: text))
+                    let isFinal = result.isFinal
+                    let soFar = committed.withLock { soFar in
+                        if isFinal { soFar += text }
+                        return soFar
                     }
+                    output.yield(
+                        TranscriptUpdate(committed: soFar, volatile: isFinal ? "" : text))
                 }
                 output.finish()
             } catch is CancellationError {
@@ -314,27 +246,32 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         }
     }
 
-    private static func collect(
-        _ results: some AsyncSequence<SpeechTranscriber.Result, any Error> & Sendable
+    private static func collect<Heard>(
+        _ results: some AsyncSequence<Heard, any Error> & Sendable,
+        text: @escaping @Sendable (Heard) -> String
     ) -> Task<String, any Error> {
         Task {
             var committed = ""
-            for try await result in results where result.isFinal {
-                committed += String(result.text.characters)
+            for try await result in results {
+                committed += text(result)
             }
             return committed
         }
     }
 
-    private static func collect(
-        _ results: some AsyncSequence<DictationTranscriber.Result, any Error> & Sendable
-    ) -> Task<String, any Error> {
-        Task {
-            var committed = ""
-            for try await result in results where result.isFinal {
-                committed += String(result.text.characters)
-            }
-            return committed
+    // ADR 0002 D170
+    private static func analyzer(
+        for modules: [any SpeechModule], vocabulary: [String]
+    ) async throws -> SpeechAnalyzer {
+        let analyzer = SpeechAnalyzer(modules: modules)
+        guard !vocabulary.isEmpty else { return analyzer }
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = vocabulary
+        do {
+            try await analyzer.setContext(context)
+        } catch {
+            throw RecognitionError.analyzerFailed("context: \(error)")
         }
+        return analyzer
     }
 }

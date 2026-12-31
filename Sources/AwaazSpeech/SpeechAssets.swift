@@ -3,9 +3,7 @@ import Speech
 import os
 
 /// The speech models `AssetInventory` manages, by locale.
-public struct SpeechAssets: Sendable {
-    public init() {}
-
+public enum SpeechAssets {
     // ADR 0002 D174
     /// Whether the model for the closest supported locale is usable now.
     public static func status(locale: Locale) async -> SpeechAssetStatus {
@@ -62,9 +60,17 @@ public struct SpeechAssets: Sendable {
         await SpeechTranscriber.supportedLocales
     }
 
-    /// The locales whose models are installed right now.
-    public static func installedLocales() async -> [Locale] {
-        await SpeechTranscriber.installedLocales
+    /// A transcriber for the closest supported locale to `locale`, and that locale, once its model is installed and reserved.
+    static func readyTranscriber(
+        for locale: Locale, fastResults: Bool = true
+    ) async throws(RecognitionError) -> (SpeechTranscriber, Locale) {
+        guard let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
+            throw .localeUnsupported(locale)
+        }
+        let status = await Self.status(locale: resolved)
+        guard status == .installed else { throw .assetsMissing(resolved, status) }
+        try await ensureReserved(resolved)
+        return (transcriber(for: resolved, fastResults: fastResults), resolved)
     }
 
     // ADR 0002 D109
