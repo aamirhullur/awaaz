@@ -64,9 +64,7 @@ struct TalkSentence: Sendable {
                 let isInside =
                     end < text.endIndex && isLetter(text[end])
                     && !run.contains(where: \.isNewline)
-                let isShortened =
-                    run == "."
-                    && words.last.map { TalkWords.abbreviations.contains($0.key) } == true
+                let isShortened = run == "." && TalkWords.abbreviations.has(words.last?.key)
                 if !isInside, !isShortened, !words.isEmpty {
                     sentences.append(closed(words, isQuestion: run.contains("?")))
                     words = []

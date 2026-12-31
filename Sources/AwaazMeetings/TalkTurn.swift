@@ -49,13 +49,11 @@ struct TalkTurn: Sendable {
         for line in lines.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
             let sentences = TalkSentence.split(line.text)
             guard !sentences.isEmpty else { continue }
-            if let last = turns.last, last.voice == line.voice, line.start - last.end <= near {
-                turns[turns.count - 1].add(sentences, of: line)
-            } else {
-                var turn = TalkTurn(line)
-                turn.add(sentences, of: line)
-                turns.append(turn)
+            let goesOn = turns.last.map { last in
+                last.voice == line.voice && line.start - last.end <= near
             }
+            if goesOn != true { turns.append(TalkTurn(line)) }
+            turns[turns.count - 1].add(sentences, of: line)
         }
         return turns
     }

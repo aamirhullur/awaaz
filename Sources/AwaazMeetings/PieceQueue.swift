@@ -33,7 +33,7 @@ public struct PieceQueue: Sendable {
     /// The pieces, oldest start first.
     public private(set) var pieces: [Piece] = []
     /// The seconds of audio queued.
-    public private(set) var seconds: Double = 0
+    public var seconds: Double { pieces.reduce(0) { $0 + $1.duration } }
 
     /// Creates an empty queue.
     public init() {}
@@ -45,30 +45,21 @@ public struct PieceQueue: Sendable {
     public mutating func add(_ piece: Piece) -> [Piece] {
         let index = pieces.lastIndex { $0.start <= piece.start }.map { $0 + 1 } ?? 0
         pieces.insert(piece, at: index)
-        seconds += piece.duration
         var dropped: [Piece] = []
         while seconds > Self.limit, pieces.count > 1 {
-            let oldest = pieces.removeFirst()
-            seconds -= oldest.duration
-            dropped.append(oldest)
+            dropped.append(pieces.removeFirst())
         }
         return dropped
     }
 
     /// Takes the oldest piece out.
     public mutating func next() -> Piece? {
-        guard !pieces.isEmpty else { return nil }
-        let piece = pieces.removeFirst()
-        seconds -= piece.duration
-        return piece
+        pieces.isEmpty ? nil : pieces.removeFirst()
     }
 
     /// Takes every piece out, oldest first.
     public mutating func removeAll() -> [Piece] {
-        defer {
-            pieces = []
-            seconds = 0
-        }
+        defer { pieces = [] }
         return pieces
     }
 }

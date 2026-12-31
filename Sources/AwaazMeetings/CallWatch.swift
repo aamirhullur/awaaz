@@ -82,7 +82,6 @@ public struct CallWatch: Sendable {
     private var waiting: [String] = []
     private var steady: Set<String> = []
     private var unnamedInBrowser: Set<String> = []
-    private var rules: [String: CallRule] = [:]
 
     /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case, and so are their Setapp builds, whose ids end in -setapp.
     public init(ownBundleID: String, recorders: Set<String> = []) {
@@ -92,7 +91,6 @@ public struct CallWatch: Sendable {
 
     /// Takes the apps using a microphone now and the person's rules, and returns what to do.
     public mutating func micUsers(_ users: [MicUser], rules: [String: CallRule]) -> [Decision] {
-        self.rules = rules
         let found = users.compactMap { user in call(of: user).map { (call: $0, user: user) } }
         calls = found.map { $0.call }.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -126,26 +124,23 @@ public struct CallWatch: Sendable {
             known[call.id] = call
             if !meetingRuns, !waiting.contains(call.id) { waiting.append(call.id) }
         }
-        return decisions + next()
+        return decisions + next(under: rules)
     }
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
     public mutating func graceEnded(_ call: Call, rules: [String: CallRule]) -> [Decision] {
-        self.rules = rules
-        guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
-            return []
-        }
-        unnamedInBrowser.remove(call.id)
-        waiting.removeAll { $0 == call.id }
-        if asking?.id == call.id { asking = nil }
-        return [.ended(call)] + next()
+        ending.contains(call.id) ? end([call]) + next(under: rules) : []
     }
 
     // ADR 0017 D34
     /// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
     public mutating func quit(_ bundleID: String, rules: [String: CallRule]) -> [Decision] {
-        self.rules = rules
         let over = known.values.filter { $0.bundleID == bundleID }.sorted { $0.id < $1.id }
+        calls.removeAll { $0.bundleID == bundleID }
+        return end(over) + next(under: rules)
+    }
+
+    private mutating func end(_ over: [Call]) -> [Decision] {
         for call in over {
             known[call.id] = nil
             ending.remove(call.id)
@@ -153,16 +148,14 @@ public struct CallWatch: Sendable {
             waiting.removeAll { $0 == call.id }
             if asking?.id == call.id { asking = nil }
         }
-        calls.removeAll { $0.bundleID == bundleID }
-        return over.map(Decision.ended) + next()
+        return over.map(Decision.ended)
     }
 
     /// Takes whether a meeting is starting or recording, as it stands once a start the watch asked for or the person kept has begun or failed, and returns the ask it takes back while one runs, or else the ask for the next call waiting.
     public mutating func meeting(isRunning: Bool, rules: [String: CallRule]) -> [Decision] {
-        self.rules = rules
         meetingRuns = isRunning
         starting = false
-        guard isRunning else { return next() }
+        guard isRunning else { return next(under: rules) }
         // ADR 0017 D34
         waiting = []
         guard let asking else { return [] }
@@ -177,13 +170,9 @@ public struct CallWatch: Sendable {
     ) -> [Decision] {
         guard asking == call else { return [] }
         asking = nil
-        self.rules = rules
         // ADR 0017 D40
-        if keeps {
-            starting = true
-            return []
-        }
-        return next()
+        starting = keeps
+        return next(under: rules)
     }
 
     // ADR 0017 D39
@@ -198,17 +187,12 @@ public struct CallWatch: Sendable {
     public func takesAlways(_ call: Call) -> Bool { !unnamedInBrowser.contains(call.id) }
 
     // ADR 0017 D34
-    private mutating func next() -> [Decision] {
+    private mutating func next(under rules: [String: CallRule]) -> [Decision] {
         guard asking == nil, !meetingRuns, !starting else { return [] }
-        var index = waiting.startIndex
-        while index < waiting.endIndex {
-            let id = waiting[index]
-            guard steady.contains(id), let call = calls.first(where: { $0.id == id }) else {
-                index += 1
-                continue
-            }
-            waiting.remove(at: index)
-            switch rule(for: call) {
+        while let index = waiting.firstIndex(where: { steady.contains($0) }) {
+            let id = waiting.remove(at: index)
+            guard let call = calls.first(where: { $0.id == id }) else { continue }
+            switch rule(for: call, under: rules) {
             case .ask:
                 asking = call
                 return [.ask(call)]
@@ -223,7 +207,7 @@ public struct CallWatch: Sendable {
     }
 
     // ADR 0017 D35
-    private func rule(for call: Call) -> CallRule {
+    private func rule(for call: Call, under rules: [String: CallRule]) -> CallRule {
         let rule = rules[call.ruleKey] ?? .ask
         return rule == .always && !takesAlways(call) ? .ask : rule
     }
@@ -239,12 +223,9 @@ public struct CallWatch: Sendable {
         guard user.bundleID != ownBundleID, !user.bundleID.hasPrefix(ownBundleID + "."),
             !isRecorder(user.bundleID)
         else { return nil }
-        guard user.isBrowser else {
-            return Call(
-                bundleID: user.bundleID, appName: user.name,
-                service: CallApps.service(ofApp: user.bundleID))
-        }
         // ADR 0017 D34
-        return Call(bundleID: user.bundleID, appName: user.name, service: user.tab)
+        return Call(
+            bundleID: user.bundleID, appName: user.name,
+            service: user.isBrowser ? user.tab : CallApps.service(ofApp: user.bundleID))
     }
 }

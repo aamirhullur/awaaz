@@ -126,11 +126,10 @@ public struct MeetMarks: Sendable, Equatable {
         let from = start + lag
         let to = end + lag
         for (name, marks) in named {
-            var index = Self.firstEnding(after: from, in: marks)
-            while index < marks.count, marks[index].start < to {
-                let seconds = min(marks[index].end, to) - max(marks[index].start, from)
+            let later = marks[Self.firstEnding(after: from, in: marks)...]
+            for mark in later.prefix(while: { $0.start < to }) {
+                let seconds = min(mark.end, to) - max(mark.start, from)
                 if seconds > 0 { covered[name, default: 0] += seconds }
-                index += 1
             }
         }
         return covered
@@ -215,17 +214,15 @@ public struct MeetMarks: Sendable, Equatable {
             last = edge.time
             if edge.change > 0 { open.insert(edge.name) } else { open.remove(edge.name) }
         }
-        var most: (name: String, share: Double)?
+        var shares: [String: Double] = [:]
         for (name, marks) in named {
-            let others = anyone - alone[name, default: 0]
-            guard others >= leastOthers else { continue }
+            let own = alone[name, default: 0]
+            guard anyone - own >= leastOthers else { continue }
             let marked = marks.reduce(0.0) { $0 + ($1.end - $1.start) }
-            let share = (marked - alone[name, default: 0]) / others
-            guard share >= mostShared else { continue }
-            if let current = most, (current.share, name) >= (share, current.name) { continue }
-            most = (name, share)
+            let share = (marked - own) / (anyone - own)
+            if share >= mostShared { shares[name] = share }
         }
-        return most?.name
+        return shares.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
     private static func firstEnding(after time: Double, in marks: [Mark]) -> Int {
