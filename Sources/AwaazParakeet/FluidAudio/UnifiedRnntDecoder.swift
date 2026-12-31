@@ -1,8 +1,8 @@
 // Copied from FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
 // Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedRnntDecoder.swift.
 // Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
-// speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: with a snapshot of the
-// state, and the joint's runners-up.
+// speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: with the state
+// handed in and back, and the joint's runners-up.
 
 @preconcurrency import CoreML
 import Foundation
@@ -14,7 +14,7 @@ enum ASRError: Error {
 
 /// The greedy RNNT loop of Parakeet Unified 0.6B over its prediction network and its joint
 /// decision model, which itself takes the argmax and its probability.
-final class UnifiedRnntDecoder {
+struct UnifiedRnntDecoder {
     struct Emission {
         let token: Int
         /// The encoder frame it was emitted at, from the stream's start.
@@ -26,7 +26,7 @@ final class UnifiedRnntDecoder {
 
     /// The decoder between passes: its last token and the LSTM's state before that token.
     /// `decode` replaces the arrays and never writes into them, so a copy stays as it was.
-    struct Snapshot {
+    struct State {
         let token: Int32
         let h: MLMultiArray
         let c: MLMultiArray
@@ -40,18 +40,11 @@ final class UnifiedRnntDecoder {
     private static let blank: Int32 = 1024
     private static let maxSymbolsPerFrame = 10
 
-    private let decoderModel: MLModel
-    private let jointDecisionModel: MLModel
-    private var state: Snapshot
+    let decoderModel: MLModel
+    let jointDecisionModel: MLModel
 
-    init(decoderModel: MLModel, jointDecisionModel: MLModel) throws {
-        self.decoderModel = decoderModel
-        self.jointDecisionModel = jointDecisionModel
-        state = try Self.blankState()
-    }
-
-    private static func blankState() throws -> Snapshot {
-        Snapshot(token: blank, h: try zeros(), c: try zeros())
+    private static func blankState() throws -> State {
+        State(token: blank, h: try zeros(), c: try zeros())
     }
 
     private static func zeros() throws -> MLMultiArray {
@@ -62,22 +55,12 @@ final class UnifiedRnntDecoder {
         return zeros
     }
 
-    func snapshot() -> Snapshot { state }
-
-    func restore(_ snapshot: Snapshot) {
-        state = snapshot
-    }
-
-    func reset() throws {
-        state = try Self.blankState()
-    }
-
     /// Decodes the frames `frameRange` of `encoded`, `[1, D, T]`, whose first is the stream's
-    /// `globalFrameOffset`. A pass that throws leaves the state as it was.
+    /// `globalFrameOffset`, on from `state`, blank when nil, and gives the state after them.
     func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [Emission] {
-        var current = state
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int, from state: State?
+    ) throws -> (emissions: [Emission], state: State) {
+        var current = try state ?? Self.blankState()
         var emissions: [Emission] = []
         var step = try runDecoder(from: current)
         for frame in frameRange {
@@ -96,12 +79,11 @@ final class UnifiedRnntDecoder {
                     Emission(
                         token: Int(token), frame: globalFrameOffset + frame, prob: prob,
                         alternatives: Self.alternatives(in: joint, after: token, prob: prob)))
-                current = Snapshot(token: token, h: step.h, c: step.c)
+                current = State(token: token, h: step.h, c: step.c)
                 step = try runDecoder(from: current)
             }
         }
-        state = current
-        return emissions
+        return (emissions, current)
     }
 
     // ADR 0002 D193
@@ -135,7 +117,7 @@ final class UnifiedRnntDecoder {
     /// What the prediction network makes of `state`; its `h` and `c` are the state once the token
     /// the joint picks next is taken.
     private func runDecoder(
-        from state: Snapshot
+        from state: State
     ) throws -> (output: MLMultiArray, h: MLMultiArray, c: MLMultiArray) {
         let targets = try MLMultiArray(shape: [1, 1], dataType: .int32)
         targets[0] = NSNumber(value: state.token)

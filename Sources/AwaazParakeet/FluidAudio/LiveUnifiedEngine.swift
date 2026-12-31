@@ -2,21 +2,13 @@
 // Sources/FluidAudio/ASR/Parakeet/Unified/StreamingUnifiedAsrManager.swift.
 // Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
 // speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: renamed from
-// StreamingUnifiedAsrManager, with several streams on the loaded models and the peek the live
-// preview needs.
+// StreamingUnifiedAsrManager, with the peek the live preview needs.
 
 @preconcurrency import CoreML
 import Foundation
 
-/// One stream the engine hears: the dictation take, or a meeting track's preview.
-enum LiveStream: Hashable, Sendable {
-    case take
-    case preview(track: Int)
-}
-
 /// Streams Parakeet Unified 0.6B. Its encoder keeps nothing between runs: each hears a window of
 /// history, one chunk and its look-ahead, so only the decoder's state and the text last.
-// ADR 0002 D189
 actor LiveUnifiedEngine {
     private struct Stream {
         /// The audio from the stream's sample `firstSample` on, older audio dropped.
@@ -24,27 +16,38 @@ actor LiveUnifiedEngine {
         var firstSample = 0
         var windower: UnifiedStreamingWindower
         // ADR 0002 D189
-        var decoder: UnifiedRnntDecoder.Snapshot?
+        var decoder: UnifiedRnntDecoder.State?
         var transcript = ""
         /// The tokens since `consumeTokenTimings()`.
         var timings: [RollingPass.Token] = []
-        // ADR 0002 D119
-        let generation: Int
+
+        mutating func nextWindow(isFinal: Bool) -> UnifiedStreamingWindower.WindowPlan? {
+            windower.nextWindow(totalSamples: firstSample + samples.count, isFinal: isFinal)
+        }
+
+        func audio(of plan: UnifiedStreamingWindower.WindowPlan) throws -> [Float] {
+            let start = plan.samples.lowerBound - firstSample
+            guard start >= 0, start + plan.samples.count <= samples.count else {
+                throw ASRError.processingFailed("Streaming window out of range")
+            }
+            return Array(samples[start..<(start + plan.samples.count)])
+        }
     }
 
     private let config: UnifiedConfig
     private var models: UnifiedModels?
-    private var streams: [LiveStream: Stream] = [:]
+    private var stream: Stream
+    // ADR 0002 D119
     private var generation = 0
     // ADR 0002 D190
     private var running = false
-    private var waiting: [(stream: LiveStream, turn: CheckedContinuation<Void, Never>)] = []
-    private var lastPreview: Int?
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Runs as each reset begins, in tests only: they count resets and hold one.
     private let onReset: (@Sendable () async -> Void)?
 
     init(config: UnifiedConfig) {
         self.config = config
+        stream = Stream(windower: UnifiedStreamingWindower(config: config))
         onReset = nil
     }
 
@@ -54,6 +57,7 @@ actor LiveUnifiedEngine {
         vocab: URL, onReset: (@Sendable () async -> Void)? = nil
     ) throws {
         self.config = config
+        stream = Stream(windower: UnifiedStreamingWindower(config: config))
         self.onReset = onReset
         models = UnifiedModels(
             encoder: encoder, decoder: decoder, vocabulary: try Tokenizer.vocabulary(at: vocab),
@@ -93,181 +97,117 @@ actor LiveUnifiedEngine {
         return (shared, function)
     }
 
-    func appendAudio(_ samples: [Float], to stream: LiveStream = .take) {
-        _ = generation(of: stream)
-        streams[stream]?.samples += samples
+    func appendAudio(_ samples: [Float]) {
+        stream.samples += samples
     }
 
     /// Hears every window the audio so far fills.
-    func processBufferedAudio(of stream: LiveStream = .take) async throws {
-        try await processWindows(of: stream, isFinal: false)
+    func processBufferedAudio() async throws {
+        try await processWindows(isFinal: false)
     }
 
     /// Hears the audio left and returns the whole transcript.
-    func finish(of stream: LiveStream = .take) async throws -> String {
-        let generation = generation(of: stream)
-        try await processWindows(of: stream, isFinal: true)
-        guard isCurrent(generation, of: stream) else { throw CancellationError() }
-        return getPartialTranscript(of: stream)
+    func finish() async throws -> String {
+        let generation = self.generation
+        try await processWindows(isFinal: true)
+        guard generation == self.generation else { throw CancellationError() }
+        return getPartialTranscript()
     }
 
-    func getPartialTranscript(of stream: LiveStream = .take) -> String {
-        (streams[stream]?.transcript ?? "").trimmingCharacters(in: .whitespaces)
+    func getPartialTranscript() -> String {
+        stream.transcript.trimmingCharacters(in: .whitespaces)
     }
 
     /// The tokens heard since the last call. The last one's end is a guess, one frame on.
-    func consumeTokenTimings(of stream: LiveStream = .take) -> [RollingPass.Token] {
-        defer { streams[stream]?.timings = [] }
-        return streams[stream]?.timings ?? []
-    }
-
-    /// `stream`'s generation, beginning the stream when it has none.
-    private func generation(of stream: LiveStream) -> Int {
-        streams[stream]?.generation ?? begin(stream)
-    }
-
-    // ADR 0002 D119
-    @discardableResult
-    private func begin(_ stream: LiveStream) -> Int {
-        generation += 1
-        streams[stream] = Stream(
-            windower: UnifiedStreamingWindower(config: config), generation: generation)
-        return generation
-    }
-
-    // ADR 0002 D119
-    private func isCurrent(_ generation: Int, of stream: LiveStream) -> Bool {
-        streams[stream]?.generation == generation
+    func consumeTokenTimings() -> [RollingPass.Token] {
+        defer { stream.timings = [] }
+        return stream.timings
     }
 
     /// The encoder runs waiting for their turn, for tests.
     var waitingRuns: Int { waiting.count }
 
-    func reset(_ stream: LiveStream = .take) async {
+    // ADR 0002 D119
+    func reset() async {
         await onReset?()
-        begin(stream)
+        generation += 1
+        stream = Stream(windower: UnifiedStreamingWindower(config: config))
     }
 
-    private func processWindows(of stream: LiveStream, isFinal: Bool) async throws {
+    private func processWindows(isFinal: Bool) async throws {
         guard let models else { throw ASRError.notInitialized }
-        let generation = generation(of: stream)
+        let generation = self.generation
         var holding = false
         defer { if holding { passTurn() } }
-        while isCurrent(generation, of: stream), let plan = nextWindow(of: stream, isFinal: isFinal)
-        {
+        while generation == self.generation, let plan = stream.nextWindow(isFinal: isFinal) {
             // ADR 0002 D190
             if !holding {
-                await takeTurn(for: stream)
+                await takeTurn()
                 holding = true
             }
-            guard isCurrent(generation, of: stream) else { return }
-            try await process(plan, of: stream, generation: generation, on: models)
-            if stream != .take {
-                passTurn()
-                holding = false
-            }
+            guard generation == self.generation else { return }
+            try await process(plan, generation: generation, on: models)
         }
-    }
-
-    private func nextWindow(
-        of stream: LiveStream, isFinal: Bool
-    ) -> UnifiedStreamingWindower.WindowPlan? {
-        guard let current = streams[stream] else { return nil }
-        return streams[stream]?.windower.nextWindow(
-            totalSamples: current.firstSample + current.samples.count, isFinal: isFinal)
     }
 
     // ADR 0002 D190
-    private func takeTurn(for stream: LiveStream) async {
+    private func takeTurn() async {
         if running {
-            await withCheckedContinuation { waiting.append((stream, $0)) }
+            await withCheckedContinuation { waiting.append($0) }
         } else {
             running = true
         }
-        if case .preview(let track) = stream { lastPreview = track }
     }
 
     // ADR 0002 D190
     private func passTurn() {
-        let next =
-            waiting.firstIndex { $0.stream == .take }
-            ?? waiting.firstIndex { $0.stream != .preview(track: lastPreview ?? -1) }
-            ?? waiting.indices.first
-        guard let next else {
+        if waiting.isEmpty {
             running = false
-            return
+        } else {
+            waiting.removeFirst().resume()
         }
-        waiting.remove(at: next).turn.resume()
-    }
-
-    // ADR 0002 D189
-    private static func decode(
-        _ encoded: MLMultiArray, frames: Range<Int>, from first: Int,
-        as saved: UnifiedRnntDecoder.Snapshot?, on decoder: any WindowDecoding
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        if let saved { decoder.restore(saved) } else { try decoder.reset() }
-        return try decoder.decode(encoded: encoded, frameRange: frames, globalFrameOffset: first)
-    }
-
-    private static func audio(
-        of plan: UnifiedStreamingWindower.WindowPlan, in stream: Stream
-    ) throws -> [Float] {
-        let start = plan.samples.lowerBound - stream.firstSample
-        guard start >= 0, start + plan.samples.count <= stream.samples.count else {
-            throw ASRError.processingFailed("Streaming window out of range")
-        }
-        return Array(stream.samples[start..<(start + plan.samples.count)])
     }
 
     /// The tokens the audio so far holds past the transcript, decoded with no look-ahead: what
     /// `finish` would add were the take to end now. One more encoder run, which changes nothing.
-    func peek(of stream: LiveStream = .take) async throws -> [RollingPass.Token] {
+    func peek() async throws -> [RollingPass.Token] {
         guard let models, let decoder = models.decoder else { throw ASRError.notInitialized }
         // ADR 0002 D190
-        await takeTurn(for: stream)
+        await takeTurn()
         defer { passTurn() }
-        guard let current = streams[stream] else { return [] }
-        var windower = current.windower
-        guard
-            let plan = windower.nextWindow(
-                totalSamples: current.firstSample + current.samples.count, isFinal: true)
+        var ahead = stream
+        guard let plan = ahead.nextWindow(isFinal: true) else { return [] }
+        let (encoded, frames) = try await models.encode(ahead.audio(of: plan))
+        guard let range = ahead.windower.decodeRange(encoderLength: frames, plan: plan)
         else { return [] }
-        let (encoded, frames) = try await models.encode(
-            Self.audio(of: plan, in: current))
-        guard let range = windower.decodeRange(encoderLength: frames, plan: plan) else { return [] }
-        let emissions = try Self.decode(
-            encoded, frames: range, from: plan.startFrame, as: streams[stream]?.decoder, on: decoder
-        )
+        let (emissions, _) = try decoder.decode(
+            encoded: encoded, frameRange: range, globalFrameOffset: plan.startFrame,
+            from: stream.decoder)
         var timings: [RollingPass.Token] = []
         Tokenizer.append(emissions, to: &timings, in: models.vocabulary)
         return timings
     }
 
     private func process(
-        _ plan: UnifiedStreamingWindower.WindowPlan, of stream: LiveStream, generation: Int,
-        on models: UnifiedModels
+        _ plan: UnifiedStreamingWindower.WindowPlan, generation: Int, on models: UnifiedModels
     ) async throws {
-        guard let audio = try streams[stream].map({ try Self.audio(of: plan, in: $0) }) else {
-            return
-        }
-        let (encoded, frames) = try await models.encode(audio)
+        let (encoded, frames) = try await models.encode(stream.audio(of: plan))
         // ADR 0002 D119
-        guard isCurrent(generation, of: stream), var current = streams.removeValue(forKey: stream)
-        else { return }
-        defer { streams[stream] = current }
-        let old = current.windower.consumedSamples - config.windowSamples - current.firstSample
+        guard generation == self.generation else { return }
+        let old = stream.windower.consumedSamples - config.windowSamples - stream.firstSample
         if old > 0 {
-            current.samples.removeFirst(old)
-            current.firstSample += old
+            stream.samples.removeFirst(old)
+            stream.firstSample += old
         }
-        guard let range = current.windower.decodeRange(encoderLength: frames, plan: plan),
+        guard let range = stream.windower.decodeRange(encoderLength: frames, plan: plan),
             let decoder = models.decoder
         else { return }
-        let emissions = try Self.decode(
-            encoded, frames: range, from: plan.startFrame, as: current.decoder, on: decoder)
-        current.decoder = decoder.snapshot()
-        let heard = current.timings.count
-        Tokenizer.append(emissions, to: &current.timings, in: models.vocabulary)
-        current.transcript += current.timings[heard...].map(\.text).joined()
+        let (emissions, state) = try decoder.decode(
+            encoded: encoded, frameRange: range, globalFrameOffset: plan.startFrame,
+            from: stream.decoder)
+        stream.decoder = state
+        let heard = stream.timings.count
+        Tokenizer.append(emissions, to: &stream.timings, in: models.vocabulary)
+        stream.transcript += stream.timings[heard...].map(\.text).joined()
     }
 }

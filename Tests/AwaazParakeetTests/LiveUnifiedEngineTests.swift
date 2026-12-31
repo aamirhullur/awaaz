@@ -120,26 +120,16 @@ final class RecordingEncoder: WindowEncoding {
 }
 
 final class CountingDecoder: WindowDecoding {
-    private var count: Int32 = 0
-
     func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        count += 1
-        return [UnifiedRnntDecoder.Emission(token: 0, frame: Int(count), prob: 1)]
-    }
-
-    func snapshot() -> UnifiedRnntDecoder.Snapshot {
-        let empty = try! MLMultiArray(shape: [1], dataType: .float32)
-        return UnifiedRnntDecoder.Snapshot(token: count, h: empty, c: empty)
-    }
-
-    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) {
-        count = snapshot.token
-    }
-
-    func reset() throws {
-        count = 0
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int,
+        from state: UnifiedRnntDecoder.State?
+    ) throws -> (emissions: [UnifiedRnntDecoder.Emission], state: UnifiedRnntDecoder.State) {
+        let count = (state?.token ?? 0) + 1
+        let empty = try MLMultiArray(shape: [1], dataType: .float32)
+        return (
+            [UnifiedRnntDecoder.Emission(token: 0, frame: Int(count), prob: 1)],
+            UnifiedRnntDecoder.State(token: count, h: empty, c: empty)
+        )
     }
 }
 
@@ -160,23 +150,9 @@ final class CountingDecoder: WindowDecoding {
             decoder: CountingDecoder(), vocab: vocab)
     }
 
-    private func process(
-        _ engine: LiveUnifiedEngine, _ stream: LiveStream, as label: String
-    )
-        async throws
-    {
+    private func process(_ engine: LiveUnifiedEngine, as label: String) async throws {
         try await RunLabel.$current.withValue(label) {
-            try await engine.processBufferedAudio(of: stream)
-        }
-    }
-
-    private func finish(
-        _ engine: LiveUnifiedEngine, _ stream: LiveStream, as label: String
-    )
-        async throws
-    {
-        _ = try await RunLabel.$current.withValue(label) {
-            try await engine.finish(of: stream)
+            try await engine.processBufferedAudio()
         }
     }
 
@@ -210,179 +186,65 @@ final class CountingDecoder: WindowDecoding {
     }
 
     // ADR 0002 D189
-    @Test func streamsFedInTurnSendTheEncoderWhatEachSendsAlone() async throws {
+    @Test func theDecoderGoesOnFromTheLastWindowAndAPeekChangesNothing() async throws {
         let vocab = try vocab()
         defer { try? FileManager.default.removeItem(at: vocab) }
-        func alone(_ hertz: Double) async throws -> [[Float]] {
-            let runs = Runs(holdsFirst: false)
-            let engine = try recording(runs, vocab: vocab)
-            for index in 0..<13 {
-                await engine.appendAudio(piece(index, hertz: hertz))
-                try await process(engine, .take, as: "alone")
-            }
-            try await finish(engine, .take, as: "alone")
-            return await runs.windows["alone"] ?? []
-        }
-        let call = try await alone(200)
-        let you = try await alone(330)
-
         let runs = Runs(holdsFirst: false)
         let engine = try recording(runs, vocab: vocab)
-        for index in 0..<13 {
-            await engine.appendAudio(piece(index, hertz: 200), to: .preview(track: 0))
-            try await process(engine, .preview(track: 0), as: "call")
-            await engine.appendAudio(piece(index, hertz: 330), to: .preview(track: 1))
-            try await process(engine, .preview(track: 1), as: "you")
-        }
-        try await finish(engine, .preview(track: 0), as: "call")
-        try await finish(engine, .preview(track: 1), as: "you")
-
-        #expect(call.count == 4)
-        #expect(await runs.windows["call"] == call)
-        #expect(await runs.windows["you"] == you)
-    }
-
-    // ADR 0002 D190
-    @Test func aTakeWaitsForAtMostOnePreviewRunThenGoesFirst() async throws {
-        let vocab = try vocab()
-        defer { try? FileManager.default.removeItem(at: vocab) }
-        let runs = Runs(holdsFirst: true)
-        let engine = try recording(runs, vocab: vocab)
-        for stream in [LiveStream.preview(track: 0), .preview(track: 1), .take] {
-            await engine.appendAudio(tone(seconds: 3), to: stream)
-        }
-        let call = Task { try await process(engine, .preview(track: 0), as: "call") }
-        for await _ in runs.firstEntered { break }
-        let you = Task { try await process(engine, .preview(track: 1), as: "you") }
-        try #require(await eventually { await engine.waitingRuns == 1 })
-        let take = Task { try await process(engine, .take, as: "take") }
-        try #require(await eventually { await engine.waitingRuns == 2 })
-
-        await runs.release()
-        try await call.value
-        try await you.value
-        try await take.value
-
-        #expect(await runs.labels == ["call", "take", "you"])
-    }
-
-    // ADR 0002 D190
-    @Test func twoPreviewsTakeTurnsOnTheEncoder() async throws {
-        let vocab = try vocab()
-        defer { try? FileManager.default.removeItem(at: vocab) }
-        let runs = Runs(holdsFirst: true)
-        let engine = try recording(runs, vocab: vocab)
-        for stream in [LiveStream.preview(track: 0), .preview(track: 1)] {
-            await engine.appendAudio(tone(seconds: 6), to: stream)
-        }
-        let call = Task { try await process(engine, .preview(track: 0), as: "call") }
-        for await _ in runs.firstEntered { break }
-        let you = Task { try await process(engine, .preview(track: 1), as: "you") }
-        try #require(await eventually { await engine.waitingRuns == 1 })
-
-        await runs.release()
-        try await call.value
-        try await you.value
-
-        #expect(await runs.labels == Array(repeating: ["call", "you"], count: 4).flatMap { $0 })
-    }
-
-    // ADR 0002 D189
-    @Test func eachStreamDecodesFromItsOwnStateWhenStreamsAreFedInTurn() async throws {
-        let vocab = try vocab()
-        defer { try? FileManager.default.removeItem(at: vocab) }
-        let alone = try recording(Runs(holdsFirst: false), vocab: vocab)
-        for index in 0..<13 {
-            await alone.appendAudio(piece(index, hertz: 200))
-            try await alone.processBufferedAudio()
-        }
-        _ = try await alone.finish()
-        let heard = await alone.consumeTokenTimings().map(\.start)
-
-        let engine = try recording(Runs(holdsFirst: false), vocab: vocab)
-        for index in 0..<13 {
-            for track in 0..<2 {
-                await engine.appendAudio(
-                    piece(index, hertz: 200), to: .preview(track: track))
-                try await engine.processBufferedAudio(of: .preview(track: track))
+        for _ in 0..<2 {
+            for index in 0..<13 {
+                await engine.appendAudio(piece(index, hertz: 200))
+                try await engine.processBufferedAudio()
+                _ = try await engine.peek()
             }
+            _ = try await engine.finish()
+            let heard = await engine.consumeTokenTimings().map(\.start)
+            #expect(heard == (1...4).map { Double($0) * UnifiedConfig.secondsPerFrame })
+            await engine.reset()
         }
-        for track in 0..<2 { _ = try await engine.finish(of: .preview(track: track)) }
-
-        #expect(heard.count == 4)
-        #expect(await engine.consumeTokenTimings(of: .preview(track: 0)).map(\.start) == heard)
-        #expect(await engine.consumeTokenTimings(of: .preview(track: 1)).map(\.start) == heard)
     }
 
     // ADR 0002 D190
-    @Test func aTakesFlushKeepsTheEncoderPastAPreviewWaiting() async throws {
+    @Test func aTakeWaitsForTheRunAnAbandonedTakeLeftInTheEncoder() async throws {
         let vocab = try vocab()
         defer { try? FileManager.default.removeItem(at: vocab) }
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
-        await engine.appendAudio(tone(seconds: 6), to: .preview(track: 0))
-        await engine.appendAudio(tone(seconds: 4))
-        let call = Task { try await process(engine, .preview(track: 0), as: "call") }
+        await engine.appendAudio(tone(seconds: 6))
+        let abandoned = Task { try await process(engine, as: "abandoned") }
         for await _ in runs.firstEntered { break }
-        let take = Task { try await finish(engine, .take, as: "take") }
+        await engine.reset()
+        await engine.appendAudio(tone(seconds: 6))
+        let take = Task { try await process(engine, as: "take") }
         try #require(await eventually { await engine.waitingRuns == 1 })
+        #expect(await runs.labels == ["abandoned"])
 
         await runs.release()
+        try await abandoned.value
         try await take.value
-        try await call.value
 
-        let labels = await runs.labels
-        let takes = labels.indices.filter { labels[$0] == "take" }
-        #expect(takes.count == 3)
-        #expect(takes == Array(1...takes.count))
+        #expect(await runs.labels == ["abandoned"] + Array(repeating: "take", count: 4))
     }
 
     // ADR 0002 D190
-    @Test func aWindowQueuedAcrossAResetOfItsStreamNeverReachesTheEncoder() async throws {
+    @Test func aWindowQueuedAcrossAResetNeverReachesTheEncoder() async throws {
         let vocab = try vocab()
         defer { try? FileManager.default.removeItem(at: vocab) }
         let runs = Runs(holdsFirst: true)
         let engine = try recording(runs, vocab: vocab)
-        await engine.appendAudio(tone(seconds: 3), to: .preview(track: 0))
         await engine.appendAudio(tone(seconds: 3))
-        let call = Task { try await process(engine, .preview(track: 0), as: "call") }
+        let first = Task { try await process(engine, as: "first") }
         for await _ in runs.firstEntered { break }
-        let take = Task { try await process(engine, .take, as: "take") }
+        await engine.reset()
+        await engine.appendAudio(tone(seconds: 3))
+        let queued = Task { try await process(engine, as: "queued") }
         try #require(await eventually { await engine.waitingRuns == 1 })
 
         await engine.reset()
         await runs.release()
-        try await take.value
-        try await call.value
+        try await queued.value
+        try await first.value
 
-        #expect(await runs.labels == ["call"])
-    }
-
-    // ADR 0002 D190
-    @Test func thePreviewThatRanLastWaitsBehindTheOtherTrack() async throws {
-        let vocab = try vocab()
-        defer { try? FileManager.default.removeItem(at: vocab) }
-        let runs = Runs(holdsFirst: true)
-        let engine = try recording(runs, vocab: vocab)
-        for track in 0..<2 {
-            await engine.appendAudio(tone(seconds: 3), to: .preview(track: track))
-        }
-        let call = Task { try await process(engine, .preview(track: 0), as: "call") }
-        for await _ in runs.firstEntered { break }
-        let peek = Task {
-            try await RunLabel.$current.withValue("peek") {
-                _ = try await engine.peek(of: .preview(track: 0))
-            }
-        }
-        try #require(await eventually { await engine.waitingRuns == 1 })
-        let you = Task { try await process(engine, .preview(track: 1), as: "you") }
-        try #require(await eventually { await engine.waitingRuns == 2 })
-
-        await runs.release()
-        try await call.value
-        try await peek.value
-        try await you.value
-
-        #expect(await runs.labels == ["call", "you", "peek"])
+        #expect(await runs.labels == ["first"])
     }
 }

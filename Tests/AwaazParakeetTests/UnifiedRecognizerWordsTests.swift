@@ -17,19 +17,15 @@ final class ScriptedDecoder: WindowDecoding {
     }
 
     func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        script.filter { frameRange.contains($0.frame - globalFrameOffset) }
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int,
+        from state: UnifiedRnntDecoder.State?
+    ) throws -> (emissions: [UnifiedRnntDecoder.Emission], state: UnifiedRnntDecoder.State) {
+        let empty = try MLMultiArray(shape: [1], dataType: .float32)
+        return (
+            script.filter { frameRange.contains($0.frame - globalFrameOffset) },
+            UnifiedRnntDecoder.State(token: 0, h: empty, c: empty)
+        )
     }
-
-    func snapshot() -> UnifiedRnntDecoder.Snapshot {
-        let empty = try! MLMultiArray(shape: [1], dataType: .float32)
-        return UnifiedRnntDecoder.Snapshot(token: 0, h: empty, c: empty)
-    }
-
-    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) {}
-
-    func reset() throws {}
 }
 
 private final class BreakingEncoder: WindowEncoding {

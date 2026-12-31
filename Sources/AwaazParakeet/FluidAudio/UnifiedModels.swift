@@ -16,13 +16,11 @@ protocol WindowEncoding {
 extension MLModel: WindowEncoding {}
 
 /// What decodes a window's encoder frames: the loaded RNNT decoder, or a fake in tests.
-protocol WindowDecoding: AnyObject {
+protocol WindowDecoding {
     func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [UnifiedRnntDecoder.Emission]
-    func snapshot() -> UnifiedRnntDecoder.Snapshot
-    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot)
-    func reset() throws
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int,
+        from state: UnifiedRnntDecoder.State?
+    ) throws -> (emissions: [UnifiedRnntDecoder.Emission], state: UnifiedRnntDecoder.State)
 }
 
 extension UnifiedRnntDecoder: WindowDecoding {}

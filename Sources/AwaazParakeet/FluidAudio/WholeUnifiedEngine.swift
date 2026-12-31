@@ -35,9 +35,8 @@ actor WholeUnifiedEngine: WholeTakeHearing {
         }
         guard !samples.isEmpty else { return [] }
         let (encoded, frames) = try await models.encode(samples)
-        try decoder.reset()
-        let emissions = try decoder.decode(
-            encoded: encoded, frameRange: 0..<frames, globalFrameOffset: 0)
+        let (emissions, _) = try decoder.decode(
+            encoded: encoded, frameRange: 0..<frames, globalFrameOffset: 0, from: nil)
         var timings: [RollingPass.Token] = []
         Tokenizer.append(
             ChunkProcessor.collapseSeamWordDuplicates(emissions, vocabulary: models.vocabulary),
