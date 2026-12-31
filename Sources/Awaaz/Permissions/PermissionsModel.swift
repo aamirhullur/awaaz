@@ -12,7 +12,9 @@ final class PermissionsModel {
     private(set) var accessibility: PermissionStatus = .unknown
     private(set) var speech: SpeechAssetStatus?
     private(set) var supportedLocales: [Locale] = []
-    private(set) var lastError: String?
+    // ADR 0011 D186
+    private var speechFailures: [Locale: String] = [:]
+    var lastError: String? { speechFailures[locale] }
     // ADR 0010 D71
     private(set) var accessibilityPrompted = false
     private(set) var globeKey: GlobeKeyUsage?
@@ -20,6 +22,14 @@ final class PermissionsModel {
     var hotkey: Settings.Hotkey = .fnGlobe
     // ADR 0002 D9
     var hearsWithApple = true
+
+    struct SpeechModels {
+        var install: (Locale) async throws(RecognitionError) -> Void = SpeechAssets.install(locale:)
+        var status: (Locale) async -> SpeechAssetStatus = SpeechAssets.status(locale:)
+        var supportedLocales: () async -> [Locale] = SpeechAssets.supportedLocales
+    }
+
+    @ObservationIgnored var speechModels = SpeechModels()
 
     private let logger = Logger.app
 
@@ -95,20 +105,23 @@ final class PermissionsModel {
     }
 
     func installSpeechAssets() async {
-        lastError = nil
+        let wanted = locale
+        speechFailures[wanted] = nil
         speech = .downloading
         do {
-            try await SpeechAssets.install(locale: locale)
+            try await speechModels.install(wanted)
         } catch {
             logger.error("speech asset install failed: \(error)")
-            lastError = error.description
+            speechFailures[wanted] = error.description
         }
         await refreshSpeech()
     }
 
     private func refreshSpeech() async {
-        supportedLocales = await SpeechAssets.supportedLocales()
-        speech = await SpeechAssets.status(locale: locale)
+        supportedLocales = await speechModels.supportedLocales()
+        let asked = locale
+        speech = await speechModels.status(asked)
+        if speech == .installed { speechFailures[asked] = nil }
     }
 
     private func open(_ url: String) {

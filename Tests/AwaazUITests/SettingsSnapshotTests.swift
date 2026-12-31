@@ -50,6 +50,29 @@ extension OffscreenUI {
             }
         }
 
+        @Test func modelsInstallFailed() async throws {
+            var settings = UIWorld.settings
+            settings.locale = Locale(identifier: "fr_FR")
+            try await UIWorld.run(settings: settings) { world in
+                await SettingsFailures.failTheInstall(world)
+                world.defaults.set(SettingsTab.models.rawValue, forKey: SettingsKey.settingsTab)
+                world.appState.page = .settings
+                Snapshots.assertWindow(world, named: "models-installFailed")
+            }
+        }
+
+        // ADR 0011 D219
+        @Test func microphoneUnplugged() async throws {
+            var settings = UIWorld.settings
+            settings.microphonePriority = ["usb-uid", "BuiltInMicrophoneDevice", "older-uid"]
+            settings.microphoneNames = ["usb-uid": "Studio USB Microphone"]
+            try await UIWorld.run(settings: settings) { world in
+                world.defaults.set(SettingsTab.microphone.rawValue, forKey: SettingsKey.settingsTab)
+                world.appState.page = .settings
+                Snapshots.assertWindow(world, named: "microphone-unplugged")
+            }
+        }
+
         // ADR 0013 D296
         @Test func microphoneNeverMute() async throws {
             var settings = UIWorld.settings
