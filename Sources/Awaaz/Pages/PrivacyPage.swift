@@ -42,10 +42,12 @@ struct PrivacyPage: View {
                 .padding(.top, Brand.Window.cardGap)
                 AwaazCard("Leaving") {
                     SettingRow("Export everything", detail: Self.exportDetail) {
-                        Button("Export All...", systemImage: Brand.Symbol.export, action: exportAll)
-                            .buttonStyle(.awaaz)
-                            .disabled(!canManageHistory)
-                            .accessibilityIdentifier("privacy.exportAll")
+                        Button("Export All...", systemImage: Brand.Symbol.export) {
+                            ExportPanel.exportAll(from: appState.history)
+                        }
+                        .buttonStyle(.awaaz)
+                        .disabled(!canManageHistory)
+                        .accessibilityIdentifier("privacy.exportAll")
                     }
                     AwaazCardDivider()
                     SettingRow(
@@ -123,10 +125,6 @@ struct PrivacyPage: View {
         } trailing: {
             trailing()
         }
-    }
-
-    private func exportAll() {
-        ExportPanel.exportAll(from: appState.history)
     }
 
     private var canManageHistory: Bool {

@@ -98,6 +98,6 @@ struct OnboardingView: View {
         Button(title, action: action)
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(!model.canContinue)
+            .disabled(!model.flow.canContinue(model.grants))
     }
 }

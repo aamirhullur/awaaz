@@ -17,7 +17,7 @@ struct OnboardingKeyStep: View {
                 link: OnboardingLink(title: Settings.Hotkey.onboardingSwitch(recording: recording))
                 {
                     withAnimation(Brand.Motion.fade) {
-                        model.switchKey()
+                        model.recorder.toggle(in: model.appState)
                     }
                 })
             OnboardingKeyCaps(hotkey: hotkey, recorder: model.recorder)

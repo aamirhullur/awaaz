@@ -158,5 +158,4 @@ final class VocabularyModel {
             self[keyPath: path] = value
         }
     }
-
 }

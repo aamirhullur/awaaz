@@ -43,10 +43,6 @@ final class OnboardingModel {
             hearsWithApple: permissions.hearsWithApple)
     }
 
-    var canContinue: Bool {
-        flow.canContinue(grants)
-    }
-
     func begin(launch: OnboardingLaunch?) {
         flow = OnboardingFlow.start(launch: launch, completed: Self.isCompleted)
         speechDownloadsStarted = []
@@ -91,10 +87,6 @@ final class OnboardingModel {
         // ADR 0010 D62
         appState.openTakes()
         finish()
-    }
-
-    func switchKey() {
-        recorder.toggle(in: appState)
     }
 
     func historyChanged() {
@@ -170,10 +162,6 @@ final class OnboardingModel {
                 startSpeechDownload()
             }
         }
-    }
-
-    var speechRowTitle: String {
-        "Speech model, \(permissions.languageName)"
     }
 
     var speechRowDetail: String {
