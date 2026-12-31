@@ -16,9 +16,10 @@ The parts, in order:
            the two apps by turns.
   words    the same recordings through both apps' speech engine.
 
-WHAT IS NOT THE PERSON'S OWN APP. Both apps are signed for nobody, and the grants a person gives in System Settings are
-written into the Mac's own list. A virtual Mac has no Secure Enclave, so there the key of the history is kept in a file:
-one call in StoreOpener.swift is changed in both apps alike before the build, and results.json says so.
+WHAT IS NOT THE PERSON'S OWN APP. Both apps are signed with a certificate made for the run, and the Accessibility switch is
+written into the Mac's own list; the dialogs of macOS are answered with the pointer. On a Mac with no Secure Enclave the
+key of the history is kept in a file: one call in StoreOpener.swift is changed in both apps alike before the build, and
+results.json says so.
 The microphone is a virtual device that hears what the Mac plays.
 """
 import argparse
@@ -206,6 +207,29 @@ def sign(app, bundle, like, work):
         entitlements, app)
 
 
+def make_identity(work):
+    """A certificate of this Mac's own. With it a grant given to one of the two apps holds for the other, as it does between two versions."""
+    chain, key, cert, pack = (work / f"identity.{end}" for end in ("keychain-db", "key", "crt", "p12"))
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Awaaz Regress", "-addext",
+        "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=critical,codeSigning", "-keyout", key, "-out", cert)
+    run("/usr/bin/openssl", "pkcs12", "-export", "-inkey", key, "-in", cert, "-out", pack, "-passout", "pass:regress")
+    chain.unlink(missing_ok=True)
+    run("security", "create-keychain", "-p", "regress", chain)
+    run("security", "set-keychain-settings", chain)
+    run("security", "unlock-keychain", "-p", "regress", chain)
+    run("security", "import", pack, "-k", chain, "-P", "regress", "-T", "/usr/bin/codesign")
+    run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", "regress", chain)
+    others = re.findall(r'"(.+?)"', run("security", "list-keychains", "-d", "user"))
+    run("security", "list-keychains", "-d", "user", "-s", chain, *others)
+    run("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", "/Library/Keychains/System.keychain", cert)
+    for side in ("base", "head"):
+        app = work / "apps" / side / "Awaaz Dev.app"
+        entitlements = work / "entitlements.plist"
+        entitlements.write_text(run("codesign", "-d", "--entitlements", "-", "--xml", app))
+        run("codesign", "--force", "--sign", "Awaaz Regress", "--keychain", chain, "--identifier", BUNDLE, "--timestamp=none", "--entitlements",
+            entitlements, app)
+
+
 def same_commit(app, work):
     """The app shows its commit and build number in Settings, and that alone would make every pair of pictures differ."""
     like = work / "like.app"
@@ -224,6 +248,7 @@ class App:
         self.apps = work / "apps" / side
         self.steps, self.facts = [], {}
         self.holds = False
+        self.asked = 0
         self.shots = out / "walk" / side
         self.shots.mkdir(parents=True, exist_ok=True)
 
@@ -242,6 +267,23 @@ class App:
         subprocess.run(["pkill", "-f", "Awaaz Dev.app/Contents/Helpers"], check=False)
         subprocess.run(["pkill", "-9", "-f", "Awaaz Dev.app/Contents/MacOS"], check=False)
         time.sleep(0.5)
+
+    def allow(self, seconds=20):
+        """Presses Allow in the dialog macOS shows, the right one of its two buttons."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            asked = [one for one in self.hand("windows")["windows"] if one["owner"] == "UserNotificationCenter" and one["box"][3] > 150]
+            if asked:
+                x, y, width, height = asked[0]["box"]
+                time.sleep(1)
+                self.look(f"asked-{self.asked}")
+                self.asked += 1
+                self.hand("click_at", x=x + width * 0.73, y=y + height - 30)
+                time.sleep(1.5)
+                if asked[0]["id"] not in [one["id"] for one in self.hand("windows")["windows"]]:
+                    return
+            time.sleep(0.3)
+        raise Failed("no dialog of macOS went away with Allow" if self.asked else "macOS asked nothing")
 
     def launch(self, *arguments):
         return self.hand("time", act={"do": "launch", "arguments": [str(INSTALLED), "--args", "-ApplePersistenceIgnoreState", "YES", *arguments]},
@@ -328,7 +370,7 @@ class App:
         why = None
         try:
             yield
-        except (Failed, subprocess.SubprocessError, OSError, ValueError, KeyError, IndexError) as error:
+        except (Failed, subprocess.SubprocessError, OSError, ValueError, KeyError, IndexError, NameError) as error:
             why = f"{error}"[:500] or type(error).__name__
         self.look(name)
         if sees or why:
@@ -380,35 +422,15 @@ class App:
 
 
 def grant(app, work):
-    """Writes the grants a person gives in System Settings. Each build has its own signature, so each needs its own."""
+    """Turns on the Accessibility switch, which System Settings gives only for a password. The other grants are given in the app's own dialogs."""
     who = re.search(r"designated => (.*)", run("codesign", "-d", "-r-", app)).group(1)
     code = work / "who.bin"
     run("csreq", "-r", f"={who}", "-b", code)
-    system = Path("/Library/Application Support/com.apple.TCC/TCC.db")
-    own = HOME / str(system).lstrip("/")
-    if subprocess.run(["sudo", "test", "-f", str(own)], check=False).returncode:
-        first_list(system, own)
-    for service, database in (("Microphone", own), ("AudioCapture", own), ("Accessibility", system)):
-        run("sudo", "sqlite3", database,
-            "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,"
-            f"indirect_object_identifier) VALUES('kTCCService{service}','{BUNDLE}',0,2,4,1,X'{code.read_bytes().hex()}',0,'UNUSED')")
+    run("sudo", "sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db",
+        "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,"
+        f"indirect_object_identifier) VALUES('kTCCServiceAccessibility','{BUNDLE}',0,2,4,1,X'{code.read_bytes().hex()}',0,'UNUSED')")
     subprocess.run(["sudo", "killall", "tccd"], check=False, capture_output=True)
     time.sleep(1.5)
-
-
-def first_list(system, own):
-    """A new Mac has no list of a person's own grants until an app asks for one. This makes one in the shape of the Mac's."""
-    subprocess.run(["tccutil", "reset", "Microphone"], check=False, capture_output=True)
-    time.sleep(2)
-    if not subprocess.run(["sudo", "test", "-f", str(own)], check=False).returncode:
-        say("the list of grants is there after a reset")
-        return
-    say("a list of grants is made")
-    run("sudo", "mkdir", "-p", own.parent)
-    run("sudo", "cp", system, own)
-    run("sudo", "sqlite3", own, "DELETE FROM access; DELETE FROM expired;")
-    run("sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", own.parent)
-    run("sudo", "chmod", "700", own.parent)
 
 
 def norm(text):
@@ -425,13 +447,17 @@ def setup(app):
     app.stop()
     shutil.rmtree(DATA, ignore_errors=True)
     subprocess.run(["defaults", "delete", BUNDLE], check=False, capture_output=True)
+    run("tccutil", "reset", "All", BUNDLE, check=False)
     app.install()
     with app.step("first-launch", "The first launch opens setup", sees=True):
         app.fact("first_launch_ms", app.launch())
         app.wait(20, has="Nothing you say leaves this Mac")
+        app.allow()
         app.click(text="Set up")
-    with app.step("setup-permissions", "Setup shows both permissions as given", sees=True):
+    with app.step("setup-permissions", "Setup asks for the microphone, and shows both permissions as given", sees=True):
         app.wait(text="Two permissions")
+        app.click(text="Allow", role="AXButton")
+        app.allow()
         for _ in range(20):
             if len([one for one in app.hand("find", app=BUNDLE, text="Granted")["found"]]) >= 2:
                 break
@@ -468,6 +494,8 @@ def setup(app):
     with app.step("setup-done", "Setup closes"):
         app.click(text="Done")
         app.wait(gone=True, text="That is the whole app.")
+    if not all(step["ok"] for step in app.steps):
+        raise Failed("setup did not go through, so nothing after it was tried: " + next(step["why"] for step in app.steps if not step["ok"]))
 
 
 def dictation(app):
@@ -820,10 +848,14 @@ def walk(apps, keep):
     for side in ("base", "head"):
         say(f"== walk, {side}")
         app = apps[side]
-        for part in WALK:
-            part(app)
-        keep_folder(app, keep)
         results[side] = {"steps": app.steps, "facts": app.facts}
+        try:
+            for part in WALK:
+                part(app)
+        except Failed as error:
+            results["why"] = f"{side}: {error}"
+            return results
+        keep_folder(app, keep)
     say("== update")
     old = apps["base"].steps, apps["head"].steps
     bring_back(keep / "base")
@@ -1081,6 +1113,7 @@ def main():
     results = {"parts": parts, "took_s": {}, "apps": {side: json.loads((work / "apps" / side / "note.json").read_text()) for side in ("base", "head")},
                "mac": {"macos": run("sw_vers", "-productVersion").strip(), "chip": run("sysctl", "-n", "machdep.cpu.brand_string").strip()}}
     prepare(work)
+    make_identity(work)
     hand = Hand(tool(work, "hand"))
     ratio = hand("clock")["ratio"]
     say(f"the hand counts processor time at {ratio:.2f} of what the system says")

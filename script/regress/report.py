@@ -220,13 +220,14 @@ def compare(out):
     for part in results["parts"]:
         if part not in results or "why" in results[part]:
             found.append(finding("unknown", part, part, results.get(part, {}).get("why", "it never ran")))
-            continue
+            if part != "walk" or "head" not in results.get(part, {}):
+                continue
         data = results[part]
         if part == "walk":
             found += compare_steps(data["base"]["steps"], data["head"]["steps"], "walk")
             broken = {one["name"] for one in found}
             found += [one for one in compare_trees(out / "walk") + compare_facts(data["base"]["facts"], data["head"]["facts"]) if one["name"] not in broken]
-            found += [finding("broken", "walk", step["name"], f"{step['title']}: {step['why']}") for step in data["update"]["steps"] if not step["ok"]]
+            found += [finding("broken", "walk", step["name"], f"{step['title']}: {step['why']}") for step in data.get("update", {"steps": []})["steps"] if not step["ok"]]
         elif part == "screens":
             found += compare_screens(out / "screens", data, pictures)
         elif part == "speed":
@@ -310,13 +311,13 @@ def page(results, found, tables, pictures, out):
         parts.append("<h2>Screens that differ</h2>" + "".join(
             pair(cell(name), [("Before", f"screens/base/{name}.png"), ("After", f"screens/head/{name}.png"), ("Where", pictures[name])]) for name in changed))
     if isinstance(results.get("walk"), dict) and "base" in results["walk"]:
-        after = {step["name"]: step for step in results["walk"]["head"]["steps"]}
+        after = {step["name"]: step for step in results["walk"].get("head", {"steps": []})["steps"]}
         parts.append("<h2>The walk</h2>")
         for step in results["walk"]["base"]["steps"]:
             other = after.get(step["name"], {"ok": False})
             state = "".join(f" <span class={'faster' if one['ok'] else 'broken'}>{side} {'works' if one['ok'] else 'fails'}</span>" for side, one in (("before", step), ("after", other)))
             parts.append(pair(f"{cell(step['title'])}{state}", [("Before", f"walk/base/{step['name']}.png"), ("After", f"walk/head/{step['name']}.png")]))
-        for step in results["walk"]["update"]["steps"]:
+        for step in results["walk"].get("update", {"steps": []})["steps"]:
             parts.append(pair(cell(step["title"]), [("After", f"walk/head/{step['name']}.png")]))
     rest = [file.stem for file in sorted((out / "screens" / "base").glob("*.png")) if file.stem not in pictures] if (out / "screens").is_dir() else []
     if rest:

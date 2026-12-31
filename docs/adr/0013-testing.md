@@ -2582,4 +2582,4 @@ The keys and the pointer are real, which D342 forbids outside its harness, becau
 
 A check that has never failed proves little, so a run with `faults`, or a pull request with the label `regress-faults`, breaks the changed app in one way of each kind (`FAULTS` in `collect.py`) and fails unless the report finds them all.
 
-It cannot show what a virtual Mac lacks: the Secure Enclave (one call is changed so that both apps keep their key in a file), the speed of the Neural Engine, a real microphone, the permission prompts, and other people on a call. It takes over an hour of a Mac, so it runs only when asked for.
+It cannot show what a virtual Mac lacks: the speed of the Neural Engine, a real microphone, the Accessibility switch of System Settings, which wants a password, and other people on a call. It takes over an hour of a Mac, so it runs only when asked for.
