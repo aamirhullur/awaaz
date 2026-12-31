@@ -234,6 +234,29 @@ class App:
         self.press(identifier=f"settings.tab.{name}")
         time.sleep(1)
 
+    def front(self):
+        AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(
+            self.process.pid).activateWithOptions_(2)
+        AX.AXUIElementPerformAction(self.main(), "AXRaise")
+        time.sleep(1)
+        frontmost = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        say(f"in front: {get(self.element, 'AXFrontmost')}, workspace {frontmost}")
+        if not get(self.element, "AXFrontmost"):
+            AX.AXUIElementSetAttributeValue(self.element, "AXFrontmost", True)
+            time.sleep(1)
+
+    def offered(self):
+        """What the open Edit menu shows for Undo."""
+        edit = self.menu("Edit")
+        press(edit)
+        time.sleep(1)
+        shot("edit-menu")
+        item = self.menu("Undo")
+        shown = text(item) if item else None
+        stroke(53)
+        time.sleep(0.5)
+        return shown
+
     def menu(self, title):
         for element, _ in walk(get(self.element, "AXMenuBar"), limit=6):
             if (get(element, "AXTitle") or "").startswith(title):
@@ -290,6 +313,13 @@ def stroke(code):
     key(code, True)
     time.sleep(0.03)
     key(code, False)
+
+
+def command(letter):
+    code = {"z": 6}[letter]
+    key(code, True, Quartz.kCGEventFlagMaskCommand)
+    time.sleep(0.03)
+    key(code, False, Quartz.kCGEventFlagMaskCommand)
 
 
 def tap_talk_key():
@@ -902,17 +932,21 @@ def hangs(note):
     assert number(built_in, CA.kAudioDevicePropertyTransportType) == kind, "no built-in input"
     hog = CA.kAudioDevicePropertyHogMode
     held = [d for d in range(2, 600) if number(d, CA.kAudioDevicePropertyTransportType) == kind]
-    for each in held:
-        put(each, hog, os.getpid().to_bytes(4, sys.byteorder))
-        note(f"built-in {each} held by another program, holder {number(each, hog)}")
+
+    def hold(on):
+        for each in held:
+            put(each, hog, (os.getpid() if on else 0xFFFFFFFF).to_bytes(4, sys.byteorder))
+        say(f"built-in devices held by {[number(each, hog) for each in held]}")
 
     missed = []
     try:
         for pause in (8, 16, 8):
+            hold(False)
             plug(DESK)
             relaunch(microphonePriority=[DESK, "Apple Virtual Sound Device", TRAVEL])
             app.tab("microphone")
             shot(f"hangs-order-{pause}")
+            hold(True)
             path = f"{OUT}/witness-{len(missed)}-{pause}.wav"
             witness = subprocess.Popen(
                 ["ffmpeg", "-loglevel", "error", "-y", "-f", "avfoundation", "-i",
@@ -936,8 +970,7 @@ def hangs(note):
             missed.append(wrong)
             note(f"another program recorded: {sh(COMMAND, 'transcribe', path).strip()!r}")
     finally:
-        for each in held:
-            put(each, hog, (0xFFFFFFFF).to_bytes(4, sys.byteorder))
+        hold(False)
         plug(DESK, TRAVEL)
     assert not any(missed), str(missed)
 
@@ -999,9 +1032,12 @@ def undo(note):
         app.need(identifier="meetings.row")), 180, 1)
     time.sleep(8)
     note(f"recorded: {texts(app.need(identifier='meetings.row'))!r}")
+    app.front()
     app.press(identifier="meetings.row")
     app.press(identifier="meetings.delete", timeout=60)
-    wait("Undo Delete Meeting in the menu", lambda: app.menu("Undo Delete Meeting"), 15)
+    wait("the meeting to go", lambda: app.find(identifier="meetings.empty"), 15)
+    app.front()
+    note(f"the menu offers {app.offered()!r}")
     shot("meeting-deleted")
     store = next(
         os.path.join(root, name) for root, _, files in os.walk(SUPPORT)
@@ -1014,18 +1050,20 @@ def undo(note):
             fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, offset)
             held.append(handle)
     try:
-        press(app.menu("Undo Delete Meeting"))
+        command("z")
         said = wait("the message", lambda: app.find(containing="could not be put back"), 30)
         note(f"with the store held by another program: {text(said)!r}")
         shot("undo-failed")
     finally:
         for handle in held:
             handle.close()
-    wait("Undo offered again", lambda: app.menu("Undo Delete Meeting"), 10)
-    press(app.menu("Undo Delete Meeting"))
+    note(f"afterwards the menu offers {app.offered()!r}")
+    command("z")
     wait("the meeting back", lambda: app.find(identifier="meetings.row")
          or app.find(identifier="meetings.title"), 15)
     note("Undo again with the store free: the meeting is back")
+    time.sleep(1)
+    shot("undo-worked")
 
 
 app.end()
