@@ -87,7 +87,7 @@ struct SettingsModelsSection: View {
                 Text("Downloading").foregroundStyle(Brand.Color.textSecondary)
             }
         case .unsupported?:
-            Text("Not supported").foregroundStyle(Brand.Color.textTertiary)
+            Text("Not supported").foregroundStyle(Brand.Color.textTertiary).fixedSize()
         case .notInstalled?:
             Button(installFailed ? "Retry" : "Install") {
                 Task {
