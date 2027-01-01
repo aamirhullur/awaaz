@@ -81,7 +81,7 @@ def settled(line):
 
 def compare_trees(folder):
     found = []
-    for name in sorted({file.stem for side in ("base", "head") for file in (folder / side).glob("*.txt")}):
+    for name in sorted({file.stem for side in ("base", "head") for file in (folder / side).glob("*.txt") if not file.stem.startswith("update-")}):
         before, after = folder / "base" / f"{name}.txt", folder / "head" / f"{name}.txt"
         if not before.is_file() or not after.is_file():
             found.append(finding("unknown", "walk", name, f"What the window says was read only {'before' if before.is_file() else 'after'} the change"))
@@ -107,9 +107,9 @@ def compare_facts(base, head):
                 found.append(finding("different", "walk", name, f"The meeting reads \"{two}\", before \"{one}\""))
         elif isinstance(one, str) and spoken(one) != spoken(two):
             found.append(finding("different", "walk", name, f"It wrote \"{two}\", before \"{one}\""))
-        elif isinstance(one, (int, float)) and name.endswith("_ms"):
-            if two > one * 2.5 + 1500:
-                found.append(finding("different", "walk", name, f"It took {two:.0f} ms, before {one:.0f}"))
+        elif isinstance(one, (int, float)) and name.endswith(("_ms", "_s")):
+            if two > one * 2.5 + (1500 if name.endswith("_ms") else 30):
+                found.append(finding("different", "walk", name, f"It took {two:.0f} {name.rsplit('_', 1)[1]}, before {one:.0f}"))
         elif isinstance(one, (int, float)) and one != two:
             found.append(finding("different", "walk", name, f"It is {two}, before {one}"))
         elif isinstance(one, list) and [settled(str(item)) for item in one] != [settled(str(item)) for item in two]:
@@ -486,7 +486,7 @@ def self_test():
     wobbly = {**words, "head": words["base"], "again": {"heard": {"a.wav": {"text": "One two three four five fix."}}}}
     assert compare_words({**wobbly, "head": {"heard": {"a.wav": {"text": "One too three four five six."}}}})[0] == [], "the app before does not agree with itself"
     assert kinds(compare_words({**words, "head": {"heard": {}}})[0]) == [("unknown", "a.wav")]
-    assert kinds(compare_facts({"n": 12, "t_ms": 900, "l": ["at 3:41 PM"]}, {"n": 3, "t_ms": 60000, "l": ["at 12:02 AM"]})) == [("different", "n"), ("different", "t_ms")]
+    assert kinds(compare_facts({"n": 12, "ready_s": 8, "t_ms": 900, "l": ["at 3:41 PM"]}, {"n": 3, "ready_s": 11, "t_ms": 60000, "l": ["at 12:02 AM"]})) == [("different", "n"), ("different", "t_ms")]
     aborts = [{"side": side, "file": side, "exception": "SIGABRT", "at": [at], "top": []} for side, at in (("base", "quit"), ("head", "quit"), ("head", "quit"), ("head", "save"))]
     assert [one["kind"] for one in compare_crashes(aborts)] == ["already", "broken", "broken"]
     assert compare_facts({"a": "Move it, please."}, {"a": "Move it please"}) == []
@@ -496,7 +496,9 @@ def self_test():
         for side in ("base", "head", "again"):
             (out / "screens" / side).mkdir(parents=True)
         for side in ("base", "head"):
-            (out / "walk" / side).mkdir(parents=True)
+            (out / "walk" / side).mkdir(parents=True, exist_ok=True)
+            (out / "walk" / "head").mkdir(parents=True, exist_ok=True)
+            (out / "walk" / "head" / "update-open.txt").write_text("AXButton only the changed app opens the old folder\n")
             (out / "walk" / side / "page.txt").write_text(f"AXButton x {'Save' if side == 'base' else 'Keep'}\n")
         plain = np.full((80, 120, 3), 240, np.uint8)
         moved, clock = plain.copy(), plain.copy()

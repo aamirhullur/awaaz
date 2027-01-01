@@ -811,7 +811,10 @@ def held(app):
             time.sleep(1)
             run("afplay", app.work / "speech" / "picnic.wav")
             time.sleep(1)
-            run("SwitchAudioSource", "-t", "input", "-s", "Null Audio Device")
+            others = [name for name in run("SwitchAudioSource", "-a", "-t", "input").splitlines() if name and name != "BlackHole 2ch"]
+            if not others:
+                raise Failed("the Mac has no other microphone")
+            run("SwitchAudioSource", "-t", "input", "-s", "Null Audio Device" if "Null Audio Device" in others else others[0])
             time.sleep(3)
         finally:
             app.hand("up", key="ropt")
@@ -1176,6 +1179,7 @@ def speak(voice, text, file):
 
 
 def prepare(work):
+    run("defaults", "write", "com.apple.CrashReporter", "DialogType", "none")
     say("== the Mac")
     for name, app in (("hand", None), ("stage", "Stage.app")):
         program = tool(work, name)
