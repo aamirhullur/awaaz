@@ -50,6 +50,15 @@ protocol WholeTakeHearing: Sendable {
     func transcribeWithTimings(
         _ samples: [Float]
     ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings
+    // ADR 0013 D452
+    func listen(_ samples: [Float]) async throws -> WholeUnifiedEngine.TranscriptionWithTimings
+}
+
+extension WholeTakeHearing {
+    /// A hearing that keeps nothing for the listen probe hears as it always does.
+    func listen(_ samples: [Float]) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        try await transcribeWithTimings(samples)
+    }
 }
 
 extension WholeUnifiedEngine: WholeTakeHearing {}
@@ -160,10 +169,13 @@ actor WholeUnifiedEngine {
     public struct TranscriptionWithTimings: Sendable {
         public let text: String
         public let tokenTimings: [TokenTiming]
+        // Awaaz: what the listen probe keeps of the window, from `listen` only. ADR 0013 D452
+        public let listened: ListenWindow?
 
-        public init(text: String, tokenTimings: [TokenTiming]) {
+        public init(text: String, tokenTimings: [TokenTiming], listened: ListenWindow? = nil) {
             self.text = text
             self.tokenTimings = tokenTimings
+            self.listened = listened
         }
     }
 
@@ -171,7 +183,7 @@ actor WholeUnifiedEngine {
     /// 15 s windows.
     public func transcribe(_ samples: [Float]) async throws -> String {
         guard let tokenizer = tokenizer else { throw ASRError.notInitialized }
-        let merged = try await decodedTokens(samples, tokenizer: tokenizer)
+        let merged = try await decodedTokens(samples, tokenizer: tokenizer).tokens
         // Awaaz: no vocabulary rescoring.
         return tokenizer.decode(ids: merged.map(\.token))
     }
@@ -197,8 +209,22 @@ actor WholeUnifiedEngine {
     /// has heard enough context, so a token's start can sit slightly after the
     /// word's true onset.
     public func transcribeWithTimings(_ samples: [Float]) async throws -> TranscriptionWithTimings {
+        try await transcribeWithTimings(samples, listening: false)
+    }
+
+    // ADR 0013 D452
+    /// Hears as `transcribeWithTimings(_:)` does, keeping for the listen probe what the pass
+    /// computed of each word. The text and timings are the same; no model runs again.
+    public func listen(_ samples: [Float]) async throws -> TranscriptionWithTimings {
+        try await transcribeWithTimings(samples, listening: true)
+    }
+
+    private func transcribeWithTimings(
+        _ samples: [Float], listening: Bool
+    ) async throws -> TranscriptionWithTimings {
         guard let tokenizer = tokenizer else { throw ASRError.notInitialized }
-        let merged = try await decodedTokens(samples, tokenizer: tokenizer)
+        let (merged, listened) = try await decodedTokens(
+            samples, tokenizer: tokenizer, listening: listening)
         let timings = Self.tokenTimings(
             from: merged,
             secondsPerFrame: Double(config.frameSamples) / Double(config.sampleRate),
@@ -207,7 +233,7 @@ actor WholeUnifiedEngine {
         )
         // Awaaz: no vocabulary rescoring.
         let text = tokenizer.decode(ids: merged.map(\.token))
-        return TranscriptionWithTimings(text: text, tokenTimings: timings)
+        return TranscriptionWithTimings(text: text, tokenTimings: timings, listened: listened)
     }
 
     /// Emission frames → seconds. Pure, so the back-fill rule can be tested
@@ -259,9 +285,10 @@ actor WholeUnifiedEngine {
     /// emission order. Shared by both batch entry points so the text they
     /// return cannot drift apart.
     private func decodedTokens(
-        _ samples: [Float], tokenizer: Tokenizer
-    ) async throws -> [ChunkProcessor.TokenWindow] {
+        _ samples: [Float], tokenizer: Tokenizer, listening: Bool = false
+    ) async throws -> (tokens: [ChunkProcessor.TokenWindow], listened: ListenWindow?) {
         var merged: [ChunkProcessor.TokenWindow] = []
+        var listened: ListenWindow?
         // Awaaz: one window. Awaaz never hands the pass more than `RollingPass.windowSamples`,
         // one encoder run, so the overlap merge of FluidAudio's TDT pipeline is not copied.
         let merger = ChunkProcessor()
@@ -271,18 +298,21 @@ actor WholeUnifiedEngine {
         }
         for chunkStart in chunkStarts {
             let chunkEnd = min(chunkStart + layout.chunkSamples, samples.count)
-            merged = try await transcribeWindow(
-                samples: samples, chunkStart: chunkStart, chunkEnd: chunkEnd
+            (merged, listened) = try await transcribeWindow(
+                samples: samples, chunkStart: chunkStart, chunkEnd: chunkEnd,
+                listening: listening ? tokenizer.vocabulary : nil
             )
         }
 
         merged.sort { $0.timestamp < $1.timestamp }
-        return merger.collapseSeamWordDuplicates(merged, vocabulary: tokenizer.vocabulary)
+        return (
+            merger.collapseSeamWordDuplicates(merged, vocabulary: tokenizer.vocabulary), listened
+        )
     }
 
     private func transcribeWindow(
-        samples: [Float], chunkStart: Int, chunkEnd: Int
-    ) async throws -> [ChunkProcessor.TokenWindow] {
+        samples: [Float], chunkStart: Int, chunkEnd: Int, listening vocabulary: [Int: String]?
+    ) async throws -> (tokens: [ChunkProcessor.TokenWindow], listened: ListenWindow?) {
         guard let swiftMel = swiftMel, let encoder = encoder, let rnntDecoder = rnntDecoder
         else {
             throw ASRError.notInitialized
@@ -312,16 +342,57 @@ actor WholeUnifiedEngine {
         // overlap merge reconciles the seams (same design as the TDT path).
         try rnntDecoder.reset()
         let encoderLength = min(encodedLength[0].intValue, encoded.shape[2].intValue)
+        // Awaaz: the top-k is read only for the listen probe. ADR 0013 D452
+        rnntDecoder.readsTopK = vocabulary != nil
+        defer { rnntDecoder.readsTopK = false }
         let emissions = try rnntDecoder.decode(
             encoded: encoded,
             frameRange: 0..<encoderLength,
             globalFrameOffset: chunkStart / config.frameSamples
         )
-        return emissions.map {
+        let tokens = emissions.map {
             (
                 token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0,
                 alternatives: $0.alternatives
             )
+        }
+        guard let vocabulary else { return (tokens, nil) }
+        return (
+            tokens,
+            listened(
+                to: emissions, in: encoded, frames: encoderLength, vocabulary: vocabulary,
+                samples: samples[chunkStart..<chunkEnd],
+                frameOffset: chunkStart / config.frameSamples)
+        )
+    }
+
+    // ADR 0013 D452
+    /// The listen probe's words of one window, read from the encoder output it already has.
+    private func listened(
+        to emissions: [UnifiedRnntDecoder.Emission], in encoded: MLMultiArray, frames: Int,
+        vocabulary: [Int: String], samples: ArraySlice<Float>, frameOffset: Int
+    ) -> ListenWindow? {
+        guard encoded.dataType == .float32, encoded.shape.count == 3, frames > 0 else {
+            logger.error("listen probe: the encoder output is not [1, D, T] float32")
+            return nil
+        }
+        let dimension = encoded.shape[1].intValue
+        let channelStride = encoded.strides[1].intValue
+        let frameStride = encoded.strides[2].intValue
+        let values = encoded.dataPointer.bindMemory(to: Float.self, capacity: encoded.count)
+        let tokens = emissions.compactMap { emission -> ListenWindow.Token? in
+            guard let piece = vocabulary[emission.token] else { return nil }
+            return ListenWindow.Token(
+                piece: piece.replacingOccurrences(of: "\u{2581}", with: " "),
+                frame: emission.frame - frameOffset, confidence: emission.prob,
+                entropy: emission.entropy)
+        }
+        return ListenWindow.listening(
+            to: tokens, frames: frames, dimension: dimension,
+            frameSeconds: Double(config.frameSamples) / Double(config.sampleRate),
+            samples: samples, samplesPerFrame: config.frameSamples
+        ) { channel, frame in
+            values[channel * channelStride + frame * frameStride]
         }
     }
 }
