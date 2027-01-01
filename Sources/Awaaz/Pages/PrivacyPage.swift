@@ -19,7 +19,8 @@ struct PrivacyPage: View {
                         detail: Text(
                             appState.englishDownload.downloads
                                 ? "Only to download the English model, once. Nothing you say is ever sent."
-                                : "None. The app has no network entitlement and makes no connections."))
+                                : "None. The app has no network entitlement and makes no connections."
+                        ))
                     AwaazCardDivider()
                     fact("Data", detail: Text(storePath).font(Brand.Font.monoMeta)) {
                         Button("Show in Finder") {
