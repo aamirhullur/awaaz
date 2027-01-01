@@ -84,6 +84,11 @@ WARMED = "TextCheckWarmUp: the text reader read a line"
 COMPILE_FAILED = "create_precompiled_compute_operation"
 # ADR 0013 D427
 READS_TEXT = os.environ.get("GITHUB_ACTIONS") != "true"
+# ADR 0014 D149
+SLOW_BESIDE = 35
+SLOW_ALONE = 30
+SLOW_ALLOWED = {
+    "AwaazUITests.OffscreenUI.PreviewTailTests.everyFrameIsTheWholeTextsLastLines(_:scale:)": 60}
 # ADR 0014 D112
 SHOWN_PER_FAILURE = 40
 SHOWN_IN_ALL = 400
@@ -239,6 +244,30 @@ def times_in(reports):
         times.update((f"{case.get('classname')}.{case.get('name')}", float(case.get("time")))
                      for case in cases if case.get("time"))
     return times
+
+
+# ADR 0014 D149
+def too_slow(bundles, name, times, logs, limit):
+    """The target's tests that take longer than they may with nothing else running, which is
+    SLOW_ALONE or what SLOW_ALLOWED gives the test, each with what it did. A test's time beside the
+    other bundles changes threefold from run to run, so `times` only picks the tests to run again by
+    themselves, and that second run decides; one that does not pass then is named too."""
+    slow = []
+    picked = sorted(test for test, seconds in times.items()
+                    if seconds > max(SLOW_BESIDE, SLOW_ALLOWED.get(test, 0)))
+    listed = {test.replace("/", "."): test for test in bundles.tests(name)} if picked else {}
+    for index, test in enumerate(each for each in picked if each in listed):
+        log = logs / f"{name}-alone-{index}.log"
+        status, seconds, _ = bundles.run(name, ["^" + re.escape(listed[test])], log, limit)
+        took = times_in([report_of(log)]).get(test)
+        if status != 0 or took is None:
+            what = f"did not pass alone in {seconds:.0f} s, log {log}"
+        else:
+            what = f"took {took:.0f} s alone"
+        say(f"    {test} took {times[test]:.0f} s beside the other tests and {what}")
+        if status != 0 or took is None or took > SLOW_ALLOWED.get(test, SLOW_ALONE):
+            slow.append((test, what))
+    return slow
 
 
 # ADR 0013 D395
@@ -941,7 +970,7 @@ def self_test():
     ]:
         if tests_ran(text) != wanted:
             problems.append(f"self-test: {label}: counted as {'run' if not wanted else 'not run'}")
-    return problems + verdict_self_test() + hang_self_test()
+    return problems + verdict_self_test() + hang_self_test() + slow_self_test()
 
 
 # ADR 0014 D144
@@ -1019,6 +1048,41 @@ def hang_self_test():
     if state and not state.startswith("Z"):
         problems.append("self-test: a hung bundle left the process it started running")
     return problems
+
+
+# ADR 0014 D149
+def slow_self_test():
+    """Only a test that is slow or does not pass by itself is named, and one quick beside others, or
+    within its own allowance, is not run again."""
+    allowed = next(iter(SLOW_ALLOWED))
+    alone = {"T.S/busy()": (0, SLOW_ALONE - 1), "T.S/slow()": (0, SLOW_ALONE + 1),
+             "T.S/hung()": (None, None), "T.S/red()": (1, 1), "T.S/crashed()": (-6, None),
+             "T.S/untimed()": (0, None)}
+    ran = []
+
+    class StandIn:
+        def tests(self, name):
+            return [*alone, "T.S/quick()", allowed]
+
+        def run(self, name, filters, log, limit):
+            test = next(each for each in self.tests(name) if re.match(filters[0], each))
+            ran.append(test)
+            status, took = alone[test]
+            if took is not None:
+                report_of(log).write_text(
+                    f'<testsuites><testcase classname="T.S" name="{test.split("/")[1]}" '
+                    f'time="{took}" /></testsuites>')
+            return status, limit if status is None else 2, 0
+
+    times = {test.replace("/", "."): SLOW_BESIDE + 1 for test in alone}
+    times["T.S.quick()"] = SLOW_BESIDE - 1
+    times[allowed] = SLOW_ALLOWED[allowed] - 1
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+        found = too_slow(StandIn(), "T", times, Path(folder), 300)
+    wanted = ["T.S.crashed()", "T.S.hung()", "T.S.red()", "T.S.slow()", "T.S.untimed()"]
+    if [test for test, _ in found] != wanted or sorted(ran) != sorted(alone):
+        return [f"self-test: too slow: found {found}, ran {ran}"]
+    return []
 
 
 def shards(tests, count, times=None):
@@ -1149,9 +1213,17 @@ def verify(check, args, root_tree, targets, toolchain):
         # ADR 0014 D95
         ran = all(tests_ran(each) for _, _, each in texts)
         good = not hung and ran and not failed and reports == 0
-        if good:
-            remember(check, digests[name], seconds, name,
-                     times_in(report_of(log) for _, _, log, _ in runs))
+        times = times_in(report_of(log) for _, _, log, _ in runs)
+        # ADR 0014 D149
+        slow = (too_slow(bundles, name, times, logs, TIME_LIMITS[check])
+                if good and check == "tests" and os.environ.get("GITHUB_ACTIONS") == "true" else [])
+        if slow:
+            forget(check, digests[name])
+            ok = False
+            say(f"    FAIL {name}: a test may take {SLOW_ALONE} s alone (ADR 0014 D149): "
+                + "; ".join(f"{test} {what}" for test, what in slow))
+        elif good:
+            remember(check, digests[name], seconds, name, times)
             say(f"    pass {name} in {seconds:.0f} s")
         else:
             forget(check, digests[name])
