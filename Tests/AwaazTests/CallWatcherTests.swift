@@ -824,7 +824,7 @@ import Testing
             var meetingParts = MeetingCoordinator.Parts()
             meetingParts.callTrack = { [call] _ in call }
             meetingParts.youTrack = { _ in FakeTrack() }
-            meetingParts.inputUse = FakeInputUse()
+            meetingParts.inputUse = FakeInputUse(["us.zoom.xos", "com.example.parley"])
             meetingParts.route = { .headphones }
             meetingParts.process = { _ in nil }
             // ADR 0017 D46
