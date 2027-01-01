@@ -262,9 +262,14 @@ func scrollArea(around element: AXUIElement) -> CGRect? {
 
 func wheelIntoView(_ seen: Seen) {
     guard let area = scrollArea(around: seen.element), !area.isEmpty else { return }
-    let inner = area.insetBy(dx: 0, dy: min(24, area.height / 4))
+    let inner = area.insetBy(dx: 0, dy: min(12, area.height / 4))
+    var last = CGFloat.nan
+    var still = 0
     for _ in 0..<80 {
         guard let place = box(of: seen.element), !place.isEmpty, place.midY < inner.minY || place.midY > inner.maxY else { return }
+        still = place.midY == last ? still + 1 : 0
+        last = place.midY
+        if still > 4 { return }
         pointer(.mouseMoved, CGPoint(x: area.midX, y: area.midY))
         let by = Int32(max(-160, min(160, inner.midY - place.midY)))
         CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: by, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
@@ -441,8 +446,18 @@ func answer(_ request: Request) throws -> Request {
     case "wait": return ["ms": try wait(request, from: now())]
     case "time":
         guard let action = request["act"] as? Request, let until = request["until"] as? Request else { throw Refusal(why: "nothing to time") }
-        let began = now()
-        try act(action)
+        var began = now()
+        if action["do"] as? String == "click" {
+            let point = try target(action)
+            pointer(.mouseMoved, point)
+            pause(120)
+            began = now()
+            pointer(.leftMouseDown, point)
+            pause(50)
+            pointer(.leftMouseUp, point)
+        } else {
+            try act(action)
+        }
         return ["ms": try wait(until, from: began)]
     case "usage":
         let counts = try usage(try pid(request))

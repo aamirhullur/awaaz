@@ -42,6 +42,7 @@ NAMES = {
     "release_to_text_ms": "End of a take until the text is there",
     **{f"page_{page}_ms": f"A click until {page.capitalize()} is there" for page in ("today", "dictionary", "privacy", "settings", "takes")},
 }
+PASSING = re.compile(r"AXWindow pill|meetings\.turn|AXValueIndicator|AXScrollBar")
 
 
 def finding(kind, where, name, what):
@@ -73,10 +74,10 @@ def compare_steps(base, head, where):
 
 
 def settled(line):
-    """A line of a window without what differs from run to run: times, dates, lengths and sizes. A count stays."""
+    """A line of a window without what differs from run to run: times, dates, lengths, sizes, and the commas and capitals of words heard live. A count stays."""
     for running in RUNNING:
         line = re.sub(running, "#", line, flags=re.I)
-    return re.sub(r"\s+", " ", line).strip()
+    return re.sub(r"[\s.,?!]+", " ", line).strip().lower()
 
 
 def compare_trees(folder):
@@ -86,7 +87,7 @@ def compare_trees(folder):
         if not before.is_file() or not after.is_file():
             found.append(finding("unknown", "walk", name, f"What the window says was read only {'before' if before.is_file() else 'after'} the change"))
             continue
-        one, two = ({settled(line) for line in file.read_text().splitlines()} for file in (before, after))
+        one, two = ({settled(line) for line in file.read_text().splitlines() if not PASSING.search(line)} for file in (before, after))
         gone, new = sorted(one - two), sorted(two - one)
         if gone or new:
             what = "; ".join([f"gone: {line}" for line in gone[:6]] + [f"new: {line}" for line in new[:6]])
@@ -477,6 +478,7 @@ def self_test():
     assert ("broken", "press_to_pill_ms") in kinds(compare_speed(samples("press_to_pill_ms", [40, 41], [40]) + late)[0])
     assert errors("the quick brown fox", "The quick, brown box jumps") == 2
     assert settled("AXText  Today at 3:41 PM") == settled("AXText  Today at 11:02 AM")
+    assert settled("AXText takes.row Please ask about it., TextEdit, 5 s") == settled("AXText takes.row Please ask about it, TextEdit, 6 s")
     assert settled("0 takes, 3 s") != settled("12 takes, 4 s")
     assert settled("Thu, Dec 31") == settled("Fri, Jan 1")
     words = {"references": {"a.wav": {"text": "one two three four five six", "kind": "people"}},

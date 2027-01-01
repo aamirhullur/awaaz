@@ -607,6 +607,32 @@ def dictation(app):
         time.sleep(6)
         if app.hand("value", **field)["value"] != before:
             raise Failed("something was typed")
+    with app.step("escape-late", "Escape right after the end, while it still writes"):
+        before = app.hand("value", **field)["value"]
+        app.tap("ropt")
+        time.sleep(0.8)
+        run("afplay", app.work / "speech" / "discard.wav")
+        app.wait(20, has="sentence")
+        app.tap("ropt")
+        app.tap("escape")
+        time.sleep(8)
+        app.fact("escape-late", app.hand("value", **field)["value"][len(before):])
+    with app.step("take-overlap", "A take begun while the one before it is still written: both land, in order"):
+        before = app.hand("value", **field)["value"]
+        for sentence in ("ferns", "picnic"):
+            app.tap("ropt")
+            time.sleep(0.8)
+            run("afplay", app.work / "speech" / f"{sentence}.wav")
+            time.sleep(0.6)
+            app.tap("ropt")
+            time.sleep(0.15)
+        until = time.monotonic() + 60
+        while "lake" not in (landed := app.hand("value", **field)["value"][len(before):]) and time.monotonic() < until:
+            time.sleep(0.3)
+        app.fact("take-overlap", landed)
+        has_words(landed, "ferns", "weekend", "picnic", "lake")
+        if landed.index("ferns") > landed.index("picnic"):
+            raise Failed(f"the second is before the first: \"{landed}\"")
     with app.step("take-numbers", "Numbers, dates and money are written as a person writes them"):
         landed, _, _ = app.dictate("numbers", field)
         app.fact("take-numbers", landed)
@@ -699,7 +725,17 @@ def dictionary(app):
         app.tap("up")
         app.tap("return")
         app.wait(5, has="Save")
-        app.tap("escape")
+    with app.step("dictionary-edit", "The open word is changed and kept", sees=True):
+        app.click(id="dictionary.editWord.written")
+        app.tap("cmd+a")
+        app.hand("type", string="Kubernetes Engine")
+        app.tap("return")
+        app.wait(gone=True, id="dictionary.editWord.sheet")
+        app.wait(has="Kubernetes Engine")
+    with app.step("learned-undo", "Undo beside the last learned word takes it out again", sees=True):
+        app.wait(3, has="Learned, 1")
+        app.click(id="dictionary.learnStrip.undo")
+        app.wait(5, has="Learned, 0")
 
 
 def rows(app, id):
@@ -920,6 +956,8 @@ def updated(app):
     app.install()
     with app.step("update-open", "The new version opens the old one's takes, words, meetings and settings", sees=True):
         app.launch("--open", "takes")
+        app.wait(20, id="sidebar.takes")
+        app.page("takes")
         app.wait(20, id="takes.row")
         app.page("dictionary")
         app.wait(has="Kubernetes")
@@ -1107,7 +1145,7 @@ def speed(apps, keep, rounds):
             tried(side, "launch_to_window_ms", lambda: app.hand(
                 "time", act={"do": "launch", "arguments": [str(INSTALLED), "--args", "-ApplePersistenceIgnoreState", "YES", "--open", "takes"]},
                 until={"app": BUNDLE, "window": {"width": 400, "height": 300}, "seconds": 40, "every_ms": 3})["ms"])
-            time.sleep(12)
+            time.sleep(25)
             tried(side, "footprint_mb", lambda: app.hand("usage", app=BUNDLE)["footprint_mb"])
             tried(side, "idle", lambda: {f"idle_{k}": v for k, v in app.hand("idle", app=BUNDLE, seconds=10.0).items() if k != "ok"})
             with contextlib.suppress(Failed):
