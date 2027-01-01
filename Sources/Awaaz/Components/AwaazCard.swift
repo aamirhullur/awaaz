@@ -46,12 +46,13 @@ struct AwaazCard<Content: View, Accessory: View>: View {
 }
 
 struct AwaazCardDivider: View {
+    @Environment(\.displayScale) private var displayScale
     var inset: CGFloat = Brand.Card.rowPadding
 
     var body: some View {
         Rectangle()
             .fill(Brand.Color.separator)
-            .frame(height: Brand.Panel.edgeWidth / 2)
+            .frame(height: max(Brand.Panel.edgeWidth / 2, 1 / displayScale))
             .padding(.leading, inset)
             .accessibilityHidden(true)
     }
