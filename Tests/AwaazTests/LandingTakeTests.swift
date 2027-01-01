@@ -2,13 +2,13 @@ import AppKit
 import AwaazContext
 import AwaazCore
 import AwaazHotkey
-import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazInsert
 
 // ADR 0005 D185
 @MainActor
@@ -825,7 +825,8 @@ import Testing
             }
             #expect(
                 await eventually {
-                    panel.isVisible && cardFrame().contains(rig.preview.carryDoneFrame)
+                    let done = rig.preview.carryDoneFrame
+                    return panel.isVisible && !done.isNull && cardFrame().contains(done)
                 })
             #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(panel.frame) })
             let done = rig.preview.carryDoneFrame

@@ -5,7 +5,6 @@ public struct Snippet: Sendable, Hashable, Codable {
     /// The text inserted in their place, exactly as saved.
     public var text: String
 
-    /// Creates a snippet.
     public init(trigger: String, text: String) {
         self.trigger = trigger
         self.text = text

@@ -9,7 +9,6 @@ public enum Landing: Sendable, Equatable, Codable {
     /// The field clicked while the take was carried.
     case dropped(app: String)
 
-    /// The pill's caption.
     public var caption: String {
         switch self {
         case .pointed: "Pasted where you pointed"

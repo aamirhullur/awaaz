@@ -19,7 +19,7 @@ struct OnboardingKeyCaps: View {
         }
         .animation(Brand.Motion.stateSwap, value: faces)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(recorder.isRecording ? "Recording a new key" : hotkey.keyName)
+        .accessibilityLabel(recorder.isRecording ? "Recording a new key" : hotkey.name)
     }
 }
 

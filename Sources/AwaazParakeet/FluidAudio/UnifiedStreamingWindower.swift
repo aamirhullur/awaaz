@@ -1,95 +1,56 @@
 // Copied from FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
 // Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedStreamingWindower.swift.
 // Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
-// speech synthesis, diarization and a prebuilt Rust library with it. Changes are marked Awaaz;
-// the rest is as upstream.
+// speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: without its reset.
 
-import Foundation
-
-/// Pure window/frame bookkeeping for unified chunked streaming.
-///
-/// Mirrors NeMo's `StreamingBatchedAudioBuffer` inference loop: the first step
-/// waits for chunk+right samples (initial latency), subsequent steps for chunk
-/// samples. Each step encodes the last `windowSamples` ending at the consumed
-/// position and decodes every not-yet-decoded encoder frame while holding back
-/// the right context (re-encoded with more future audio next step).
-///
-/// Streaming-only — the offline batch path uses `UnifiedBatchLayout` instead.
+/// Which samples each streaming encoder run hears and which of its frames are decoded, as NeMo's
+/// `StreamingBatchedAudioBuffer` has it: the first run waits for a chunk and its look-ahead, each
+/// later one for a chunk. A run hears the window ending at the samples consumed, and the frames of
+/// its look-ahead are decoded by the next.
 struct UnifiedStreamingWindower {
     let config: UnifiedConfig
 
-    /// Global samples fed to the encoder so far.
-    private(set) var consumedSamples: Int = 0
-    /// Global encoder frames decoded so far.
-    private(set) var decodedFrames: Int = 0
-    /// Whether the final window (holdback 0) has been emitted. Termination
-    /// must not depend on re-deriving the encoder's exact length formula —
-    /// the final flush is emitted at most once.
-    private(set) var finalFlushEmitted: Bool = false
+    private(set) var consumedSamples = 0
+    private var decodedFrames = 0
+    private var isFlushed = false
 
     struct WindowPlan {
-        /// Global sample range to place in the encoder window (zero-padded to windowSamples).
-        let bufferStart: Int
-        let bufferEnd: Int
-        /// Global encoder frame index of the window start.
-        let bufferStartFrame: Int
-        /// Encoder frames withheld from decoding (right context; 0 on the final window).
+        /// The stream's samples to hear, a whole number of frames in.
+        let samples: Range<Int>
+        /// The look-ahead's frames, 0 on the last window.
         let holdbackFrames: Int
+
+        var startFrame: Int { samples.lowerBound / UnifiedConfig.frameSamples }
     }
 
     init(config: UnifiedConfig) {
         self.config = config
     }
 
-    /// Plans the next encoder window, or returns nil when not enough audio has
-    /// accumulated (or, with `isFinal`, no audio remains).
+    /// The next window of a stream `totalSamples` long so far, nil when it has too little new
+    /// audio. With `isFinal` the last window takes what is left, or hears the end once more to
+    /// decode the look-ahead held back.
     mutating func nextWindow(totalSamples: Int, isFinal: Bool) -> WindowPlan? {
-        guard !finalFlushEmitted else { return nil }
-        let feed =
-            consumedSamples == 0 ? config.chunkSamples + config.rightSamples : config.chunkSamples
-        let newConsumed: Int
-        if consumedSamples + feed <= totalSamples {
-            newConsumed = consumedSamples + feed
-        } else if isFinal && totalSamples > consumedSamples {
-            newConsumed = totalSamples
-        } else if isFinal && totalSamples > 0 && consumedSamples == totalSamples {
-            // Stream ended exactly on a chunk boundary: no new audio to feed,
-            // but the right context held back by the last window still needs
-            // decoding. Re-encode the final window with holdback 0.
-            newConsumed = totalSamples
-        } else {
-            return nil
-        }
-
-        let isLast = isFinal && newConsumed >= totalSamples
-        if isLast { finalFlushEmitted = true }
-        var bufferStart = max(0, newConsumed - config.windowSamples)
-        // Frame-align upward so the buffer never exceeds the window.
-        bufferStart +=
-            (config.frameSamples - bufferStart % config.frameSamples) % config.frameSamples
-        consumedSamples = newConsumed
-
+        guard !isFlushed else { return nil }
+        let lookahead = consumedSamples == 0 ? config.rightFrames : 0
+        let next =
+            consumedSamples + (config.chunkFrames + lookahead) * UnifiedConfig.frameSamples
+        guard next <= totalSamples || isFinal && totalSamples > 0 else { return nil }
+        consumedSamples = min(next, totalSamples)
+        isFlushed = isFinal && consumedSamples == totalSamples
+        let frame = UnifiedConfig.frameSamples
+        let start = max(0, consumedSamples - config.windowSamples)
         return WindowPlan(
-            bufferStart: bufferStart,
-            bufferEnd: newConsumed,
-            bufferStartFrame: bufferStart / config.frameSamples,
-            holdbackFrames: isLast ? 0 : config.rightFrames
-        )
+            samples: ((start + frame - 1) / frame * frame)..<consumedSamples,
+            holdbackFrames: isFlushed ? 0 : config.rightFrames)
     }
 
-    /// Local encoder-frame range to decode for this window, given the
-    /// encoder's reported valid length. Advances the global decode position.
+    /// The frames of `plan`'s run to decode, of the `encoderLength` it gave, nil when none is new.
     mutating func decodeRange(encoderLength: Int, plan: WindowPlan) -> Range<Int>? {
-        let localStart = decodedFrames - plan.bufferStartFrame
-        let localEnd = encoderLength - plan.holdbackFrames
-        guard localEnd > localStart, localStart >= 0 else { return nil }
-        decodedFrames += localEnd - localStart
-        return localStart..<localEnd
-    }
-
-    mutating func reset() {
-        consumedSamples = 0
-        decodedFrames = 0
-        finalFlushEmitted = false
+        let start = decodedFrames - plan.startFrame
+        let end = encoderLength - plan.holdbackFrames
+        guard end > start, start >= 0 else { return nil }
+        decodedFrames += end - start
+        return start..<end
     }
 }

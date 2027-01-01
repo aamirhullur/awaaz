@@ -6,14 +6,9 @@ nonisolated enum WordSnap {
         guard selection.length > 0, let selected = Range(selection, in: text) else {
             return selection
         }
-        var lower = selected.lowerBound
-        var upper = selected.upperBound
-        while lower < upper, text[lower].isWhitespace {
-            lower = text.index(after: lower)
-        }
-        while upper > lower, text[text.index(before: upper)].isWhitespace {
-            upper = text.index(before: upper)
-        }
+        let words = trimmed(selected, in: text)
+        var lower = words.lowerBound
+        var upper = words.upperBound
         guard lower < upper else {
             return NSRange(location: selection.location, length: 0)
         }
@@ -28,6 +23,14 @@ nonisolated enum WordSnap {
             upper = text.index(after: upper)
         }
         return NSRange(lower..<upper, in: text)
+    }
+
+    static func trimmed(
+        _ range: Range<String.Index>, in text: String
+    ) -> Range<String.Index> {
+        let words = text[range].drop(while: \.isWhitespace)
+        let last = words.lastIndex { !$0.isWhitespace }
+        return words.startIndex..<(last.map { words.index(after: $0) } ?? words.startIndex)
     }
 
     private static func isWordCharacter(at index: String.Index, in text: String) -> Bool {

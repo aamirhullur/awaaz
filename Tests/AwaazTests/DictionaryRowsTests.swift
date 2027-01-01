@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct DictionaryRowsTests {
     private let vocabulary = Vocabulary(
@@ -108,21 +108,25 @@ import Testing
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
                 DictionaryRow(heard: "", written: "tech debt"), []
             ),
-            // ADR 0009 D115
-            (
-                DictionaryRow(heard: "grdb", written: "grdb"), nil,
-                [.removeWord("grdb"), .removeReplacement(spoken: "grdb")]
-            ),
-            (
-                DictionaryRow(heard: "tech tips", written: "tech debt"), nil,
-                [.removeReplacement(spoken: "tech tips")]
-            ),
-        ] as [(DictionaryRow?, DictionaryRow?, [DictionaryRows.Edit])])
+        ] as [(DictionaryRow?, DictionaryRow, [DictionaryRows.Edit])])
     func replacementEdits(
-        old: DictionaryRow?, new: DictionaryRow?, expected: [DictionaryRows.Edit]
+        old: DictionaryRow?, new: DictionaryRow, expected: [DictionaryRows.Edit]
     ) throws {
         let stored = old.map { [$0] } ?? []
-        #expect(try DictionaryRows.replacementEdits(from: old, to: new, among: stored) == expected)
+        #expect(
+            try DictionaryRows.edits(.replacement, from: old, to: new, among: stored) == expected)
+    }
+
+    // ADR 0009 D115
+    @Test func removingARowWithMatchingSidesRemovesBothKinds() {
+        #expect(
+            DictionaryRows.removal(
+                of: DictionaryRow(heard: "grdb", written: "grdb"), neverLearn: false)
+                == [.removeWord("grdb"), .removeReplacement(spoken: "grdb")])
+        #expect(
+            DictionaryRows.removal(
+                of: DictionaryRow(heard: "tech tips", written: "tech debt"), neverLearn: false)
+                == [.removeReplacement(spoken: "tech tips")])
     }
 
     @Test func aHeardSideAnotherRowHasIsRefused() {
@@ -136,13 +140,15 @@ import Testing
                 snippets: []))
         let techTips = DictionaryRow(heard: "tech tips", written: "tech debt")
         #expect(throws: DictionaryRows.Taken(heard: "gonna")) {
-            try DictionaryRows.replacementEdits(
-                from: techTips, to: DictionaryRow(heard: " gonna ", written: "tech debt"),
+            try DictionaryRows.edits(
+                .replacement, from: techTips,
+                to: DictionaryRow(heard: " gonna ", written: "tech debt"),
                 among: rows)
         }
         #expect(throws: DictionaryRows.Taken(heard: "GRDB")) {
-            try DictionaryRows.replacementEdits(
-                from: nil, to: DictionaryRow(heard: "GRDB", written: "grdb"), among: rows)
+            try DictionaryRows.edits(
+                .replacement, from: nil, to: DictionaryRow(heard: "GRDB", written: "grdb"),
+                among: rows)
         }
         #expect(
             DictionaryRows.Taken(heard: "gonna").message
@@ -153,8 +159,8 @@ import Testing
         // ADR 0009 D116
         let word = DictionaryRow(heard: "grdb", written: "grdb")
         let replacement = DictionaryRow(heard: "grdb", written: "GRDB")
-        let edits = try DictionaryRows.replacementEdits(
-            from: replacement, to: DictionaryRow(heard: "grdb", written: "GRDB!"),
+        let edits = try DictionaryRows.edits(
+            .replacement, from: replacement, to: DictionaryRow(heard: "grdb", written: "GRDB!"),
             among: [word, replacement])
         #expect(edits == [.setReplacement(spoken: "grdb", written: "GRDB!")])
     }
@@ -185,31 +191,29 @@ import Testing
                 DictionaryRow(heard: "my email", written: "a@b.c"),
                 DictionaryRow(heard: "my email", written: "a@b.c"), []
             ),
-            (
-                DictionaryRow(heard: "my email", written: "a@b.c"), nil,
-                [.removeSnippet(trigger: "my email")]
-            ),
-        ] as [(DictionaryRow?, DictionaryRow?, [DictionaryRows.Edit])])
+        ] as [(DictionaryRow?, DictionaryRow, [DictionaryRows.Edit])])
     func snippetEdits(
-        old: DictionaryRow?, new: DictionaryRow?, expected: [DictionaryRows.Edit]
+        old: DictionaryRow?, new: DictionaryRow, expected: [DictionaryRows.Edit]
     )
         throws
     {
         let stored = old.map { [$0] } ?? []
-        #expect(try DictionaryRows.snippetEdits(from: old, to: new, among: stored) == expected)
+        #expect(try DictionaryRows.edits(.snippet, from: old, to: new, among: stored) == expected)
     }
 
     @Test func aSayAnotherSnippetHasIsRefused() {
         let rows = DictionaryRows.snippets(from: vocabulary)
         #expect(throws: DictionaryRows.Taken(heard: "my email")) {
-            try DictionaryRows.snippetEdits(
+            try DictionaryRows.edits(
+                .snippet,
                 from: DictionaryRow(heard: "meeting link", written: "https://meet.example/name"),
                 to: DictionaryRow(heard: "my email", written: "https://meet.example/name"),
                 among: rows)
         }
         #expect(throws: DictionaryRows.Taken(heard: "my email")) {
-            try DictionaryRows.snippetEdits(
-                from: nil, to: DictionaryRow(heard: "my email", written: "x@y.z"), among: rows)
+            try DictionaryRows.edits(
+                .snippet, from: nil, to: DictionaryRow(heard: "my email", written: "x@y.z"),
+                among: rows)
         }
     }
 
@@ -310,14 +314,14 @@ import Testing
         #expect(fromFix.hasPrefix("Learned in Tern Pad, today "))
         #expect(Self.source(rows[1]) == nil)
         #expect(Self.source(rows[2])?.hasPrefix("Added by you, today ") == true)
-        #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TROX"])
+        #expect(rows.filter(\.isLearned).map(\.heard) == ["5TROX"])
         #expect(rows.map(DictionaryRows.fired) == [nil, nil, nil])
         // ADR 0009 D118
         #expect(
-            try DictionaryRows.replacementEdits(from: rows[0], to: nil, among: rows)
+            DictionaryRows.removal(of: rows[0], neverLearn: rows[0].isLearned)
                 == [.removeLearnedWord("5TROX"), .removeLearned(spoken: "5TROX")])
         #expect(
-            try DictionaryRows.replacementEdits(from: rows[2], to: nil, among: rows)
+            DictionaryRows.removal(of: rows[2], neverLearn: rows[2].isLearned)
                 == [.removeWord("aevon"), .removeReplacement(spoken: "aevon")])
     }
 
@@ -332,10 +336,7 @@ import Testing
     @Test func learnedShowsOnlyTheLearnedRows() {
         let word = DictionaryRow(heard: "GRDB", written: "GRDB")
         let rows = [Self.learned, Self.typed, word]
-        #expect(rows.filter(DictionaryRows.Tab.all.includes) == rows)
-        #expect(rows.filter(DictionaryRows.Tab.learned.includes) == [Self.learned])
-        #expect(rows.filter(DictionaryRows.Tab.snippets.includes).isEmpty)
-        #expect(rows.filter(DictionaryRows.Tab.neverLearn.includes).isEmpty)
+        #expect(rows.filter(\.isLearned) == [Self.learned])
         #expect(
             DictionaryRows.Tab.allCases.map(\.title)
                 == ["All", "Learned", "Snippets", "Never learn"])
@@ -350,24 +351,22 @@ import Testing
             NeverLearnPair(heard: "Etme", written: "Etma", reason: .removed),
         ]
         func counts(_ query: String) -> [Int] {
-            DictionaryRows.Tab.allCases.map {
-                DictionaryRows.count(
-                    of: $0, replacements: replacements, snippets: snippets,
-                    neverLearn: neverLearn, query: query)
-            }
+            let listing = DictionaryListing.make(
+                replacements: replacements, snippets: snippets, neverLearn: neverLearn, tab: .all,
+                filter: .all, sort: .name, query: query)
+            return DictionaryRows.Tab.allCases.map { listing.counts[$0] ?? -1 }
         }
         #expect(counts("") == [3, 1, 2, 2])
         #expect(counts("etme") == [1, 1, 0, 1])
         #expect(counts("name") == [0, 0, 2, 0])
     }
 
-    @Test func removingALearnedRowPutsItsPairOnNeverLearn() throws {
-        let rows = [Self.learned, Self.typed]
+    @Test func removingALearnedRowPutsItsPairOnNeverLearn() {
         #expect(
-            try DictionaryRows.replacementEdits(from: Self.learned, to: nil, among: rows)
+            DictionaryRows.removal(of: Self.learned, neverLearn: Self.learned.isLearned)
                 == [.removeLearned(spoken: "Etme")])
         #expect(
-            try DictionaryRows.replacementEdits(from: Self.typed, to: nil, among: rows)
+            DictionaryRows.removal(of: Self.typed, neverLearn: Self.typed.isLearned)
                 == [.removeReplacement(spoken: "tech tips")])
     }
 
@@ -375,12 +374,14 @@ import Testing
         let rows = [Self.learned, Self.typed]
         // ADR 0009 D119
         #expect(
-            try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Etme", written: "Aetme Inc"),
+            try DictionaryRows.edits(
+                .replacement, from: Self.learned,
+                to: DictionaryRow(heard: "Etme", written: "Aetme Inc"),
                 among: rows) == [.setReplacement(spoken: "Etme", written: "Aetme Inc")])
         #expect(
-            try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Etma", written: "Aetme"),
+            try DictionaryRows.edits(
+                .replacement, from: Self.learned,
+                to: DictionaryRow(heard: "Etma", written: "Aetme"),
                 among: rows)
                 == [
                     .removeReplacement(spoken: "Etme"),
@@ -388,8 +389,9 @@ import Testing
                 ])
         // ADR 0009 D120
         #expect(
-            try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Etme", written: " Aetme "),
+            try DictionaryRows.edits(
+                .replacement, from: Self.learned,
+                to: DictionaryRow(heard: "Etme", written: " Aetme "),
                 among: rows) == [])
     }
 
@@ -412,7 +414,7 @@ import Testing
             try #require(rows().first { $0.heard == heard })
         }
 
-        model.apply(try DictionaryRows.replacementEdits(from: row("etme"), to: nil, among: rows()))
+        model.apply(try DictionaryRows.removal(of: row("etme"), neverLearn: true))
         #expect(model.vocabulary.neverLearn.map(\.heard) == ["etme"])
         #expect(model.health.removed == 1)
         #expect(
@@ -422,19 +424,19 @@ import Testing
             ).hasPrefix("Removed, today"))
 
         model.apply(
-            try DictionaryRows.replacementEdits(
-                from: row("post grass"),
+            try DictionaryRows.edits(
+                .replacement, from: row("post grass"),
                 to: DictionaryRow(heard: "post grass", written: "PostgreSQL"),
                 among: rows()))
         #expect(try row("post grass").history?.origin == .typed)
         #expect(try row("post grass").written == "PostgreSQL")
 
         // ADR 0009 D121
-        model.removeAllLearned()
+        model.apply([.removeAllLearned])
         #expect(rows().map(\.heard) == ["post grass", "sequel"])
         #expect(model.vocabulary.neverLearn.map(\.heard) == ["etme"])
 
-        model.removeNeverLearn(try #require(model.vocabulary.neverLearn.first))
+        model.apply([.removeNeverLearn(try #require(model.vocabulary.neverLearn.first))])
         #expect(model.vocabulary.neverLearn.isEmpty)
         #expect(model.error == nil)
     }

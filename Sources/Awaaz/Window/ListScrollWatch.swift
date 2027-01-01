@@ -7,9 +7,7 @@ struct ListScrollWatch: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ListTableProbe {
         let watcher = context.coordinator
-        let probe = ListTableProbe()
-        probe.found = { table in watcher.watch(table) }
-        return probe
+        return ListTableProbe { watcher.watch($0) }
     }
 
     func updateNSView(_ view: ListTableProbe, context: Context) {
@@ -25,7 +23,7 @@ struct ListScrollWatch: NSViewRepresentable {
         var scrolled: () -> Void
         private weak var table: NSTableView?
         private var origin = CGPoint.zero
-        private var observers: [any NSObjectProtocol] = []
+        private let notices = Notices()
         private var keys: Any?
         private var navigatingByKey = false
 
@@ -40,20 +38,15 @@ struct ListScrollWatch: NSViewRepresentable {
             let clip = scroll.contentView
             origin = clip.bounds.origin
             clip.postsBoundsChangedNotifications = true
-            observers = [
-                observe(NSScrollView.didLiveScrollNotification, on: scroll),
-                observe(NSView.boundsDidChangeNotification, on: clip),
-            ]
+            notices.hear(NSScrollView.didLiveScrollNotification, of: scroll) { [weak self] in
+                self?.scrolled()
+            }
+            notices.hear(NSView.boundsDidChangeNotification, of: clip) { [weak self] in
+                self?.moved()
+            }
             keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 self?.beginKeyboardScroll(event)
                 return event
-            }
-        }
-
-        private func observe(_ name: Notification.Name, on view: NSView) -> any NSObjectProtocol {
-            NotificationCenter.default.addObserver(forName: name, object: view, queue: nil) {
-                [weak self] _ in
-                MainActor.assumeIsolated { self?.changed(name) }
             }
         }
 
@@ -73,11 +66,7 @@ struct ListScrollWatch: NSViewRepresentable {
             NSPageDownFunctionKey, NSHomeFunctionKey, NSEndFunctionKey,
         ]
 
-        private func changed(_ name: Notification.Name) {
-            if name == NSScrollView.didLiveScrollNotification {
-                scrolled()
-                return
-            }
+        private func moved() {
             guard let clip = table?.enclosingScrollView?.contentView, clip.bounds.origin != origin
             else { return }
             let clamped = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size))
@@ -88,10 +77,7 @@ struct ListScrollWatch: NSViewRepresentable {
         }
 
         private func stop() {
-            for observer in observers {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            observers = []
+            notices.stop()
             if let keys { NSEvent.removeMonitor(keys) }
             keys = nil
             navigatingByKey = false

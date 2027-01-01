@@ -47,7 +47,6 @@ struct SpeakerSuggestionButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        let wash = Brand.Meetings.nameWash
         Button(action: suggestion.accept) {
             HStack(spacing: 0) {
                 CappedWidth(cap: Brand.Meetings.suggestionWidth) {
@@ -61,11 +60,7 @@ struct SpeakerSuggestionButton: View {
                     .foregroundStyle(Brand.Color.accent)
                 }
                 .background {
-                    RoundedRectangle(
-                        cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
-                    )
-                    .fill(isHovered ? Brand.Color.hover : Color.clear)
-                    .padding(.horizontal, -wash)
+                    NameWash(color: isHovered ? Brand.Color.hover : .clear)
                 }
                 if !trailing.isEmpty {
                     Text(trailing)
@@ -75,7 +70,7 @@ struct SpeakerSuggestionButton: View {
         .buttonStyle(SpeakerSuggestionStyle())
         .onHover { isHovered = $0 }
         .animation(Brand.Motion.fade, value: isHovered)
-        .padding(.leading, 2 * wash + Brand.Spacing.sm)
+        .padding(.leading, 2 * Brand.Meetings.nameWash + Brand.Spacing.sm)
         .help("\(suggestion.why) Click to name \(speaker) as \(suggestion.name).")
         .accessibilityLabel("Name \(speaker) as \(suggestion.name)")
         .accessibilityHint(suggestion.why)

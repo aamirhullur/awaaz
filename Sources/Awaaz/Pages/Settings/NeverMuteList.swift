@@ -74,32 +74,20 @@ struct NeverMuteList: View {
 
     private func row(_ app: AwaazCore.Settings.MuteException) -> some View {
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)
-        return HStack(spacing: Brand.Spacing.md) {
+        let note = Self.note(
+            for: app.bundleID, installed: installed != nil,
+            isBrowser: browsers.contains(app.bundleID))
+        return AppRow(name: app.name, note: note) {
             SmallAppIcon(image: installed == nil ? nil : icons.icon(for: app.bundleID))
-            VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
-                Text(app.name)
-                    .font(Brand.Card.rowTitle)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                if let note = Self.note(
-                    for: app.bundleID, installed: installed != nil,
-                    isBrowser: browsers.contains(app.bundleID))
-                {
-                    Text(note)
-                        .font(Brand.Card.rowDetail)
-                        .foregroundStyle(Brand.Color.textTertiary)
-                }
+        } trailing: {
+            Button("Remove", systemImage: Brand.Symbol.removeRow) {
+                appState.settings.neverMute.removeAll { $0.bundleID == app.bundleID }
             }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Remove", systemImage: Brand.Symbol.removeRow) { remove(app.bundleID) }
-                .buttonStyle(.awaazIcon)
-                .help("Remove \(app.name), so it is muted too")
-                .accessibilityLabel("Remove \(app.name) exception")
-                .accessibilityIdentifier("settings.microphone.neverMute.\(app.bundleID).remove")
+            .buttonStyle(.awaazIcon)
+            .help("Remove \(app.name), so it is muted too")
+            .accessibilityLabel("Remove \(app.name) exception")
+            .accessibilityIdentifier("settings.microphone.neverMute.\(app.bundleID).remove")
         }
-        .padding(.horizontal, Brand.Card.rowPadding)
-        .padding(.vertical, Brand.Card.rowVerticalPadding)
-        .accessibilityElement(children: .contain)
     }
 
     static func note(for bundleID: String, installed: Bool, isBrowser: Bool) -> String? {
@@ -117,9 +105,5 @@ struct NeverMuteList: View {
         }
         appState.settings.neverMute.append(
             AwaazCore.Settings.MuteException(bundleID: bundleID, name: name))
-    }
-
-    private func remove(_ bundleID: String) {
-        appState.settings.neverMute.removeAll { $0.bundleID == bundleID }
     }
 }

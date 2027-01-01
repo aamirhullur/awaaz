@@ -1,7 +1,6 @@
 import AppKit
 import AwaazCore
 import AwaazHotkey
-import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
 import AwaazWriting
@@ -10,6 +9,7 @@ import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazInsert
 
 // ADR 0009 D124
 @Suite(.serialized) struct TakeCoordinatorLearningTests {
@@ -205,10 +205,30 @@ import Testing
             #expect(!notice.showsKeys)
             #expect(await !rig.coordinator.learning.undoKeyPressed())
             rig.preview.noticeActionFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
-            #expect(rig.preview.tapNotice(at: CGPoint(x: 5, y: 5)))
+            #expect(rig.preview.tap(at: CGPoint(x: 5, y: 5)))
             #expect(rig.records.isEmpty)
             #expect(try rig.store.neverLearnPairs().map(\.heard) == ["etme"])
             #expect(rig.notice?.caption == "Removed from your dictionary")
+        }
+    }
+
+    // ADR 0009 D177
+    @Test func aRuleChangedBackOnceNoLongerFeedsTheMatcher() async throws {
+        try await withRig(setUp: { store in
+            try store.learnReplacement(
+                Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
+        }) { rig in
+            @MainActor func matcherRules() -> [Replacement] {
+                rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+            }
+            #expect(await eventually { !matcherRules().isEmpty })
+            try await speak(rig)
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+            rig.watcher?.deliver(try fixed(rig, to: Self.etme))
+            await rig.coordinator.learning.weighed()
+            #expect(rig.records.first?.timesReverted == 1)
+            #expect(await eventually { matcherRules().isEmpty })
+            #expect(rig.vocabulary.vocabulary.learned == ["etme"])
         }
     }
 

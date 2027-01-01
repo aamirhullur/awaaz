@@ -3,10 +3,7 @@ import Foundation
 // ADR 0019 D3
 struct CutTokenizer: Sendable {
     enum TokenizerError: Error, Equatable {
-        case unreadable(String)
         case unsupported(String)
-        case missingByte
-        case missingSpecialToken(String)
     }
 
     struct Line: Equatable, Sendable {
@@ -16,16 +13,9 @@ struct CutTokenizer: Sendable {
 
     private struct File: Decodable {
         let addedTokens: [AddedToken]?
-        let normalizer: Typed?
-        let preTokenizer: PreTokenizer?
+        let normalizer: Step?
+        let preTokenizer: Step?
         let model: Model
-
-        enum CodingKeys: String, CodingKey {
-            case addedTokens = "added_tokens"
-            case normalizer
-            case preTokenizer = "pre_tokenizer"
-            case model
-        }
     }
 
     private struct AddedToken: Decodable {
@@ -33,20 +23,10 @@ struct CutTokenizer: Sendable {
         let content: String
     }
 
-    private struct Typed: Decodable {
-        let type: String
-    }
-
-    private struct PreTokenizer: Decodable {
+    private struct Step: Decodable {
         let type: String
         let addPrefixSpace: Bool?
         let useRegex: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case addPrefixSpace = "add_prefix_space"
-            case useRegex = "use_regex"
-        }
     }
 
     private struct Model: Decodable {
@@ -55,26 +35,17 @@ struct CutTokenizer: Sendable {
         let merges: [Merge]
     }
 
-    private enum Merge: Decodable {
-        case pair(String, String)
-        case joined(String)
+    private struct Merge: Decodable {
+        let sides: [String]
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             if let pair = try? container.decode([String].self), pair.count == 2 {
-                self = .pair(pair[0], pair[1])
+                sides = pair
             } else {
-                self = .joined(try container.decode(String.self))
-            }
-        }
-
-        var sides: (String, String)? {
-            switch self {
-            case .pair(let left, let right):
-                return (left, right)
-            case .joined(let joined):
-                guard let space = joined.firstIndex(of: " ") else { return nil }
-                return (String(joined[..<space]), String(joined[joined.index(after: space)...]))
+                sides = try container.decode(String.self)
+                    .split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+                    .map(String.init)
             }
         }
     }
@@ -107,12 +78,9 @@ struct CutTokenizer: Sendable {
     let sep: Int32
 
     init(json data: Data) throws {
-        let file: File
-        do {
-            file = try JSONDecoder().decode(File.self, from: data)
-        } catch {
-            throw TokenizerError.unreadable(String(describing: error))
-        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let file = try decoder.decode(File.self, from: data)
         guard file.model.type == "BPE" else { throw TokenizerError.unsupported("model") }
         if let normalizer = file.normalizer, normalizer.type != "NFC" {
             throw TokenizerError.unsupported("normalizer")
@@ -125,21 +93,21 @@ struct CutTokenizer: Sendable {
         // ADR 0019 D3
         let byteIDs = Self.byteCharacters.map { vocab[String($0)] }
         for byte in 0..<256 where byteIDs[byte] == nil && Self.inUTF8(byte) {
-            throw TokenizerError.missingByte
+            throw TokenizerError.unsupported("vocabulary")
         }
         var merges: [UInt64: Merged] = [:]
         merges.reserveCapacity(file.model.merges.count)
         for (rank, merge) in file.model.merges.enumerated() {
-            guard let (left, right) = merge.sides, let leftID = vocab[left],
-                let rightID = vocab[right], let id = vocab[left + right]
+            guard merge.sides.count == 2, let left = vocab[merge.sides[0]],
+                let right = vocab[merge.sides[1]], let id = vocab[merge.sides.joined()]
             else { continue }
-            let key = Self.key(leftID, rightID)
+            let key = Self.key(left, right)
             if merges[key] == nil { merges[key] = Merged(rank: rank, id: id) }
         }
         let added = file.addedTokens ?? []
         func special(_ name: String) throws -> Int32 {
             guard let token = added.first(where: { $0.content == name }) else {
-                throw TokenizerError.missingSpecialToken(name)
+                throw TokenizerError.unsupported(name)
             }
             return token.id
         }
@@ -181,14 +149,11 @@ struct CutTokenizer: Sendable {
         var rest = Substring((spaced ? " " : "") + word.precomposedStringWithCanonicalMapping)
         var ids: [Int32] = []
         while rest.utf8.contains(where: addedStarts.contains) {
-            var best: (range: Range<Substring.Index>, id: Int32)?
-            for (content, id) in addedTokens {
-                guard let range = rest.range(of: content) else { continue }
-                if best.map({ range.lowerBound < $0.range.lowerBound }) ?? true {
-                    best = (range, id)
-                }
+            let matches = addedTokens.compactMap { content, id in
+                rest.range(of: content).map { (range: $0, id: id) }
             }
-            guard let match = best else { break }
+            guard let match = matches.min(by: { $0.range.lowerBound < $1.range.lowerBound })
+            else { break }
             encodeText(rest[..<match.range.lowerBound], into: &ids)
             ids.append(match.id)
             rest = rest[match.range.upperBound...]

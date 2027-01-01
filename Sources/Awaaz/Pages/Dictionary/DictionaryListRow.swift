@@ -8,14 +8,19 @@ struct DictionaryListRow: View, Equatable {
         var emphasized = false
     }
 
-    let heard: String?
-    let written: String
-    let trailing: Trailing?
+    struct Line: Equatable {
+        let key: String
+        let heard: String?
+        let written: String
+        var trailing: Trailing?
+        var removalTitle = "Remove"
+        let removalHelp: String
+    }
+
+    let line: Line
     let showsTrailing: Bool
     let isSelected: Bool
     let identifier: String
-    let removalTitle: String
-    let removalHelp: String
     let select: () -> Void
     let edit: (() -> Void)?
     let remove: () -> Void
@@ -23,18 +28,17 @@ struct DictionaryListRow: View, Equatable {
     @State private var isHovered = false
 
     static func == (lhs: DictionaryListRow, rhs: DictionaryListRow) -> Bool {
-        lhs.heard == rhs.heard && lhs.written == rhs.written && lhs.trailing == rhs.trailing
-            && lhs.showsTrailing == rhs.showsTrailing && lhs.isSelected == rhs.isSelected
-            && lhs.identifier == rhs.identifier && lhs.removalTitle == rhs.removalTitle
-            && lhs.removalHelp == rhs.removalHelp && (lhs.edit == nil) == (rhs.edit == nil)
+        lhs.line == rhs.line && lhs.showsTrailing == rhs.showsTrailing
+            && lhs.isSelected == rhs.isSelected && lhs.identifier == rhs.identifier
+            && (lhs.edit == nil) == (rhs.edit == nil)
     }
 
     var body: some View {
-        let shows = isSelected || isHovered
+        let trailing = line.trailing
         VStack(spacing: 0) {
             AwaazCardDivider(inset: 0)
             DictionaryCells(showsTrailing: showsTrailing) {
-                if let heard {
+                if let heard = line.heard {
                     DictionaryMark(text: heard, side: .heard)
                 } else {
                     Text("Any spelling")
@@ -42,7 +46,7 @@ struct DictionaryListRow: View, Equatable {
                         .lineLimit(1)
                 }
             } written: {
-                DictionaryMark(text: written, side: .written)
+                DictionaryMark(text: line.written, side: .written)
             } trailing: {
                 Text(trailing?.text ?? "")
                     .font(Brand.Font.historyMeta)
@@ -54,16 +58,18 @@ struct DictionaryListRow: View, Equatable {
                     .help(trailing?.help ?? trailing?.text ?? "")
             } actions: {
                 // ADR 0011 D208
-                if shows {
+                if isSelected || isHovered {
                     HStack(spacing: 0) {
                         if let edit {
                             Button("Edit", systemImage: Brand.Symbol.edit, action: edit)
                                 .help("Edit")
                                 .accessibilityIdentifier("\(identifier).edit")
                         }
-                        Button(removalTitle, systemImage: Brand.Symbol.removeRow, action: remove)
-                            .help(removalHelp)
-                            .accessibilityIdentifier("\(identifier).remove")
+                        Button(
+                            line.removalTitle, systemImage: Brand.Symbol.removeRow, action: remove
+                        )
+                        .help(line.removalHelp)
+                        .accessibilityIdentifier("\(identifier).remove")
                     }
                     .buttonStyle(.awaazIcon)
                 } else {
@@ -74,7 +80,10 @@ struct DictionaryListRow: View, Equatable {
             .font(Brand.Font.settingsBody)
             .padding(.vertical, Brand.Spacing.xs)
             .frame(minHeight: Brand.Window.dictionaryRowHeight)
-            .background(AwaazRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .background {
+                Rectangle().fill(
+                    isSelected ? Brand.Color.selection : isHovered ? Brand.Color.hover : .clear)
+            }
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
             .onTapGesture(perform: select)
@@ -87,7 +96,7 @@ struct DictionaryListRow: View, Equatable {
                 if let edit {
                     Button("Edit...", action: edit)
                 }
-                Button(removalTitle, action: remove)
+                Button(line.removalTitle, action: remove)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
@@ -96,15 +105,15 @@ struct DictionaryListRow: View, Equatable {
                 if let edit {
                     Button("Edit", action: edit)
                 }
-                Button(removalTitle, action: remove)
+                Button(line.removalTitle, action: remove)
             }
             .accessibilityIdentifier(identifier)
         }
     }
 
     private var label: String {
-        let base = "\(heard ?? "Any spelling"), written as \(written)"
-        guard let text = trailing?.text, !text.isEmpty else { return base }
+        let base = "\(line.heard ?? "Any spelling"), written as \(line.written)"
+        guard let text = line.trailing?.text, !text.isEmpty else { return base }
         return "\(base). \(text)"
     }
 }

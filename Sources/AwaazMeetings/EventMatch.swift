@@ -28,7 +28,7 @@ public enum EventMatch {
         var ranked: [(key: Occurrence, event: CalendarEvent, rank: Rank)] = []
         for (key, event) in kept
         where canBe(event, recordingAt: start, in: bundleID, isBrowser: isBrowser, lead: lead) {
-            let rank = rank(event, recordingAt: start)
+            let rank = Rank(event, recordingAt: start)
             let hiding = running.filter {
                 event.start > start && ($0.youAccepted || !event.youAccepted)
             }
@@ -131,25 +131,20 @@ public enum EventMatch {
     }
 
     private struct Rank: Comparable {
-        let isLinked: Bool
-        let isAccepted: Bool
+        let tier: Int
         let distance: TimeInterval
 
+        init(_ event: CalendarEvent, recordingAt start: Date) {
+            tier = (event.services.isEmpty ? 2 : 0) + (event.youAccepted ? 0 : 1)
+            distance = abs(event.start.timeIntervalSince(start))
+        }
+
         static func < (first: Rank, second: Rank) -> Bool {
-            if first.isLinked != second.isLinked { return first.isLinked }
-            if first.isAccepted != second.isAccepted { return first.isAccepted }
-            return first.distance < second.distance
+            (first.tier, first.distance) < (second.tier, second.distance)
         }
 
         func ties(_ other: Rank) -> Bool {
-            isLinked == other.isLinked && isAccepted == other.isAccepted
-                && abs(distance - other.distance) <= EventMatch.sameStart
+            tier == other.tier && abs(distance - other.distance) <= EventMatch.sameStart
         }
-    }
-
-    private static func rank(_ event: CalendarEvent, recordingAt start: Date) -> Rank {
-        Rank(
-            isLinked: !event.services.isEmpty, isAccepted: event.youAccepted,
-            distance: abs(event.start.timeIntervalSince(start)))
     }
 }

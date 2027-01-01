@@ -12,13 +12,9 @@ public struct GeneralPasteboardWriter: PasteboardWriting {
         let items = NSPasteboard.general.pasteboardItems ?? []
         return PasteboardContents(
             items: items.map { item in
-                var types: [String: Data] = [:]
-                for type in item.types {
-                    if let data = item.data(forType: type) {
-                        types[type.rawValue] = data
-                    }
+                item.types.reduce(into: [String: Data]()) {
+                    $0[$1.rawValue] = item.data(forType: $1)
                 }
-                return types
             })
     }
 

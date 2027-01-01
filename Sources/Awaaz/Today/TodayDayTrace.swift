@@ -54,7 +54,7 @@ struct TodayDayTrace: View {
             ? Brand.Color.missed : isPicked ? Brand.Color.accent : Brand.Color.listening
         let style = StrokeStyle(
             lineWidth: isPicked ? Brand.Today.burstHighlightStroke : Brand.Panel.traceStroke,
-            lineCap: .round, lineJoin: .round, dash: !row.didNotLand ? [] : Brand.Today.burstDash)
+            lineCap: .round, lineJoin: .round, dash: row.didNotLand ? Brand.Today.burstDash : [])
         let levels = row.levels
         let center = min(
             max(summary.span.fraction(of: row.startedAt) * width, size.width / 2),

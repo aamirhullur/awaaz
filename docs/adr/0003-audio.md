@@ -8,7 +8,7 @@ Context: How AwaazAudio opens the microphone, follows devices, bridges a Bluetoo
 
 ### D1. Bridge: Mac mic covers a Bluetooth start
 
-Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.bridged)
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneLabel)
 
 How much of the start the Mac's microphone carried for a Bluetooth headset; nil when no bridge ran.
 
@@ -102,11 +102,11 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator capture stop)
 
 A take that opened a microphone of its own hands it back to the ready one, which stays open a while for the next take.
 
-### D19. A failed conversion drops all samples
+### D19. A take keeps the samples the capture delivers
 
-Where: `Sources/Awaaz/Take/TakeSamples.swift` (TakeSamples)
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.samples(of:)), `Tests/AwaazAudioTests/FormatConverterTests.swift` (FormatConverterTests.aBufferAlreadyInTheTakesFormatIsUnchanged)
 
-A take's samples at `SpeechAudio.sampleRate`, mono Float32, converted from whatever the capture or the replayed file delivers. A conversion that fails drops them all, rather than keep part of a take.
+A take's samples at `SpeechAudio.sampleRate`, mono Float32. Every buffer the capture delivers is already in that format (D157), so its samples are kept as they are. They used to go through a second converter from that format to itself, which a test shows changes no sample. A replayed file is converted from its own format, and a conversion that fails fails the read, rather than keep part of a take.
 
 ### D20. Device listener typed as one block
 
@@ -116,7 +116,7 @@ Typed as a block so the same object is handed to add and remove. The initial dev
 
 ### D21. HAL string comes back retained
 
-Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices)
+Where: `Sources/AwaazAudio/AudioProperty.swift` (AudioProperty.string)
 
 The HAL hands back a +1 reference, so take it retained.
 
@@ -188,7 +188,7 @@ The bridge already covered the start of the real audio: the headset resumes wher
 
 ### D33. Failed slice drops the part, not the whole
 
-Where: `Sources/AwaazAudio/BridgeHandover.swift` (BridgeHandover.slice)
+Where: `Sources/AwaazAudio/CapturedBuffer.swift` (CapturedBuffer.slice)
 
 `count` frames of `captured` from `offset`: the buffer itself when that is all of it, nil when it is nothing. A copy that cannot be made drops the part, logged: sending the whole buffer instead would play its cut part twice.
 
@@ -460,7 +460,7 @@ The microphone kept open between takes and what it heard last.
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (ring)
 
-The last `ringSeconds` heard, oldest first, while no take is on it.
+The last `ring` heard, oldest first, while no take is on it.
 
 ### D80. Backlog queues behind pre-roll
 
@@ -512,7 +512,7 @@ Starts a take whose key went down at host time `pressed`, with the ready microph
 
 ### D88. Bridge starts before the headset
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.start)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.openInput)
 
 The bridge starts first: the Mac's microphone delivers within about 50 ms while the headset is still switching profiles.
 
@@ -548,13 +548,13 @@ A ready microphone that stopped on its own with no take on it: a new rate opens 
 
 ### D94. Bridge failure falls back to headset
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (startBridge)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (openInput)
 
 Starts the Mac's microphone for a Bluetooth take, or nil when it fails, in which case the take runs on the headset alone.
 
 ### D95. An input opened during a take races the take's end
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (openAside)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (openAside, aside)
 
 Opens an input of a running take (the headset of a bridged one, or a microphone at its new rate) away from the capture's queue, so a release never waits for a device to open, and hands it to the take, or stops it again if the take ended meanwhile. One that does not start counts as lost (D225): a bridged take stays on the bridge.
 
@@ -1288,7 +1288,7 @@ The check rests on one assumption: with the grant off, a tap on awaaz's own proc
 
 ### D219. The watch reads every process again on each signal an input start can raise
 
-Where: `Sources/AwaazAudio/InputUse.swift` (HAL, InputWatch.signals(of:devices:)), `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.inputIDs(), AudioDevices.isRunningSomewhere(_:)), `Tests/AwaazAudioTests/FakeHAL.swift` (FakeHAL), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.anAppListedBeforeTheWatchIsHeardTakingTheMicrophoneLater, InputUseTests.aMicrophoneThatAppearsIsHeardWhenAnAppStartsIt, InputUseTests.aWatchThatEndsLeavesNoListener)
+Where: `Sources/AwaazAudio/InputUse.swift` (HAL, InputWatch.signals(of:devices:)), `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.inputIDs()), `Tests/AwaazAudioTests/FakeHAL.swift` (FakeHAL), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.anAppListedBeforeTheWatchIsHeardTakingTheMicrophoneLater, InputUseTests.aMicrophoneThatAppearsIsHeardWhenAnAppStartsIt, InputUseTests.aWatchThatEndsLeavesNoListener)
 
 On 2026-12-09, in a Google Meet call in a Chromium-based browser on macOS 27.0.1, the watch said nothing for about five minutes. The browser's audio helper had been a listed HAL process since long before Awaaz launched; it started its input, a read of the HAL showed its `kAudioProcessPropertyIsRunningInput` at 1, and Control Center showed the browser on the microphone, yet no listener call came until an unrelated new audio client changed the process list. A report on Apple's developer forums (thread 770348, macOS 15) says the same: listeners on a process's IsRunningInput and IsRunningOutput are never called, while listeners on its `kAudioProcessPropertyIsRunning` and `kAudioProcessPropertyDevices` are. So the watch now reads every process again on any of: the process list; the device list; each process's IsRunningInput (kept from before, in case a macOS calls it), IsRunning, and device list in any scope (registered with the wildcard scope, so a notice for the input, output or global list reaches it); and each input device's `kAudioDevicePropertyDeviceIsRunningSomewhere`.
 

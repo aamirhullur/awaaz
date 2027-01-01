@@ -1,4 +1,5 @@
 import AVFoundation
+import AwaazAudio
 import AwaazCore
 import AwaazStore
 import Foundation
@@ -8,6 +9,14 @@ nonisolated struct E2EFixture: Sendable {
     struct App: Sendable, Equatable {
         let name: String
         let bundleID: String
+
+        func call(
+            _ id: UUID, from start: Date, to end: Date?, title: String? = nil
+        ) -> MeetingRecord {
+            MeetingRecord(
+                id: id, startedAt: start, endedAt: end, title: title, appBundleID: bundleID,
+                appName: name, state: end == nil ? .interrupted : .ready, locale: "en_US")
+        }
     }
 
     static let notes = App(name: "Notes", bundleID: "com.apple.Notes")
@@ -17,19 +26,22 @@ nonisolated struct E2EFixture: Sendable {
     // ADR 0013 D455
     static let asksNamesFlag = "--e2e-asks-names"
 
-    static let missedTodayID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000004")!
-    static let audioTakeID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000006")!
+    private static func fixedID(_ group: Int, _ number: Int) -> UUID {
+        UUID(uuidString: String(format: "E2E00000-0000-4000-%04x-%012d", group, number))!
+    }
+
+    static let missedTodayID = fixedID(0x8000, 4)
+    static let audioTakeID = fixedID(0x8000, 6)
     static let missedTodayText = "Paste this sentence back where it belongs."
     static let safari = App(name: "Safari", bundleID: "com.apple.Safari")
     static let faceTime = App(name: "FaceTime", bundleID: "com.apple.FaceTime")
-    static let namedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000001")!
-    static let unsortedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000002")!
-    static let interruptedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000003")!
-    static let askingMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000004")!
+    static let namedMeetingID = fixedID(0x9000, 1)
+    static let unsortedMeetingID = fixedID(0x9000, 2)
+    static let interruptedMeetingID = fixedID(0x9000, 3)
+    static let askingMeetingID = fixedID(0x9000, 4)
 
     // ADR 0013 D28
     static let words = ["Parakeet", "SwiftUI"]
-    static let learnedWordHeard = "swift you eye"
     static let typed = Replacement(spoken: "awaz", written: "awaaz")
     static let snippets = [
         Snippet(trigger: "my address", text: "12 Lantern Row, Brookfield"),
@@ -66,9 +78,9 @@ nonisolated struct E2EFixture: Sendable {
             _ number: Int, _ start: Date, seconds: Int, _ app: App, landed: Bool, _ text: String,
             raw: String? = nil
         ) -> TakeRecord {
-            let id = UUID(uuidString: String(format: "E2E00000-0000-4000-8000-%012d", number))!
-            return TakeRecord(
-                id: id, startedAt: start, durationMs: seconds * 1000, rawText: raw ?? text,
+            TakeRecord(
+                id: Self.fixedID(0x8000, number), startedAt: start, durationMs: seconds * 1000,
+                rawText: raw ?? text,
                 finalText: text, mode: .dictate, appBundleID: app.bundleID, appName: app.name,
                 windowTitle: nil,
                 receipt: landed
@@ -108,20 +120,15 @@ nonisolated struct E2EFixture: Sendable {
                 9, at(-3, 10, 15), seconds: 11, Self.textEdit, landed: true,
                 "Draft the release notes for the next build."),
         ]
+        func learn(_ spoken: String, _ written: String, _ app: App, _ at: Date) -> Learned {
+            Learned(replacement: Replacement(spoken: spoken, written: written), app: app, at: at)
+        }
         learned = [
-            Learned(
-                replacement: Replacement(spoken: "get hub", written: "GitHub"), app: Self.notes,
-                at: at(-3, 10, 20)),
-            Learned(
-                replacement: Replacement(spoken: "tide field", written: "Tidefield"),
-                app: Self.mail, at: at(0, 11, 0)),
-            Learned(
-                replacement: Replacement(spoken: "flicker pro", written: "Flickr Pro"),
-                app: Self.notes, at: at(0, 13, 10)),
+            learn("get hub", "GitHub", Self.notes, at(-3, 10, 20)),
+            learn("tide field", "Tidefield", Self.mail, at(0, 11, 0)),
+            learn("flicker pro", "Flickr Pro", Self.notes, at(0, 13, 10)),
         ]
-        learnedWord = Learned(
-            replacement: Replacement(spoken: Self.learnedWordHeard, written: "SwiftUI"),
-            app: Self.notes, at: at(-1, 16, 5))
+        learnedWord = learn("swift you eye", "SwiftUI", Self.notes, at(-1, 16, 5))
         meetings =
             Self.meetings(at: at) + (asksNames ? [Self.askingMeeting(startedAt: at(0, 11, 0))] : [])
     }
@@ -134,7 +141,7 @@ nonisolated struct E2EFixture: Sendable {
             clue: SpeakerClue? = nil
         ) -> MeetingSpeakerRecord {
             MeetingSpeakerRecord(
-                id: UUID(uuidString: "E2E00000-0000-4000-9200-00000000000\(label)")!, label: label,
+                id: fixedID(0x9200, label), label: label,
                 name: name, nameSource: source, voice: voice, speech: voice == nil ? nil : 45,
                 clue: clue)
         }
@@ -161,11 +168,9 @@ nonisolated struct E2EFixture: Sendable {
                 heard: said.1.lowercased(), text: said.1)
         }
         return StoredMeeting(
-            meeting: MeetingRecord(
-                id: askingMeetingID, startedAt: startedAt,
-                endedAt: startedAt.addingTimeInterval(600), title: "Kestrel weekly sync",
-                appBundleID: safari.bundleID, appName: safari.name, state: .ready,
-                locale: "en_US"),
+            meeting: safari.call(
+                askingMeetingID, from: startedAt, to: startedAt.addingTimeInterval(600),
+                title: "Kestrel weekly sync"),
             speakers: [you, lena, tom, nadia], lines: lines, names: [], marks: [])
     }
 
@@ -197,13 +202,13 @@ nonisolated struct E2EFixture: Sendable {
 
     private static func meetings(at: (Int, Int, Int) -> Date) -> [StoredMeeting] {
         let you = MeetingSpeakerRecord(
-            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000001")!, label: 1, name: "You",
+            id: fixedID(0x9100, 1), label: 1, name: "You",
             nameSource: .you)
         let priya = MeetingSpeakerRecord(
-            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000002")!, label: 2,
+            id: fixedID(0x9100, 2), label: 2,
             name: "Priya", nameSource: .meet)
         let third = MeetingSpeakerRecord(
-            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000003")!, label: 3)
+            id: fixedID(0x9100, 3), label: 3)
         var nextLine: Int64 = 0
         func line(
             _ track: MeetingLineRecord.Track, _ speaker: MeetingSpeakerRecord?, at start: Double,
@@ -226,10 +231,7 @@ nonisolated struct E2EFixture: Sendable {
             }
         }
         let named = StoredMeeting(
-            meeting: MeetingRecord(
-                id: namedMeetingID, startedAt: at(0, 14, 0), endedAt: at(0, 14, 24),
-                appBundleID: safari.bundleID, appName: safari.name, state: .ready,
-                locale: "en_US"),
+            meeting: safari.call(namedMeetingID, from: at(0, 14, 0), to: at(0, 14, 24)),
             speakers: [you, priya, third],
             lines: [
                 line(.you, you, at: 4, "Hi both, can you hear me all right?"),
@@ -243,10 +245,7 @@ nonisolated struct E2EFixture: Sendable {
             ],
             names: [MeetingName(name: "Priya", source: .meet)], marks: [], bookmarks: [207])
         let unsorted = StoredMeeting(
-            meeting: MeetingRecord(
-                id: unsortedMeetingID, startedAt: at(-1, 10, 30), endedAt: at(-1, 10, 38),
-                appBundleID: faceTime.bundleID, appName: faceTime.name, state: .ready,
-                locale: "en_US"),
+            meeting: faceTime.call(unsortedMeetingID, from: at(-1, 10, 30), to: at(-1, 10, 38)),
             speakers: [],
             lines: [
                 line(.call, nil, at: 3, "Morning! Did the parcel arrive?"),
@@ -284,9 +283,7 @@ nonisolated struct E2EFixture: Sendable {
                 ],
             names: [], marks: [])
         let interrupted = StoredMeeting(
-            meeting: MeetingRecord(
-                id: interruptedMeetingID, startedAt: at(-3, 16, 0), appBundleID: safari.bundleID,
-                appName: safari.name, state: .interrupted, locale: "en_US"),
+            meeting: safari.call(interruptedMeetingID, from: at(-3, 16, 0), to: nil),
             speakers: [],
             lines: [
                 line(.call, nil, at: 5, "Let us go through the budget line by line."),
@@ -356,25 +353,17 @@ nonisolated struct E2EFixture: Sendable {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         let url = scratch.appending(path: "fixture.m4a")
         try? FileManager.default.removeItem(at: url)
-        let rate = 16_000.0
         let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate,
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: CaptureStream.format.sampleRate,
             AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000,
         ]
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate))
-        else { throw CocoaError(.fileWriteUnknown) }
-        buffer.frameLength = buffer.frameCapacity
-        if let samples = buffer.floatChannelData?[0] {
-            for index in 0..<Int(buffer.frameLength) {
-                samples[index] = Float(sin(Double(index) * 2 * .pi * 440 / rate) * 0.05)
-            }
-        }
+        defer { try? FileManager.default.removeItem(at: url) }
         do {
             let file = try AVAudioFile(forWriting: url, settings: settings)
-            try file.write(from: buffer)
+            for tone in ToneCapture.tone(seconds: 1, amplitude: 0.05) {
+                try file.write(from: tone.buffer)
+            }
         }
-        defer { try? FileManager.default.removeItem(at: url) }
         return try Data(contentsOf: url)
     }
 }

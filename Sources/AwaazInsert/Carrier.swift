@@ -1,13 +1,17 @@
 import AppKit
 
+/// What a carried take hears in any app.
+public enum CarryEvent: Sendable, Equatable {
+    case click(CGPoint)
+    case escape
+    case paste
+}
+
 // ADR 0005 D218
 /// Hears the clicks, the Escape and the Command V that end a carried take, in any app.
 @MainActor
 public protocol CarryEvents: AnyObject {
-    func start(
-        onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void,
-        onPaste: @escaping @MainActor () -> Void)
+    func start(_ hear: @escaping @MainActor (CarryEvent) -> Void)
     func stop()
 }
 
@@ -20,11 +24,7 @@ public final class GlobalCarryEvents: CarryEvents {
 
     public init() {}
 
-    public func start(
-        onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void,
-        onPaste: @escaping @MainActor () -> Void
-    ) {
+    public func start(_ hear: @escaping @MainActor (CarryEvent) -> Void) {
         stop()
         // ADR 0005 D63
         let pasteCode = Self.pasteKeyCode(in: KeyLayout.current())
@@ -33,7 +33,7 @@ public final class GlobalCarryEvents: CarryEvents {
         ) { [weak self] event in
             let type = event.type
             let point = event.cgEvent?.location
-            let key: Key? =
+            let key =
                 type == .keyDown
                 ? Self.key(code: event.keyCode, flags: event.modifierFlags, pasteCode: pasteCode)
                 : nil
@@ -47,13 +47,9 @@ public final class GlobalCarryEvents: CarryEvents {
                     guard let point, let down = self.down,
                         hypot(point.x - down.x, point.y - down.y) <= Self.dragDistance
                     else { return }
-                    onClick(point)
+                    hear(.click(point))
                 default:
-                    switch key {
-                    case .escape: onEscape()
-                    case .paste: onPaste()
-                    case nil: break
-                    }
+                    if let key { hear(key) }
                 }
             }
         }
@@ -67,16 +63,9 @@ public final class GlobalCarryEvents: CarryEvents {
         monitor = nil
     }
 
-    enum Key: Equatable {
-        case escape
-        case paste
-    }
-
     nonisolated static func key(
         code: UInt16, flags: NSEvent.ModifierFlags, pasteCode: UInt16
-    )
-        -> Key?
-    {
+    ) -> CarryEvent? {
         let held = flags.intersection([.command, .option, .control, .shift])
         if code == escapeKeyCode { return .escape }
         if code == pasteCode, held == .command { return .paste }
@@ -103,28 +92,44 @@ public final class Carrier {
         case timedOut
     }
 
+    public typealias Attempt =
+        @MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool) async -> Bool
+
+    // ADR 0005 D68
+    @MainActor
+    private final class Carry {
+        let attempt: Attempt
+        let missed: @MainActor () -> Void
+        let ended: @MainActor (Ending) -> Void
+        // ADR 0005 D66
+        let retries: [Duration]
+        // ADR 0005 D67
+        var clicks = 0
+        var pending: CGPoint?
+        var isPaused = false
+        var checking: Task<Void, Never>?
+        var deadline: Task<Void, Never>?
+
+        init(
+            attempt: @escaping Attempt, missed: @escaping @MainActor () -> Void,
+            ended: @escaping @MainActor (Ending) -> Void, retries: [Duration]
+        ) {
+            self.attempt = attempt
+            self.missed = missed
+            self.ended = ended
+            self.retries = retries
+        }
+    }
+
     private let events: any CarryEvents
     private let duration: Duration
-    private var deadline: Task<Void, Never>?
-    private var isPaused = false
-    private var attempt:
-        (@MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool) async -> Bool)?
-    private var ended: (@MainActor (Ending) -> Void)?
-    private var missed: (@MainActor () -> Void)?
-    // ADR 0005 D66
-    private var retries: [Duration] = []
-    private var pending: CGPoint?
-    // ADR 0005 D67
-    private var clicks = 0
-    private var checking: Task<Void, Never>?
-    // ADR 0005 D68
-    private var generation = 0
+    private var carry: Carry?
 
     /// Whether a take is carried now.
-    public var isCarrying: Bool { attempt != nil }
+    public var isCarrying: Bool { carry != nil }
 
     /// The check of the clicks heard so far, while one runs; it ends once they dropped, missed or went stale.
-    public var currentCheck: Task<Void, Never>? { checking }
+    public var currentCheck: Task<Void, Never>? { carry?.checking }
 
     public init(events: any CarryEvents, duration: Duration) {
         self.events = events
@@ -141,124 +146,91 @@ public final class Carrier {
     /// Carries a take, trying the paste at each click's point until one lands.
     public func start(
         settle: Duration,
-        attempt:
-            @escaping @MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool)
-            async -> Bool,
+        attempt: @escaping Attempt,
         missed: @escaping @MainActor () -> Void = {},
         ended: @escaping @MainActor (Ending) -> Void
     ) {
         cancel()
-        generation += 1
-        let current = generation
-        self.attempt = attempt
-        self.ended = ended
-        self.missed = missed
-        retries = Self.retries(settle: settle)
-        events.start(
-            onClick: { [weak self] point in
-                guard let self, self.generation == current else { return }
-                self.pending = point
-                self.clicks += 1
-                if self.checking == nil {
-                    self.checking = Task { await self.check(current) }
+        let carry = Carry(
+            attempt: attempt, missed: missed, ended: ended, retries: Self.retries(settle: settle))
+        self.carry = carry
+        events.start { [weak self] event in
+            guard let self, self.carry === carry else { return }
+            switch event {
+            case .click(let point):
+                carry.pending = point
+                carry.clicks += 1
+                if carry.checking == nil {
+                    carry.checking = Task { await self.check(carry) }
                 }
-            },
-            onEscape: { [weak self] in
-                guard let self, self.generation == current else { return }
-                self.end(.escape)
-            },
-            onPaste: { [weak self] in
-                guard let self, self.generation == current else { return }
-                self.end(.pastedByHand)
-            })
-        startDeadline()
+            case .escape: self.end(carry, .escape)
+            case .paste: self.end(carry, .pastedByHand)
+            }
+        }
+        startDeadline(carry)
     }
 
-    private func check(_ current: Int) async {
-        defer { if generation == current { checking = nil } }
-        while generation == current, let point = pending {
-            pending = nil
-            let click = clicks
+    private func check(_ carry: Carry) async {
+        defer { carry.checking = nil }
+        clicks: while self.carry === carry, let point = carry.pending {
+            carry.pending = nil
+            let click = carry.clicks
             let isCurrent: @MainActor () -> Bool = { [weak self] in
-                guard let self else { return false }
-                return self.generation == current && self.clicks == click
+                self?.carry === carry && carry.clicks == click
             }
-            var superseded = false
-            for wait in retries {
+            for wait in carry.retries {
                 try? await Task.sleep(for: wait)
-                guard generation == current else { return }
-                if pending != nil {
-                    superseded = true
-                    break
-                }
-                guard let attempt else { return }
-                if await attempt(point, isCurrent) {
-                    if generation == current { cancel() }
-                    return
-                }
-                guard generation == current else { return }
-                if pending != nil {
-                    superseded = true
-                    break
-                }
+                guard self.carry === carry else { return }
+                if carry.pending != nil { continue clicks }
+                let landed = await carry.attempt(point, isCurrent)
+                guard self.carry === carry else { return }
+                if landed { return cancel() }
+                if carry.pending != nil { continue clicks }
             }
-            if !superseded {
-                if !isPaused { startDeadline() }
-                missed?()
-            }
+            if !carry.isPaused { startDeadline(carry) }
+            carry.missed()
         }
     }
 
     /// Ends the carry as Escape does: the card's Done.
     public func finish() {
-        guard isCarrying else { return }
-        end(.escape)
+        if let carry { end(carry, .escape) }
     }
 
     /// Stops the clock while a new take is said, so the carry outlasts it; clicks still drop.
     public func pause() {
-        guard isCarrying else { return }
-        isPaused = true
-        deadline?.cancel()
-        deadline = nil
+        carry?.isPaused = true
+        carry?.deadline?.cancel()
     }
 
     /// Starts the clock again, from the full duration, after a pause; true when it did.
     @discardableResult
     public func resume() -> Bool {
-        guard isCarrying, isPaused else { return false }
-        isPaused = false
-        startDeadline()
+        guard let carry, carry.isPaused else { return false }
+        carry.isPaused = false
+        startDeadline(carry)
         return true
     }
 
-    private func startDeadline() {
-        let current = generation
-        deadline?.cancel()
-        deadline = Task { [weak self, duration] in
+    private func startDeadline(_ carry: Carry) {
+        carry.deadline?.cancel()
+        carry.deadline = Task { [weak self, duration] in
             try? await Task.sleep(for: duration)
-            guard !Task.isCancelled, let self, self.generation == current else { return }
-            self.end(.timedOut)
+            guard !Task.isCancelled else { return }
+            self?.end(carry, .timedOut)
         }
     }
 
     /// Ends the carry quietly; the text stays on the clipboard.
     public func cancel() {
-        generation += 1
-        isPaused = false
         events.stop()
-        deadline?.cancel()
-        deadline = nil
-        attempt = nil
-        ended = nil
-        missed = nil
-        pending = nil
-        checking = nil
+        carry?.deadline?.cancel()
+        carry = nil
     }
 
-    private func end(_ ending: Ending) {
-        let ended = ended
+    private func end(_ carry: Carry, _ ending: Ending) {
+        guard self.carry === carry else { return }
         cancel()
-        ended?(ending)
+        carry.ended(ending)
     }
 }

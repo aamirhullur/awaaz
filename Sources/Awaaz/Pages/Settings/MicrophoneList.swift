@@ -5,7 +5,6 @@ struct MicrophoneList: Equatable {
         let uid: String
         let name: String
         let transport: AudioDevice.Transport?
-        let isRanked: Bool
         var id: String { uid }
         var isConnected: Bool { transport != nil }
     }
@@ -15,16 +14,12 @@ struct MicrophoneList: Equatable {
     var names: [String: String] = [:]
 
     var entries: [Entry] {
-        let ranked = priority.map { uid in
+        orderedUIDs.map { uid in
             let device = devices.first { $0.uid == uid }
             return Entry(
                 uid: uid, name: device?.name ?? names[uid] ?? Self.unknownName,
-                transport: device?.transport, isRanked: true)
+                transport: device?.transport)
         }
-        let rest = devices.filter { !priority.contains($0.uid) }.map { device in
-            Entry(uid: device.uid, name: device.name, transport: device.transport, isRanked: false)
-        }
-        return ranked + rest
     }
 
     // ADR 0011 D219
@@ -48,7 +43,7 @@ struct MicrophoneList: Equatable {
     }
 
     var orderedUIDs: [String] {
-        entries.map(\.uid)
+        priority + devices.map(\.uid).filter { !priority.contains($0) }
     }
 
     static func subtitle(for entry: Entry, inUse: Bool) -> String {

@@ -8,30 +8,20 @@ public struct Shaper: Sendable, Equatable {
 
     /// Creates a shaper; an all lowercase written form follows the spoken word's case, other forms and every snippet go in verbatim.
     public init(replacements: [Replacement], snippets: [Snippet]) {
-        let fromReplacements = replacements.compactMap { replacement in
+        var all = replacements.compactMap {
             Rule(
-                trigger: replacement.spoken,
-                text: replacement.written,
-                adaptsCase: replacement.written == replacement.written.lowercased(),
-                origin: .replacement(replacement))
+                trigger: $0.spoken, text: $0.written,
+                adaptsCase: $0.written == $0.written.lowercased(), origin: .replacement($0))
         }
-        let fromSnippets = snippets.compactMap { snippet in
-            Rule(
-                trigger: snippet.trigger, text: snippet.text, adaptsCase: false,
-                origin: .snippet(snippet))
+        all += snippets.compactMap {
+            Rule(trigger: $0.trigger, text: $0.text, adaptsCase: false, origin: .snippet($0))
         }
         // ADR 0008 D80
-        rules = (fromReplacements + fromSnippets).enumerated()
-            .sorted { lhs, rhs in
-                if lhs.element.words.count != rhs.element.words.count {
-                    return lhs.element.words.count > rhs.element.words.count
-                }
-                if lhs.element.length != rhs.element.length {
-                    return lhs.element.length > rhs.element.length
-                }
-                return lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        rules = all.enumerated().sorted {
+            ($1.element.pattern.count, $1.element.length, $0.offset)
+                < ($0.element.pattern.count, $0.element.length, $1.offset)
+        }
+        .map(\.element)
     }
 
     // ADR 0008 D118
@@ -61,7 +51,7 @@ public struct Shaper: Sendable, Equatable {
     // ADR 0008 D143
     /// Whether a take in `mode` and `locale` gets spoken cleanup, and with it the cut tagger.
     public static func cleans(_ mode: TakeMode, in locale: Locale) -> Bool {
-        mode == .dictate && SpokenCleanup.applies(to: locale)
+        mode == .dictate && DictionaryMatcher.applies(to: locale)
     }
 
     // ADR 0019 D12
@@ -89,15 +79,15 @@ public struct Shaper: Sendable, Equatable {
 
     // ADR 0008 D81
     func expand(_ transcript: String) -> String {
-        guard !rules.isEmpty else { return transcript }
-        return Self.expanded(transcript, using: rules).text
+        Self.expanded(transcript, using: rules).text
     }
 
     // ADR 0009 D203
     static func pieces(heardBy spoken: String) -> [String] {
         guard let rule = Rule(trigger: spoken, text: "", adaptsCase: false, origin: .heard)
         else { return [] }
-        return rule.words.filter { $0.utf8.allSatisfy { $0 < 0x80 } }
+        return rule.pattern
+            .filter { $0.contains(where: \.isLetterOrNumber) && $0.utf8.allSatisfy { $0 < 0x80 } }
             .flatMap { $0.split(separator: "k").map(String.init) }
     }
 
@@ -108,10 +98,6 @@ public struct Shaper: Sendable, Equatable {
 
     private static func expanded(_ transcript: String, using rules: [Rule]) -> ShapedPieces {
         let tokens = TextToken.tokenize(transcript[...])
-        var offsets = [0]
-        for token in tokens {
-            offsets.append(offsets[offsets.count - 1] + token.text.utf16.count)
-        }
         var output = ShapedPieces()
         var index = 0
         while index < tokens.count {
@@ -119,19 +105,17 @@ public struct Shaper: Sendable, Equatable {
             guard token.isWord,
                 let (rule, end, possessive) = match(at: index, in: tokens, using: rules)
             else {
-                output.copy(token.text, at: offsets[index])
+                output.copy(token.text, at: token.range.lowerBound)
                 index += 1
                 continue
             }
             let written = rule.text(replacing: tokens[index...end], possessive: possessive)
             output.write(
                 possessive ? written + tokens[end].text.suffix(2) : written,
-                over: offsets[index]..<offsets[end + 1], origin: rule.origin)
+                over: token.range.lowerBound..<tokens[end].range.upperBound, origin: rule.origin)
             index = end + 1
             guard rule.text.isEmpty else { continue }
-            if index < tokens.count, !tokens[index].isWord,
-                tokens[index].text.allSatisfy(\.isWhitespace)
-            {
+            if index < tokens.count, tokens[index].text.allSatisfy(\.isWhitespace) {
                 index += 1
             } else if let last = output.text.last, last.isWhitespace {
                 output.removeLast()
@@ -145,44 +129,22 @@ public struct Shaper: Sendable, Equatable {
         at start: Int, in tokens: [TextToken], using rules: [Rule]
     ) -> (rule: Rule, end: Int, possessive: Bool)? {
         for rule in rules {
-            var index = start
-            var matched = true
-            var possessive = false
-            for (position, word) in rule.words.enumerated() {
-                if position > 0 {
-                    guard index < tokens.count, !tokens[index].isWord,
-                        TextToken.normalize(tokens[index].text) == rule.separators[position - 1]
-                    else {
-                        matched = false
-                        break
-                    }
-                    index += 1
-                }
-                guard index < tokens.count, tokens[index].isWord else {
-                    matched = false
-                    break
-                }
-                let heard = tokens[index].text.lowercased()
-                if heard != word {
-                    // ADR 0008 D83
-                    guard position == rule.words.count - 1, !rule.text.isEmpty,
-                        heard == word + "'s"
-                    else {
-                        matched = false
-                        break
-                    }
-                    possessive = true
-                }
-                index += 1
-            }
-            if matched { return (rule, index - 1, possessive) }
+            let end = start + rule.pattern.count - 1
+            guard end < tokens.count,
+                zip(tokens[start..<end], rule.pattern).allSatisfy({ $0.normalized == $1 })
+            else { continue }
+            let heard = tokens[end].normalized
+            let word = rule.pattern[rule.pattern.count - 1]
+            if heard == word { return (rule, end, false) }
+            // ADR 0008 D83
+            if !rule.text.isEmpty, heard == word + "'s" { return (rule, end, true) }
         }
         return nil
     }
 
     private struct Rule: Sendable, Equatable {
-        let words: [String]
-        let separators: [String]
+        // ADR 0008 D84
+        let pattern: [String]
         let text: String
         let adaptsCase: Bool
         let length: Int
@@ -197,21 +159,10 @@ public struct Shaper: Sendable, Equatable {
             guard let first = tokens.firstIndex(where: \.isWord),
                 let last = tokens.lastIndex(where: \.isWord)
             else { return nil }
-            var words: [String] = []
-            var separators: [String] = []
-            // ADR 0008 D84
-            for token in tokens[first...last] {
-                if token.isWord {
-                    words.append(token.text.lowercased())
-                } else {
-                    separators.append(TextToken.normalize(token.text))
-                }
-            }
-            self.words = words
-            self.separators = separators
+            pattern = tokens[first...last].map(\.normalized)
+            length = tokens[first...last].filter(\.isWord).reduce(0) { $0 + $1.normalized.count }
             self.text = text
             self.adaptsCase = adaptsCase
-            self.length = words.reduce(0) { $0 + $1.count }
             self.origin = origin
         }
 

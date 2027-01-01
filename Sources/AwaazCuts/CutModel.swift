@@ -7,7 +7,7 @@ protocol CutScoring: Sendable {
     func pCut(_ ids: [Int32]) throws -> [Float]
 }
 
-struct CutRuntime: Decodable, Equatable {
+struct CutRuntime: Decodable {
     let threshold: Float
     let maxTokens: Int
 }
@@ -16,37 +16,26 @@ struct CutRuntime: Decodable, Equatable {
 struct CutModel: CutScoring {
     static let packageName = "Tagger.mlpackage"
     static let compiledName = "Tagger.mlmodelc"
-    static let tokenizerName = "tokenizer.json"
-    static let runtimeName = "runtime.json"
 
-    enum ModelError: Error, Equatable {
-        case output(String)
+    struct UnreadableOutput: Error {}
+
+    private let model: MLModel
+
+    init(in directory: URL) throws {
+        model = try Self.load(from: directory)
     }
 
-    let model: MLModel
-
-    static func load(from directory: URL) throws -> (CutModel, CutTokenizer, CutRuntime) {
-        let runtime = try JSONDecoder().decode(
-            CutRuntime.self, from: Data(contentsOf: directory.appending(path: runtimeName)))
-        let tokenizer = try CutTokenizer(
-            json: Data(contentsOf: directory.appending(path: tokenizerName)))
+    private static func load(from directory: URL) throws -> MLModel {
         let configuration = MLModelConfiguration()
         // ADR 0019 D8
         configuration.computeUnits = .cpuOnly
-        let kept = directory.appending(path: compiledName, directoryHint: .isDirectory)
-        let model: MLModel
         do {
-            model = try MLModel(
-                contentsOf: try compiled(in: directory), configuration: configuration)
+            return try MLModel(contentsOf: compiled(in: directory), configuration: configuration)
         } catch {
             Log.cuts.notice("the compiled cut model did not load, compiling it again: \(error)")
-            try? FileManager.default.removeItem(at: kept)
-            model = try MLModel(
-                contentsOf: try compiled(in: directory), configuration: configuration)
+            try? FileManager.default.removeItem(at: directory.appending(path: compiledName))
+            return try MLModel(contentsOf: compiled(in: directory), configuration: configuration)
         }
-        let loaded = CutModel(model: model)
-        _ = try loaded.pCut(tokenizer.line(["Warm", "up."]).ids)
-        return (loaded, tokenizer, runtime)
     }
 
     private static func compiled(in directory: URL) throws -> URL {
@@ -64,8 +53,7 @@ struct CutModel: CutScoring {
     }
 
     func pCut(_ ids: [Int32]) throws -> [Float] {
-        let count = ids.count
-        let shape = [1, NSNumber(value: count)]
+        let shape = [1, NSNumber(value: ids.count)]
         let input = try MLMultiArray(shape: shape, dataType: .int32)
         let mask = try MLMultiArray(shape: shape, dataType: .int32)
         for (position, id) in ids.enumerated() {
@@ -78,9 +66,9 @@ struct CutModel: CutScoring {
                 "attention_mask": MLFeatureValue(multiArray: mask),
             ]))
         guard let scores = output.featureValue(for: "p_cut")?.multiArrayValue,
-            scores.count == count
-        else { throw ModelError.output("p_cut is missing or not \(count) long") }
-        return (0..<count).map { scores[[0, NSNumber(value: $0)]].floatValue }
+            scores.count == ids.count
+        else { throw UnreadableOutput() }
+        return ids.indices.map { scores[[0, NSNumber(value: $0)]].floatValue }
     }
 }
 

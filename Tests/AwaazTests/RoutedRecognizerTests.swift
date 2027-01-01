@@ -58,14 +58,10 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
 
     func transcribeWithTimings(
         _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+    ) async throws -> [RollingPass.Token] {
         await gate?.enter()
         let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
-        return WholeUnifiedEngine.TranscriptionWithTimings(
-            text: word,
-            tokenTimings: [
-                TokenTiming(token: word, tokenId: 0, startTime: 0.1, endTime: 0.3, confidence: 1)
-            ])
+        return [RollingPass.Token(text: word, start: 0.1, end: 0.3, confidence: 1)]
     }
 }
 
@@ -91,7 +87,7 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
             path: "awaaz-routed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         return folder
     }

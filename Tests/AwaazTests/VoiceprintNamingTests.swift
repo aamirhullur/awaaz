@@ -1,9 +1,9 @@
 import AwaazSpeakers
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0016 D23
 @Suite struct VoiceprintNamingTests {

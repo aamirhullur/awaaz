@@ -1,10 +1,10 @@
 import AppKit
 import AwaazCore
-import AwaazMeetings
 import AwaazTestSupport
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 // ADR 0011 D387
 @MainActor

@@ -11,12 +11,8 @@ nonisolated struct SavedMeeting: Equatable, Sendable {
 
     var summary: String {
         let length =
-            switch minutes {
-            case 0: "Under a minute"
-            case ..<60: "\(minutes) min"
-            case let all where all % 60 == 0: "\(all / 60) h"
-            case let all: "\(all / 60) h \(all % 60) min"
-            }
+            minutes == 0
+            ? "Under a minute" : MeetingListRow.durationLabel(TimeInterval(minutes * 60))
         return marks > 0 ? "\(length), \(marks) marked" : length
     }
 

@@ -352,7 +352,7 @@ nonisolated final class HeardOrder: Sendable {
     @Test func aWholeCallBecomesOrderedLinesInTheStore() async throws {
         try await withCall { call in
             call.rig.vocabulary.store = call.rig.store
-            call.rig.vocabulary.setReplacement(spoken: "awaz", written: "Awaaz")
+            call.rig.vocabulary.apply([.setReplacement(spoken: "awaz", written: "Awaaz")])
             call.them.pause(0.5)
             call.them.say(2, loudness: 0.3)
             call.them.pause(2.5)

@@ -80,11 +80,7 @@ nonisolated enum FileFeed {
                     block = try converter.flush()
                     ended = true
                 }
-                if let channel = block.floatChannelData?[0] {
-                    pending.append(
-                        contentsOf: UnsafeBufferPointer(
-                            start: channel, count: Int(block.frameLength)))
-                }
+                pending += block.firstChannel
                 while pending.count >= chunk || (ended && !pending.isEmpty) {
                     let count = min(chunk, pending.count)
                     guard fed + count <= limit else { return .failure(.tooLong) }
@@ -156,11 +152,13 @@ nonisolated enum FileFeed {
     // ADR 0013 D94
     static let chunk = Int(SpeechAudio.sampleRate / 50)
 
+    // ADR 0003 D19
     static func samples(of file: URL) throws -> [Float] {
         let input = try AVAudioFile(forReading: file)
-        var samples = TakeSamples(takeID: UUID())
-        try forEachBuffer(of: input) { samples.append($0) }
-        return samples.finish()
+        let converter = try FormatConverter(from: input.processingFormat)
+        var samples: [Float] = []
+        try forEachBuffer(of: input) { samples += try converter.convert($0).firstChannel }
+        return samples + (try converter.flush().firstChannel)
     }
 
     static func forEachBuffer(

@@ -72,32 +72,27 @@ extension TakeStore {
         if let typed = existing.first(where: { $0.origin == .typed }) {
             return .keptTyped(typed.replacement)
         }
-        if existing.count == 1, existing[0].replacement == replacement {
-            return .unchanged
-        }
-        let previousRecord = existing.first
-        let previous = previousRecord?.replacement
-        for row in existing {
-            try db.execute(
-                sql: "DELETE FROM replacements WHERE spoken = ?",
-                arguments: [row.replacement.spoken])
-        }
+        if existing.map(\.replacement) == [replacement] { return .unchanged }
+        let previous = existing.first
+        for row in existing { try deleteReplacement(row.replacement.spoken, db) }
         try db.execute(
-            sql: """
+            literal: """
                 INSERT INTO replacements (spoken, written, origin, createdAt, appBundleID,
                     appName, takeID, previousWritten, previousCreatedAt, previousAppBundleID,
                     previousAppName, previousTakeID, previousTimesReverted)
-                VALUES (?, ?, 'learned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [
-                replacement.spoken, replacement.written, date.timeIntervalSinceReferenceDate,
-                appBundleID, appName, takeID?.uuidString, previous?.written,
-                previousRecord?.createdAt?.timeIntervalSinceReferenceDate,
-                previousRecord?.appBundleID, previousRecord?.appName,
-                previousRecord?.takeID?.uuidString, previousRecord?.timesReverted,
-            ])
+                VALUES (\(replacement.spoken), \(replacement.written), 'learned',
+                    \(date.timeIntervalSinceReferenceDate), \(appBundleID), \(appName),
+                    \(takeID?.uuidString), \(previous?.replacement.written),
+                    \(previous?.createdAt?.timeIntervalSinceReferenceDate),
+                    \(previous?.appBundleID), \(previous?.appName),
+                    \(previous?.takeID?.uuidString), \(previous?.timesReverted))
+                """)
         try db.execute(sql: "DELETE FROM pending_fixes WHERE heard = ?", arguments: [key])
-        return previous.map { .replaced(previous: $0) } ?? .added
+        return previous.map { .replaced(previous: $0.replacement) } ?? .added
+    }
+
+    static func deleteReplacement(_ spoken: String, _ db: Database) throws {
+        try db.execute(sql: "DELETE FROM replacements WHERE spoken = ?", arguments: [spoken])
     }
 
     // ADR 0009 D184
@@ -126,8 +121,7 @@ extension TakeStore {
                         """,
                     arguments: [restored.written, spoken])
             } else {
-                try db.execute(
-                    sql: "DELETE FROM replacements WHERE spoken = ?", arguments: [spoken])
+                try Self.deleteReplacement(spoken, db)
             }
             let neverLearn = try Self.countUndo(
                 heard: spoken, written: row.replacement.written, at: date, db)
@@ -156,26 +150,27 @@ extension TakeStore {
                 ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
                 """,
             arguments: [pair.heard, pair.written])
-        let undos = try undoRows(of: pair, db).reduce(0) { $0 + ($1["count"] as Int) }
-        let neverLearn = undos >= 2
+        let neverLearn = try undoRows(of: pair, db).reduce(0) { $0 + ($1["count"] as Int) } >= 2
         if neverLearn { try insertNeverLearn(pair, db) }
         try count(.undone, at: date, db)
         return neverLearn
     }
 
     // ADR 0009 D182
-    /// Removes the replacement for a spoken form, as Remove on the Dictionary page does; `neverLearn` adds its pair to never learn.
-    public func removeReplacement(spoken: String, neverLearn: Bool, at date: Date = .now) throws {
+    /// Removes the replacement for a spoken form, as Remove on the Dictionary page does; one that is not there is not an error. `neverLearn` adds its pair to never learn.
+    public func removeReplacement(
+        spoken: String, neverLearn: Bool = false, at date: Date = .now
+    ) throws {
         try queue.write { db in
             let row = try Row.fetchOne(
                 db, sql: "SELECT written, origin FROM replacements WHERE spoken = ?",
                 arguments: [spoken])
-            try db.execute(sql: "DELETE FROM replacements WHERE spoken = ?", arguments: [spoken])
+            try Self.deleteReplacement(spoken, db)
             guard neverLearn, let row else { return }
             try Self.insertNeverLearn(
                 NeverLearnPair(heard: spoken, written: row["written"], reason: .removed, at: date),
                 db)
-            if row["origin"] == ReplacementOrigin.learned.rawValue {
+            if row["origin"] as String == ReplacementOrigin.learned.rawValue {
                 try Self.count(.removed, at: date, db)
             }
         }
@@ -186,25 +181,23 @@ extension TakeStore {
     @discardableResult
     public func removeLearnedReplacements() throws -> Int {
         try queue.write { db in
-            let learned = try String.fetchAll(
-                db, sql: "SELECT spoken FROM replacements WHERE origin = 'learned'")
+            let heard = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT spoken FROM replacements WHERE origin = 'learned'
+                    UNION ALL SELECT heard FROM vocabulary_words
+                        WHERE origin = 'learned' AND heard IS NOT NULL
+                    """)
             // ADR 0007 D60
-            for spoken in learned {
-                try db.execute(
-                    sql: "DELETE FROM learn_undos WHERE heard = ?",
-                    arguments: [Replacement.key(spoken)])
-            }
-            try db.execute(sql: "DELETE FROM replacements WHERE origin = 'learned'")
-            let words = try Row.fetchAll(
-                db, sql: "SELECT heard FROM vocabulary_words WHERE origin = 'learned'")
-            for row in words {
-                guard let heard = row["heard"] as String? else { continue }
+            for heard in heard {
                 try db.execute(
                     sql: "DELETE FROM learn_undos WHERE heard = ?",
                     arguments: [Replacement.key(heard)])
             }
+            try db.execute(sql: "DELETE FROM replacements WHERE origin = 'learned'")
+            let rules = db.changesCount
             try db.execute(sql: "DELETE FROM vocabulary_words WHERE origin = 'learned'")
-            return learned.count + words.count
+            return rules + db.changesCount
         }
     }
 
@@ -228,11 +221,7 @@ extension TakeStore {
         try db.execute(
             sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
             arguments: [Replacement.key(heard), Replacement.key(written)])
-        try forgetUndos(heard: heard, written: written, db)
-    }
-
-    // ADR 0007 D62
-    private static func forgetUndos(heard: String, written: String, _ db: Database) throws {
+        // ADR 0007 D62
         for row in try undoRows(of: NeverLearnPair(heard: heard, written: written), db) {
             try db.execute(
                 sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
@@ -253,70 +242,45 @@ extension TakeStore {
 
     static func insert(_ fix: PendingFix, _ db: Database) throws {
         try db.execute(
-            sql: """
+            literal: """
                 INSERT INTO pending_fixes (heard, written, takeID, appBundleID, appName, at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [
-                fix.heard, fix.written, fix.takeID.uuidString, fix.appBundleID, fix.appName,
-                fix.at.timeIntervalSinceReferenceDate,
-            ])
+                VALUES (\(fix.heard), \(fix.written), \(fix.takeID.uuidString),
+                    \(fix.appBundleID), \(fix.appName), \(fix.at.timeIntervalSinceReferenceDate))
+                """)
     }
 
     /// The pending fixes, oldest first; with `heard`, only those of the same heard words in any case.
     public func pendingFixes(heard: String? = nil) throws -> [PendingFix] {
-        try queue.read { try Self.pendingFixes(heard: heard, $0) }
-    }
-
-    static func pendingFixes(heard: String? = nil, _ db: Database) throws -> [PendingFix] {
-        let rows =
-            if let heard {
-                try Row.fetchAll(
-                    db, sql: "SELECT * FROM pending_fixes WHERE heard = ? ORDER BY at, id",
-                    arguments: [Replacement.key(heard)])
-            } else {
-                try Row.fetchAll(db, sql: "SELECT * FROM pending_fixes ORDER BY at, id")
-            }
-        return try rows.map(Self.pendingFix)
+        guard let heard else { return try pendingFixes(where: "1") }
+        return try pendingFixes(where: "heard = \(Replacement.key(heard))")
     }
 
     /// The pending fixes made to the takes `ids`, oldest first.
     public func pendingFixes(takes ids: [UUID]) throws -> [PendingFix] {
         guard !ids.isEmpty else { return [] }
-        // ADR 0007 D123
-        let list = try TakeRow.json(ids.map(\.uuidString))
-        return try queue.read { db in
-            return try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT * FROM pending_fixes
-                    WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id
-                    """,
-                arguments: [list]
-            ).map(Self.pendingFix)
-        }
+        let list = try Self.list(of: ids)
+        return try pendingFixes(where: "takeID IN \(list)")
     }
 
-    private static func pendingFix(_ row: Row) throws -> PendingFix {
-        let id: String = row["takeID"]
-        guard let takeID = UUID(uuidString: id) else {
-            throw TakeStoreError.corruptRow(id: id, reason: "takeID is not a UUID")
+    private func pendingFixes(where condition: SQL) throws -> [PendingFix] {
+        try queue.read { db in
+            try SQLRequest<Row>(
+                literal: "SELECT * FROM pending_fixes WHERE \(condition) ORDER BY at, id"
+            ).fetchAll(db)
+        }.map { row in
+            PendingFix(
+                heard: row["heard"], written: row["written"],
+                takeID: try UUID(stored: row["takeID"], as: "takeID"),
+                appBundleID: row["appBundleID"], appName: row["appName"],
+                at: Date(timeIntervalSinceReferenceDate: row["at"]))
         }
-        return PendingFix(
-            heard: row["heard"], written: row["written"], takeID: takeID,
-            appBundleID: row["appBundleID"], appName: row["appName"],
-            at: Date(timeIntervalSinceReferenceDate: row["at"]))
     }
 
     /// Drops the pending fixes made before `date`, which are too old to count, and returns how many went.
     @discardableResult
     public func expirePendingFixes(before date: Date) throws -> Int {
-        try queue.write { db in
-            try db.execute(
-                sql: "DELETE FROM pending_fixes WHERE at < ?",
-                arguments: [date.timeIntervalSinceReferenceDate])
-            return db.changesCount
-        }
+        try queue.execute(
+            "DELETE FROM pending_fixes WHERE at < \(date.timeIntervalSinceReferenceDate)")
     }
 
     /// Keeps what a fix to a take's paste did, for the line under the take's text.
@@ -326,62 +290,49 @@ extension TakeStore {
 
     static func insert(_ outcome: FixOutcome, _ db: Database) throws {
         try db.execute(
-            sql: """
+            literal: """
                 INSERT INTO fix_outcomes (takeID, kind, pasted, typed, spoken, written,
                     rangeStart, rangeEnd, reverts, noticed, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [
-                outcome.takeID.uuidString, outcome.kind.rawValue, outcome.pasted,
-                outcome.typed, outcome.spoken, outcome.written, outcome.range?.lowerBound,
-                outcome.range?.upperBound, outcome.reverts, outcome.noticed,
-                outcome.at.timeIntervalSinceReferenceDate,
-            ])
+                VALUES (\(outcome.takeID.uuidString), \(outcome.kind.rawValue),
+                    \(outcome.pasted), \(outcome.typed), \(outcome.spoken), \(outcome.written),
+                    \(outcome.range?.lowerBound), \(outcome.range?.upperBound),
+                    \(outcome.reverts), \(outcome.noticed),
+                    \(outcome.at.timeIntervalSinceReferenceDate))
+                """)
     }
 
     /// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.
     public func fixOutcomes(takes ids: [UUID]) throws -> [FixOutcome] {
         guard !ids.isEmpty else { return [] }
-        // ADR 0007 D123
-        let list = try TakeRow.json(ids.map(\.uuidString))
+        let list = try Self.list(of: ids)
         return try queue.read { db in
-            let rows = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT * FROM fix_outcomes
-                    WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id
-                    """,
-                arguments: [list])
-            return rows.compactMap { row in
-                let start: Int? = row["rangeStart"]
-                let end: Int? = row["rangeEnd"]
-                guard let takeID = UUID(uuidString: row["takeID"]),
-                    let kind = FixOutcome.Kind(rawValue: row["kind"])
-                else { return nil }
-                return FixOutcome(
-                    takeID: takeID, kind: kind, pasted: row["pasted"], typed: row["typed"],
-                    spoken: row["spoken"], written: row["written"],
-                    range: start.flatMap { start in end.map { start..<max(start, $0) } },
-                    reverts: row["reverts"], noticed: row["noticed"],
-                    at: Date(timeIntervalSinceReferenceDate: row["at"]))
-            }
+            try SQLRequest<Row>(
+                literal: "SELECT * FROM fix_outcomes WHERE takeID IN \(list) ORDER BY at, id"
+            ).fetchAll(db)
+        }.compactMap { row in
+            let start: Int? = row["rangeStart"]
+            let end: Int? = row["rangeEnd"]
+            guard let takeID = row.uuid("takeID"),
+                let kind = FixOutcome.Kind(rawValue: row["kind"])
+            else { return nil }
+            return FixOutcome(
+                takeID: takeID, kind: kind, pasted: row["pasted"], typed: row["typed"],
+                spoken: row["spoken"], written: row["written"],
+                range: start.flatMap { start in end.map { start..<max(start, $0) } },
+                reverts: row["reverts"], noticed: row["noticed"],
+                at: Date(timeIntervalSinceReferenceDate: row["at"]))
         }
     }
 
     // ADR 0009 D180
     /// Notes whether a notice said what the fixes to the takes `ids` taught.
     public func setFixOutcomesNoticed(_ noticed: Bool, takes ids: [UUID]) throws {
-        try queue.write { db in
-            for id in ids {
-                try db.execute(
-                    sql:
-                        "UPDATE fix_outcomes SET noticed = ? WHERE takeID = ? AND kind IN (?, ?)",
-                    arguments: [
-                        noticed, id.uuidString, FixOutcome.Kind.learned.rawValue,
-                        FixOutcome.Kind.addedWord.rawValue,
-                    ])
-            }
-        }
+        let list = try Self.list(of: ids)
+        try queue.execute(
+            """
+            UPDATE fix_outcomes SET noticed = \(noticed)
+            WHERE takeID IN \(list) AND kind IN ('learned', 'addedWord')
+            """)
     }
 
     // ADR 0009 D179
@@ -395,9 +346,7 @@ extension TakeStore {
                         WHERE spoken = ?
                         """,
                     arguments: [date.timeIntervalSinceReferenceDate, spoken])
-                if try Self.isLearned(spoken, db) {
-                    try Self.count(.fired, at: date, db)
-                }
+                if try Self.isLearned(spoken, db) { try Self.count(.fired, at: date, db) }
             }
         }
     }
@@ -410,9 +359,7 @@ extension TakeStore {
             try db.execute(
                 sql: "UPDATE replacements SET timesReverted = timesReverted + 1 WHERE spoken = ?",
                 arguments: [spoken])
-            if try Self.isLearned(spoken, db) {
-                try Self.count(.reverted, at: date, db)
-            }
+            if try Self.isLearned(spoken, db) { try Self.count(.reverted, at: date, db) }
             return try Int.fetchOne(
                 db, sql: "SELECT timesReverted FROM replacements WHERE spoken = ?",
                 arguments: [spoken]) ?? 0
@@ -427,22 +374,18 @@ extension TakeStore {
     /// What learning has done since it first did anything, for the Dictionary page.
     public func learnHealth() throws -> LearnHealth {
         try queue.read { db in
-            var health = LearnHealth()
+            var counts: [LearnHealth.Count: Int] = [:]
+            var since: Date?
             for row in try Row.fetchAll(db, sql: "SELECT name, count, since FROM learn_health") {
-                let count: Int = row["count"]
-                switch LearnHealth.Count(rawValue: row["name"]) {
-                case .learned?: health.learned = count
-                case .undone?: health.undone = count
-                case .removed?: health.removed = count
-                case .putBack?: health.putBack = count
-                case .fired?: health.fired = count
-                case .reverted?: health.reverted = count
-                case nil: continue
-                }
-                let since = Date(timeIntervalSinceReferenceDate: row["since"])
-                health.since = min(health.since ?? since, since)
+                guard let name = LearnHealth.Count(rawValue: row["name"]) else { continue }
+                counts[name] = row["count"] as Int
+                let first = Date(timeIntervalSinceReferenceDate: row["since"])
+                since = min(since ?? first, first)
             }
-            return health
+            return LearnHealth(
+                learned: counts[.learned] ?? 0, undone: counts[.undone] ?? 0,
+                removed: counts[.removed] ?? 0, putBack: counts[.putBack] ?? 0,
+                fired: counts[.fired] ?? 0, reverted: counts[.reverted] ?? 0, since: since)
         }
     }
 
@@ -457,20 +400,18 @@ extension TakeStore {
         ]
         arguments += StatementArguments(pieces.map(Self.likePattern))
         return try queue.read { db in
-            let rows = try Row.fetchAll(
+            try Row.fetchAll(
                 db,
                 sql: """
                     SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?\(holds)
                     ORDER BY startedAt DESC
                     """,
                 arguments: arguments)
-            return rows.compactMap { row in
-                UUID(uuidString: row["id"]).map {
-                    HeardTranscript(
-                        takeID: $0,
-                        startedAt: Date(timeIntervalSinceReferenceDate: row["startedAt"]),
-                        text: row["rawText"])
-                }
+        }.compactMap { row in
+            row.uuid("id").map {
+                HeardTranscript(
+                    takeID: $0, startedAt: Date(timeIntervalSinceReferenceDate: row["startedAt"]),
+                    text: row["rawText"])
             }
         }
     }
@@ -479,12 +420,11 @@ extension TakeStore {
     /// Merges an exported vocabulary into this store, as `--import-vocabulary` does.
     @discardableResult
     public func merge(_ vocabulary: Vocabulary, at date: Date = .now) throws -> VocabularyMerge {
-        var merge = VocabularyMerge()
+        var merge = VocabularyMerge(
+            words: vocabulary.words.count, snippets: vocabulary.snippets.count,
+            neverLearn: vocabulary.neverLearn.count)
         let learned = Set(vocabulary.learned)
-        for word in vocabulary.words {
-            try addWord(word)
-            merge.words += 1
-        }
+        for word in vocabulary.words { try addWord(word) }
         for replacement in vocabulary.replacements {
             if learned.contains(replacement.spoken) {
                 let outcome = try queue.write { db in
@@ -497,22 +437,16 @@ extension TakeStore {
             }
             merge.replacements += 1
         }
-        for snippet in vocabulary.snippets {
-            try setSnippet(snippet)
-            merge.snippets += 1
-        }
+        for snippet in vocabulary.snippets { try setSnippet(snippet) }
         for pair in vocabulary.neverLearn {
             try queue.write { db in
                 try Self.insertNeverLearn(pair, db)
                 for row in try Self.replacementRows(db, key: pair.heard)
                 where Replacement.key(row.replacement.written) == pair.written {
-                    try db.execute(
-                        sql: "DELETE FROM replacements WHERE spoken = ?",
-                        arguments: [row.replacement.spoken])
+                    try Self.deleteReplacement(row.replacement.spoken, db)
                     merge.removed += 1
                 }
             }
-            merge.neverLearn += 1
         }
         return merge
     }
@@ -539,39 +473,31 @@ extension TakeStore {
     }
 
     static func replacementRecord(_ row: Row) -> ReplacementRecord {
-        let takeID: String? = row["takeID"]
-        let createdAt: Double? = row["createdAt"]
-        let lastFiredAt: Double? = row["lastFiredAt"]
-        return ReplacementRecord(
+        ReplacementRecord(
             replacement: Replacement(spoken: row["spoken"], written: row["written"]),
             origin: ReplacementOrigin(rawValue: row["origin"]) ?? .typed,
-            createdAt: createdAt.map(Date.init(timeIntervalSinceReferenceDate:)),
-            appBundleID: row["appBundleID"], appName: row["appName"],
-            takeID: takeID.flatMap(UUID.init(uuidString:)), firedCount: row["firedCount"],
-            lastFiredAt: lastFiredAt.map(Date.init(timeIntervalSinceReferenceDate:)),
-            timesReverted: row["timesReverted"], previousWritten: row["previousWritten"])
+            createdAt: row.date("createdAt"), appBundleID: row["appBundleID"],
+            appName: row["appName"], takeID: row.uuid("takeID"), firedCount: row["firedCount"],
+            lastFiredAt: row.date("lastFiredAt"), timesReverted: row["timesReverted"],
+            previousWritten: row["previousWritten"])
     }
 
     static func neverLearnPairs(_ db: Database) throws -> [NeverLearnPair] {
         try Row.fetchAll(db, sql: "SELECT * FROM never_learn ORDER BY heard, written").map { row in
-            let at: Double? = row["at"]
-            return NeverLearnPair(
+            NeverLearnPair(
                 heard: row["heard"], written: row["written"],
-                reason: NeverLearnReason(rawValue: row["reason"]) ?? .removed,
-                at: at.map(Date.init(timeIntervalSinceReferenceDate:)))
+                reason: NeverLearnReason(rawValue: row["reason"]) ?? .removed, at: row.date("at"))
         }
     }
 
     static func insertNeverLearn(_ pair: NeverLearnPair, _ db: Database) throws {
         try db.execute(
-            sql: """
-                INSERT INTO never_learn (heard, written, reason, at) VALUES (?, ?, ?, ?)
+            literal: """
+                INSERT INTO never_learn (heard, written, reason, at)
+                VALUES (\(pair.heard), \(pair.written), \(pair.reason.rawValue),
+                    \(pair.at?.timeIntervalSinceReferenceDate))
                 ON CONFLICT (heard, written) DO UPDATE SET reason = excluded.reason,
                     at = excluded.at
-                """,
-            arguments: [
-                pair.heard, pair.written, pair.reason.rawValue,
-                pair.at?.timeIntervalSinceReferenceDate,
-            ])
+                """)
     }
 }

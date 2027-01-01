@@ -61,6 +61,8 @@ struct AskCard: View {
 
 // ADR 0017 D56
 struct KeepingNotice: View {
+    private static let stopHint = "Stops this recording, and asks before the next one"
+
     let title: String
     let icon: NSImage?
     var stop: () -> Void = {}
@@ -74,8 +76,8 @@ struct KeepingNotice: View {
             Button("Stop", action: stop)
                 .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
                 .fixedSize()
-                .help("Stops this recording, and asks before the next one")
-                .accessibilityHint("Stops this recording, and asks before the next one")
+                .help(Self.stopHint)
+                .accessibilityHint(Self.stopHint)
                 .accessibilityIdentifier("meeting.keeping.stop")
                 .layoutProbe("stop")
         }
@@ -126,13 +128,18 @@ struct CallCard<Controls: View>: View {
             Spacer(minLength: 0)
             HStack(spacing: Brand.Meeting.cardButtonGap) { controls }
         }
-        .padding(.horizontal, Brand.Meeting.padding)
-        .padding(.top, Brand.Meeting.padding)
-        .padding(.bottom, Brand.Meeting.cardPaddingBottom)
-        .frame(width: Brand.Meeting.askWidth)
-        // ADR 0013 D285
-        .layoutProbe("card")
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(id)
+        .meetingCard(id, width: Brand.Meeting.askWidth)
+    }
+}
+
+extension View {
+    func meetingCard(_ id: String, width: CGFloat) -> some View {
+        padding([.horizontal, .top], Brand.Meeting.padding)
+            .padding(.bottom, Brand.Meeting.cardPaddingBottom)
+            .frame(width: width)
+            // ADR 0013 D285
+            .layoutProbe("card")
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(id)
     }
 }

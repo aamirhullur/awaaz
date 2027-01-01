@@ -8,7 +8,6 @@ public struct HeardWord: Sendable, Equatable, Codable {
         public var text: String
         public var score: Float
 
-        /// Creates an alternative.
         public init(text: String, score: Float) {
             self.text = text
             self.score = score
@@ -27,7 +26,6 @@ public struct HeardWord: Sendable, Equatable, Codable {
     /// The word as the engine nearly wrote it, most likely first; empty when the engine was sure or gave none.
     public var alternatives: [Alternative]
 
-    /// Creates a word.
     public init(
         text: String, start: Double, end: Double, confidence: Float,
         alternatives: [Alternative] = []
@@ -51,10 +49,9 @@ public struct HeardWord: Sendable, Equatable, Codable {
         aligned.reserveCapacity(words.count)
         for word in words {
             let count = word.text.split(whereSeparator: \.isWhitespace).count
-            guard count > 0 else { return nil }
-            guard next + count <= parts.count else { return nil }
-            let written = parts[next..<(next + count)].joined(separator: " ")
-            guard key(of: written) == key(of: word.text) else { return nil }
+            let written = parts[next...].prefix(count).joined(separator: " ")
+            guard count > 0, next + count <= parts.count, key(of: written) == key(of: word.text)
+            else { return nil }
             var word = word
             word.text = written
             aligned.append(word)

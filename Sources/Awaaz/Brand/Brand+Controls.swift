@@ -50,7 +50,6 @@ extension Brand {
     enum Field {
         static let height: CGFloat = 28
         static let padding: CGFloat = 9
-        static let verticalPadding: CGFloat = 6
         static let radius: CGFloat = Control.radius
         static let focusRing: CGFloat = 3
         // ADR 0011 D32
@@ -124,6 +123,5 @@ extension Brand.Window {
 extension Brand.Symbol {
     static let edit = "pencil"
     static let removeRow = "xmark"
-    static let chooseFile = "folder"
     static let emptyList = "tray"
 }

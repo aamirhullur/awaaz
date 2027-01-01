@@ -25,14 +25,6 @@ public struct Vocabulary: Sendable, Equatable, Codable {
         self.neverLearn = neverLearn
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case words
-        case replacements
-        case snippets
-        case learned
-        case neverLearn
-    }
-
     /// Decodes a vocabulary; a file exported before learning from fixes has no learned replacements and no pairs never to learn.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)

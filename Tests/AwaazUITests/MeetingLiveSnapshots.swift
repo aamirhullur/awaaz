@@ -1,10 +1,10 @@
 import AppKit
 import AwaazCore
-import AwaazMeetings
 import SwiftUI
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 extension OffscreenUI {
     // ADR 0011 D375

@@ -7,24 +7,25 @@ import os
 
 // ADR 0005 D47
 final class AccessibilityWatchSystem: FieldWatchSystem {
-    static let elementNotifications = [
-        kAXValueChangedNotification, kAXSelectedTextChangedNotification,
-        kAXUIElementDestroyedNotification,
-    ]
-    static let appNotifications = [
-        kAXFocusedUIElementChangedNotification, kAXApplicationActivatedNotification,
-        kAXApplicationDeactivatedNotification,
-    ]
-
     private struct Observed {
-        var observer: AXObserver
-        var app: AXUIElement
-        var elements: [(field: AccessibilityWatchedField, holds: Int)]
+        let observer: AXObserver
+        let app: AXUIElement
+        var fields: [AccessibilityWatchedField] = []
     }
 
     var handler: ((FieldEvent) -> Void)?
     private var observed: [pid_t: Observed] = [:]
     private let runLoop = CFRunLoopGetCurrent()
+    private let fieldEvents: [String: (any WatchableField) -> FieldEvent] = [
+        kAXValueChangedNotification: { .valueChanged($0) },
+        kAXSelectedTextChangedNotification: { .selectionChanged($0) },
+        kAXUIElementDestroyedNotification: { .destroyed($0) },
+    ]
+    private let appEvents: [String: (pid_t) -> FieldEvent] = [
+        kAXFocusedUIElementChangedNotification: { .focusChanged($0) },
+        kAXApplicationActivatedNotification: { .appActivated($0) },
+        kAXApplicationDeactivatedNotification: { .appDeactivated($0) },
+    ]
 
     init() {}
 
@@ -40,97 +41,73 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
         NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
-    func observe(_ field: any WatchableField) -> Bool {
-        guard let field = field as? AccessibilityWatchedField else { return false }
-        let pid = field.pid
-        if var entry = observed[pid] {
-            if let index = entry.elements.firstIndex(where: { $0.field.isSame(as: field) }) {
-                entry.elements[index].holds += 1
-                observed[pid] = entry
-                return true
-            }
-            let added = add(Self.elementNotifications, to: field.element, observer: entry.observer)
-            entry.elements.append((field, 1))
-            observed[pid] = entry
-            return added
+    func observe(_ field: any WatchableField) {
+        guard let field = field as? AccessibilityWatchedField,
+            var entry = observed[field.pid] ?? observedApp(field.pid)
+        else { return }
+        if !entry.fields.contains(where: { $0.isSame(as: field) }) {
+            add(fieldEvents.keys, to: field.element, observer: entry.observer)
         }
+        entry.fields.append(field)
+        observed[field.pid] = entry
+    }
+
+    private func observedApp(_ pid: pid_t) -> Observed? {
         var created: AXObserver?
         guard let app = AccessibilityStart.app(pid),
             AXObserverCreate(pid, accessibilityWatchCallback, &created) == .success,
             let observer = created
         else {
             Log.watch.notice("no observer for pid \(pid), polling instead")
-            return false
+            return nil
         }
-        _ = add(Self.appNotifications, to: app, observer: observer)
-        let added = add(Self.elementNotifications, to: field.element, observer: observer)
+        add(appEvents.keys, to: app, observer: observer)
         CFRunLoopAddSource(runLoop, AXObserverGetRunLoopSource(observer), .commonModes)
-        observed[pid] = Observed(observer: observer, app: app, elements: [(field, 1)])
-        return added
+        return Observed(observer: observer, app: app)
     }
 
     func unobserve(_ field: any WatchableField) {
         guard let field = field as? AccessibilityWatchedField, var entry = observed[field.pid],
-            let index = entry.elements.firstIndex(where: { $0.field.isSame(as: field) })
+            let index = entry.fields.firstIndex(where: { $0.isSame(as: field) })
         else { return }
-        entry.elements[index].holds -= 1
-        if entry.elements[index].holds == 0 {
-            for name in Self.elementNotifications {
-                AXObserverRemoveNotification(entry.observer, field.element, name as CFString)
-            }
-            entry.elements.remove(at: index)
+        entry.fields.remove(at: index)
+        if !entry.fields.contains(where: { $0.isSame(as: field) }) {
+            remove(fieldEvents.keys, from: field.element, observer: entry.observer)
         }
-        guard entry.elements.isEmpty else {
-            observed[field.pid] = entry
-            return
-        }
-        for name in Self.appNotifications {
-            AXObserverRemoveNotification(entry.observer, entry.app, name as CFString)
-        }
+        observed[field.pid] = entry.fields.isEmpty ? nil : entry
+        guard entry.fields.isEmpty else { return }
+        remove(appEvents.keys, from: entry.app, observer: entry.observer)
         CFRunLoopRemoveSource(runLoop, AXObserverGetRunLoopSource(entry.observer), .commonModes)
-        observed[field.pid] = nil
     }
 
-    private func add(_ names: [String], to element: AXUIElement, observer: AXObserver) -> Bool {
+    private func add(
+        _ names: some Sequence<String>, to element: AXUIElement, observer: AXObserver
+    ) {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        var all = true
         for name in names {
-            let result = AXObserverAddNotification(observer, element, name as CFString, refcon)
-            if result != .success, result != .notificationAlreadyRegistered {
-                all = false
-            }
+            AXObserverAddNotification(observer, element, name as CFString, refcon)
         }
-        return all
+    }
+
+    private func remove(
+        _ names: some Sequence<String>, from element: AXUIElement, observer: AXObserver
+    ) {
+        for name in names {
+            AXObserverRemoveNotification(observer, element, name as CFString)
+        }
     }
 
     fileprivate func notify(_ element: AXUIElement, _ name: String) {
-        guard let handler else { return }
-        if Self.appNotifications.contains(name) {
-            var pid: pid_t = 0
-            guard AXUIElementGetPid(element, &pid) == .success else { return }
-            switch name {
-            case kAXApplicationActivatedNotification: handler(.appActivated(pid))
-            case kAXApplicationDeactivatedNotification: handler(.appDeactivated(pid))
-            default: handler(.focusChanged(pid))
-            }
-            return
-        }
-        guard let field = AccessibilityWatchedField(element) else {
+        if let event = appEvents[name] {
+            if let pid = AccessibilityLandingFinder.owner(of: element) { handler?(event(pid)) }
+        } else if let event = fieldEvents[name] {
+            var field = AccessibilityWatchedField(element)
             // ADR 0005 D48
-            if name == kAXUIElementDestroyedNotification {
-                for entry in observed.values {
-                    for held in entry.elements where CFEqual(held.field.element, element) {
-                        handler(.destroyed(held.field))
-                    }
-                }
+            if field == nil, name == kAXUIElementDestroyedNotification {
+                field = observed.values.lazy.flatMap(\.fields)
+                    .first { CFEqual($0.element, element) }
             }
-            return
-        }
-        switch name {
-        case kAXValueChangedNotification: handler(.valueChanged(field))
-        case kAXSelectedTextChangedNotification: handler(.selectionChanged(field))
-        case kAXUIElementDestroyedNotification: handler(.destroyed(field))
-        default: break
+            if let field { handler?(event(field)) }
         }
     }
 }
@@ -157,12 +134,10 @@ final class SystemInputClock: InputClock {
     }
 
     func lastInput() -> Double {
-        let types: [CGEventType] = [.leftMouseDown, .rightMouseDown]
-        let sinceClick =
-            types.map {
-                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
-            }.min() ?? .infinity
-        return max(keys.lastDown, now - sinceClick)
+        func since(_ click: CGEventType) -> Double {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: click)
+        }
+        return max(keys.lastDown, now - min(since(.leftMouseDown), since(.rightMouseDown)))
     }
 
     func keyDownCount() -> UInt32 {

@@ -3,12 +3,12 @@ import SwiftUI
 struct AwaazCard<Content: View, Accessory: View>: View {
     let heading: String?
     let note: Text?
-    @ViewBuilder let content: Content
-    @ViewBuilder let accessory: Accessory
+    let content: Content
+    let accessory: Accessory
 
     init(
         _ heading: String? = nil, note: Text? = nil, @ViewBuilder content: () -> Content,
-        @ViewBuilder accessory: () -> Accessory
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
     ) {
         self.heading = heading
         self.note = note
@@ -45,12 +45,6 @@ struct AwaazCard<Content: View, Accessory: View>: View {
     }
 }
 
-extension AwaazCard where Accessory == EmptyView {
-    init(_ heading: String? = nil, note: Text? = nil, @ViewBuilder content: () -> Content) {
-        self.init(heading, note: note, content: content) { EmptyView() }
-    }
-}
-
 struct AwaazCardDivider: View {
     var inset: CGFloat = Brand.Card.rowPadding
 
@@ -64,11 +58,27 @@ struct AwaazCardDivider: View {
 }
 
 extension View {
+    func outlined(
+        _ fill: Color, edge: Color, width: CGFloat = Brand.Panel.edgeWidth,
+        in shape: some InsettableShape
+    ) -> some View {
+        background(fill, in: shape)
+            .overlay { shape.strokeBorder(edge, lineWidth: width) }
+    }
+
+    func panelShadow(dark: Bool) -> some View {
+        shadow(
+            color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: dark)),
+            radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
+        )
+        .shadow(
+            color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
+            radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset)
+    }
+
     func awaazCardSurface() -> some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Card.radius, style: .continuous)
-        return
-            self
-            .background(Brand.Color.card, in: shape)
+        return background(Brand.Color.card, in: shape)
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
@@ -80,9 +90,9 @@ extension View {
 struct SettingRow<Leading: View, Trailing: View>: View {
     let title: String
     let detail: Text?
-    var selectableDetail = false
-    @ViewBuilder let leading: Leading
-    @ViewBuilder let trailing: Trailing
+    let selectableDetail: Bool
+    let leading: Leading
+    let trailing: Trailing
 
     init(
         _ title: String, detail: Text? = nil, selectableDetail: Bool = false,
@@ -131,13 +141,7 @@ extension SettingRow where Leading == EmptyView {
     }
 
     init(_ title: String, detail: String, @ViewBuilder trailing: () -> Trailing) {
-        self.init(title, detail: Text(detail), leading: { EmptyView() }, trailing: trailing)
-    }
-}
-
-extension SettingRow where Leading == EmptyView, Trailing == EmptyView {
-    init(_ title: String, detail: String) {
-        self.init(title, detail: Text(detail), leading: { EmptyView() }, trailing: { EmptyView() })
+        self.init(title, detail: Text(detail), trailing: trailing)
     }
 }
 
@@ -159,15 +163,5 @@ struct SettingToggle: View {
                 .controlSize(.small)
                 .labelsHidden()
         }
-    }
-}
-
-struct AwaazRowBackground: View {
-    let isSelected: Bool
-    let isHovered: Bool
-
-    var body: some View {
-        Rectangle()
-            .fill(isSelected ? Brand.Color.selection : isHovered ? Brand.Color.hover : .clear)
     }
 }

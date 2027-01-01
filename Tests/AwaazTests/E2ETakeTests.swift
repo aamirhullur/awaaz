@@ -72,7 +72,7 @@ import Testing
         let file = folder.appending(path: "landings.txt")
         let clipboard = PasteLog()
         let log = LandingLog(file: file)
-        let paster = Paster(events: log, pasteboard: log, copyPasteboard: clipboard)
+        let paster = Paster(events: log, pasteboard: log.pasteboard, copyPasteboard: clipboard)
         _ = try paster.paste("first take", context: TakeContext())
         _ = try paster.paste("two\nlines", context: TakeContext())
         #expect(LandingLog.lines(in: file) == ["first take", "two\nlines"])

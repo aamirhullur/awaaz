@@ -26,21 +26,11 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
         preview = meeting.state == .recording ? summary.lastLine : summary.firstLine
     }
 
-    var isRecording: Bool {
-        state == .recording
-    }
+    var isRecording: Bool { state == .recording }
 
-    var time: String {
-        startedAt.formatted(date: .omitted, time: .shortened)
-    }
+    var time: String { startedAt.formatted(date: .omitted, time: .shortened) }
 
-    var durationLabel: String {
-        Self.durationLabel(duration)
-    }
-
-    var emptyLine: String {
-        Self.emptyLine(recording: isRecording)
-    }
+    var durationLabel: String { Self.durationLabel(duration) }
 
     static func emptyLine(recording: Bool) -> String {
         recording ? "Listening for the first line." : "Nothing was heard."

@@ -14,6 +14,7 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     // ADR 0007 D118
     static var listed: QueryInterfaceRequest<TakeRow> {
         TakeRow.select(AllColumnsExcluding([CodingKeys.words.stringValue]))
+            .order(Columns.startedAt.desc, Columns.createdAt.desc)
     }
 
     var id: String
@@ -65,12 +66,9 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     }
 
     func record() throws -> TakeRecord {
-        guard let uuid = UUID(uuidString: id) else {
-            throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
-        }
         do {
             return TakeRecord(
-                id: uuid,
+                id: try UUID(stored: id),
                 startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
                 durationMs: durationMs,
                 rawText: rawText,

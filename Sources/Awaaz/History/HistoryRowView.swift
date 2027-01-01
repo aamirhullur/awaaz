@@ -92,39 +92,49 @@ struct HistoryRowView: View {
     }
 
     private var hoverActions: some View {
-        HStack(spacing: Brand.Spacing.xxs) {
-            hoverAction(
-                showsCopied ? "Copied" : "Copy",
+        HoverToolbar {
+            HoverAction(
+                title: showsCopied ? "Copied" : "Copy",
                 symbol: showsCopied ? Brand.Symbol.copied : Brand.Symbol.copy, perform: copy)
             if row.hasAudio {
-                hoverAction(
-                    isPlaying ? "Pause" : "Play",
+                let isPlaying = playback.takeID == row.id && playback.isPlaying
+                HoverAction(
+                    title: isPlaying ? "Pause" : "Play",
                     symbol: isPlaying ? Brand.Symbol.pause : Brand.Symbol.play
                 ) {
                     try? playback.toggle(take: row.id) { try model.audio(for: row.id) }
                 }
             }
-            hoverAction("Fix a word", symbol: Brand.Symbol.fixAWord) {
+            HoverAction(title: "Fix a word", symbol: Brand.Symbol.fixAWord) {
                 model.focusText(of: row.id)
             }
         }
-        .padding(Brand.Spacing.xxs)
-        .background(
-            Brand.Color.surfaceElevated,
-            in: .rect(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Brand.Today.actionsRadius, style: .continuous)
-                .strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth / 2)
-        }
     }
+}
 
-    private func hoverAction(
-        _ title: String, symbol: String, perform: @escaping () -> Void
-    ) -> some View {
+struct HoverToolbar<Actions: View>: View {
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(spacing: Brand.Spacing.xxs) { actions }
+            .padding(Brand.Spacing.xxs)
+            .outlined(
+                Brand.Color.surfaceElevated, edge: Brand.Color.hairline,
+                width: Brand.Panel.edgeWidth / 2,
+                in: .rect(cornerRadius: Brand.Today.actionsRadius, style: .continuous))
+    }
+}
+
+struct HoverAction: View {
+    let title: String
+    let symbol: String
+    var transition: ContentTransition = .opacity
+    let perform: () -> Void
+
+    var body: some View {
         Button(action: perform) {
             Image(systemName: symbol)
-                .contentTransition(.opacity)
+                .contentTransition(transition)
                 .frame(width: Brand.Today.actionSize, height: Brand.Today.actionSize)
                 .contentShape(Rectangle())
         }
@@ -132,9 +142,5 @@ struct HistoryRowView: View {
         .foregroundStyle(Brand.Color.textSecondary)
         .help(title)
         .accessibilityLabel(title)
-    }
-
-    private var isPlaying: Bool {
-        playback.takeID == row.id && playback.isPlaying
     }
 }

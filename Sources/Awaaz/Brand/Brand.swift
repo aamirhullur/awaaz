@@ -21,7 +21,7 @@ public enum Brand {
         public static let separator = dynamic(light: 0xD9D6D0, dark: 0x3A3835)
         public static let well = dynamic(light: 0xF2EFEA, dark: 0x2A2826)
 
-        private static func dynamic(light: UInt32, dark: UInt32) -> SwiftUI.Color {
+        nonisolated static func dynamic(light: UInt32, dark: UInt32) -> SwiftUI.Color {
             appearance(light: srgb(light), dark: srgb(dark))
         }
 
@@ -46,7 +46,6 @@ public enum Brand {
         public static let previewText: SwiftUI.Font = .system(size: 15, weight: .regular)
         public static let panelCaption: SwiftUI.Font = .system(size: 11, weight: .medium)
         public static let panelHint: SwiftUI.Font = .system(size: 11, weight: .regular)
-        public static let menu: SwiftUI.Font = .system(size: 13, weight: .regular)
         public static let settingsBody: SwiftUI.Font = .system(size: 13, weight: .regular)
         public static let settingsEmphasis: SwiftUI.Font = .system(size: 13, weight: .medium)
         public static let settingsSection: SwiftUI.Font = .system(size: 13, weight: .semibold)
@@ -60,7 +59,6 @@ public enum Brand {
             size: 28, weight: .semibold, design: .default)
 
         public enum Tracking {
-            public static let previewText: CGFloat = 0
             public static let panelCaption: CGFloat = 0.2
             public static let historyMeta: CGFloat = 0.1
             public static let title: CGFloat = -0.2
@@ -70,10 +68,6 @@ public enum Brand {
         public enum Leading {
             public static let previewText: CGFloat = 20
             public static let panelCaption: CGFloat = 14
-            public static let settingsBody: CGFloat = 16
-            public static let historyRow: CGFloat = 17
-            public static let title: CGFloat = 24
-            public static let mono: CGFloat = 16
         }
     }
 
@@ -92,10 +86,8 @@ public enum Brand {
     // ADR 0011 D64
     public nonisolated enum Radius {
         public static let xs: CGFloat = 4
-        public static let sm: CGFloat = 6
         public static let md: CGFloat = 10
         public static let lg: CGFloat = 16
-        public static let pill: CGFloat = 999
     }
 
     public nonisolated enum Motion {
@@ -144,11 +136,8 @@ public enum Brand {
         public static let contentOut = Spring(response: 0.09, dampingRatio: 1.0)
         // ADR 0011 D77
         public static let standAside: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
-        public static let dragSettle: Animation = .spring(response: 0.30, dampingFraction: 1.0)
         public static let permissionGranted: Animation = .spring(
             response: 0.30, dampingFraction: 1.0)
-        // ADR 0011 D78
-        public static let caretBlink: Animation = .linear(duration: 0.5)
 
         // ADR 0011 D79
         public enum Reduced {
@@ -171,10 +160,7 @@ public enum Brand {
             public static let textSettleIn = WordMotion(
                 curve: .easeInOut, duration: 0.15, stagger: 0)
             public static let dispatch: Animation = .easeInOut(duration: 0.15)
-            public static let dragSettle: Animation = .easeInOut(duration: 0.15)
             public static let permissionGranted: Animation = .easeInOut(duration: 0.15)
-            // ADR 0011 D82
-            public static let caretBlink: Animation? = nil
         }
 
         public static func rowTransition(reduceMotion: Bool) -> AnyTransition {
@@ -204,6 +190,7 @@ public enum Brand {
         public static let copiedHold: Duration = .milliseconds(1000)
         // ADR 0011 D144
         public static let searchIsSlow: Duration = .milliseconds(400)
+        // ADR 0011 D82
         // ADR 0011 D85
         public static let caretBlink: Duration = .milliseconds(500)
         public static let meterBucket: Duration = .milliseconds(80)
@@ -271,19 +258,15 @@ public enum Brand {
         public static let menuBarError = "exclamationmark.triangle"
         public static let menuBarAttention = "exclamationmark.circle"
         public static let microphone = "mic.fill"
-        public static let microphonePaused = "mic.slash"
         public static let accessibility = "accessibility"
         public static let speechAssets = "waveform"
         public static let englishModel = "arrow.down.circle"
-        public static let writing = "ellipsis"
         public static let granted = "checkmark.circle.fill"
         public static let clipboard = "doc.on.clipboard.fill"
         public static let error = "exclamationmark.triangle.fill"
         public static let history = "clock"
         public static let settingsGeneral = "gearshape"
         public static let settingsMicrophone = "mic"
-        public static let settingsModels = "cpu"
-        public static let settingsHistory = "clock"
         public static let settingsVocabulary = "character.book.closed"
         public static let copy = "doc.on.doc"
         public static let play = "play.fill"
@@ -296,6 +279,5 @@ public enum Brand {
         public static let search = "magnifyingglass"
         public static let rawMode = "text.quote"
         public static let rewriteMode = "arrow.triangle.2.circlepath"
-        public static let resetPreview = "rectangle.bottomthird.inset.filled"
     }
 }

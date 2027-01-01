@@ -21,15 +21,14 @@ public struct SystemKeyEvents: KeyEventPosting {
         // ADR 0004 D87
         source.userData = PersonKeys.awaazTag
         let keyCode = keyCode(for: stroke, in: layout)
-        guard
-            let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
-            let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-        else {
-            throw PasteFailure.keyEventUnavailable(stroke)
+        return try [true, false].map { isDown in
+            guard
+                let event = CGEvent(
+                    keyboardEventSource: source, virtualKey: keyCode, keyDown: isDown)
+            else { throw PasteFailure.keyEventUnavailable(stroke) }
+            event.flags = stroke.flags
+            return event
         }
-        down.flags = stroke.flags
-        up.flags = stroke.flags
-        return [down, up]
     }
 
     static func keyCode(for stroke: KeyStroke, in layout: KeyLayout?) -> CGKeyCode {

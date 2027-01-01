@@ -29,8 +29,7 @@ struct HistorySelectionBar: View {
         .padding(.leading, Brand.Spacing.lg)
         .padding(.trailing, Brand.Spacing.sm)
         .padding(.vertical, Brand.Spacing.sm - Brand.Panel.edgeWidth)
-        .background(Brand.Color.floating, in: shape)
-        .overlay { shape.strokeBorder(Brand.Color.floatingEdge, lineWidth: Brand.Panel.edgeWidth) }
+        .outlined(Brand.Color.floating, edge: Brand.Color.floatingEdge, in: shape)
         .shadow(
             color: .black.opacity(Brand.Journal.selectionBarShadowOpacity),
             radius: Brand.Journal.selectionBarShadowRadius, y: Brand.Journal.cardShadowOffset * 3

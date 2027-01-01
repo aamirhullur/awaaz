@@ -1,37 +1,15 @@
 import AwaazInsert
 import Foundation
-import Synchronization
 import os
 
 // ADR 0013 D45
-nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
-    private struct State {
-        var contents = PasteboardContents(items: [])
-        var changeCount = 0
-    }
-
+nonisolated struct LandingLog: KeyEventPosting {
     let file: URL
-    private let state = Mutex(State())
-
-    init(file: URL) {
-        self.file = file
-    }
-
-    var changeCount: Int { state.withLock { $0.changeCount } }
-
-    func contents() -> PasteboardContents { state.withLock { $0.contents } }
-
-    func write(_ contents: PasteboardContents) throws -> Int {
-        state.withLock { state in
-            state.contents = contents
-            state.changeCount += 1
-            return state.changeCount
-        }
-    }
+    let pasteboard = PrivateClipboard()
 
     func post(_ stroke: KeyStroke) throws {
         guard stroke == .commandV else { return }
-        let data = state.withLock { $0.contents.items.first?[PasteboardContents.stringType] }
+        let data = pasteboard.contents().items.first?[PasteboardContents.stringType]
         let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
         let line = Data((text.replacing("\n", with: "\\n") + "\n").utf8)
         if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {

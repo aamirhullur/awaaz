@@ -47,9 +47,7 @@ struct HistoryDetailView: View {
                         .transition(.opacity)
                 }
             }
-            if let heard = HistoryHeard(row: row) {
-                heard
-            }
+            HistoryHeard(row: row)
             audioBar
             // ADR 0011 D129
             ViewThatFits(in: .horizontal) {
@@ -126,27 +124,19 @@ struct HistoryDetailView: View {
     }
 
     private func perform(_ action: TakeLine.Action) {
-        let vocabulary = appState.vocabulary
         switch action {
         case .undoLearned(let spoken):
             appState.coordinator.learning.undoLearned(spoken: spoken)
-        case .setReplacement(let replacement):
-            vocabulary.setReplacement(spoken: replacement.spoken, written: replacement.written)
-        case .removeLearned(let spoken):
-            vocabulary.removeLearned(spoken: spoken)
-        case .removeTyped(let spoken):
-            vocabulary.removeReplacement(spoken: spoken)
-        case .removeWord(let word):
-            vocabulary.removeWord(word)
-        case .undoAddedWord(let word, let heard):
-            vocabulary.undoAddedWord(word, heard: heard)
+        case .edit(let edit):
+            appState.vocabulary.apply([edit])
         }
     }
 
     private func fix(_ fix: FixAWord, always: Bool) {
         if always, let replacement = fix.replacement {
-            appState.vocabulary.setReplacement(
-                spoken: replacement.spoken, written: replacement.written)
+            appState.vocabulary.apply([
+                .setReplacement(spoken: replacement.spoken, written: replacement.written)
+            ])
         }
         model.setFinalText(id: row.id, text: fix.fixedText)
         withAnimation(Brand.Motion.fade) {
@@ -164,18 +154,12 @@ struct HistoryDetailView: View {
 
     private var audioBar: some View {
         HStack(spacing: Brand.Spacing.md) {
-            Button {
-                toggle()
-            } label: {
+            Button(action: toggle) {
                 Image(systemName: isPlaying ? Brand.Symbol.pause : Brand.Symbol.play)
                     .font(.system(size: Brand.Journal.playGlyph))
                     .foregroundStyle(Brand.Color.textPrimary)
                     .frame(width: Brand.Journal.playSize, height: Brand.Journal.playSize)
-                    .background(Brand.Color.control, in: Circle())
-                    .overlay {
-                        Circle().strokeBorder(
-                            Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
-                    }
+                    .outlined(Brand.Color.control, edge: Brand.Color.hairline, in: .circle)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

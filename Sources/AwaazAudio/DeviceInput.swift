@@ -33,7 +33,11 @@ final class DeviceInput: Sendable {
         device: AudioDeviceID, splitOnHostClockBreak: Bool = false, checksStart: Bool = true
     ) throws(CaptureError) {
         let opened = checksStart ? Watcher.condition(of: device) : nil
-        guard let stream = Self.inputFormat(of: device), let format = Self.format(for: stream)
+        guard
+            let stream = AudioProperty.value(
+                kAudioDevicePropertyStreamFormat, of: device,
+                initial: AudioStreamBasicDescription(), scope: kAudioObjectPropertyScopeInput),
+            let format = Self.format(for: stream)
         else {
             throw .engineFailed("input format of device \(device) unavailable")
         }
@@ -41,11 +45,12 @@ final class DeviceInput: Sendable {
         self.format = format
         self.opened = opened
         self.splitOnHostClockBreak = splitOnHostClockBreak
-        let frames = Self.latencyFrames(of: device)
-        latency = AVAudioTime.hostTime(forSeconds: Double(frames) / stream.mSampleRate)
+        latency = AVAudioTime.hostTime(
+            forSeconds: Double(Self.latencyFrames(of: device)) / stream.mSampleRate)
         ring = CycleRing(
             channels: Int(stream.mChannelsPerFrame),
-            maximumFrames: max(Self.bufferFrames(of: device) * 2, 2048))
+            maximumFrames: max(
+                Int(Self.frames(kAudioDevicePropertyBufferFrameSize, of: device) ?? 512) * 2, 2048))
     }
 
     deinit {
@@ -103,12 +108,7 @@ final class DeviceInput: Sendable {
         if Thread.isMainThread {
             Log.audio.fault("an input was stopped on the main thread, which it can block")
         }
-        guard
-            let stopped = running.withLock({ running in
-                defer { running = nil }
-                return running
-            })
-        else { return }
+        guard let stopped = running.withLock({ $0.take() }) else { return }
         // ADR 0003 D232
         stopped.consumer.flush()
         stopped.watcher.cancel()
@@ -121,63 +121,27 @@ final class DeviceInput: Sendable {
         }
     }
 
-    private static func inputFormat(of device: AudioDeviceID) -> AudioStreamBasicDescription? {
-        var stream = AudioStreamBasicDescription()
-        return property(kAudioDevicePropertyStreamFormat, of: device, into: &stream)
-            ? stream : nil
-    }
-
-    private static func bufferFrames(of device: AudioDeviceID) -> Int {
-        var frames: UInt32 = 0
-        return property(kAudioDevicePropertyBufferFrameSize, of: device, into: &frames)
-            ? Int(frames) : 512
+    private static func frames(
+        _ selector: AudioObjectPropertySelector, of device: AudioDeviceID
+    ) -> UInt32? {
+        AudioProperty.number(selector, of: device, scope: kAudioObjectPropertyScopeInput)
     }
 
     private static func latencyFrames(of device: AudioDeviceID) -> UInt32 {
-        var latency: UInt32 = 0
-        var safety: UInt32 = 0
-        _ = property(kAudioDevicePropertyLatency, of: device, into: &latency)
-        _ = property(kAudioDevicePropertySafetyOffset, of: device, into: &safety)
-        return latency + safety + streamLatency(of: device)
-    }
-
-    private static func streamLatency(of device: AudioDeviceID) -> UInt32 {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput,
-            mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr,
-            size >= UInt32(MemoryLayout<AudioStreamID>.size)
-        else { return 0 }
-        var stream = AudioStreamID(0)
-        size = UInt32(MemoryLayout<AudioStreamID>.size)
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &stream) == noErr
-        else { return 0 }
-        var latency: UInt32 = 0
-        var latencyAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioStreamPropertyLatency, mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
-        size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(stream, &latencyAddress, 0, nil, &size, &latency)
-            == noErr ? latency : 0
-    }
-
-    private static func property<Value: BitwiseCopyable>(
-        _ selector: AudioObjectPropertySelector, of device: AudioDeviceID, into value: inout Value
-    ) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeInput,
-            mElement: kAudioObjectPropertyElementMain)
-        var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr
+        let stream = AudioProperty.objects(
+            kAudioDevicePropertyStreams, of: device, scope: kAudioObjectPropertyScopeInput
+        ).first
+        let ofStream = stream.flatMap { AudioProperty.number(kAudioStreamPropertyLatency, of: $0) }
+        return (frames(kAudioDevicePropertyLatency, of: device) ?? 0)
+            + (frames(kAudioDevicePropertySafetyOffset, of: device) ?? 0) + (ofStream ?? 0)
     }
 }
 
-final class Watcher: @unchecked Sendable {
+final class Watcher: Sendable {
     private let device: AudioDeviceID
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input.watch")
     private let fired = Flag()
-    private let listener: AudioObjectPropertyListenerBlock
+    private let listener: AudioProperty.Listener
     private static let selectors = [
         kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyNominalSampleRate,
     ]
@@ -206,8 +170,8 @@ final class Watcher: @unchecked Sendable {
         }
         listener = { _, _ in look(Condition(isAlive: true, rate: rate)) }
         for selector in Self.selectors {
-            var address = Self.address(selector)
-            AudioObjectAddPropertyListenerBlock(device, &address, queue, listener)
+            _ = AudioProperty.listen(
+                to: AudioProperty.address(selector), of: device, on: queue, listener)
         }
         // ADR 0003 D233
         if let opened {
@@ -217,36 +181,19 @@ final class Watcher: @unchecked Sendable {
 
     static func condition(of device: AudioDeviceID) -> Condition {
         // ADR 0003 D231
-        var alive: UInt32 = 0
-        var rate: Float64 = 0
-        _ = read(kAudioDevicePropertyDeviceIsAlive, of: device, into: &alive)
-        let hasRate = read(kAudioDevicePropertyNominalSampleRate, of: device, into: &rate)
-        return Condition(isAlive: alive != 0, rate: hasRate ? rate : nil)
+        Condition(
+            isAlive: AudioProperty.isSet(kAudioDevicePropertyDeviceIsAlive, of: device),
+            rate: AudioProperty.value(
+                kAudioDevicePropertyNominalSampleRate, of: device, initial: Float64(0)))
     }
 
     // ADR 0003 D62
     func cancel() {
         _ = fired.raise()
         for selector in Self.selectors {
-            var address = Self.address(selector)
-            AudioObjectRemovePropertyListenerBlock(device, &address, queue, listener)
+            AudioProperty.unlisten(
+                to: AudioProperty.address(selector), of: device, on: queue, listener)
         }
-    }
-
-    private static func address(
-        _ selector: AudioObjectPropertySelector
-    ) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
-    }
-
-    private static func read<Value: BitwiseCopyable>(
-        _ selector: AudioObjectPropertySelector, of device: AudioDeviceID, into value: inout Value
-    ) -> Bool {
-        var address = address(selector)
-        var size = UInt32(MemoryLayout<Value>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr
     }
 }
 

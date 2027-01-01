@@ -8,54 +8,51 @@ import Testing
     static let reviewed: [String: SourceScan.Review] = [
         "Awaaz/Take/TakeCoordinator.swift": .init(
             [
-                "self.settings.hotkey.logName",
-                "reason", "id", "id", "id", "id", "id", "id",
-                "reason", "id", "reason", "id", "String(describing: event)",
-                "Self.name(of: self.phase)", "self.isPaused ? \", paused\" : \"\"", "stuck.id",
-                "self.currentID?.uuidString ?? \"\"", "id", "id",
-                "(ContinuousClock.now - pressedAt).milliseconds", "id", "Self.name(of: mode)",
-                "locked ? \", locked\" : \"\"", "id",
+                "reason", "id", "id", "id", "id", "id", "reason", "id", "reason", "id",
+                "String(describing: event)", "self.current?.state.stage.rawValue ?? \"idle\"",
+                "self.isPaused ? \", paused\" : \"\"", "stuck.id", "request", "take.id", "take.id",
+                "take.id", "Self.name(of: mode)", "(ContinuousClock.now - pressedAt).milliseconds",
+                "take.id", "(ContinuousClock.now - started).milliseconds",
+                "back == nil ? \", the keys not back\" : \"\"", "take.id", "event",
+                "take.id", "event", "before.rawValue", "after.rawValue",
+                "take === self.current ? \"\" : \", in the background\"", "take.id",
+                "take.state.stage.rawValue", "shown ? \"\" : \", in the background\"",
+                "failure.description", "take.id", "take.state.stage.rawValue",
+                "take === self.current ? \"\" : \", in the background\"", "take.id",
+                "(ContinuousClock.now - pressedAt).milliseconds", "take.id", "take.id", "take.id",
+                "take.id", "deadline.seconds, format: .fixed(precision: 0)",
+                "take.state.stage.rawValue", "take.id", "step",
+                "(ContinuousClock.now - released).milliseconds", "take.id", "take.id",
                 "(ContinuousClock.now - started).milliseconds",
-                "back == nil ? \", the keys not back\" : \"\"", "id", "id", "Self.name(of: event)",
-                "id",
-                "Self.name(of: event)", "Self.name(of: before)", "Self.name(of: after)",
-                "id == self.currentID ? \"\" : \", in the background\"", "id", "id",
-                "(ContinuousClock.now - session.pressedAt).milliseconds", "id", "id", "id", "id",
-                "step", "(ContinuousClock.now - released).milliseconds", "id", "id", "id", "id",
-                "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
-                "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id", "id",
-                "reason", "id", "id", "reason", "id", "field?.role ?? \"nothing\"",
-                "way.caption", "way.caption", "way.caption",
-                "way.caption", "field.print.role", "stayed ?? \"nothing\"", "id",
-                "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
-                "Self.name(of: session.machine.phase)", "id",
-                "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
-                "Self.name(of: session.machine.phase)", "request", "id", "id", "id",
-                "heard.count", "inText", "id",
-                "words.count", "id", "(ContinuousClock.now - started).milliseconds",
-                "answer.fallback?.rawValue ?? \"ran\"",
+                "answer.fallback?.rawValue ?? \"ran\"", "take.id", "screen.names.count",
+                "(ContinuousClock.now - started).milliseconds", "take.id", "changed", "before",
+                "after", "take.id", "changed", "take.id", "take.id", "take.id", "reason", "take.id",
+                "take.id", "reason", "take.id", "way.caption", "way.caption", "way.caption",
+                "field.print.role", "stayed ?? \"nothing\"", "id", "take.id", "take.id", "take.id",
+                "heard.count", "inText", "take.id", "words.count", "take.id",
+                "take.id",
+                "take.state.stage.rawValue",
             ],
-            "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"
+            "\(ids), timings, word counts, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"
         ),
         "Awaaz/Take/RecognizerLine.swift": .init(
             [
-                "failed", "request.id", "releaseDeadline.seconds, format: .fixed(precision: 0)",
-                "id", "(ContinuousClock.now - since).milliseconds", "request", "user", "id",
+                "failed", "id", "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
+                "(ContinuousClock.now - since).milliseconds", "request", "user", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "user", "id",
             ],
             "\(ids), timings and the put-away deadline"),
+        "Awaaz/Take/TakePruner.swift": .init(
+            ["what", "what"], "what was past keeping, a fixed phrase"),
         "Awaaz/Take/TextRules.swift": .init(
             ["meeting", "changed"], "a meeting id and a count of changed words"),
         "Awaaz/FixAWord/FixLearning.swift": .init(
             [
-                "source.message", "id", "result.take", "result.take", "result.take",
+                "source.message", "id", "result.take", "result.take",
                 "result.appName ?? \"?\"", "String(describing: result.ending)", "result.pasted",
                 "result.final", "result.take", "result.take", "result.take", "result.take", "take",
                 "code", "take", "code", "heard", "written", "take", "code", "notice.message",
-                "next.message", "neverLearn ? \", never learn\" : \"\"",
-                "restored == nil ? \"\" : \", the one before is back\"",
-                "neverLearn ? \", never learn\" : \"\"",
-                "restored == nil ? \"\" : \", the one before is back\"",
+                "next.message", "restored == nil ? \"\" : \", the one before is back\"",
                 "neverLearn ? \", never learn\" : \"\"",
             ],
             "take ids, the app's name, decision codes and notices; the pasted, final, heard and written text only in Dev"
@@ -90,7 +87,7 @@ import Testing
             "meeting ids, speaker counts, how many speakers Meet, the calendar and voiceprints named and how many the talk suggests a name for"
         ),
         "Awaaz/Meetings/MeetCalls.swift": .init(
-            ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
+            ["ended.roster.count", "ended.turns.count"],
             "how many names and speaking marks a Meet call had, counts only"),
         "Awaaz/Meetings/SpeakerWorker.swift": .init(
             [
@@ -103,23 +100,23 @@ import Testing
         "Awaaz/Meetings/MeetingsModel.swift": .init(
             ["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Meetings/CallWatcher.swift": .init(
-            ["apps.count", "self.calls.count", "self.steady.count"],
+            [
+                "use.recording.count", "self.calls.count",
+                "self.apps.values.count(where: \\.isSteady)",
+            ],
             "how many apps are on the microphone, how many calls are seen, and how many apps have held it 2 s, counts only"
         ),
         "Awaaz/History/HistoryModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Take/AudioPump.swift": .init(
             ["takeID", "(ContinuousClock.now - pressedAt).milliseconds", "takeID", "takeID"],
             "take ids and the first audio's delay"),
-        "Awaaz/Take/TakeSamples.swift": .init(["id"], "a take id"),
         "Awaaz/Tools/Replay.swift": .init(
             ["id", "id", "opened.custody.rawValue", "id"],
             "replay ids and the store's custody, a command line tool"),
         "Awaaz/MenuBar/MenuBarIcon.swift": .init(["name + suffix"], "the name of a bundled image"),
         "Awaaz/Reliability/HangWatchdog.swift": .init(
-            [
-                "file.path(percentEncoded: false)", "file.path(percentEncoded: false)",
-                "file.path(percentEncoded: false)",
-            ], "where a sample or memory report was written, in the app's own folder"),
+            ["report.rawValue", "kind", "path"],
+            "which report, fixed words, and where it was written, in the app's own folder"),
         "Awaaz/Reliability/CrashNotice.swift": .init(
             [
                 "latest.reason", "cause ?? \"no report found\"",
@@ -131,15 +128,16 @@ import Testing
             ["root.path(percentEncoded: false)"], "the throwaway E2E folder, in E2E builds only"),
         "AwaazAudio/SourceSwitch.swift": .init(
             [
-                "self.name", "self.name", "ContinuousClock.now - began", "self.name",
-                "ContinuousClock.now - began", "self.name", "what", "self.name", "what",
+                "self.name", "self.name", "old == nil ? \"opened\" : \"switched\"",
+                "ContinuousClock.now - next.began", "self.name", "what",
+                "next == nil ? \"opening it again\" : \"the next one takes over now\"",
                 "self.name", "what",
             ], "the track's name, timings and a fixed phrase"),
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
                 "String(describing: decision)", "String(describing: route)",
                 "Int((ContinuousClock.now - began) / .milliseconds(1))", "sparing.count", "status",
-                "status",
+                "status", "status",
             ], "the output route, the decision, counts and statuses"),
         "AwaazAudio/MicrophoneCapture.swift": .init(
             [
@@ -164,42 +162,25 @@ import Testing
             ["self.hotkey.logName", "unit"],
             "the hotkey's name and the unit a key's timestamp held"),
         "AwaazInsert/FieldWatchEngine.swift": .init(
-            [
-                "take", "take", "take", "take", "item.take", "item.take", "watch.take",
-                "stop.rawValue",
-            ], "take ids, unit counts and why a watch ended"),
+            ["take", "paste.take", "paste.take", "paste.take", "stop.rawValue"],
+            "take ids, unit counts and why a watch ended"),
         "AwaazInsert/Undoer.swift": .init(["reason"], "why an undo was refused, a fixed phrase"),
         "AwaazParakeet/UnifiedRecognizer.swift": .init(
             [
                 "self.latency.rawValue",
-                "self.readiness == .preparing ? \"still loading\" : \"not loaded\"",
-                "self.latency.rawValue", "end - windowStart, format: .fixed(precision: 1)",
-                "(ContinuousClock.now - began).seconds * 1000, format: .fixed(precision: 0)",
+                "self.latency.rawValue",
+                "Self.seconds(window.count), format: .fixed(precision: 1)",
                 "rolling.commit.until, format: .fixed(precision: 2)",
-                "(ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0)",
-                "AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1)",
-                "Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0)",
-                "(ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0)",
-                "(caughtUp - called).seconds * 1000, format: .fixed(precision: 0)",
-                "(padded - caughtUp).seconds * 1000, format: .fixed(precision: 0)",
-                "(ContinuousClock.now - padded).seconds * 1000, format: .fixed(precision: 0)",
+                "AudioLevel.loudestWindow(of: samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1)",
+                "heard.map { String($0.words.count) } ?? \"none\"",
                 "heard == nil ? \"not used\" : \"used\"",
-                "(ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0)",
-                "(ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0)",
-                "end - start, format: .fixed(precision: 1)", "end, format: .fixed(precision: 1)",
-                "(ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0)",
-                "end, format: .fixed(precision: 1)",
-                "(ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0)",
-                "(ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0)",
-                "(ContinuousClock.now - last.at).seconds * 1000, format: .fixed(precision: 0)",
+                "Self.seconds(samples.count - first), format: .fixed(precision: 1)",
+                "Self.seconds(samples.count), format: .fixed(precision: 1)",
                 "loudest, format: .fixed(precision: 1)",
-                "Double(current.samples.count) / SpeechAudio.sampleRate, format: .fixed(precision: 1)",
-                "source", "latency?.rawValue ?? \"?\"",
-                "(loaded - started).seconds, format: .fixed(precision: 1)",
-                "(ContinuousClock.now - loaded).seconds, format: .fixed(precision: 1)",
+                "Self.seconds(take.samples.count), format: .fixed(precision: 1)",
+                "source.rawValue",
+                "take.latency.rawValue",
                 "latency.rawValue",
-                "(ContinuousClock.now - started).seconds, format: .fixed(precision: 1)",
-                "words.map { String($0.count) } ?? \"none\"",
             ], "\(timings), and which pass was used"),
         "AwaazParakeet/ModelHome.swift": .init(
             ["entry.lastPathComponent"], "the name of a model folder this build no longer ships"),
@@ -210,7 +191,7 @@ import Testing
             "the locales asked for and used"),
         "AwaazSpeakers/SpeakerPass.swift": .init(
             [
-                "sorting.speakers", "end, format: .fixed(precision: 1)", "self.findings.windows",
+                "sorting.speakers", "end, format: .fixed(precision: 1)", "self.windows",
                 "self.feed.skipped",
             ], "voice and window counts and the time sorted"),
         "AwaazRemote/RemoteServer.swift": .init(["peerUser"], "the user id of a refused peer"),

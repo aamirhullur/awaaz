@@ -32,7 +32,8 @@ struct OnboardingPermissionsStep: View {
                 if model.flow.showsSpeechRow(grants) {
                     Divider().foregroundStyle(Brand.Color.separator)
                     PermissionRow(
-                        symbol: Brand.Symbol.speechAssets, title: model.speechRowTitle,
+                        symbol: Brand.Symbol.speechAssets,
+                        title: "Speech model, \(model.permissions.languageName)",
                         detail: model.speechRowDetail, state: model.speechRow)
                 }
             }

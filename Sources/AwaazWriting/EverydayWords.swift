@@ -15,15 +15,12 @@ public enum EverydayWords {
 
     /// Reads the list now, so that no later lookup pays for it.
     public static func load() {
-        _ = all.count
+        _ = all.contains("")
     }
 
-    private static let all = Set(
-        list.utf8.split { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\n") }
-            .map { String(decoding: $0, as: UTF8.self) })
-
     // ADR 0017 D25
-    private static let list = """
+    private static let all = SortedWords(
+        """
         a aaron abandoned abc ability able abortion about above abroad absence absolute absolutely
         abuse ac academic academy accept acceptable accepted access accident accidentally
         accompanied according account accounting accounts accuracy accurate accused achieve achieved
@@ -432,5 +429,5 @@ public enum EverydayWords {
         wounded wow write writer writers writes writing written wrong wrote wtf x y ya yard yards ye
         yea yeah year year's years yellow yep yes yesterday yet yo york you you'd you'll you're
         you've young younger your yours yourself youth youtube z zealand zero zone
-        """
+        """)
 }

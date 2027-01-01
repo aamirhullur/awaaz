@@ -17,14 +17,8 @@ final class RemoteDoor<Hearing: RemoteHearing> {
             // ADR 0015 D29
             let granted = allowed.subtracting(oldValue)
             if !granted.isEmpty { server.grant(granted) }
-            isOpen = !allowed.isEmpty
-        }
-    }
-
-    private var isOpen = false {
-        didSet {
-            guard isOpen != oldValue else { return }
-            let (previous, server, folder, open) = (settled, server, folder, isOpen)
+            guard allowed.isEmpty != oldValue.isEmpty else { return }
+            let (previous, server, folder, open) = (settled, server, folder, !allowed.isEmpty)
             settled = Task {
                 await previous?.value
                 await Self.set(server, open: open, in: folder)

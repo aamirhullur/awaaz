@@ -8,37 +8,24 @@ import Testing
         let testDescription: String
         var voices = 5
         var windows = 14
-        var soft = false
         var lost = 0.1
         var shared = false
         var scattered = false
         var assigned = 14
-        var weighted = 14
-        var exclusive = false
-        var reembeds = false
-        var fails = false
     }
 
     static let calls = [
         Call(testDescription: "weights of 0 and 1"),
-        Call(testDescription: "weights between 0 and 1", soft: true),
         Call(testDescription: "one voice", voices: 1),
         Call(testDescription: "no voice at all", voices: 0),
         Call(testDescription: "80 voices", voices: 80),
-        Call(testDescription: "80 voices, weights between 0 and 1", voices: 80, soft: true),
         Call(testDescription: "most speakers given no voice", lost: 0.7),
         Call(testDescription: "every speaker given no voice", lost: 1),
-        Call(testDescription: "two speakers given one voice", soft: true, shared: true),
+        Call(testDescription: "two speakers given one voice", shared: true),
         Call(testDescription: "windows out of order", scattered: true),
         Call(testDescription: "windows with no voices given", assigned: 9),
-        Call(testDescription: "windows with no weights", weighted: 9),
         Call(testDescription: "one window", windows: 1),
         Call(testDescription: "no window", windows: 0),
-        Call(testDescription: "overlaps cut", exclusive: true),
-        Call(testDescription: "voteless speech heard again", lost: 0.6, reembeds: true),
-        Call(
-            testDescription: "voteless speech not heard again", lost: 0.6, reembeds: true,
-            fails: true),
     ]
 
     @Test(arguments: calls)
@@ -46,39 +33,36 @@ import Testing
         var spoken = 0
         for seed in 1...4 {
             var random = Seeded(state: UInt64(seed))
-            let (segmentation, clusters) = Self.make(call, &random)
-            let centroids = (0..<call.voices).map { voice in
-                (0..<4).map { Double($0 == voice % 4 ? 1 : voice) / 80 }
-            }
+            let (windows, clusters) = Self.make(call, &random)
             var config = OfflineDiarizerConfig.default
             config.minSegmentDuration = 0.02
-            config.exclusiveSegments = call.exclusive
-            config.zeroVoteReembed = .init(enabled: call.reembeds, minDurationSeconds: 0.05)
-            var heard: [[Double]] = [[], []]
-            func embedder(_ place: Int) -> (Double, Double) -> [Float]? {
-                { start, end in
-                    heard[place] += [start, end]
-                    return call.fails ? nil : [Float(start), 1, Float(end), 0.5]
-                }
+            let flat = OfflineReconstruction.segments(
+                windows: windows, clusters: clusters, clusterCount: max(call.voices, 1),
+                minDuration: config.minSegmentDuration)
+            let weights = windows.map { window in
+                window.mask.map { bits in (0..<3).map { Float((bits >> $0) & 1) } }
             }
-            let flat = OfflineReconstruction(config: config).buildSegments(
-                segmentation: segmentation, hardClusters: clusters, centroids: centroids,
-                spanEmbedder: embedder(0))
             let nested = NestedReconstruction(config: config).buildSegments(
-                segmentation: segmentation, hardClusters: clusters, centroids: centroids,
-                spanEmbedder: embedder(1))
+                segmentation: NestedReconstruction.SegmentationOutput(
+                    speakerWeights: weights, numChunks: windows.count, numFrames: 120,
+                    numSpeakers: 3, chunkOffsets: windows.map(\.offset),
+                    frameDuration: 10.0 / 589),
+                hardClusters: clusters.map { $0.map { $0 ?? -2 } }, centroids: call.voices)
             #expect(flat.map(Self.bits) == nested.map(Self.bits))
-            #expect(heard[0] == heard[1])
-            #expect(heard[0].isEmpty == !call.reembeds)
             spoken += flat.count
         }
         #expect((spoken > 0) == (call.windows > 0))
     }
 
+    static func bits(_ span: SpeakerSpan) -> [String] {
+        ["S\(span.speaker + 1)"] + [span.start, span.end].map { String($0.bitPattern) }
+    }
+
     static func bits(_ segment: TimedSpeakerSegment) -> [String] {
         [segment.speakerId]
-            + ([segment.startTimeSeconds, segment.endTimeSeconds, segment.qualityScore]
-            + segment.embedding).map { String($0.bitPattern) }
+            + [segment.startTimeSeconds, segment.endTimeSeconds].map {
+                String(Double($0).bitPattern)
+            }
     }
 
     struct Seeded: RandomNumberGenerator {
@@ -95,39 +79,32 @@ import Testing
 
     static func make(
         _ call: Call, _ random: inout Seeded
-    ) -> (SegmentationOutput, [[Int]]) {
-        let frames = 120
-        var offsets: [Double] = []
-        var weights: [[[Float]]] = []
-        var clusters: [[Int]] = []
+    ) -> ([WindowAnalysis], [[Int?]]) {
+        var windows: [WindowAnalysis] = []
+        var clusters: [[Int?]] = []
         for window in 0..<call.windows {
-            offsets.append(
-                call.scattered
-                    ? Double.random(in: -1...20, using: &random) : Double(window) * 1.7)
-            var talking = [false, false, false]
-            var mask: [[Float]] = []
-            for _ in 0..<frames {
+            let offset =
+                call.scattered ? Double.random(in: -1...20, using: &random) : Double(window) * 1.7
+            var talking = UInt8(0)
+            var mask: [UInt8] = []
+            for _ in 0..<120 {
                 for speaker in 0..<3 where Int.random(in: 0..<15, using: &random) == 0 {
-                    talking[speaker].toggle()
+                    talking ^= 1 << speaker
                 }
-                mask.append(
-                    talking.map {
-                        guard $0 else { return 0 }
-                        return call.soft ? Float.random(in: 0...1, using: &random) : 1
-                    })
+                mask.append(talking)
             }
-            weights.append(window < call.weighted ? mask : [])
+            windows.append(
+                WindowAnalysis(
+                    offset: offset, frameDuration: 10.0 / 589, mask: mask, voices: []))
             let given = call.voices > 0 ? Int.random(in: 0..<call.voices, using: &random) : 0
             clusters.append(
-                (0..<3).map { speaker in
-                    guard call.voices > 0, Double.random(in: 0..<1, using: &random) >= call.lost
-                    else { return -2 }
+                (0..<3).map { speaker -> Int? in
+                    guard window < call.assigned, call.voices > 0,
+                        Double.random(in: 0..<1, using: &random) >= call.lost
+                    else { return nil }
                     return call.shared ? given : (given + speaker) % call.voices
                 })
         }
-        let segmentation = SegmentationOutput(
-            logProbs: [], speakerWeights: weights, numChunks: call.windows, numFrames: frames,
-            numSpeakers: 3, chunkOffsets: offsets, frameDuration: 10.0 / 589)
-        return (segmentation, Array(clusters.prefix(call.assigned)))
+        return (windows, clusters)
     }
 }

@@ -13,7 +13,7 @@ extension TalkClues {
             || (sentence.ends(at: name.start - 1) && (lead.count == name.start || isLeft))
         let isClosed = sentence.ends(at: name.stop - 1)
         let isGreeted =
-            lead.last.map { TalkWords.greetings.contains($0) } == true
+            TalkWords.greetings.has(lead.last)
             || TalkWords.hold(lead, any: TalkWords.thanks, endingWithin: 0)
         if name.isWord {
             let isCapital = sentence.words[name.start].isCapital
@@ -38,7 +38,7 @@ extension TalkClues {
             let isNear = rest.prefix(4).contains { TalkWords.you.contains($0) }
             let isTurned =
                 TalkWords.helpers.contains(after)
-                && rest.dropFirst().first.map { TalkWords.subjects.contains($0) } == true
+                && TalkWords.subjects.has(rest.dropFirst().first)
             let isAsked =
                 ((TalkWords.asks.contains(after) || isTurned) && isNear)
                 || (TalkWords.wonders.contains(after) && (sentence.isQuestion || isNear))
@@ -63,16 +63,17 @@ extension TalkClues {
         }
     }
 
-    static func isHanded(_ name: InvitedNames.Found, in sentence: TalkSentence) -> Bool {
+    static func handed(_ name: InvitedNames.Found, in sentence: TalkSentence) -> Shape? {
         let rest = sentence.keys.dropFirst(name.stop)
         guard !name.isWord, sentence.ends(at: name.stop - 1),
             !TalkWords.hold(rest, any: TalkWords.away)
-        else { return false }
+        else { return nil }
         let lead = sentence.keys.prefix(name.start)
-        return TalkWords.turns.contains { phrase in
+        let isHanded = TalkWords.turns.contains { phrase in
             lead.suffix(phrase.count).elementsEqual(phrase)
                 && lead.dropLast(phrase.count).allSatisfy { TalkWords.openers.contains($0) }
         }
+        return isHanded ? .handed : nil
     }
 
     // ADR 0017 D70
@@ -90,8 +91,8 @@ extension TalkClues {
         case .trailing:
             let first = lead.first { !TalkWords.openers.contains($0) }
             return (first.map { TalkWords.whom.contains($0) } ?? sentence.isQuestion)
-                || lead.last.map { TalkWords.whom.contains($0) } == true
-                || (name.isWord && first.map { TalkWords.whereOrWhen.contains($0) } == true)
+                || TalkWords.whom.has(lead.last)
+                || (name.isWord && TalkWords.whereOrWhen.has(first))
         case .leading:
             return isAlone && rest.contains { TalkWords.heOrShe.contains($0) }
                 && !rest.contains { TalkWords.you.contains($0) }
@@ -107,7 +108,7 @@ extension TalkClues {
         let reason = keys[(start + 1)...]
         let first = reason.prefix(3).first { $0.hasSuffix("ing") || TalkWords.told.contains($0) }
         return !TalkWords.toldThat.contains { reason.elementsEqual($0) }
-            && first.map { TalkWords.told.contains($0) } != true
+            && !TalkWords.told.has(first)
     }
 
     // ADR 0017 D70
@@ -133,7 +134,7 @@ extension TalkClues {
         guard !sentence.ends(at: index) else { return true }
         let from = sentence.clause(from: index + 1)
         return from.count <= longestPlace
-            && from.first.map { TalkWords.afterHere.contains($0) } == true
+            && TalkWords.afterHere.has(from.first)
             && !from.contains { TalkWords.helpers.contains($0) }
     }
 
@@ -180,7 +181,7 @@ extension TalkClues {
         guard let last = lead.last else { return false }
         let before = lead.dropLast()
         if TalkWords.alsoVerbs.contains(last) {
-            return before.last.map { TalkWords.beforeNoun.contains($0) } == true
+            return TalkWords.beforeNoun.has(before.last)
         }
         if last == "think", !before.contains(where: { TalkWords.wonders.contains($0) }) {
             return false
@@ -194,6 +195,6 @@ extension TalkClues {
         guard
             let verb = before.suffix(reach).lastIndex(where: { TalkWords.being.contains($0) })
         else { return false }
-        return before[..<verb].last.map { TalkWords.wonders.contains($0) } != true
+        return !TalkWords.wonders.has(before[..<verb].last)
     }
 }

@@ -9,7 +9,7 @@ import Testing
     )
         -> WriteRule?
     {
-        WriteRule.broken(by: output, input: input, mode: mode, limits: .standard)
+        WriteRule.broken(by: output, input: input, mode: mode)
     }
 
     private func rewritten(_ output: String, _ input: String) -> WriteRule? {

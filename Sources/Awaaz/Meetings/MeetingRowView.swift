@@ -68,7 +68,7 @@ struct MeetingRowView: View {
     }
 
     private func said(in color: Color) -> some View {
-        Text(row.preview ?? row.emptyLine)
+        Text(row.preview ?? MeetingListRow.emptyLine(recording: row.isRecording))
             .foregroundStyle(row.preview == nil ? Brand.Color.textTertiary : color)
     }
 
@@ -98,9 +98,7 @@ struct MeetingRowView: View {
 struct MeetingLiveMark: View {
     var body: some View {
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs / 2) {
-            Circle()
-                .fill(Brand.Color.listening)
-                .frame(width: Brand.Meetings.liveDot, height: Brand.Meetings.liveDot)
+            LiveDot()
             Text("Recording")
                 .font(Brand.Meetings.liveLabel)
                 .foregroundStyle(Brand.Color.listening)
@@ -108,5 +106,13 @@ struct MeetingLiveMark: View {
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("meetings.live")
+    }
+}
+
+struct LiveDot: View {
+    var body: some View {
+        Circle()
+            .fill(Brand.Color.listening)
+            .frame(width: Brand.Meetings.liveDot, height: Brand.Meetings.liveDot)
     }
 }

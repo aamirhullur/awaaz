@@ -204,7 +204,7 @@ import Testing
         hal.change(
             processes: [Self.zoom, Self.ember(isRecording: true)],
             notifying: HAL.Signal(
-                object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList))
+                object: AudioProperty.system, selector: kAudioHardwarePropertyProcessObjectList))
         let both = AudioUse(recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos"])
         #expect(await eventually { watching.reports == [first, both] })
     }
@@ -219,9 +219,10 @@ import Testing
                     object: InputUseTests.zoom.object, selector: kAudioProcessPropertyIsRunning)
             case .microphoneAlreadyRunning: Start.microphoneRunsSomewhere.signal
             case .deviceList:
-                HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices)
+                HAL.Signal(object: AudioProperty.system, selector: kAudioHardwarePropertyDevices)
             case .processListItWasOnBefore:
-                HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList)
+                HAL.Signal(
+                    object: AudioProperty.system, selector: kAudioHardwarePropertyProcessObjectList)
             }
         }
 
@@ -319,7 +320,8 @@ import Testing
         #expect(await eventually { watching.reports == [AudioUse()] })
         hal.change(
             devices: [Self.microphone],
-            notifying: HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices))
+            notifying: HAL.Signal(
+                object: AudioProperty.system, selector: kAudioHardwarePropertyDevices))
         #expect(await eventually { hal.isListening(to: Start.microphoneRunsSomewhere.signal) })
         hal.change(
             processes: [Self.ember(isRecording: true)],

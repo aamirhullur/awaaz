@@ -16,9 +16,9 @@ struct HistoryJournalHeader: View {
     @ViewBuilder private var content: some View {
         if model.hasTakes {
             // ADR 0011 D138
-            HistoryHeaderLayout {
+            SearchHeaderLayout(fullSearch: Brand.Journal.searchWidth) {
                 day
-                HistoryFilterMenu(model: model)
+                filterMenu
                 search
             }
             .padding(.horizontal, Brand.Window.pageMargin)
@@ -51,6 +51,25 @@ struct HistoryJournalHeader: View {
         .fixedSize()
     }
 
+    // ADR 0011 D133
+    private var filterMenu: some View {
+        let chips = model.chips
+        let inForce = chips.first { $0.filter == model.filter }
+        return ChoiceMenu(
+            label: "Show",
+            title: (inForce ?? HistoryChip(filter: .all, count: 0)).menuTitle,
+            identifier: "takes.filter",
+            choices: chips.map { chip in
+                .init(
+                    title: chip.menuTitle, identifier: "takes.chip." + chip.accessibilityKey,
+                    isOn: chip.filter == model.filter, isSetApart: chip.filter == .missed
+                ) { [model] in
+                    model.filter = chip.filter
+                }
+            }
+        )
+    }
+
     private var search: some View {
         PageSearchField(
             query: $model.query, width: nil,
@@ -65,7 +84,7 @@ struct HistoryJournalHeader: View {
     }
 
     private var meta: String {
-        guard model.isSearching else { return model.stats.metaLine }
+        guard model.isSearching else { return model.dayMeta }
         let count = model.filteredRows.count
         let results = count == 1 ? "1 result" : "\(count) results"
         return model.searchIsSlow ? "\(results) so far" : results

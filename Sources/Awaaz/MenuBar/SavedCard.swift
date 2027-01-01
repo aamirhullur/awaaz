@@ -17,15 +17,13 @@ struct SavedCard: View {
                 Text("Saved")
                     .font(Brand.Meeting.title)
                     .foregroundStyle(Brand.Color.textPrimary)
-                Text(saved.summary)
-                    .font(Brand.Meeting.cardDetail)
-                    .foregroundStyle(Brand.Color.textSecondary)
-                // ADR 0017 D53
-                if let reason = saved.reason {
-                    Text(reason)
-                        .font(Brand.Meeting.cardDetail)
-                        .foregroundStyle(Brand.Color.textSecondary)
+                Group {
+                    Text(saved.summary)
+                    // ADR 0017 D53
+                    if let reason = saved.reason { Text(reason) }
                 }
+                .font(Brand.Meeting.cardDetail)
+                .foregroundStyle(Brand.Color.textSecondary)
             }
             .lineLimit(1)
             .accessibilityElement(children: .combine)
@@ -36,11 +34,6 @@ struct SavedCard: View {
                 .fixedSize()
                 .accessibilityHint("Shows the meeting")
         }
-        .padding(.horizontal, Brand.Meeting.padding)
-        .padding(.top, Brand.Meeting.padding)
-        .padding(.bottom, Brand.Meeting.cardPaddingBottom)
-        .frame(width: Brand.Meeting.cardWidth)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("meeting.saved")
+        .meetingCard("meeting.saved", width: Brand.Meeting.cardWidth)
     }
 }

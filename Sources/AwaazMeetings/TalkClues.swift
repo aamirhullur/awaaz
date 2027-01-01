@@ -90,7 +90,7 @@ struct TalkClues: Sendable {
         let after = isClosed ? nil : sentence.key(at: stop)
         let speaks = Self.speaks(at: stop, in: sentence)
         let goesOn =
-            after.map { TalkWords.afterOwnName.contains($0) } == true
+            TalkWords.afterOwnName.has(after)
             && !(after == "and" && Self.isSomeone(at: stop + 1, among: found, in: sentence))
         let end = speaks ? stop + 1 : stop
         let isAsked =
@@ -98,19 +98,16 @@ struct TalkClues: Sendable {
         guard speaks || ((own ?? shown) != nil && (isClosed || goesOn)), !isAsked else {
             return nil
         }
-        if speaks, !sentence.isQuestion, let next = sentence.key(at: end),
-            TalkWords.spokenOf.contains(next)
-        {
+        if speaks, !sentence.isQuestion, TalkWords.spokenOf.has(sentence.key(at: end)) {
             return nil
         }
         let isClear = isGreeted || speaks
         if own == nil, shown != nil {
-            let next =
-                said.indices.contains(place.index + 1) ? said[place.index + 1].sentence.keys : []
-            guard isClear, next.first.map({ TalkWords.others.contains($0) }) != true,
-                !next.prefix(4).contains(where: { TalkWords.heOrShe.contains($0) }),
-                !keys.dropFirst(stop).contains(where: { TalkWords.others.contains($0) }),
-                sentence.key(at: stop).map({ TalkWords.articles.contains($0) }) != true
+            let next = said.dropFirst(place.index + 1).first?.sentence.keys ?? []
+            guard isClear, !TalkWords.others.has(next.first),
+                TalkWords.heOrShe.isDisjoint(with: next.prefix(4)),
+                TalkWords.others.isDisjoint(with: keys.dropFirst(stop)),
+                !TalkWords.articles.has(sentence.key(at: stop))
             else { return nil }
             if let name, calls(name.form, after: place) { return nil }
         }
@@ -146,11 +143,9 @@ struct TalkClues: Sendable {
         let found = names.found(in: sentence).filter { $0.start != own }
         var spots: [(name: InvitedNames.Found, shape: Shape)] = []
         for name in found {
-            var shape: Shape?
-            if !Self.isListed(name, among: found, in: sentence) {
-                shape = Self.shape(of: name, in: sentence)
-                if shape == nil, Self.isHanded(name, in: sentence) { shape = .handed }
-            }
+            let shape: Shape? =
+                Self.isListed(name, among: found, in: sentence)
+                ? nil : Self.shape(of: name, in: sentence) ?? Self.handed(name, in: sentence)
             let isCalled = shape != nil && shape != .handed
             if isCalled { deny(name.form, by: place.speaker, weight: Self.clear) }
             let isGuess = shape.map { Self.isGuess(name, $0, in: sentence, isAlone: isAlone) }
@@ -276,29 +271,29 @@ struct TalkClues: Sendable {
     ) {
         guard let person = names.onlyPerson(called: form) else { return }
         deny(form, by: place.speaker, weight: Self.weak)
-        var isAway = TalkWords.hold(after, any: TalkWords.away) || after.contains("leave")
-        if place.said.sentence.isQuestion, place.index == turns[place.turn].said.count - 1,
-            turns.indices.contains(place.turn + 1),
-            let reply = turns[place.turn + 1].said.first?.sentence.keys.first
-        {
-            isAway = isAway || TalkWords.denying.contains(reply)
+        let isLast = place.index == turns[place.turn].said.count - 1
+        let reply = turns.dropFirst(place.turn + 1).first?.said.first?.sentence.keys.first
+        let isDenied = place.said.sentence.isQuestion && isLast && TalkWords.denying.has(reply)
+        if isDenied || TalkWords.hold(after, any: TalkWords.away) || after.contains("leave") {
+            away.insert(person)
         }
-        if isAway { away.insert(person) }
     }
 
-    private func answer(to place: Place) -> (voice: MeetingTalk.Voice, isSure: Bool)? {
+    private typealias Neighbour = (turn: Int, voice: MeetingTalk.Voice, isSure: Bool)
+
+    private func answer(to place: Place) -> Neighbour? {
         let after = turns[place.turn].words - place.said.before - place.said.sentence.keys.count
         guard after <= Self.opening, !movesOn(after: place),
             let next = neighbour(of: place.turn, by: 1),
             let reply = turns[next.turn].said.first?.sentence.keys
         else { return nil }
         let heard = reply.filter { !TalkWords.openers.contains($0) }.prefix(6)
-        guard !heard.contains(where: { TalkWords.heOrShe.contains($0) }),
-            !heard.prefix(4).contains(where: { TalkWords.thirdPersons.contains($0) }),
+        guard TalkWords.heOrShe.isDisjoint(with: heard),
+            TalkWords.thirdPersons.isDisjoint(with: heard.prefix(4)),
             !TalkWords.away.contains(where: { heard.starts(with: $0) }),
             !TalkWords.hold(reply, any: TalkWords.interrupts)
         else { return nil }
-        return (voice: next.voice, isSure: next.isSure)
+        return next
     }
 
     private func isAlone(in sentence: TalkSentence) -> Bool {
@@ -325,9 +320,7 @@ struct TalkClues: Sendable {
             && turns[turn].start - last.end <= TalkTurn.near
     }
 
-    private func neighbour(
-        of turn: Int, by step: Int
-    ) -> (turn: Int, voice: MeetingTalk.Voice, isSure: Bool)? {
+    private func neighbour(of turn: Int, by step: Int) -> Neighbour? {
         let speaker = turns[turn].voice
         var at = turn + step
         var isSure = true

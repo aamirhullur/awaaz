@@ -1,7 +1,7 @@
 import SwiftUI
 
 // ADR 0011 D106
-struct AwaazSheet<Content: View, Leading: View>: View {
+struct AwaazSheet<Content: View>: View {
     struct Action {
         let title: String
         var kind: AwaazButtonStyle.Kind = .primary
@@ -11,13 +11,11 @@ struct AwaazSheet<Content: View, Leading: View>: View {
     }
 
     let title: String
-    let message: Text?
-    var width: CGFloat = Brand.Sheet.width
+    var message: Text? = nil
     let identifier: String
     let action: Action
     let cancel: () -> Void
     @ViewBuilder let content: Content
-    @ViewBuilder let leading: Leading
 
     var body: some View {
         VStack(alignment: .leading, spacing: Brand.Sheet.gap) {
@@ -36,54 +34,36 @@ struct AwaazSheet<Content: View, Leading: View>: View {
             }
             content
             HStack(spacing: Brand.Sheet.buttonGap) {
-                leading
                 Spacer(minLength: Brand.Spacing.sm)
                 Button("Cancel", action: cancel)
                     .buttonStyle(.awaaz)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("\(identifier).cancel")
-                confirmButton
+                Button(action.title, action: action.perform)
+                    .buttonStyle(AwaazButtonStyle(kind: action.kind))
+                    .disabled(!action.isEnabled)
+                    .accessibilityIdentifier(action.identifier)
+                    .keyboardShortcut(
+                        action.kind == .primary ? KeyboardShortcut.defaultAction : nil)
             }
         }
         .padding(Brand.Sheet.padding)
-        .frame(width: width, alignment: .leading)
+        .frame(width: Brand.Sheet.width, alignment: .leading)
         .background(Brand.Color.background)
         .onExitCommand(perform: cancel)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
     }
-
-    @ViewBuilder private var confirmButton: some View {
-        let button = Button(action.title, action: action.perform)
-            .buttonStyle(AwaazButtonStyle(kind: action.kind))
-            .disabled(!action.isEnabled)
-            .accessibilityIdentifier(action.identifier)
-        if action.kind == .primary {
-            button.keyboardShortcut(.defaultAction)
-        } else {
-            button
-        }
-    }
 }
 
-extension AwaazSheet where Leading == EmptyView {
-    init(
-        title: String, message: Text? = nil, width: CGFloat = Brand.Sheet.width,
-        identifier: String, action: Action, cancel: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(
-            title: title, message: message, width: width, identifier: identifier, action: action,
-            cancel: cancel, content: content, leading: { EmptyView() })
-    }
-}
-
-struct AwaazConfirmation: Equatable {
+struct AwaazConfirmation: Hashable, Identifiable {
     let title: String
     let message: String
     let confirmTitle: String
     let identifier: String
+
+    var id: Self { self }
 }
 
 struct AwaazConfirmSheet: View {
@@ -95,6 +75,7 @@ struct AwaazConfirmSheet: View {
         AwaazSheet(
             title: confirmation.title, message: Text(confirmation.message),
             identifier: confirmation.identifier,
+            // ADR 0011 D103
             action: .init(
                 title: confirmation.confirmTitle, kind: .destructiveProminent,
                 identifier: "\(confirmation.identifier).confirm",
@@ -110,15 +91,6 @@ struct AwaazConfirmSheet: View {
 }
 
 extension View {
-    func awaazConfirmation(
-        _ confirmation: AwaazConfirmation, isPresented: Binding<Bool>,
-        confirm: @escaping () -> Void
-    ) -> some View {
-        sheet(isPresented: isPresented) {
-            AwaazConfirmSheet(confirmation: confirmation, confirm: confirm)
-        }
-    }
-
     // ADR 0011 D196
     func awaazConfirmation<Item: Identifiable>(
         item: Binding<Item?>, confirmation: @escaping (Item) -> AwaazConfirmation,

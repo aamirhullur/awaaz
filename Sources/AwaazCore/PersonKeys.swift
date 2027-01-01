@@ -19,19 +19,13 @@ public final class PersonKeys: Sendable {
     public init() {}
 
     /// When the person's latest key went down, in seconds on the uptime clock.
-    public var lastDown: Double {
-        state.withLock { $0.lastDown }
-    }
+    public var lastDown: Double { state.withLock { $0.lastDown } }
 
     /// How many key downs the person has made, a counter that only moves forward.
-    public var downs: UInt32 {
-        state.withLock { $0.downs }
-    }
+    public var downs: UInt32 { state.withLock { $0.downs } }
 
     /// Whether a paste is being watched, which is when the tap must see key downs.
-    public var isWatched: Bool {
-        state.withLock { $0.isWatched }
-    }
+    public var isWatched: Bool { state.withLock { $0.isWatched } }
 
     /// A key went down or repeated at `time` on the uptime clock, nil when unknown; it counts, and this is true, unless `userData` is Awaaz's tag.
     @discardableResult public func keyDown(userData: Int64, at time: Double?) -> Bool {

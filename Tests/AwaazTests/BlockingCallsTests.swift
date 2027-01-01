@@ -24,7 +24,7 @@ import Testing
                 + "for the store's lock the same"
         ),
         "Awaaz/Reliability/HangWatchdog.swift": (
-            3,
+            2,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"
         ),
         "Awaaz/App/AwaazApp.swift": (
@@ -47,11 +47,12 @@ import Testing
         "AwaazCore/AccessibilityStart.swift": (
             2,
             "the focused application on the main thread only, looked up there for each request "
-                + "AccessibilityRequests runs off it; the ring and drop hit tests in a detached "
+                + "AccessibilityRequests runs off it, by the attribute read the take's context and "
+                + "screen words share (AwaazContext); the ring and drop hit tests in a detached "
                 + "task after OwnWindows (ADR 0005 D255)"
         ),
         "AwaazContext/SystemAccessibility.swift": (
-            2,
+            1,
             "the window's text for screen words, off the main thread (screenWords); the take's "
                 + "context at hotkey down is still read on the main actor (#4)"
         ),
@@ -63,8 +64,8 @@ import Testing
             "the reads every reader shares, asked through AccessibilityRequests or on the "
                 + "watcher thread; the take's context at hotkey down on the main actor (#4)"
         ),
-        "AwaazInsert/AccessibilityWatchSystem.swift": (3, "the field watcher's, on its thread"),
-        "AwaazInsert/AccessibilityWatchedField.swift": (3, "the field watcher's, on its thread"),
+        "AwaazInsert/AccessibilityWatchSystem.swift": (2, "the field watcher's, on its thread"),
+        "AwaazInsert/AccessibilityWatchedField.swift": (2, "the field watcher's, on its thread"),
         "AwaazInsert/ElementChanges.swift": (
             2,
             "added in the caller's request and removed through AccessibilityRequests; only the "
@@ -86,11 +87,6 @@ import Testing
             "the take's context at hotkey down, read before the take arms (#4); the landing's two "
                 + "lookups, closures land runs through Blocking.run; and a read whose app cannot be "
                 + "named, which stays on the main actor (readTarget, ADR 0005 D254)"
-        ),
-        "AwaazInsert/Undoer.swift": (
-            3,
-            "the select, watch and deletion, asked through Undoer.ask, which is "
-                + "AccessibilityRequests.ask on the field's owner"
         ),
     ]
 
@@ -124,16 +120,15 @@ import Testing
     static let processWaits: [String: SourceScan.Review] = [
         "AwaazContext/SystemAccessibility.swift": .init(
             [
-                "AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let values = values as? [AnyObject], values.count == 4",
-                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
+                "AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let values = values as? [AnyObject], values.count == 4"
             ],
             "reads a window's text; the take's screen and window words run it through Blocking.run"),
         "AwaazCore/AccessibilityStart.swift": .init(
             [
-                "AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID()",
+                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
                 "AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)",
             ],
-            "the focused application, on the main thread only, and the ring and drop hit tests, which the carry outline and the take run through Blocking.run (ADR 0005 D255)"
+            "the focused application, on the main thread only, the attribute read the take's context shares, and the ring and drop hit tests, which the carry outline and the take run through Blocking.run (ADR 0005 D255)"
         ),
         "AwaazInsert/LandingFinder.swift": .init(
             [
@@ -150,9 +145,8 @@ import Testing
             "the focus reader's reads, each bounded by its 0.2 s messaging timeout (ADR 0005 D213)"),
         "AwaazInsert/AccessibilityWatchedField.swift": .init(
             [
-                "let result = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value)",
+                "let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)",
                 "let result = AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value)",
-                "let result = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)",
             ], "reads the watched field, only on the field watcher's own thread"),
         "AwaazStore/SystemKeychain.swift": .init(
             [
@@ -178,20 +172,18 @@ import Testing
         "AwaazAudio/ProcessTap.swift": .init(
             [
                 "var status = AudioHardwareCreateProcessTap(description, &tap)",
-                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
-                "AudioHardwareDestroyProcessTap(tap)",
-                "AudioHardwareDestroyAggregateDevice(device)",
+                "status = AudioHardwareCreateAggregateDevice(Self.aggregate(of: description, named: name), &device)",
                 "AudioHardwareDestroyProcessTap(tap)",
                 "AudioHardwareDestroyAggregateDevice(device)",
                 "AudioHardwareDestroyProcessTap(tap)",
             ],
-            "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch), and the system audio check's and probe's taps on the check's serial Dispatch queue through Blocking.run (SystemAudioGrant.checking)"
+            "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch), the muting tap on the muter's own serial Dispatch queue (OtherAudioMuter), and the system audio check's and probe's taps on the check's serial Dispatch queue through Blocking.run (SystemAudioGrant.checking)"
         ),
         "AwaazAudio/SystemAudioProbe.swift": .init(
             [
                 "let made = AudioHardwareCreateProcessTap(description, &tap)",
                 "defer { AudioHardwareDestroyProcessTap(tap) }",
-                "let built = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
+                "let built = AudioHardwareCreateAggregateDevice(TapDevice.aggregate(of: description, named: ), &device)",
                 "defer { AudioHardwareDestroyAggregateDevice(device) }",
                 "let started = AudioDeviceStart(device, procedure)",
                 "if started == noErr { AudioDeviceStop(device, procedure) }",
@@ -200,13 +192,9 @@ import Testing
         ),
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
-                "var status = AudioHardwareCreateProcessTap(description, &active.tap)",
-                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &active.device)",
-                "status = AudioDeviceStart(active.device, active.proc)",
-                "AudioDeviceStop(active.device, proc)",
-                "AudioHardwareDestroyAggregateDevice(active.device)",
-                "AudioHardwareDestroyProcessTap(active.tap)",
-            ], "starts and ends the muting tap on the muter's own serial Dispatch queue"),
+                "status = AudioDeviceStart(tapped.device, active.proc)",
+                "AudioDeviceStop(active.tapped.device, proc)",
+            ], "starts and stops the muting tap on the muter's own serial Dispatch queue"),
     ]
 
     static var processWait: Regex<AnyRegexOutput> {

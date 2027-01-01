@@ -148,7 +148,7 @@ struct EndSortBenchTests {
     static func findings(
         of call: Bench.Call, audio: [Float], models: OfflineDiarizerModels
     )
-        async throws -> (findings: Findings, end: Double)
+        async throws -> (findings: [WindowAnalysis], end: Double)
     {
         var feeder = Bench.Feeder(models: models)
         for line in call.lines {
@@ -161,12 +161,19 @@ struct EndSortBenchTests {
         return (feeder.findings, Double(feeder.feed.received) / Double(WindowFeed.sampleRate))
     }
 
-    static func person(of embedding: TimedEmbedding, in lines: [Bench.Line]) -> String? {
+    static func person(
+        of speaker: Int, heardIn window: WindowAnalysis, among lines: [Bench.Line]
+    ) -> String? {
+        let bit = UInt8(1) << speaker
+        guard let first = window.mask.firstIndex(of: bit),
+            let last = window.mask.lastIndex(of: bit)
+        else { return nil }
+        let start = window.offset + Double(first) * window.frameDuration
+        let end = window.offset + Double(last + 1) * window.frameDuration
         var said: [String: Double] = [:]
-        for line in lines where line.end > embedding.startTime && line.start < embedding.endTime {
+        for line in lines where line.end > start && line.start < end {
             guard line.said.count == 1 else { return nil }
-            said[line.speaker, default: 0] +=
-                min(line.end, embedding.endTime) - max(line.start, embedding.startTime)
+            said[line.speaker, default: 0] += min(line.end, end) - max(line.start, start)
         }
         let total = said.values.reduce(0, +)
         guard total > 0, let top = said.max(by: { $0.value < $1.value }), top.value >= 0.9 * total
@@ -183,12 +190,16 @@ struct EndSortBenchTests {
         1 - zip(unit(a), unit(b)).reduce(0) { $0 + $1.0 * $1.1 }
     }
 
-    static func separation(_ findings: Findings, lines: [Bench.Line]) -> String {
+    static func separation(_ findings: [WindowAnalysis], lines: [Bench.Line]) -> String {
         var byPerson: [String: [[Double]]] = [:]
-        for embedding in findings.embeddings {
-            guard let person = person(of: embedding, in: lines) else { continue }
-            byPerson[person, default: []].append(unit(embedding.embedding256.map(Double.init)))
+        for window in findings {
+            for voice in window.voices {
+                guard let person = person(of: voice.speaker, heardIn: window, among: lines)
+                else { continue }
+                byPerson[person, default: []].append(unit(voice.embedding.map(Double.init)))
+            }
         }
+        let embeddings = findings.reduce(0) { $0 + $1.voices.count }
         let people = byPerson.keys.sorted()
         let centroids = people.map { person in
             let vectors = byPerson[person] ?? []
@@ -219,29 +230,30 @@ struct EndSortBenchTests {
         let closest = between.min() ?? 0
         let mean = between.isEmpty ? 0 : between.reduce(0, +) / Double(between.count)
         return
-            "\(counted) of \(findings.embeddings.count) embeddings from one person, \(nearestRight) nearest their own person's centroid, mean distance to it \(Bench.format(counted > 0 ? within / Double(counted) : 0)), between people closest \(Bench.format(closest)) mean \(Bench.format(mean))"
+            "\(counted) of \(embeddings) embeddings from one person, \(nearestRight) nearest their own person's centroid, mean distance to it \(Bench.format(counted > 0 ? within / Double(counted) : 0)), between people closest \(Bench.format(closest)) mean \(Bench.format(mean))"
     }
 
     static func stages(
-        _ findings: Findings, setting: Setting, models: OfflineDiarizerModels
+        _ findings: [WindowAnalysis], setting: Setting, models: OfflineDiarizerModels
     )
         throws -> String
     {
-        let embeddings = findings.embeddings.map { $0.embedding256.map(Double.init) }
-        let rho = findings.embeddings.map(\.rho128)
+        let voices = findings.flatMap(\.voices)
+        let embeddings = voices.map { $0.embedding.map(Double.init) }
         guard embeddings.count >= 2 else { return "fewer than 2 embeddings" }
         let initial = try AHCClustering().cluster(
             embeddingFeatures: embeddings, threshold: setting.config.clusteringThreshold)
-        let vbx = VBxClustering(
-            config: setting.config,
-            pldaTransform: PLDATransform(pldaRhoModel: models.pldaRhoModel, psi: models.pldaPsi)
-        )
-        .refineWithConstraints(
-            rhoFeatures: rho, trainingEmbeddings: embeddings, initialClusters: initial,
-            constraints: nil)
+        let (gamma, pi) = VBxClustering.refine(
+            rhoFeatures: voices.map(\.rho), initialClusters: initial, psi: models.pldaPsi,
+            config: setting.config)
+        let nearest = Set(
+            voices.indices.map { voice in
+                let row = Array(gamma[voice * pi.count..<(voice + 1) * pi.count])
+                return pi.indices.max { row[$0] < row[$1] }
+            })
         let sizes = Dictionary(grouping: initial, by: { $0 }).values.map(\.count).sorted(by: >)
         return
-            "AHC \(Set(initial).count) clusters (largest \(sizes.prefix(8).map(String.init).joined(separator: " "))), VBx keeps \(vbx.activeClusterCount), assigns \(vbx.assignedClusterCount)"
+            "AHC \(Set(initial).count) clusters (largest \(sizes.prefix(8).map(String.init).joined(separator: " "))), VBx keeps \(pi.count(where: { $0 > 1e-7 })), assigns \(nearest.count)"
     }
 
     @Test func measureTheEndSort() async throws {
@@ -273,13 +285,11 @@ struct EndSortBenchTests {
                     of: call, audio: audio, models: models)
                 let work = (Bench.clock.now - began) / .seconds(1)
                 Self.show(
-                    "BENCH | \(call.name) | \(channel.rawValue) | \(findings.windows) windows, \(findings.embeddings.count) embeddings in \(Bench.format(work)) s | \(Self.separation(findings, lines: lines))"
+                    "BENCH | \(call.name) | \(channel.rawValue) | \(findings.count) windows, \(findings.reduce(0) { $0 + $1.voices.count }) embeddings in \(Bench.format(work)) s | \(Self.separation(findings, lines: lines))"
                 )
                 for setting in Self.settings {
-                    let manager = OfflineDiarizerManager(config: setting.config)
-                    manager.initialize(models: models)
-                    let sorting = SpeakerSorting(
-                        try manager.cluster(findings.prepared), until: end)
+                    let sorting = try OfflineDiarizerManager.cluster(
+                        findings, psi: models.pldaPsi, config: setting.config, until: end)
                     let labels = lines.map { sorting.speaker(from: $0.start, to: $0.end) }
                     let perVoice = Dictionary(grouping: labels.compactMap { $0 }, by: { $0 })
                         .values.map(\.count).sorted(by: >)

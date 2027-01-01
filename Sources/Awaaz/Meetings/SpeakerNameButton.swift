@@ -53,7 +53,6 @@ struct SpeakerNameButtonStyle: ButtonStyle {
         @State private var isHovered = false
 
         var body: some View {
-            let wash = Brand.Meetings.nameWash
             let reach = Brand.Meetings.nameReach
             configuration.label
                 .background(alignment: .leading) {
@@ -61,11 +60,7 @@ struct SpeakerNameButtonStyle: ButtonStyle {
                         .hidden()
                         .lineLimit(1)
                         .background {
-                            RoundedRectangle(
-                                cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
-                            )
-                            .fill(fill)
-                            .padding(.horizontal, -wash)
+                            NameWash(color: fill)
                         }
                 }
                 .padding(.vertical, reach)
@@ -79,5 +74,15 @@ struct SpeakerNameButtonStyle: ButtonStyle {
             if isOpen || configuration.isPressed { return Brand.Color.picked }
             return isHovered ? Brand.Color.hover : .clear
         }
+    }
+}
+
+struct NameWash: View {
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous)
+            .fill(color)
+            .padding(.horizontal, -Brand.Meetings.nameWash)
     }
 }

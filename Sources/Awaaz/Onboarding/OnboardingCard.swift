@@ -7,13 +7,8 @@ struct OnboardingCard<Content: View>: View {
         VStack(spacing: 0) {
             content
         }
-        .background(
-            Brand.Color.surface,
-            in: RoundedRectangle(cornerRadius: Brand.Radius.md, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Brand.Radius.md, style: .continuous)
-                .strokeBorder(Brand.Color.separator, lineWidth: Brand.Panel.edgeWidth)
-        }
+        .outlined(
+            Brand.Color.surface, edge: Brand.Color.separator,
+            in: .rect(cornerRadius: Brand.Radius.md, style: .continuous))
     }
 }

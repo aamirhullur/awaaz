@@ -26,24 +26,23 @@ final class SpeakerWorker {
         let sleep: @Sendable () async throws -> Void
     }
 
-    private nonisolated final class Discard: Sendable {
-        private let value = Atomic<Bool>(false)
-
-        var isSet: Bool { value.load(ordering: .sequentiallyConsistent) }
-
-        func set() -> Bool {
-            !value.exchange(true, ordering: .sequentiallyConsistent)
-        }
-    }
-
     // ADR 0016 D29
     private nonisolated final class Ending: Sendable {
-        private let reason = Mutex<Unsorted?>(nil)
+        private let state = Mutex<(why: Unsorted?, discarded: Bool)>((nil, false))
 
-        var value: Unsorted? { reason.withLock { $0 } }
+        var why: Unsorted? { state.withLock { $0.why } }
+        var isDiscarded: Bool { state.withLock { $0.discarded } }
 
         func set(_ why: Unsorted) {
-            reason.withLock { $0 = $0 ?? why }
+            state.withLock { $0.why = $0.why ?? why }
+        }
+
+        func discard() -> Bool {
+            state.withLock { state in
+                let isFirst = !state.discarded
+                state.discarded = true
+                return isFirst
+            }
         }
     }
 
@@ -100,14 +99,13 @@ final class SpeakerWorker {
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
-    private let discard = Discard()
     private let ending = Ending()
     private var dropped: (start: Double, end: Double, seconds: Double)?
 
     var isRunning: Bool { task != nil }
-    var canFinish: Bool { isRunning && !discard.isSet }
+    var canFinish: Bool { isRunning && !ending.isDiscarded }
     // ADR 0016 D29
-    var unsorted: Unsorted? { ending.value }
+    var unsorted: Unsorted? { ending.why }
 
     // ADR 0016 D30
     init(voices: @escaping @Sendable () -> sending (any VoiceSorting)?) {
@@ -122,9 +120,9 @@ final class SpeakerWorker {
         self.results = results
         self.output = output
         task = Task(priority: TaskPriority(rawValue: UInt8(Self.qos.rawValue.rawValue))) {
-            [weak self, discard, ending] in
+            [weak self, ending] in
             let sorting = await Self.sort(
-                pieces, voices: voices, discard: discard, ending: ending, hearing: hearing)
+                pieces, voices: voices, ending: ending, hearing: hearing)
             hearing.finish()
             if let sorting { output.yield(sorting) }
             backlog.discard()
@@ -159,18 +157,10 @@ final class SpeakerWorker {
 
     // ADR 0016 D16
     func awaitSorting(until deadline: Deadline) async -> SpeakerSorting? {
-        guard !deadline.passed() else {
-            // ADR 0016 D29
-            ending.set(.deadline)
-            cancel()
-            return nil
-        }
+        guard !deadline.passed() else { return give(up: .deadline) }
         let timeout = Task { [output] in
-            do {
-                try await deadline.sleep()
-                guard !Task.isCancelled else { return }
-                output.finish()
-            } catch {}
+            guard (try? await deadline.sleep()) != nil, !Task.isCancelled else { return }
+            output.finish()
         }
         defer { timeout.cancel() }
         reportDropped()
@@ -180,21 +170,20 @@ final class SpeakerWorker {
         )
         var iterator = results.makeAsyncIterator()
         let sorting = await iterator.next()
-        guard deadline.passed() else {
-            if let sorting { return sorting }
-            ending.set(.failed)
-            cancel()
-            return nil
-        }
-        // ADR 0016 D29
-        ending.set(.deadline)
+        guard !deadline.passed() else { return give(up: .deadline) }
+        return sorting ?? give(up: .failed)
+    }
+
+    // ADR 0016 D29
+    private func give(up why: Unsorted) -> SpeakerSorting? {
+        ending.set(why)
         cancel()
         return nil
     }
 
     // ADR 0016 D16
     func cancel() {
-        guard discard.set() else { return }
+        guard ending.discard() else { return }
         ending.set(.cancelled)
         reportDropped()
         backlog.discard()
@@ -207,10 +196,10 @@ final class SpeakerWorker {
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard,
-        ending: Ending, hearing: AsyncStream<LiveVoices>.Continuation
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, ending: Ending,
+        hearing: AsyncStream<LiveVoices>.Continuation
     ) async -> SpeakerSorting? {
-        guard !discard.isSet, !Task.isCancelled else { return nil }
+        guard !ending.isDiscarded, !Task.isCancelled else { return nil }
         // ADR 0012 D65
         guard let voices = await Blocking.run(qos: Self.qos, voices) else {
             // ADR 0016 D29
@@ -220,7 +209,7 @@ final class SpeakerWorker {
         do {
             var told = 0
             for await piece in pieces {
-                guard !discard.isSet else { return nil }
+                guard !ending.isDiscarded else { return nil }
                 try Task.checkCancellation()
                 try await voices.add(piece.samples, at: piece.start)
                 // ADR 0016 D25
@@ -229,7 +218,7 @@ final class SpeakerWorker {
                     hearing.yield(live)
                 }
             }
-            guard !discard.isSet else { return nil }
+            guard !ending.isDiscarded else { return nil }
             try Task.checkCancellation()
             return try await voices.finish()
         } catch is CancellationError {

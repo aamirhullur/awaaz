@@ -1,24 +1,19 @@
-struct DayTracker {
-    private enum Lead {
-        case list, header
-    }
-
+// ADR 0011 D166
+final class DayTracker {
     private var visibleRows: Set<HistoryRow.ID> = []
-    private var lead = Lead.list
+    private var headerLeads = false
 
-    mutating func headerScrolled() {
-        lead = .header
+    func headerScrolled() {
+        headerLeads = true
     }
 
-    mutating func listScrolled(in rows: [HistoryRow]) -> HistoryRow? {
-        guard lead == .header else { return nil }
-        lead = .list
+    func listScrolled(in rows: [HistoryRow]) -> HistoryRow? {
+        guard headerLeads else { return nil }
+        headerLeads = false
         return top(in: rows)
     }
 
-    mutating func row(
-        _ id: HistoryRow.ID, isVisible: Bool, in rows: [HistoryRow]
-    ) -> HistoryRow? {
+    func row(_ id: HistoryRow.ID, isVisible: Bool, in rows: [HistoryRow]) -> HistoryRow? {
         if isVisible {
             visibleRows.insert(id)
         } else {
@@ -28,7 +23,6 @@ struct DayTracker {
     }
 
     private func top(in rows: [HistoryRow]) -> HistoryRow? {
-        guard lead == .list else { return nil }
-        return rows.first { visibleRows.contains($0.id) }
+        headerLeads ? nil : rows.first { visibleRows.contains($0.id) }
     }
 }

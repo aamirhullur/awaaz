@@ -32,91 +32,67 @@ final class FieldWatchEngine {
 
     // ADR 0005 D83
     enum Stop: String {
-        case fieldEmptied
-        case elementDestroyed
-        case nextTake
-        case timedOut
-        case secure
-        case tooLong
-        case invalid
-        case unreadable
-        case straddled
-        case undoneInApp
-        case ownWrite
-        case lostTrack
-        case appQuit
-        case systemAsleep
-        case composing
-        case unstable
-        case staleRead
-        case stopped
+        case fieldEmptied, elementDestroyed, nextTake, timedOut
+        case secure, tooLong, invalid, unreadable, straddled, undoneInApp, ownWrite, lostTrack
+        case appQuit, systemAsleep, composing, unstable, staleRead, stopped
 
         var ending: FieldWatchResult.Ending? {
-            switch self {
-            case .fieldEmptied: .fieldEmptied
-            case .elementDestroyed: .elementDestroyed
-            case .nextTake: .nextTake
-            case .timedOut: .timedOut
-            default: nil
-            }
+            FieldWatchResult.Ending(rawValue: rawValue)
         }
     }
 
     private enum Trigger {
-        case notification
-        case poll
-        case resume
-        case final
+        case event, poll, resume
     }
 
-    // ADR 0005 D256
-    private enum Read {
-        case units([UInt16])
-        case failed(FieldReadError)
-        case moved
+    private enum Attention {
+        case focused, unfocused, suspended
     }
 
-    private struct Pending {
-        var take: UUID
-        var receipt: Receipt
-        var field: any WatchableField
-        var began: Double
-        var deadline: Double
-        var notifying: Bool
+    private struct Paste {
+        let take: UUID
+        let receipt: Receipt
+        let field: any WatchableField
+        let began: Double
     }
 
-    private struct Watch {
-        var id: Int
-        var take: UUID
+    private final class Watch {
+        let paste: Paste
         // ADR 0005 D84
-        var message: UUID
-        var field: any WatchableField
-        var bundleID: String?
-        var appName: String?
-        var pastedAt: Date
-        var pasted: String
-        var began: Double
+        let message: UUID
+        let pasted: String
         var region: WatchedRegion
         var window: FieldWindow
-        var notifying: Bool
         var heardValueChange = false
         var isTouchedByOther = false
-        var isFocused = true
-        var isSuspended = false
+        var attention = Attention.focused
         var lastActivity: Double
         var lastEdit: Double?
         var keyDownsAtRead: UInt32
         var failedReads = 0
         var ownWriteUntil = -Double.infinity
 
-        var pid: pid_t {
-            field.pid
+        init(_ paste: Paste, at location: PasteLocation, message: UUID, clock: any InputClock) {
+            self.paste = paste
+            self.message = message
+            pasted = location.text
+            region = WatchedRegion(range: location.range)
+            let units = Array(location.value.utf16)
+            let near = FieldWatchEngine.near(location.range, in: units.count)
+            window = FieldWindow(
+                start: near.lowerBound, units: Array(units[near]), fieldCount: units.count)
+            lastActivity = clock.now
+            keyDownsAtRead = clock.keyDownCount()
+        }
+
+        var field: any WatchableField {
+            paste.field
         }
 
         var text: String {
             let lower = region.range.lowerBound - window.start
             let upper = region.range.upperBound - window.start
-            guard lower >= 0, upper <= window.units.count, lower <= upper else { return "" }
+            guard lower >= 0, upper <= window.units.count else { return "" }
             return String(decoding: window.units[lower..<upper], as: UTF16.self)
         }
     }
@@ -124,9 +100,8 @@ final class FieldWatchEngine {
     let system: any FieldWatchSystem
     private let clock: any InputClock
     private let deliver: (FieldWatchResult) -> Void
-    private var pending: [Pending] = []
+    private var pending: [Paste] = []
     private var watches: [Watch] = []
-    private var nextID = 0
     private var lastOwnWrite = -Double.infinity
 
     // ADR 0005 D85
@@ -155,28 +130,17 @@ final class FieldWatchEngine {
     // ADR 0005 D87
     func begin(_ receipt: Receipt, take: UUID, at time: Double) {
         ownWrite(pid: receipt.pid, at: time)
-        guard !receipt.text.isEmpty else { return }
-        if Self.isTerminal(receipt.bundleID) {
-            Log.watch.debug("not watching take \(take, privacy: .public): a terminal")
+        let profile = AppProfileResolver(profiles: [.terminal]).profile(for: receipt.bundleID)
+        guard !receipt.text.isEmpty, profile.id != AppProfile.terminal.id,
+            let field = system.focusedField(),
+            receipt.pid == nil || receipt.pid == field.pid, !field.isSecure(),
+            Self.unwatchedClasses.isDisjoint(with: field.classNames())
+        else {
+            Log.watch.debug("not watching take \(take, privacy: .public)")
             return
         }
-        guard let field = system.focusedField() else {
-            Log.watch.debug("not watching take \(take, privacy: .public): nothing focused")
-            return
-        }
-        guard receipt.pid == nil || receipt.pid == field.pid, !field.isSecure() else {
-            Log.watch.debug("not watching take \(take, privacy: .public): another or secure field")
-            return
-        }
-        guard Self.unwatchedClasses.isDisjoint(with: field.classNames()) else {
-            Log.watch.debug("not watching take \(take, privacy: .public): a terminal or editor")
-            return
-        }
-        let notifying = system.observe(field)
-        pending.append(
-            Pending(
-                take: take, receipt: receipt, field: field, began: time,
-                deadline: time + Self.readBackWait, notifying: notifying))
+        system.observe(field)
+        pending.append(Paste(take: take, receipt: receipt, field: field, began: time))
     }
 
     // ADR 0005 D88
@@ -185,81 +149,55 @@ final class FieldWatchEngine {
         func isHere(_ field: any WatchableField) -> Bool {
             focused.map(field.isSame(as:)) ?? false
         }
-        for item in pending where !isHere(item.field) {
-            system.unobserve(item.field)
-        }
-        pending.removeAll { !isHere($0.field) }
-        for id in watches.map(\.id) {
-            if let watch = watch(id), !watch.isSuspended, watch.isFocused {
-                refresh(id, .final)
-            }
-            if let watch = watch(id), !isHere(watch.field) {
-                end(id, .nextTake)
-            }
+        forget { !isHere($0.field) }
+        for watch in watches {
+            if watch.attention == .focused { refresh(watch, .event) }
+            if !isHere(watch.field) { end([watch], .nextTake) }
         }
     }
 
     // ADR 0005 D89
     func ownWrite(pid: pid_t?, at time: Double) {
         lastOwnWrite = max(lastOwnWrite, time)
-        for index in watches.indices where pid == nil || watches[index].pid == pid {
-            watches[index].ownWriteUntil = time + Self.ownWriteWindow
+        for watch in watches where pid == nil || watch.field.pid == pid {
+            watch.ownWriteUntil = time + Self.ownWriteWindow
         }
     }
 
     func endAll(_ stop: Stop) {
-        for item in pending {
-            system.unobserve(item.field)
-        }
-        pending.removeAll()
-        for id in watches.map(\.id) {
-            end(id, stop)
-        }
+        forget { _ in true }
+        end(watches, stop)
     }
 
     func appTerminated(_ pid: pid_t) {
-        for item in pending where item.field.pid == pid {
-            system.unobserve(item.field)
-        }
-        pending.removeAll { $0.field.pid == pid }
-        for watch in watches where watch.pid == pid {
-            end(watch.id, .appQuit)
-        }
+        forget { $0.field.pid == pid }
+        end(watches.filter { $0.field.pid == pid }, .appQuit)
     }
 
     func handle(_ event: FieldEvent) {
         switch event {
         case .valueChanged(let field):
             if let index = pending.firstIndex(where: { $0.field.isSame(as: field) }) {
-                completeReadBack(at: index, final: false)
+                readBack(at: index, isLast: false)
             }
-            for id in ids(of: field) {
-                update(id) { $0.heardValueChange = true }
-                refresh(id, .notification)
+            for watch in watches(on: field) {
+                watch.heardValueChange = true
+                refresh(watch, .event)
             }
         case .selectionChanged(let field):
-            for id in ids(of: field) {
-                refresh(id, .notification)
+            for watch in watches(on: field) {
+                refresh(watch, .event)
             }
         case .destroyed(let field):
-            for item in pending where item.field.isSame(as: field) {
-                system.unobserve(item.field)
-            }
-            pending.removeAll { $0.field.isSame(as: field) }
-            for id in ids(of: field) {
-                end(id, .elementDestroyed)
-            }
+            forget { $0.field.isSame(as: field) }
+            end(watches(on: field), .elementDestroyed)
         case .focusChanged(let pid), .appActivated(let pid):
-            for watch in watches where watch.pid == pid {
-                let focused = watch.field.isFocused()
-                update(watch.id) { $0.isFocused = focused }
-                if focused, watch.isSuspended {
-                    resume(watch.id)
-                }
+            for watch in watches where watch.field.pid == pid {
+                follow(watch, isFocused: watch.field.isFocused())
             }
         case .appDeactivated(let pid):
-            for watch in watches where watch.pid == pid {
-                suspend(watch.id)
+            for watch in watches where watch.field.pid == pid {
+                watch.attention = .suspended
             }
         }
     }
@@ -267,180 +205,173 @@ final class FieldWatchEngine {
     // ADR 0005 D90
     func tick() {
         let now = clock.now
-        while let index = pending.firstIndex(where: { now >= $0.deadline }) {
-            completeReadBack(at: index, final: true)
+        while let index = pending.firstIndex(where: { now >= $0.began + Self.readBackWait }) {
+            readBack(at: index, isLast: true)
         }
         let frontmost = watches.isEmpty ? nil : system.frontmostPID()
-        for ids in elements() {
-            for id in ids {
-                guard let watch = watch(id) else { continue }
-                let focused = frontmost == watch.pid && watch.field.isFocused()
-                if watch.isSuspended {
-                    if focused {
-                        resume(id)
-                    }
-                    continue
-                }
-                if frontmost != watch.pid {
-                    suspend(id)
-                    continue
-                }
-                update(id) { $0.isFocused = focused }
-                refresh(id, .poll)
+        var polled = watches
+        while let field = polled.first?.field {
+            for watch in watches(on: field) {
+                poll(watch, frontmost: frontmost)
             }
-            timeOut(ids, now: now)
+            timeOut(watches(on: field), now: now)
+            polled.removeAll { $0.field.isSame(as: field) }
         }
+    }
+
+    private func poll(_ watch: Watch, frontmost: pid_t?) {
+        guard watches.contains(where: { $0 === watch }) else { return }
+        guard frontmost == watch.field.pid else {
+            watch.attention = .suspended
+            return
+        }
+        let wasSuspended = watch.attention == .suspended
+        follow(watch, isFocused: watch.field.isFocused())
+        if !wasSuspended { refresh(watch, .poll) }
     }
 
     // ADR 0005 D91
-    private func timeOut(_ ids: [Int], now: Double) {
-        let group = ids.compactMap(watch)
-        guard let first = group.first, let oldest = group.map(\.began).min() else { return }
+    private func timeOut(_ group: [Watch], now: Double) {
+        guard let oldest = group.map(\.paste.began).min(),
+            let active = group.map(\.lastActivity).max()
+        else { return }
         func isQuiet(_ watch: Watch) -> Bool {
-            now - (watch.lastEdit ?? watch.began) >= Self.stableFor
+            now - (watch.lastEdit ?? watch.paste.began) >= Self.stableFor
         }
         if now - oldest >= Self.longest {
             for watch in group {
-                if watch.isSuspended {
-                    end(watch.id, .timedOut)
+                if watch.attention == .suspended {
+                    end([watch], .timedOut)
                 } else if !isQuiet(watch) {
-                    end(watch.id, .unstable)
+                    end([watch], .unstable)
                 } else {
-                    end(watch.id, watch.field.isComposing() ? .composing : .timedOut)
+                    end([watch], watch.field.isComposing() ? .composing : .timedOut)
                 }
             }
-            return
-        }
-        guard !group.contains(where: \.isSuspended),
-            let active = group.map(\.lastActivity).max(), now - active >= Self.idleTimeout,
-            group.allSatisfy(isQuiet), !first.field.isComposing()
-        else { return }
-        for watch in group {
-            end(watch.id, .timedOut)
+        } else if now - active >= Self.idleTimeout,
+            group.allSatisfy({ $0.attention != .suspended && isQuiet($0) }),
+            !group[0].field.isComposing()
+        {
+            end(group, .timedOut)
         }
     }
 
-    private func completeReadBack(at index: Int, final: Bool) {
-        let item = pending[index]
-        guard let location = PasteLocation.readBack(item.receipt, in: item.field) else {
-            if final {
-                pending.remove(at: index)
-                system.unobserve(item.field)
-                Log.watch.debug(
-                    "not watching take \(item.take, privacy: .public): the read-back failed")
-            }
+    private func readBack(at index: Int, isLast: Bool) {
+        let paste = pending[index]
+        let location = PasteLocation.readBack(paste.receipt, in: paste.field)
+        guard location != nil || isLast else { return }
+        pending.remove(at: index)
+        guard let location else {
+            system.unobserve(paste.field)
+            Log.watch.debug(
+                "not watching take \(paste.take, privacy: .public): the read-back failed")
             return
         }
-        pending.remove(at: index)
         // ADR 0005 D92
-        let message = ids(of: item.field).first.flatMap(watch)?.message ?? UUID()
-        let units = Array(location.value.utf16)
-        let lower = max(0, location.range.lowerBound - Self.margin)
-        let upper = min(units.count, location.range.upperBound + Self.margin)
-        let now = clock.now
-        watches.append(
-            Watch(
-                id: nextID, take: item.take, message: message, field: item.field,
-                bundleID: item.receipt.bundleID, appName: item.receipt.appName,
-                pastedAt: item.receipt.insertedAt,
-                pasted: location.text, began: item.began,
-                region: WatchedRegion(range: location.range),
-                window: FieldWindow(
-                    start: lower, units: Array(units[lower..<upper]), fieldCount: units.count),
-                notifying: item.notifying, lastActivity: now,
-                keyDownsAtRead: clock.keyDownCount()))
-        nextID += 1
+        let message = watches(on: paste.field).first?.message ?? UUID()
+        watches.append(Watch(paste, at: location, message: message, clock: clock))
         Log.watch.info(
-            "watching take \(item.take, privacy: .public), \(location.range.count) units")
+            "watching take \(paste.take, privacy: .public), \(location.range.count) units")
+    }
+
+    private func follow(_ watch: Watch, isFocused: Bool) {
+        switch (watch.attention, isFocused) {
+        case (.suspended, true):
+            watch.attention = .focused
+            watch.lastActivity = clock.now
+            refresh(watch, .resume)
+        case (.suspended, false): break
+        case (_, true): watch.attention = .focused
+        case (_, false): watch.attention = .unfocused
+        }
+    }
+
+    private func refresh(_ watch: Watch, _ trigger: Trigger) {
+        guard watches.contains(where: { $0 === watch }) else { return }
+        do {
+            guard let stop = try reread(watch, trigger) else { return }
+            // ADR 0005 D97
+            end(stop == .fieldEmptied ? watches(on: watch.field) : [watch], stop)
+        } catch {
+            switch error {
+            case .moved: break
+            case .invalid: end([watch], .invalid)
+            case .failed:
+                watch.failedReads += 1
+                if watch.failedReads >= Self.failedReadLimit { end([watch], .unreadable) }
+            }
+        }
     }
 
     // ADR 0005 D93
-    private func refresh(_ id: Int, _ trigger: Trigger) {
-        guard var watch = watch(id) else { return }
+    private func reread(_ watch: Watch, _ trigger: Trigger) throws(FieldReadError) -> Stop? {
         let now = clock.now
-        guard !watch.field.isSecure() else { return end(id, .secure) }
-        let count: Int
-        do {
-            count = try watch.field.characterCount()
-        } catch {
-            return failedRead(id, error)
-        }
-        guard count > 0 else { return endElement(of: id, .fieldEmptied) }
+        guard !watch.field.isSecure() else { return .secure }
+        let count = try watch.field.characterCount()
+        guard count > 0 else { return .fieldEmptied }
         if count <= Self.blankLength {
-            switch read(watch.field, 0..<count, count: count) {
-            case .moved:
-                return
-            case .units(let units) where Self.isBlank(units):
-                return endElement(of: id, .fieldEmptied)
-            case .units, .failed:
-                break
+            do {
+                if try Self.isBlank(read(watch.field, 0..<count, count: count)) {
+                    return .fieldEmptied
+                }
+            } catch {
+                if error == .moved { throw error }
             }
         }
-        guard count <= Self.lengthCap else { return end(id, .tooLong) }
+        guard count <= Self.lengthCap else { return .tooLong }
+        // ADR 0005 D94
         if count == watch.window.fieldCount, trigger == .poll, watch.heardValueChange {
-            // ADR 0005 D94
-            return
+            return nil
         }
         let span = watch.window.span(forCount: count)
-        let read: [UInt16]
-        switch self.read(watch.field, span, count: count) {
-        case .units(let units):
-            read = units
-        case .failed(let error):
-            return failedRead(id, error)
-        case .moved:
-            return
-        }
-        let owning = now < watch.ownWriteUntil
-        switch watch.window.change(toCount: count, read: read, at: span.lowerBound) {
-        case .unchanged:
-            break
+        let fresh = try read(watch.field, span, count: count)
+        let isOwn = now < watch.ownWriteUntil
+        var region = watch.region
+        var lastEdit = watch.lastEdit
+        var isTouchedByOther = watch.isTouchedByOther
+        switch watch.window.change(toCount: count, read: fresh, at: span.lowerBound) {
+        case .unchanged: break
         case .shifted(let delta):
-            _ = watch.region.apply(
+            _ = region.apply(
                 FieldEdit(location: 0, removed: max(0, -delta), inserted: max(0, delta)))
         case .edit(let locations, let removed, let inserted):
-            let location = resolve(locations, removed: removed, inserted: inserted, watch.field)
-            let edit = FieldEdit(location: location, removed: removed, inserted: inserted)
-            switch watch.region.apply(edit, own: owning) {
-            case .outside:
-                break
+            let edit = FieldEdit(
+                location: resolve(locations, inserted: inserted, watch.field), removed: removed,
+                inserted: inserted)
+            switch region.apply(edit, own: isOwn) {
+            case .outside: break
             case .inside:
-                guard !owning else { return end(id, .ownWrite) }
-                watch.lastEdit = now
-                if trigger == .resume || !isUserInput(now: now) {
-                    watch.isTouchedByOther = true
-                }
-            case .straddles:
-                return end(id, owning ? .ownWrite : .straddled)
-            case .replacedWhole:
-                return end(id, owning ? .ownWrite : .undoneInApp)
+                if isOwn { return .ownWrite }
+                lastEdit = now
+                if trigger == .resume || !isUserInput(now: now) { isTouchedByOther = true }
+            case .straddles: return isOwn ? .ownWrite : .straddled
+            case .replacedWhole: return isOwn ? .ownWrite : .undoneInApp
             }
-        case .unresolved:
-            return end(id, owning ? .ownWrite : .lostTrack)
+        case .unresolved: return isOwn ? .ownWrite : .lostTrack
         }
-        let lower = max(0, watch.region.range.lowerBound - Self.margin)
-        let upper = min(count, watch.region.range.upperBound + Self.margin)
+        let near = Self.near(region.range, in: count)
         let units: [UInt16]
-        if lower >= span.lowerBound, upper <= span.upperBound {
-            units = Array(read[(lower - span.lowerBound)..<(upper - span.lowerBound)])
+        if near.lowerBound >= span.lowerBound, near.upperBound <= span.upperBound {
+            units = Array(fresh.dropFirst(near.lowerBound - span.lowerBound).prefix(near.count))
         } else {
-            switch self.read(watch.field, lower..<upper, count: count) {
-            case .units(let fresh):
-                units = fresh
-            case .failed(let error):
-                return failedRead(id, error)
-            case .moved:
-                return
-            }
+            units = try read(watch.field, near, count: count)
         }
-        let moved = count != watch.window.fieldCount || units != watch.window.units
-        watch.window = FieldWindow(start: lower, units: units, fieldCount: count)
-        watch.keyDownsAtRead = clock.keyDownCount()
-        watch.failedReads = 0
-        if moved, watch.isFocused {
+        if watch.attention == .focused,
+            count != watch.window.fieldCount || units != watch.window.units
+        {
             watch.lastActivity = now
         }
-        store(watch)
+        watch.lastEdit = lastEdit
+        watch.isTouchedByOther = isTouchedByOther
+        watch.region = region
+        watch.window = FieldWindow(start: near.lowerBound, units: units, fieldCount: count)
+        watch.keyDownsAtRead = clock.keyDownCount()
+        watch.failedReads = 0
+        return nil
+    }
+
+    private static func near(_ range: Range<Int>, in count: Int) -> Range<Int> {
+        max(0, range.lowerBound - margin)..<min(count, range.upperBound + margin)
     }
 
     private static func isBlank(_ units: [UInt16]) -> Bool {
@@ -450,36 +381,23 @@ final class FieldWatchEngine {
     }
 
     // ADR 0005 D256
-    private func read(_ field: any WatchableField, _ range: Range<Int>, count: Int) -> Read {
+    private func read(
+        _ field: any WatchableField, _ range: Range<Int>, count: Int
+    ) throws(FieldReadError) -> [UInt16] {
         let text = try? field.string(in: range)
-        do {
-            guard try field.characterCount() == count else { return .moved }
-        } catch {
-            return .failed(error)
-        }
-        guard let units = text.map({ Array($0.utf16) }), units.count == range.count else {
-            return .failed(.failed)
-        }
-        return .units(units)
-    }
-
-    private func failedRead(_ id: Int, _ error: FieldReadError) {
-        guard error == .failed else { return end(id, .invalid) }
-        update(id) { $0.failedReads += 1 }
-        if let watch = watch(id), watch.failedReads >= Self.failedReadLimit {
-            end(id, .unreadable)
-        }
+        guard try field.characterCount() == count else { throw .moved }
+        guard let text, text.utf16.count == range.count else { throw .failed }
+        return Array(text.utf16)
     }
 
     // ADR 0005 D95
     private func resolve(
-        _ locations: ClosedRange<Int>, removed: Int, inserted: Int, _ field: any WatchableField
+        _ locations: ClosedRange<Int>, inserted: Int, _ field: any WatchableField
     ) -> Int {
-        guard locations.count > 1, let caret = field.selection()?.lowerBound else {
-            return locations.upperBound
-        }
-        let location = caret - inserted
-        return locations.contains(location) ? location : locations.upperBound
+        guard locations.count > 1, let caret = field.selection()?.lowerBound,
+            locations.contains(caret - inserted)
+        else { return locations.upperBound }
+        return caret - inserted
     }
 
     // ADR 0005 D96
@@ -488,90 +406,46 @@ final class FieldWatchEngine {
         return now - last <= Self.inputWindow && last > lastOwnWrite
     }
 
-    private func suspend(_ id: Int) {
-        update(id) {
-            $0.isSuspended = true
-            $0.isFocused = false
+    private func forget(where isGone: (Paste) -> Bool) {
+        for paste in pending where isGone(paste) {
+            system.unobserve(paste.field)
         }
-    }
-
-    private func resume(_ id: Int) {
-        let now = clock.now
-        update(id) {
-            $0.isSuspended = false
-            $0.isFocused = true
-            $0.lastActivity = now
-        }
-        refresh(id, .resume)
-    }
-
-    // ADR 0005 D97
-    private func endElement(of id: Int, _ stop: Stop) {
-        guard let watch = watch(id) else { return }
-        for id in ids(of: watch.field) {
-            end(id, stop)
-        }
+        pending.removeAll(where: isGone)
     }
 
     // ADR 0005 D98
-    private func end(_ id: Int, _ stop: Stop) {
-        guard let index = watches.firstIndex(where: { $0.id == id }) else { return }
-        let watch = watches.remove(at: index)
-        system.unobserve(watch.field)
-        var stop = stop
-        if stop == .fieldEmptied || stop == .elementDestroyed, !watch.isSuspended,
-            clock.keyDownCount() &- watch.keyDownsAtRead > 1
-        {
-            stop = .staleRead
+    private func end(_ ended: [Watch], _ stop: Stop) {
+        for watch in ended {
+            guard let index = watches.firstIndex(where: { $0 === watch }) else { continue }
+            watches.remove(at: index)
+            system.unobserve(watch.field)
+            let isGone = stop == .fieldEmptied || stop == .elementDestroyed
+            var stop = stop
+            if watch.attention != .suspended {
+                if isGone, clock.keyDownCount() &- watch.keyDownsAtRead > 1 {
+                    stop = .staleRead
+                } else if stop == .nextTake, watch.field.isComposing() {
+                    stop = .composing
+                }
+            }
+            let paste = watch.paste
+            Log.watch.info(
+                "watch on take \(paste.take, privacy: .public) ended: \(stop.rawValue, privacy: .public)"
+            )
+            guard let ending = stop.ending else { continue }
+            deliver(
+                FieldWatchResult(
+                    take: paste.take, message: watch.message, bundleID: paste.receipt.bundleID,
+                    appName: paste.receipt.appName, pasted: watch.pasted, final: watch.text,
+                    isAllUser: !watch.isTouchedByOther, ending: ending,
+                    pastedAt: paste.receipt.insertedAt,
+                    lastEditAfter: watch.lastEdit.map { $0 - paste.began },
+                    endedAfter: clock.now - paste.began, range: isGone ? nil : watch.region.range,
+                    pid: watch.field.pid))
         }
-        if stop == .nextTake, !watch.isSuspended, watch.field.isComposing() {
-            stop = .composing
-        }
-        Log.watch.info(
-            "watch on take \(watch.take, privacy: .public) ended: \(stop.rawValue, privacy: .public)"
-        )
-        guard let ending = stop.ending else { return }
-        let now = clock.now
-        deliver(
-            FieldWatchResult(
-                take: watch.take, message: watch.message, bundleID: watch.bundleID,
-                appName: watch.appName,
-                pasted: watch.pasted, final: watch.text, isAllUser: !watch.isTouchedByOther,
-                ending: ending, pastedAt: watch.pastedAt,
-                lastEditAfter: watch.lastEdit.map { $0 - watch.began },
-                endedAfter: now - watch.began,
-                range: ending == .fieldEmptied || ending == .elementDestroyed
-                    ? nil : watch.region.range, pid: watch.pid))
     }
 
-    private func watch(_ id: Int) -> Watch? {
-        watches.first { $0.id == id }
-    }
-
-    private func ids(of field: any WatchableField) -> [Int] {
-        watches.filter { $0.field.isSame(as: field) }.map(\.id)
-    }
-
-    private func elements() -> [[Int]] {
-        var groups: [[Int]] = []
-        for watch in watches where !groups.contains(where: { $0.contains(watch.id) }) {
-            groups.append(ids(of: watch.field))
-        }
-        return groups
-    }
-
-    private func update(_ id: Int, _ change: (inout Watch) -> Void) {
-        guard let index = watches.firstIndex(where: { $0.id == id }) else { return }
-        change(&watches[index])
-    }
-
-    private func store(_ watch: Watch) {
-        guard let index = watches.firstIndex(where: { $0.id == watch.id }) else { return }
-        watches[index] = watch
-    }
-
-    static func isTerminal(_ bundleID: String?) -> Bool {
-        AppProfileResolver(profiles: [.terminal]).profile(for: bundleID).id
-            == AppProfile.terminal.id
+    private func watches(on field: any WatchableField) -> [Watch] {
+        watches.filter { $0.field.isSame(as: field) }
     }
 }

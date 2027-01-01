@@ -1,5 +1,4 @@
 import AwaazCore
-import AwaazMeetings
 import AwaazRemote
 import AwaazTestSupport
 import Darwin
@@ -7,6 +6,7 @@ import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 // ADR 0013 D354
 @MainActor @Suite struct MeetDoorTests {
@@ -59,16 +59,17 @@ import Testing
     @Test func withTheSwitchOffTheAppTakesNoSignalAndTurningItOffEndsTheCall() async throws {
         try await withApp { app in
             let calls = app.meetings.meet
-            AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
+            let hearing = AppHearing(app: app)
+            hearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1)
             #expect(calls.meetings.isEmpty)
             app.settings.otherAppsMay = [.meetNames]
-            AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
-            AppHearing.meet(.speaking(name: "Ada Ode", start: 1000), call: 1, in: app)
+            hearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1)
+            hearing.meet(.speaking(name: "Ada Ode", start: 1000), call: 1)
             #expect(calls.live?.turns.count == 1)
             app.settings.otherAppsMay = []
             #expect(calls.live == nil)
-            #expect(calls.meetings.values.allSatisfy { $0.turns.allSatisfy { $0.end != nil } })
-            AppHearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1, in: app)
+            #expect(calls.meetings.allSatisfy { $0.signals.turns.allSatisfy { $0.end != nil } })
+            hearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1)
             #expect(calls.live == nil)
         }
     }
@@ -113,7 +114,7 @@ import Testing
             #expect(live.turns.last?.end == nil)
             try helper.write(Self.frame(#"{"type":"left"}"#))
             #expect(await eventually { calls.live == nil }, "\(helper.reportSoFar)")
-            let ended = try #require(calls.meetings.values.first, "\(helper.reportSoFar)")
+            let ended = try #require(calls.meetings.first?.signals, "\(helper.reportSoFar)")
             #expect(ended.leftAt != nil)
             #expect(ended.turns.allSatisfy { $0.end != nil })
             #expect(await eventually { !helper.isRunning }, "\(helper.reportSoFar)")

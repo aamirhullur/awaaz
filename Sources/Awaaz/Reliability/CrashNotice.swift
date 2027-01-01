@@ -90,19 +90,16 @@ enum CrashNotice {
         let files =
             (try? FileManager.default.contentsOfDirectory(
                 at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return
-            files
-            .filter {
-                $0.lastPathComponent.hasPrefix(executable + "-") && $0.pathExtension == "ips"
-            }
-            .compactMap { url -> (URL, Date)? in
-                guard
-                    let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
-                        .contentModificationDate, modified >= since
-                else { return nil }
-                return (url, modified)
-            }
-            .max { $0.1 < $1.1 }?.0
+        var newest: (url: URL, modified: Date)?
+        for url in files
+        where url.lastPathComponent.hasPrefix(executable + "-") && url.pathExtension == "ips" {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            guard let modified = values?.contentModificationDate, modified >= since,
+                modified > newest?.modified ?? .distantPast
+            else { continue }
+            newest = (url, modified)
+        }
+        return newest?.url
     }
 
     // ADR 0012 D12
@@ -138,15 +135,10 @@ enum CrashNotice {
             "implicit closure #", "@objc ",
         ]
         var text = symbol
-        var changed = true
-        while changed {
-            changed = false
-            for wrapper in wrappers where text.hasPrefix(wrapper) {
-                text.removeFirst(wrapper.count)
-                if wrapper.hasSuffix("#"), let range = text.range(of: " in ") {
-                    text.removeSubrange(text.startIndex..<range.upperBound)
-                }
-                changed = true
+        while let wrapper = wrappers.first(where: { text.hasPrefix($0) }) {
+            text.removeFirst(wrapper.count)
+            if wrapper.hasSuffix("#"), let range = text.range(of: " in ") {
+                text.removeSubrange(..<range.upperBound)
             }
         }
         return text

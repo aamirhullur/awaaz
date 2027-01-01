@@ -10,13 +10,6 @@ public struct MeetSignals: Sendable, Equatable {
         public let start: Date
         /// When they went quiet, or nil while they still speak.
         public var end: Date?
-
-        /// Makes a turn.
-        public init(name: String, start: Date, end: Date? = nil) {
-            self.name = name
-            self.start = start
-            self.end = end
-        }
     }
 
     // ADR 0017 D36
@@ -36,8 +29,6 @@ public struct MeetSignals: Sendable, Equatable {
     public private(set) var turns: [Turn] = []
     /// When the person left the call, or nil while they are on it.
     public private(set) var leftAt: Date?
-    private var open: [String: Int] = [:]
-    private var latest: [String: Int] = [:]
 
     /// Makes an empty record for a call just joined.
     public init() {}
@@ -52,16 +43,14 @@ public struct MeetSignals: Sendable, Equatable {
 
     /// Notes that someone began speaking; ignored while their last turn is still open or already covers that time.
     public mutating func speaking(_ name: String, at start: Date) {
-        guard leftAt == nil, open[name] == nil, turns.count < Self.turnLimit else { return }
+        guard leftAt == nil, turns.count < Self.turnLimit else { return }
         // ADR 0017 D38
-        if let last = latest[name], let end = turns[last].end, start <= end { return }
-        let index = turns.partitioningIndex { $0.start > start }
-        for (other, place) in open where place >= index { open[other] = place + 1 }
-        for (other, place) in latest where place >= index { latest[other] = place + 1 }
+        if let last = turns.last(where: { $0.name == name }) {
+            guard let end = last.end, start > end else { return }
+        }
+        let index = turns.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
         turns.insert(Turn(name: name, start: start), at: index)
         seen.insert(name)
-        open[name] = index
-        if latest[name].map({ turns[$0].start <= start }) ?? true { latest[name] = index }
     }
 
     /// Takes in what another connection to the same call recorded before it was known to be the same call.
@@ -76,11 +65,10 @@ public struct MeetSignals: Sendable, Equatable {
 
     /// Ends that person's open turn; ignored without one, or with an end before its start.
     public mutating func stopped(_ name: String, at end: Date) {
-        guard leftAt == nil, let index = open[name], end >= turns[index].start else {
-            return
-        }
+        guard leftAt == nil, let index = turns.lastIndex(where: { $0.name == name }),
+            turns[index].end == nil, end >= turns[index].start
+        else { return }
         turns[index].end = end
-        open[name] = nil
     }
 
     /// Notes the person's microphone.
@@ -93,21 +81,8 @@ public struct MeetSignals: Sendable, Equatable {
     public mutating func leave(at time: Date) {
         guard leftAt == nil else { return }
         leftAt = time
-        for index in open.values {
+        for index in turns.indices where turns[index].end == nil {
             turns[index].end = max(time, turns[index].start)
         }
-        open = [:]
-    }
-}
-
-extension Array {
-    fileprivate func partitioningIndex(where belongs: (Element) -> Bool) -> Int {
-        var low = 0
-        var high = count
-        while low < high {
-            let middle = (low + high) / 2
-            if belongs(self[middle]) { high = middle } else { low = middle + 1 }
-        }
-        return low
     }
 }

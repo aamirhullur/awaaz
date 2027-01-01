@@ -40,7 +40,7 @@ struct Sidebar: View {
     private func row(_ item: Page) -> some View {
         let isSelected = item == appState.page
         let badge = item.badge(missedToday: appState.history.missedTodayCount)
-        let shape = RoundedRectangle(cornerRadius: Brand.Sidebar.rowRadius, style: .continuous)
+        let missed = badge.map { $0 == 1 ? "1 take did not land" : "\($0) takes did not land" }
         return HStack(spacing: Brand.Sidebar.rowSymbolGap) {
             Image(systemName: item.symbol)
                 .font(Brand.Sidebar.rowSymbol)
@@ -52,42 +52,30 @@ struct Sidebar: View {
                 .foregroundStyle(Brand.Color.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: Brand.Spacing.xs)
-            if let count = badge {
+            if let count = badge, let missed {
                 Text(count, format: .number)
                     .font(Brand.Sidebar.badge)
                     .monospacedDigit()
                     .foregroundStyle(Brand.Color.missed)
                     .accessibilityHidden(true)
-                    .help(
-                        count == 1
-                            ? "1 take did not land today" : "\(count) takes did not land today")
+                    .help("\(missed) today")
             }
         }
         .padding(.horizontal, Brand.Sidebar.rowPadding)
         .frame(height: Brand.Sidebar.rowHeight)
         .background(
             isSelected ? Brand.Color.selection : hovered == item ? Brand.Color.hover : .clear,
-            in: shape
+            in: .rect(cornerRadius: Brand.Sidebar.rowRadius, style: .continuous)
         )
         .background { ListSelectionHighlightOff() }
         .padding(.bottom, Brand.Sidebar.rowGap)
         .contentShape(Rectangle())
         .onHover { inside in
-            if inside {
-                hovered = item
-            } else if hovered == item {
-                hovered = nil
-            }
+            if inside || hovered == item { hovered = inside ? item : nil }
         }
         .accessibilityElement(children: .combine)
         // ADR 0011 D360
-        .accessibilityLabel(
-            badge.map {
-                $0 == 1
-                    ? "\(item.title), 1 take did not land"
-                    : "\(item.title), \($0) takes did not land"
-            } ?? item.title
-        )
+        .accessibilityLabel(missed.map { "\(item.title), \($0)" } ?? item.title)
         .accessibilityIdentifier("sidebar." + item.rawValue)
     }
 

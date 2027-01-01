@@ -50,18 +50,9 @@ struct LandingSettings: View {
     private func row(key: String, name: String, box: BoxMemory.Box) -> some View {
         let bundleID = BoxesModel.bundleID(ofKey: key)
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        return HStack(spacing: Brand.Spacing.md) {
+        return AppRow(name: name, note: Self.describe(box)) {
             SmallAppIcon(image: installed == nil ? nil : icons.icon(for: bundleID))
-            VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
-                Text(name)
-                    .font(Brand.Card.rowTitle)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                Text(Self.describe(box))
-                    .font(Brand.Card.rowDetail)
-                    .foregroundStyle(Brand.Color.textTertiary)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } trailing: {
             Button("Forget") { appState.coordinator.boxes.forget(key) }
                 .buttonStyle(.awaazSmall)
                 .help(
@@ -70,9 +61,6 @@ struct LandingSettings: View {
                 .accessibilityLabel("Forget \(name)'s box")
                 .accessibilityIdentifier("settings.general.boxes.\(key).forget")
         }
-        .padding(.horizontal, Brand.Card.rowPadding)
-        .padding(.vertical, Brand.Card.rowVerticalPadding)
-        .accessibilityElement(children: .contain)
     }
 
     static func describe(_ box: BoxMemory.Box) -> String {

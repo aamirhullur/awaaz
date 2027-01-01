@@ -258,7 +258,7 @@ final class CardRig {
         rig.card.dismiss()
         #expect(rig.ups == [true, false])
         rig.show()
-        rig.card.vanish()
+        rig.card.dismiss()
         #expect(rig.ups == [true, false, true, false])
         rig.show()
         rig.placed = false
@@ -349,18 +349,6 @@ final class CardRig {
         #expect(rig.clock.sleeping == 0)
         #expect(window.lifts == 1)
         #expect(rig.highlights == [true, false])
-    }
-
-    @Test func vanishTakesTheCardAndOneLeavingAtOnce() {
-        let rig = CardRig()
-        defer { rig.clock.stop() }
-        rig.show()
-        rig.card.dismiss()
-        rig.show()
-        rig.card.vanish()
-        #expect(rig.windows.map(\.vanished) == [1, 1])
-        #expect(!rig.card.isShown)
-        #expect(rig.highlights == [true, false, true, false])
     }
 }
 

@@ -5,10 +5,7 @@ extension CallApps.Service {
     static let inEvents = allCases.filter { $0 != .slackHuddle }
 
     var placeName: String {
-        switch self {
-        case .teams: "microsoft teams"
-        default: title.lowercased()
-        }
+        self == .teams ? "microsoft teams" : title.lowercased()
     }
 
     var opensInBrowser: Bool { self != .facetime }

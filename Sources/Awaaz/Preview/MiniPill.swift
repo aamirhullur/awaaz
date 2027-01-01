@@ -10,7 +10,7 @@ struct MiniPill: View {
             activity: appState.coordinator.activity,
             recording: appState.meetings.recording)
         let hint = status.hint(
-            keyName: appState.settings.hotkey.keyName, toggles: appState.settings.tapsToToggle)
+            keyName: appState.settings.hotkey.name, toggles: appState.settings.tapsToToggle)
         Button {
             click(status.click)
         } label: {
@@ -32,10 +32,10 @@ struct MiniPill: View {
             }
             .padding(Brand.MiniPill.padding)
             .layoutProbe("card")
-            .background(Brand.Color.surfaceElevated, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Brand.Color.separator, lineWidth: Brand.MiniPill.edgeWidth)
-            }
+            .outlined(
+                Brand.Color.surfaceElevated, edge: Brand.Color.separator,
+                width: Brand.MiniPill.edgeWidth, in: .capsule
+            )
             .background {
                 Capsule()
                     .fill(Brand.Color.well)
@@ -46,7 +46,7 @@ struct MiniPill: View {
             }
             .contentShape(Capsule())
         }
-        .buttonStyle(MiniPillButtonStyle())
+        .buttonStyle(PressScaleButtonStyle(scale: Brand.MiniPill.pressedScale))
         .disabled(status.click == .none)
         .padding(.horizontal, Brand.MiniPill.ringWidth)
         .accessibilityElement(children: .ignore)
@@ -92,16 +92,5 @@ struct MiniPill: View {
         case .grantPermissions: "Grant the permissions awaaz needs"
         case .none: ""
         }
-    }
-}
-
-private struct MiniPillButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && !reduceMotion
-        configuration.label
-            .scaleEffect(pressed ? Brand.MiniPill.pressedScale : 1)
-            .animation(reduceMotion ? nil : Brand.MiniPill.press, value: pressed)
     }
 }

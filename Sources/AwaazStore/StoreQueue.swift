@@ -24,6 +24,12 @@ final class StoreQueue: Sendable {
         self.database = database
     }
 
+    // ADR 0007 D124
+    func giveWay() throws {
+        waitForOthers()
+        guard !isClosing else { throw TakeStoreError.closed }
+    }
+
     // ADR 0007 D99
     var isWanted: Bool { wanted.load(ordering: .relaxed) > 0 }
 
@@ -39,6 +45,18 @@ final class StoreQueue: Sendable {
 
     func write<T>(_ updates: (Database) throws -> T) throws -> T {
         try queued { try database.write(updates) }
+    }
+
+    @discardableResult
+    func execute(_ sql: SQL) throws -> Int {
+        try write { db -> Int in
+            try db.execute(literal: sql)
+            return db.changesCount
+        }
+    }
+
+    func execute(_ sql: SQL, orThrow missing: TakeStoreError) throws {
+        guard try execute(sql) > 0 else { throw missing }
     }
 
     func write<T: Sendable>(

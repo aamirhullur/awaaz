@@ -28,6 +28,7 @@ enum PhoneticKey {
             let previous = at(-1)
             let next = at(1)
             let afterNext = at(2)
+            let saysSh = next == "i" && (afterNext == "o" || afterNext == "a")
             // ADR 0008 D65
             if letter == previous, letter != "c" {
                 index += 1
@@ -81,19 +82,17 @@ enum PhoneticKey {
                 } else {
                     key += "P"
                 }
-            case "q":
-                key += "K"
             case "s":
                 if next == "h" {
                     key += "X"
                     index += 1
-                } else if next == "i", afterNext == "o" || afterNext == "a" {
+                } else if saysSh {
                     key += "X"
                 } else {
                     key += "S"
                 }
             case "t":
-                if next == "i", afterNext == "o" || afterNext == "a" {
+                if saysSh {
                     key += "X"
                 } else if next == "h" {
                     key += "0"
@@ -101,21 +100,17 @@ enum PhoneticKey {
                 } else if !(next == "c" && afterNext == "h") {
                     key += "T"
                 }
-            case "v":
-                key += "F"
             case "w", "y":
                 if next.map(Self.isVowel) == true { key += letter.uppercased() }
-            case "x":
-                key += "KS"
-            case "z":
-                key += "S"
             default:
-                key += letter.uppercased()
+                key += plain[letter] ?? letter.uppercased()
             }
             index += 1
         }
         return key
     }
+
+    private static let plain: [Character: String] = ["q": "K", "v": "F", "x": "KS", "z": "S"]
 
     private static func isVowel(_ letter: Character) -> Bool {
         "aeiou".contains(letter)

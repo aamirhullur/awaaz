@@ -198,7 +198,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.appState.page = .dictionary
                 world.appState.vocabulary.tab = tab
-                Snapshots.assertWindow(world, named: "dictionary-\(tab.accessibilityKey)")
+                Snapshots.assertWindow(world, named: "dictionary-\(tab.rawValue)")
             }
         }
 

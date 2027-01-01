@@ -92,7 +92,7 @@ final class AppState {
         AudioDevices().changes()
     }
     @ObservationIgnored private var shownStoreDirectory: URL?
-    let history: HistoryModel
+    let history = HistoryModel()
     let transcripts = MeetingsModel()
     let vocabulary = VocabularyModel()
     let coordinator: TakeCoordinator
@@ -107,7 +107,7 @@ final class AppState {
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
     @ObservationIgnored private var demo: PreviewDemo?
-    @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let menus = Notices(queue: .main)
     @ObservationIgnored private var opening: Task<TakeStore?, Never>?
     @ObservationIgnored private var launchObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private var activeObserver: NotificationCenter.ObservationToken?
@@ -142,74 +142,49 @@ final class AppState {
         }
     }
 
-    init() {
+    convenience init() {
         let settings = Settings.load(
             from: .standard, fallback: AppFlavor.current.defaultSettings)
-        self.settings = settings
-        defaults = .standard
-        for key in Self.retiredLabKeys { defaults.removeObject(forKey: key) }
-        isOffscreen = false
-        presence = .shared
-        page = Page.load(from: .standard)
-        history = HistoryModel()
-        previewPanel = PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)
+        for key in Self.retiredLabKeys { UserDefaults.standard.removeObject(forKey: key) }
         // ADR 0002 D3
-        unified = EnglishModels.recognizer
-        englishDownload = EnglishDownload(
-            location: EnglishModels.atLaunch, downloads: EnglishModels.downloads,
-            downloader: EnglishModels.downloader())
+        let unified = EnglishModels.recognizer
         let router = RoutedRecognizer(apple: AppleSpeechRecognizer(), unified: unified)
-        self.router = router
         var parts = TakeCoordinator.Parts()
         parts.recognizer = router
         parts.pieces = router
         // ADR 0019 D12
         parts.cutter = EnglishModels.cutter
-        if let root = E2EMode.root {
-            parts.e2e(root: root, heard: E2EMode.heard())
-        }
         var meetingParts = MeetingCoordinator.Parts()
         var callParts = CallWatcher.Parts()
+        // ADR 0017 D50
+        var frontParts = FrontCallApp.Parts()
         // ADR 0017 D29
-        meetingParts.calendar =
-            E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar.eventKit
         if let root = E2EMode.root {
+            parts.e2e(root: root, heard: E2EMode.heard())
+            meetingParts.calendar = MeetingFixture.calendar()
             // ADR 0013 D401
             meetingParts.open = { MeetingFixture.open($0, in: root) }
+            frontParts = MeetingFixture.frontParts
+        } else {
+            meetingParts.calendar = SystemCalendar.eventKit
         }
         // ADR 0013 D327
         if MeetingFixture.enabled {
             parts.pieces = MeetingFixture.Speech()
-            meetingParts.inputUse = MeetingFixture.Input()
-            let unheard = MeetingFixture.unheard
-            meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: unheard ? 0 : 0.3) }
-            meetingParts.systemAudio = { !unheard }
-            // ADR 0011 D398
-            let refused = MeetingFixture.refused
-            meetingParts.youTrack = { _ in
-                if refused { return MeetingFixture.Refused() }
-                return MeetingFixture.Audio(loudness: 0.2)
-            }
-            meetingParts.route = { .headphones }
-            // ADR 0013 D358
-            let isBrowser = MeetingFixture.isBrowser
-            meetingParts.isBrowser = { _, _ in isBrowser }
+            MeetingFixture.standIn(for: &meetingParts)
             callParts = MeetingFixture.callParts
         }
         // ADR 0017 D54
         callParts.calendar = meetingParts.calendar
-        coordinator = TakeCoordinator(
-            preview: preview, history: history, vocabulary: vocabulary, settings: settings,
-            parts: parts)
-        meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
-        callWatcher = CallWatcher(parts: callParts)
-        calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
-        // ADR 0017 D50
-        frontApp = FrontCallApp(
-            parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
+        self.init(
+            settings: settings, defaults: .standard, presence: .shared,
+            englishDownload: EnglishDownload(
+                location: EnglishModels.atLaunch, downloads: EnglishModels.downloads,
+                downloader: EnglishModels.downloader()),
+            unified: unified, isOffscreen: false, parts: parts, meetingParts: meetingParts,
+            callParts: callParts, frontParts: frontParts)
+        self.router = router
         coordinator.pastes = pastesTakes
-        wirePruner()
-        apply(settings)
         watchMenuOpenings()
         watchCalendarAccess()
         AppDelegate.quit = { [weak self] in await self?.quit() ?? true }
@@ -217,8 +192,7 @@ final class AppState {
         openStore()
         watchCalls()
         frontApp.follow()
-        remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
-        remoteDoor?.allowed = settings.otherAppsMay
+        openDoor(in: StoreOpener.directory)
         englishDownload.installed = { [weak self] directory in
             self?.loadDownloadedModel(from: directory)
         }
@@ -226,13 +200,11 @@ final class AppState {
             englishDownload.start()
         }
         if let unified {
-            let latency = UnifiedLatency.standard
             let rolls = settings.hearsLongTakesAsYouGo
             watchEnglishModel(unified)
             // ADR 0002 D4
             Task(priority: .userInitiated) {
                 await unified.setRollingPass(rolls)
-                await unified.setLatency(latency)
                 await unified.warmUp()
             }
         }
@@ -251,7 +223,7 @@ final class AppState {
     }
 
     // ADR 0013 D15
-    init(
+    convenience init(
         offscreen store: TakeStore?, settings: Settings = Settings(), defaults: UserDefaults,
         storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
         englishDownload: EnglishDownload.Phase = .notNeeded,
@@ -260,30 +232,17 @@ final class AppState {
         callParts: CallWatcher.Parts = .quiet,
         frontParts: FrontCallApp.Parts = .quiet
     ) {
-        self.settings = settings
-        self.defaults = defaults
-        isOffscreen = true
-        presence = Presence(defaults: defaults, appliesPolicy: false)
-        page = Page.load(from: defaults)
-        history = HistoryModel()
-        previewPanel = nil
-        self.englishDownload = EnglishDownload(showing: englishDownload)
         var parts = TakeCoordinator.Parts()
         parts.defaults = defaults
-        coordinator = TakeCoordinator(
-            preview: preview, history: history, vocabulary: vocabulary, settings: settings,
-            parts: parts)
-        meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
-        callWatcher = CallWatcher(parts: callParts)
-        calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
-        frontApp = FrontCallApp(parts: frontParts)
+        self.init(
+            settings: settings, defaults: defaults,
+            presence: Presence(defaults: defaults, appliesPolicy: false),
+            englishDownload: EnglishDownload(showing: englishDownload), unified: nil,
+            isOffscreen: true, parts: parts, meetingParts: meetingParts, callParts: callParts,
+            frontParts: frontParts)
         shownStoreDirectory = storeDirectory
         self.custody = custody
-        wirePruner()
-        if let remoteFolder {
-            remoteDoor = RemoteDoor(folder: remoteFolder, hearing: AppHearing(app: self))
-        }
-        apply(settings)
+        if let remoteFolder { openDoor(in: remoteFolder) }
         coordinator.store = store
         vocabulary.store = store
         history.store = store
@@ -292,6 +251,38 @@ final class AppState {
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
         watchCalls()
         frontApp.follow()
+    }
+
+    private init(
+        settings: Settings, defaults: UserDefaults, presence: Presence,
+        englishDownload: EnglishDownload, unified: UnifiedRecognizer?, isOffscreen: Bool,
+        parts: TakeCoordinator.Parts, meetingParts: MeetingCoordinator.Parts,
+        callParts: CallWatcher.Parts, frontParts: FrontCallApp.Parts
+    ) {
+        self.settings = settings
+        self.defaults = defaults
+        self.presence = presence
+        self.englishDownload = englishDownload
+        self.unified = unified
+        self.isOffscreen = isOffscreen
+        page = Page.load(from: defaults)
+        previewPanel =
+            isOffscreen
+            ? nil : PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)
+        coordinator = TakeCoordinator(
+            preview: preview, history: history, vocabulary: vocabulary, settings: settings,
+            parts: parts)
+        meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
+        callWatcher = CallWatcher(parts: callParts)
+        calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
+        frontApp = FrontCallApp(parts: frontParts)
+        wirePruner()
+        apply(settings)
+    }
+
+    private func openDoor(in folder: URL) {
+        remoteDoor = RemoteDoor(folder: folder, hearing: AppHearing(app: self))
+        remoteDoor?.allowed = settings.otherAppsMay
     }
 
     func startEnglishDownload() {
@@ -307,7 +298,6 @@ final class AppState {
         // ADR 0002 D6
         Task(priority: .userInitiated) { [weak self] in
             await loading.setRollingPass(rolls)
-            await loading.setLatency(.standard)
             await loading.warmUp()
             guard await loading.currentReadiness == .ready else {
                 self?.englishDownload.loadFailed()
@@ -361,15 +351,12 @@ final class AppState {
 
     // ADR 0007 D3
     func chooseKeepTakes(_ retention: TakeRetention) {
-        guard retention != settings.keepTakes else { return }
-        if retention.isShorter(than: settings.keepTakes) {
-            let count = pruner.count(for: retention)
-            if count > 0 {
-                keepTakesQuestion = KeepTakesQuestion(retention: retention, count: count)
-                return
-            }
+        let count = retention.isShorter(than: settings.keepTakes) ? pruner.count(for: retention) : 0
+        if count > 0 {
+            keepTakesQuestion = KeepTakesQuestion(retention: retention, count: count)
+        } else {
+            settings.keepTakes = retention
         }
-        settings.keepTakes = retention
     }
 
     func confirmKeepTakes(_ question: KeepTakesQuestion) {
@@ -397,13 +384,9 @@ final class AppState {
     }
 
     private func watchMenuOpenings() {
-        menuObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.optionHeldAtMenuOpen = NSEvent.modifierFlags.contains(.option)
-                self?.menuOpened()
-            }
+        menus.hear(NSMenu.didBeginTrackingNotification) { [weak self] in
+            self?.optionHeldAtMenuOpen = NSEvent.modifierFlags.contains(.option)
+            self?.menuOpened()
         }
     }
 
@@ -648,8 +631,9 @@ final class AppState {
 
     // ADR 0010 D18
     private func runLaunchDemo() -> Bool {
-        guard let name = Self.argument(after: "--preview-demo"),
-            let demo = PreviewDemo(rawValue: name)
+        guard
+            let demo = CommandLine.arguments.argument(after: "--preview-demo")
+                .flatMap({ PreviewDemo(rawValue: $0) })
         else { return false }
         if demo == .take, let panel = previewPanel {
             let take = PreviewDemoTake {
@@ -682,112 +666,98 @@ final class AppState {
 
     // ADR 0010 D19
     private func runReplay() -> Bool {
-        if let list = Self.argument(after: "--transcribe-list") {
-            let locale =
-                Self.argument(after: "--locale").map(Locale.init(identifier:)) ?? settings.locale
-                ?? .current
-            let latency = Self.argument(after: "--latency").flatMap(UnifiedLatency.init)
-            Quit.run { _ in
-                await Replay.transcribeUnifiedList(
-                    list: URL(filePath: list), locale: locale,
-                    realtime: CommandLine.arguments.contains("--realtime"), latency: latency)
+        let arguments = CommandLine.arguments
+        let settings = settings
+        let ownLocale = settings.locale ?? .current
+        let locale =
+            arguments.argument(after: "--locale").map(Locale.init(identifier:)) ?? ownLocale
+        let latency = arguments.argument(after: "--latency").flatMap(UnifiedLatency.init)
+        let realtime = arguments.contains("--realtime")
+        let screenFile = arguments.argument(after: "--screen-text").map { URL(filePath: $0) }
+        if let list = arguments.argument(after: "--transcribe-list") {
+            Quit.run("transcribe") { _ in
+                try await Replay.transcribeUnifiedList(
+                    list: URL(filePath: list), locale: locale, realtime: realtime,
+                    latency: latency)
             }
-            return true
-        }
-        if let path = Self.argument(after: "--transcribe") {
-            let engineName = Self.argument(after: "--engine")
+        } else if let path = arguments.argument(after: "--transcribe") {
+            let file = URL(filePath: path)
+            let engineName = arguments.argument(after: "--engine")
             let engine: AppleSpeechRecognizer.FilePassEngine =
                 switch engineName {
                 case "dictation": .dictation(atypicalSpeech: false)
                 case "dictation-accent": .dictation(atypicalSpeech: true)
-                default: .transcriber(fastResults: !CommandLine.arguments.contains("--accurate"))
+                default: .transcriber(fastResults: !arguments.contains("--accurate"))
                 }
-            let file = URL(filePath: path)
-            let locale =
-                Self.argument(after: "--locale").map(Locale.init(identifier:)) ?? settings.locale
-                ?? .current
             let vocabulary =
-                Self.argument(after: "--vocabulary")?.split(separator: ",").map {
+                arguments.argument(after: "--vocabulary")?.split(separator: ",").map {
                     $0.trimmingCharacters(in: .whitespaces)
                 } ?? []
-            let latency = Self.argument(after: "--latency").flatMap(UnifiedLatency.init)
-            let updatesFile = Self.argument(after: "--updates").map { URL(filePath: $0) }
-            Quit.run { _ in
+            let updatesFile = arguments.argument(after: "--updates").map { URL(filePath: $0) }
+            Quit.run("transcribe") { _ in
                 if engineName == "unified" {
-                    return await Replay.transcribeUnified(
-                        file: file, locale: locale,
-                        realtime: CommandLine.arguments.contains("--realtime"),
-                        latency: latency, updatesFile: updatesFile)
+                    try await Replay.transcribeUnified(
+                        file: file, locale: locale, realtime: realtime, latency: latency,
+                        updatesFile: updatesFile)
+                } else {
+                    try await Replay.transcribe(
+                        file: file, locale: locale, engine: engine, vocabulary: vocabulary)
                 }
-                return await Replay.transcribe(
-                    file: file, locale: locale, engine: engine, vocabulary: vocabulary)
             }
-            return true
-        }
-        if let seconds = Self.argument(after: "--listen").flatMap(Double.init) {
-            let settings = settings
-            let url = Self.argument(after: "--listen-save").map { URL(filePath: $0) }
-            let takes = Self.argument(after: "--listen-takes").flatMap { Int($0) } ?? 1
-            Quit.run { _ in
-                await ListenCheck.run(
+        } else if let seconds = arguments.argument(after: "--listen").flatMap(Double.init) {
+            let url = arguments.argument(after: "--listen-save").map { URL(filePath: $0) }
+            let takes = arguments.argument(after: "--listen-takes").flatMap { Int($0) } ?? 1
+            Quit.run("listen") { _ in
+                try await ListenCheck.run(
                     seconds: seconds, takes: takes, settings: settings, saveTo: url)
             }
-            return true
-        }
-        if CommandLine.arguments.contains("--prewarm") {
-            let latency = UnifiedLatency.standard
-            Quit.run { _ in await Prewarm.run(latency: latency) }
-            return true
-        }
-        if let path = Self.argument(after: "--export-takes") {
-            Quit.run { store in await Replay.exportTakes(to: URL(filePath: path), from: store) }
-            return true
-        }
-        if let path = Self.argument(after: "--export-vocabulary") {
-            Quit.run { store in await VocabularySync.export(to: URL(filePath: path), from: store) }
-            return true
-        }
-        if let path = Self.argument(after: "--remove-words") {
-            Quit.run { store in
-                await VocabularySync.removingWords(listedIn: URL(filePath: path), from: store)
+        } else if arguments.contains("--prewarm") {
+            Quit.run("prewarm") { _ in try await Prewarm.run() }
+        } else if let path = arguments.argument(after: "--export-takes") {
+            Quit.run("export") { store in
+                try await Replay.exportTakes(to: URL(filePath: path), from: store)
             }
-            return true
-        }
-        if let path = Self.argument(after: "--import-vocabulary") {
-            Quit.run { store in
-                await VocabularySync.importing(from: URL(filePath: path), into: store)
+        } else if let path = arguments.argument(after: "--export-vocabulary") {
+            Quit.run("vocabulary export") { store in
+                try await VocabularySync.export(to: URL(filePath: path), from: store)
             }
-            return true
-        }
-        let screenFile = Self.argument(after: "--screen-text").map { URL(filePath: $0) }
-        let settings = settings
-        if let seconds = Self.argument(after: "--read-screen").flatMap(Double.init) {
-            let heard = Self.argument(after: "--heard")
-            let saveTo = Self.argument(after: "--screen-out").map { URL(filePath: $0) }
-            Quit.run { store in
-                await ScreenCheck.run(
+        } else if let path = arguments.argument(after: "--remove-words") {
+            Quit.run("removing words") { store in
+                try await VocabularySync.removingWords(listedIn: URL(filePath: path), from: store)
+            }
+        } else if let path = arguments.argument(after: "--import-vocabulary") {
+            Quit.run("vocabulary import") { store in
+                try await VocabularySync.importing(from: URL(filePath: path), into: store)
+            }
+        } else if let seconds = arguments.argument(after: "--read-screen").flatMap(Double.init) {
+            let heard = arguments.argument(after: "--heard")
+            let saveTo = arguments.argument(after: "--screen-out").map { URL(filePath: $0) }
+            Quit.run("screen read") { store in
+                try await ScreenCheck.run(
                     after: seconds, heard: heard, screenFile: screenFile, saveTo: saveTo,
-                    locale: settings.locale ?? .current, store: store)
+                    locale: ownLocale, store: store)
             }
-            return true
-        }
-        guard let path = Self.argument(after: "--replay") else { return false }
-        let target = Self.replayTarget(bundleID: Self.argument(after: "--replay-app"))
-        Quit.run { store in
-            await Replay.run(
-                file: URL(filePath: path), settings: settings, target: target,
-                screenFile: screenFile, store: store)
+        } else if let path = arguments.argument(after: "--replay") {
+            let bundleID = arguments.argument(after: "--replay-app")
+            let appName = Self.replayName(of: bundleID)
+            Quit.run("replay") { store in
+                try await Replay.run(
+                    file: URL(filePath: path), settings: settings, bundleID: bundleID,
+                    appName: appName, screenFile: screenFile, store: store)
+            }
+        } else {
+            return false
         }
         return true
     }
 
-    private static func replayTarget(bundleID: String?) -> Replay.Target {
-        guard let bundleID else { return Replay.Target(bundleID: nil, name: "Replay") }
-        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {
-            FileManager.default.displayName(atPath: $0.path(percentEncoded: false))
-                .replacing(".app", with: "")
+    private static func replayName(of bundleID: String?) -> String {
+        guard let bundleID else { return "Replay" }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return bundleID
         }
-        return Replay.Target(bundleID: bundleID, name: name ?? bundleID)
+        return FileManager.default.displayName(atPath: app.path(percentEncoded: false))
+            .replacing(".app", with: "")
     }
 
     var storeDirectory: URL {
@@ -796,12 +766,12 @@ final class AppState {
 
     // ADR 0010 D20
     static var opensWindowAtLaunch: Bool {
-        argument(after: "--open") == "takes"
+        CommandLine.arguments.argument(after: "--open") == "takes"
     }
 
     // ADR 0010 D21
     static var previewDemoAtLaunch: Bool {
-        argument(after: "--preview-demo") != nil
+        CommandLine.arguments.argument(after: "--preview-demo") != nil
     }
 
     static var isHeadlessLaunch: Bool {
@@ -810,14 +780,7 @@ final class AppState {
     }
 
     static var historyDayOffsetAtLaunch: Int? {
-        argument(after: "--history-day").flatMap { Int($0) }
-    }
-
-    static func argument(after flag: String) -> String? {
-        let arguments = CommandLine.arguments
-        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1)
-        else { return nil }
-        return arguments[index + 1]
+        CommandLine.arguments.argument(after: "--history-day").flatMap { Int($0) }
     }
 
     private static let launchDemoHold: Duration = .seconds(3)

@@ -29,9 +29,7 @@ struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
     }
 
     func record() throws -> MeetingRecord {
-        guard let uuid = UUID(uuidString: id) else {
-            throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
-        }
+        let uuid = try UUID(stored: id)
         guard let state = MeetingRecord.State(rawValue: state) else {
             throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting state \(state)")
         }

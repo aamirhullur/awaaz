@@ -1,29 +1,35 @@
 // Copied from FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
 // Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedRnntDecoder.swift.
 // Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
-// speech synthesis, diarization and a prebuilt Rust library with it. Changes are marked Awaaz;
-// the rest is as upstream.
+// speech synthesis, diarization and a prebuilt Rust library with it. Awaaz: with the state
+// handed in and back, and the joint's runners-up.
 
-import CoreML
+@preconcurrency import CoreML
 import Foundation
 
-/// Greedy RNNT decode loop for Parakeet Unified 0.6B.
-///
-/// Shared by the streaming manager (persistent state across chunks) and the
-/// offline batch manager (fresh state per window). Wraps the CoreML decoder
-/// (RNNT prediction network) and single-step joint-decision models; argmax,
-/// probability, and blank handling come from the joint-decision model itself.
-final class UnifiedRnntDecoder {
+enum ASRError: Error {
+    case notInitialized
+    case processingFailed(String)
+}
+
+/// The greedy RNNT loop of Parakeet Unified 0.6B over its prediction network and its joint
+/// decision model, which itself takes the argmax and its probability.
+struct UnifiedRnntDecoder {
     struct Emission {
-        /// Emitted (non-blank) token id.
         let token: Int
-        /// Encoder frame the token was emitted at, offset by the caller's
-        /// global frame base.
+        /// The encoder frame it was emitted at, from the stream's start.
         let frame: Int
-        /// Softmax probability of the emitted token.
         let prob: Float
-        // Awaaz: the tokens the joint ranked next at this step, with their probabilities. ADR 0002 D193
+        // ADR 0002 D193
         var alternatives: [(token: Int, prob: Float)] = []
+    }
+
+    /// The decoder between passes: its last token and the LSTM's state before that token.
+    /// `decode` replaces the arrays and never writes into them, so a copy stays as it was.
+    struct State {
+        let token: Int32
+        let h: MLMultiArray
+        let c: MLMultiArray
     }
 
     // ADR 0002 D193
@@ -31,132 +37,67 @@ final class UnifiedRnntDecoder {
     static let alternativesRead = 8
     static let alternativeFloor: Float = 0.01
 
-    private let decoderModel: MLModel
-    private let jointDecisionModel: MLModel
-    private let config: UnifiedConfig
+    private static let blank: Int32 = 1024
+    private static let maxSymbolsPerFrame = 10
 
-    // RNNT prediction-network state: (h, c) are the LSTM state BEFORE
-    // `lastToken` is consumed; the first decoder call of a decode pass
-    // re-derives the cached decoder output by applying `lastToken` to it.
-    private var hState: MLMultiArray
-    private var cState: MLMultiArray
-    private var lastToken: Int32
+    let decoderModel: MLModel
+    let jointDecisionModel: MLModel
 
-    init(decoderModel: MLModel, jointDecisionModel: MLModel, config: UnifiedConfig) throws {
-        self.decoderModel = decoderModel
-        self.jointDecisionModel = jointDecisionModel
-        self.config = config
-        self.hState = try Self.zeroState(config: config)
-        self.cState = try Self.zeroState(config: config)
-        self.lastToken = Int32(config.blankIdx)
+    private static func blankState() throws -> State {
+        State(token: blank, h: try zeros(), c: try zeros())
     }
 
-    private static func zeroState(config: UnifiedConfig) throws -> MLMultiArray {
-        let state = try MLMultiArray(
-            shape: [
-                NSNumber(value: config.decoderLayers), 1, NSNumber(value: config.decoderHidden),
-            ],
-            dataType: .float32
-        )
-        state.withUnsafeMutableBytes { bytes, _ in
-            if let base = bytes.baseAddress { memset(base, 0, bytes.count) }
+    private static func zeros() throws -> MLMultiArray {
+        let zeros = try MLMultiArray(shape: [2, 1, 640], dataType: .float32)
+        zeros.withUnsafeMutableBufferPointer(ofType: Float.self) { values, _ in
+            values.update(repeating: 0)
         }
-        return state
+        return zeros
     }
 
-    /// The decoder's state between passes. `decode` replaces the arrays rather than writing
-    /// into them, so holding these keeps the state exactly as it was.
-    // Awaaz: internal, so a test decoder can make one.
-    struct Snapshot {
-        let token: Int32
-        let h: MLMultiArray
-        let c: MLMultiArray
-    }
-
-    /// The state now, for `restore` after a decode that must leave no trace (Awaaz's peek).
-    func snapshot() -> Snapshot {
-        Snapshot(token: lastToken, h: hState, c: cState)
-    }
-
-    func restore(_ snapshot: Snapshot) {
-        lastToken = snapshot.token
-        hState = snapshot.h
-        cState = snapshot.c
-    }
-
-    func reset() throws {
-        hState = try Self.zeroState(config: config)
-        cState = try Self.zeroState(config: config)
-        lastToken = Int32(config.blankIdx)
-    }
-
-    /// Greedy RNNT over encoder frames `frameRange` of `encoded` [1, D, T].
-    /// Emitted frames are reported as `globalFrameOffset + t`.
+    /// Decodes the frames `frameRange` of `encoded`, `[1, D, T]`, whose first is the stream's
+    /// `globalFrameOffset`, on from `state`, blank when nil, and gives the state after them.
     func decode(
-        encoded: MLMultiArray,
-        frameRange: Range<Int>,
-        globalFrameOffset: Int = 0
-    ) throws -> [Emission] {
-        var currentToken = lastToken
-        var currentH = hState
-        var currentC = cState
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int, from state: State?
+    ) throws -> (emissions: [Emission], state: State) {
+        var current = try state ?? Self.blankState()
         var emissions: [Emission] = []
-
-        var decoderStep = try runDecoder(token: currentToken, h: currentH, c: currentC)
-
-        for t in frameRange {
-            let encStep = try extractEncoderStep(from: encoded, timeIndex: t)
-
-            for _ in 0..<config.maxSymbolsPerFrame {
-                let jointOutput = try jointDecisionModel.prediction(
-                    from: UnifiedJointDecisionFeatureProvider(
-                        encoderStep: encStep,
-                        decoderStep: decoderStep.output
-                    )
-                )
-                guard let tokenArray = jointOutput.featureValue(for: "token_id")?.multiArrayValue
-                else {
-                    throw ASRError.processingFailed("Unified joint decision missing token_id")
-                }
-                let tokenId = tokenArray[0].int32Value
-
-                if tokenId == Int32(config.blankIdx) {
-                    break
-                }
+        var step = try runDecoder(from: current)
+        for frame in frameRange {
+            let encoderStep = try Self.step(of: encoded, at: frame)
+            for _ in 0..<Self.maxSymbolsPerFrame {
+                let joint = try jointDecisionModel.prediction(
+                    from: MLDictionaryFeatureProvider(dictionary: [
+                        "encoder_step": MLFeatureValue(multiArray: encoderStep),
+                        "decoder_step": MLFeatureValue(multiArray: step.output),
+                    ]))
+                let token = try joint.array("token_id")[0].int32Value
+                if token == Self.blank { break }
                 let prob =
-                    jointOutput.featureValue(for: "token_prob")?.multiArrayValue?[0].floatValue ?? 0
+                    joint.featureValue(for: "token_prob")?.multiArrayValue?[0].floatValue ?? 0
                 emissions.append(
                     Emission(
-                        token: Int(tokenId), frame: globalFrameOffset + t, prob: prob,
-                        alternatives: alternatives(in: jointOutput, after: tokenId, prob: prob))
-                )
-                currentToken = tokenId
-                currentH = decoderStep.h
-                currentC = decoderStep.c
-                decoderStep = try runDecoder(token: currentToken, h: currentH, c: currentC)
+                        token: Int(token), frame: globalFrameOffset + frame, prob: prob,
+                        alternatives: Self.alternatives(in: joint, after: token, prob: prob)))
+                current = State(token: token, h: step.h, c: step.c)
+                step = try runDecoder(from: current)
             }
         }
-
-        // Persist state atomically after the pass completes.
-        lastToken = currentToken
-        hState = currentH
-        cState = currentC
-        return emissions
+        return (emissions, current)
     }
 
-    // Awaaz: the runners-up from the joint's own top-k, which it computes on every step. ADR 0002 D193
-    private func alternatives(
+    // ADR 0002 D193
+    private static func alternatives(
         in output: any MLFeatureProvider, after token: Int32, prob: Float
     ) -> [(token: Int, prob: Float)] {
         guard let ids = output.featureValue(for: "top_k_ids")?.multiArrayValue,
             let logits = output.featureValue(for: "top_k_logits")?.multiArrayValue,
-            ids.count == logits.count, ids.count > 1
+            ids.count == logits.count
         else { return [] }
-        let read = min(ids.count, Self.alternativesRead)
-        return Self.alternatives(
-            ids: (0..<read).map { ids[$0].intValue },
-            logits: (0..<read).map { logits[$0].floatValue },
-            emitted: Int(token), prob: prob, blank: config.blankIdx)
+        let read = 0..<min(ids.count, alternativesRead)
+        return alternatives(
+            ids: read.map { ids[$0].intValue }, logits: read.map { logits[$0].floatValue },
+            emitted: Int(token), prob: prob, blank: Int(blank))
     }
 
     // ADR 0002 D193
@@ -173,51 +114,45 @@ final class UnifiedRnntDecoder {
         return kept
     }
 
-    private struct DecoderStep {
-        let output: MLMultiArray
-        let h: MLMultiArray
-        let c: MLMultiArray
-    }
-
-    private func runDecoder(token: Int32, h: MLMultiArray, c: MLMultiArray) throws -> DecoderStep {
+    /// What the prediction network makes of `state`; its `h` and `c` are the state once the token
+    /// the joint picks next is taken.
+    private func runDecoder(
+        from state: State
+    ) throws -> (output: MLMultiArray, h: MLMultiArray, c: MLMultiArray) {
         let targets = try MLMultiArray(shape: [1, 1], dataType: .int32)
-        targets[0] = NSNumber(value: token)
+        targets[0] = NSNumber(value: state.token)
         let targetLength = try MLMultiArray(shape: [1], dataType: .int32)
         targetLength[0] = 1
-
         let output = try decoderModel.prediction(
-            from: UnifiedDecoderFeatureProvider(
-                targets: targets,
-                targetLength: targetLength,
-                hIn: h,
-                cIn: c
-            )
-        )
-        guard let decoderOut = output.featureValue(for: "decoder")?.multiArrayValue,
-            let hOut = output.featureValue(for: "h_out")?.multiArrayValue,
-            let cOut = output.featureValue(for: "c_out")?.multiArrayValue
-        else {
-            throw ASRError.processingFailed("Unified decoder failed")
-        }
-        // Decoder output is [1, 640, 1] (U=1 export); h/c become the state for
-        // the NEXT decoder call only after this token is accepted.
-        return DecoderStep(output: decoderOut, h: hOut, c: cOut)
+            from: MLDictionaryFeatureProvider(dictionary: [
+                "targets": MLFeatureValue(multiArray: targets),
+                "target_length": MLFeatureValue(multiArray: targetLength),
+                "h_in": MLFeatureValue(multiArray: state.h),
+                "c_in": MLFeatureValue(multiArray: state.c),
+            ]))
+        return try (output.array("decoder"), output.array("h_out"), output.array("c_out"))
     }
 
-    private func extractEncoderStep(
-        from encoded: MLMultiArray, timeIndex: Int
-    ) throws -> MLMultiArray {
-        let dim = encoded.shape[1].intValue
-        let step = try MLMultiArray(shape: [1, NSNumber(value: dim), 1], dataType: .float32)
-
-        let srcPtr = encoded.dataPointer.bindMemory(to: Float.self, capacity: encoded.count)
-        let dstPtr = step.dataPointer.bindMemory(to: Float.self, capacity: step.count)
-        let stride1 = encoded.strides[1].intValue
-        let stride2 = encoded.strides[2].intValue
-
-        for c in 0..<dim {
-            dstPtr[c] = srcPtr[c * stride1 + timeIndex * stride2]
+    private static func step(of encoded: MLMultiArray, at frame: Int) throws -> MLMultiArray {
+        let size = encoded.shape[1].intValue
+        let step = try MLMultiArray(shape: [1, NSNumber(value: size), 1], dataType: .float32)
+        let source = encoded.dataPointer.bindMemory(to: Float.self, capacity: encoded.count)
+        let target = step.dataPointer.bindMemory(to: Float.self, capacity: size)
+        let sizeStride = encoded.strides[1].intValue
+        let frameStride = encoded.strides[2].intValue
+        for index in 0..<size {
+            target[index] = source[index * sizeStride + frame * frameStride]
         }
         return step
+    }
+}
+
+extension MLFeatureProvider {
+    /// The array a model gave as `name`, which every export of the model has.
+    func array(_ name: String) throws -> MLMultiArray {
+        guard let array = featureValue(for: name)?.multiArrayValue else {
+            throw ASRError.processingFailed("Unified model gave no \(name)")
+        }
+        return array
     }
 }

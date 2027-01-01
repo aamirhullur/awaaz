@@ -25,7 +25,7 @@ final class Presence {
     @ObservationIgnored private let defaults: UserDefaults
     // ADR 0013 D20
     @ObservationIgnored private let appliesPolicy: Bool
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var notices: Notices?
     // ADR 0010 D34
     @ObservationIgnored private weak var previousApp: NSRunningApplication?
     // ADR 0010 D35
@@ -46,24 +46,18 @@ final class Presence {
     }
 
     func start() {
-        guard observers.isEmpty else { return }
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
-            NSWindow.didBecomeKeyNotification,
-            NSWindow.didChangeOcclusionStateNotification,
-            NSWindow.didMiniaturizeNotification,
-            NSWindow.willCloseNotification,
-        ]
-        for name in names {
-            observers.append(
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    let window = note.object as? NSWindow
-                    let closing = note.name == NSWindow.willCloseNotification
-                    MainActor.assumeIsolated {
-                        guard let window, Self.isReal(window) else { return }
-                        self?.windowsChanged(closing: closing ? window : nil)
-                    }
-                })
+        guard notices == nil else { return }
+        let notices = Notices(queue: .main)
+        self.notices = notices
+        for name in [
+            NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+        ] {
+            notices.hear(name, reading: { $0.object as? NSWindow }) { [weak self] window in
+                guard Self.isReal(window) else { return }
+                self?.windowsChanged(
+                    closing: name == NSWindow.willCloseNotification ? window : nil)
+            }
         }
         windowsChanged(closing: nil)
         applyPolicy()
@@ -83,12 +77,11 @@ final class Presence {
         }
         NSApplication.shared.activate()
         for window in NSApplication.shared.windows where Self.isReal(window) {
-            if let id {
-                guard window.identifier?.rawValue.hasPrefix(id) == true else { continue }
-            } else {
-                // ADR 0010 D40
-                guard window.isVisible || window.isMiniaturized else { continue }
-            }
+            // ADR 0010 D40
+            let comesForward =
+                id.map { window.identifier?.rawValue.hasPrefix($0) == true }
+                ?? (window.isVisible || window.isMiniaturized)
+            guard comesForward else { continue }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }

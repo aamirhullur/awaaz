@@ -7,31 +7,21 @@ import Testing
 
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
-        "Awaaz/App/AppState.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
         "Awaaz/FixAWord/FixableTextView.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Meetings/CallWatcher.swift": (2, "notification observers on queue .main"),
-        "Awaaz/Meetings/FrontCallApp.swift": (
-            1, "one handler for the workspace's activate and quit notices, on queue .main"
-        ),
-        "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
-        "Awaaz/Window/ListScrollWatch.swift": (
-            1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
-        ),
-        "Awaaz/MenuBar/OverlayScroller.swift": (
-            5,
-            "key-value observations of a scroll view's scroller style, vertical scroller, "
-                + "document view and clip view, each set on the main thread, "
-                + "and AppKit's live scroll, frame change, bounds change and window occlusion "
-                + "notifications, "
+        "Awaaz/Window/Notices.swift": (
+            1,
+            "a notification observer on queue .main, or on no queue for AppKit's scroll, frame "
+                + "change, bounds change, window occlusion and app activation notifications, "
                 + "which it posts on the main thread"
         ),
-        "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
+        "Awaaz/MenuBar/OverlayScroller.swift": (
+            1,
+            "key-value observations of a scroll view's scroller style, vertical scroller, "
+                + "document view and clip view, each set on the main thread"
+        ),
         "Awaaz/Preview/PreviewPanel.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
@@ -45,7 +35,7 @@ import Testing
     static let uncheckedSendable: Reviewed = [
         "AwaazAudio/CapturedBuffer.swift": (1, "an immutable buffer, never written after capture"),
         "AwaazAudio/DeviceInput.swift": (
-            4,
+            3,
             "the I/O proc's single producer, single consumer ring, and state each touched only "
                 + "on its own thread or queue, as each declaration says"
         ),

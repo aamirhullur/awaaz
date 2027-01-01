@@ -1,11 +1,5 @@
 // ADR 0009 D75
 struct FixAlignment {
-    // ADR 0009 D76
-    struct Word: Equatable {
-        let text: String
-        let range: Range<Int>
-    }
-
     // ADR 0009 D77
     struct Hunk: Equatable {
         let before: Range<Int>
@@ -14,19 +8,6 @@ struct FixAlignment {
 
     // ADR 0009 D78
     static let mostCells = 1_000_000
-
-    static func words(in text: String) -> [Word] {
-        var words: [Word] = []
-        var offset = 0
-        for token in TextToken.tokenize(text[...]) {
-            let length = token.text.utf16.count
-            if token.isWord {
-                words.append(Word(text: String(token.text), range: offset..<(offset + length)))
-            }
-            offset += length
-        }
-        return words
-    }
 
     // ADR 0009 D79
     static func hunks(_ before: [String], _ after: [String]) -> [Hunk]? {
@@ -111,14 +92,11 @@ struct FixAlignment {
     // ADR 0009 D81
     private static func expansion(of word: String) -> String {
         let lowered = word.lowercased()
-        var expanded = specialContractions[lowered]
-        if expanded == nil {
-            for (ending, written) in contractionEndings where lowered.hasSuffix(ending) {
-                expanded = word.dropLast(ending.count) + written
-                break
-            }
-        }
-        guard let expanded else { return word }
+        let ending = contractionEndings.first { lowered.hasSuffix($0.0) }
+        guard
+            let expanded = specialContractions[lowered]
+                ?? ending.map({ String(word.dropLast($0.0.count)) + $0.1 })
+        else { return word }
         guard word.first?.isUppercase == true, expanded.first?.isUppercase == false else {
             return expanded
         }

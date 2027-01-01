@@ -6,10 +6,6 @@ struct PreviewNoticeView: View {
     let model: PreviewModel
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private static let keySize: CGFloat = 15
-    private static let keyGlyphSize: CGFloat = 9
-    private static let buttonHeight: CGFloat = 22
-    private static let buttonPadding: CGFloat = 10
     private static let actionGap: CGFloat = 18
     private static let linesBottom: CGFloat = 10
 
@@ -30,7 +26,7 @@ struct PreviewNoticeView: View {
                     }
                 }
                 .font(Brand.Font.panelHint)
-                .foregroundStyle(hintColor)
+                .foregroundStyle(contrast.hintColor)
                 .layoutProbe("lines")
                 .padding(.bottom, Self.linesBottom)
             }
@@ -92,60 +88,60 @@ struct PreviewNoticeView: View {
                     width: Brand.Panel.indicatorSymbolSize,
                     height: Brand.Panel.indicatorSymbolSize)
         case .done:
-            Image(systemName: Brand.Symbol.granted)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(Brand.Color.onAccent, Brand.Color.success)
-                .font(.system(size: Brand.Panel.indicatorSymbolSize))
-                .frame(
-                    width: Brand.Panel.indicatorSymbolSize,
-                    height: Brand.Panel.indicatorSymbolSize)
+            PreviewSymbol(
+                name: Brand.Symbol.granted, primary: Brand.Color.onAccent,
+                secondary: Brand.Color.success)
         }
     }
 
     private var keys: some View {
         HStack(spacing: Brand.Spacing.xxs) {
-            key(Image(systemName: "control"))
-            key(Image(systemName: "option"))
-            key(Text("Z"))
+            Image(systemName: "control").pillKeyCap(contrast).layoutProbe("keys.cap")
+            Image(systemName: "option").pillKeyCap(contrast).layoutProbe("keys.cap")
+            Text("Z").pillKeyCap(contrast).layoutProbe("keys.cap")
         }
         .layoutProbe("keys")
         .accessibilityHidden(true)
     }
 
-    private func key(_ glyph: some View) -> some View {
-        glyph
-            .font(.system(size: Self.keyGlyphSize, weight: .medium))
-            .foregroundStyle(hintColor)
-            .frame(minWidth: Self.keySize, minHeight: Self.keySize)
+    private func button(_ label: String) -> some View {
+        Text(label)
+            .padding(.horizontal, 10)
+            .pillButton(probe: "button") { model.noticeActionFrame = $0 }
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
+extension View {
+    func pillKeyCap(_ contrast: ColorSchemeContrast) -> some View {
+        font(.system(size: 9, weight: .medium))
+            .foregroundStyle(contrast.hintColor)
+            .frame(minWidth: 15, minHeight: 15)
             .overlay {
                 RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
                     .strokeBorder(Brand.Color.separator, lineWidth: 1)
             }
-            .layoutProbe("keys.cap")
     }
 
-    private func button(_ label: String) -> some View {
-        Text(label)
-            .font(.system(size: 12, weight: .medium))
+    // ADR 0011 D254
+    func pillButton(probe: String, moved: @escaping (CGRect) -> Void) -> some View {
+        font(.system(size: 12, weight: .medium))
             .foregroundStyle(Brand.Color.textPrimary)
             .lineLimit(1)
-            .padding(.horizontal, Self.buttonPadding)
-            .frame(height: Self.buttonHeight)
-            .background(Brand.Color.surface, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
-            }
+            .frame(height: 22)
+            .outlined(Brand.Color.surface, edge: Brand.Color.separator, width: 1, in: .capsule)
             .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
-            .layoutProbe("button")
+            .layoutProbe(probe)
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { frame in
-                model.noticeActionFrame = frame
+                moved(frame)
             }
-            .accessibilityAddTraits(.isButton)
     }
+}
 
-    private var hintColor: Color {
-        contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
+extension ColorSchemeContrast {
+    var hintColor: Color {
+        self == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
     }
 }

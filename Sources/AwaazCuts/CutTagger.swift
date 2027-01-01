@@ -18,13 +18,11 @@ public actor CutTagger: WordCutting {
         let created: Date?
     }
 
-    private struct Loaded {
-        let tagger: WordTagger
-        let stamp: Stamp?
-    }
-
-    private struct Failure {
-        let stamp: Stamp?
+    private enum State {
+        case empty
+        case loading(Task<WordTagger, any Error>)
+        case loaded(WordTagger, Stamp?)
+        case failed(Stamp?)
     }
 
     private let locate: @Sendable () -> URL?
@@ -32,11 +30,8 @@ public actor CutTagger: WordCutting {
     private let clock: any Clock<Duration>
     // ADR 0019 D8
     private let queue = DispatchQueue(label: "cut-tagger", qos: .userInitiated)
-    private var loaded: Loaded?
-    private var loading: Task<WordTagger, any Error>?
-    private var failure: Failure?
-    private var unloading: Task<Void, Never>?
-    private var retrying: Task<Void, Never>?
+    private var state = State.empty
+    private var forgetting: Task<Void, Never>?
 
     /// A tagger for the model folder `locate` returns, nil while the model is not installed.
     public init(locate: @escaping @Sendable () -> URL?) {
@@ -59,8 +54,7 @@ public actor CutTagger: WordCutting {
     public func prepare() {
         guard let directory = locate() else { return }
         refresh(directory)
-        guard loaded == nil, failure == nil else { return }
-        _ = startLoading(from: directory)
+        if case .empty = state { _ = startLoading(from: directory) }
     }
 
     public func cut(_ text: ShapedText, by deadline: ContinuousClock.Instant) async -> CutText {
@@ -69,16 +63,17 @@ public actor CutTagger: WordCutting {
         // ADR 0019 D9
         guard let directory = locate() else { return .unchanged(text, .notInstalled) }
         refresh(directory)
-        guard failure == nil else { return .unchanged(text, .loadFailed) }
         let tagger: WordTagger
         switch await ready(from: directory, by: deadline) {
-        case .success(let ready?):
+        case nil:
+            return .unchanged(text, .loadFailed)
+        case .success(let ready?)?:
             tagger = ready
-        case .success(nil):
+        case .success(nil)?:
             Log.cuts.notice(
                 "the cut model was still loading at the deadline, the take keeps every word")
             return .unchanged(text, .deadline)
-        case .failure(let error):
+        case .failure(let error)?:
             Log.cuts.error("the cut model did not load, the take keeps every word: \(error)")
             return .unchanged(text, .loadFailed)
         }
@@ -87,7 +82,7 @@ public actor CutTagger: WordCutting {
         }
         switch result {
         case .success(let cuts):
-            stayLoaded()
+            if case .loaded = state { forget(after: Self.idleLimit) }
             let cut = text.cutting(words: cuts)
             // ADR 0019 D6
             guard SpokenCommands.commands(in: cut.text) == SpokenCommands.commands(in: text.text)
@@ -108,54 +103,48 @@ public actor CutTagger: WordCutting {
     // ADR 0019 D14
     private func ready(
         from directory: URL, by deadline: ContinuousClock.Instant
-    ) async -> Result<WordTagger?, any Error> {
-        if let loaded { return .success(loaded.tagger) }
-        return await Self.first(of: startLoading(from: directory), by: deadline)
+    ) async -> Result<WordTagger?, any Error>? {
+        switch state {
+        case .failed: return nil
+        case .loaded(let tagger, _): return .success(tagger)
+        case .loading(let task): return await Self.first(of: task, by: deadline)
+        case .empty: return await Self.first(of: startLoading(from: directory), by: deadline)
+        }
     }
 
     private func startLoading(from directory: URL) -> Task<WordTagger, any Error> {
-        if let loading { return loading }
         let stamp = Self.stamp(of: directory)
         let task = Task { [load, queue] in
             let result = await Blocking.run(on: queue) { Result { try load(directory) } }
             self.finished(result, stamp: stamp)
             return try result.get()
         }
-        loading = task
+        state = .loading(task)
         return task
     }
 
     private func finished(_ result: Result<WordTagger, any Error>, stamp: Stamp?) {
-        loading = nil
         switch result {
-        case .success(let fresh):
-            loaded = Loaded(tagger: fresh, stamp: stamp)
-            stayLoaded()
+        case .success(let tagger):
+            state = .loaded(tagger, stamp)
+            forget(after: Self.idleLimit)
         case .failure:
-            failure = Failure(stamp: stamp)
-            retryLater()
+            state = .failed(stamp)
+            forget(after: Self.retryAfter)
         }
     }
 
     // ADR 0019 D13
     private func refresh(_ directory: URL) {
         let stamp = Self.stamp(of: directory)
-        if let loaded, loaded.stamp != stamp {
-            self.loaded = nil
+        switch state {
+        case .loaded(_, let old) where old != stamp:
             Log.cuts.notice("the cut model changed on disk, the next take loads it again")
+        case .failed(let old) where old != stamp: break
+        case .empty, .loading, .loaded, .failed: return
         }
-        if let failure, failure.stamp != stamp {
-            self.failure = nil
-            retrying?.cancel()
-        }
-    }
-
-    private func retryLater() {
-        retrying?.cancel()
-        retrying = Task { [clock] in
-            do { try await clock.sleep(for: Self.retryAfter) } catch { return }
-            self.failure = nil
-        }
+        state = .empty
+        forgetting?.cancel()
     }
 
     // ADR 0019 D13
@@ -170,31 +159,30 @@ public actor CutTagger: WordCutting {
     }
 
     // ADR 0019 D13
-    private func stayLoaded() {
-        unloading?.cancel()
-        unloading = Task { [clock] in
-            do { try await clock.sleep(for: Self.idleLimit) } catch { return }
-            self.unload()
+    private func forget(after delay: Duration) {
+        forgetting?.cancel()
+        forgetting = Task { [clock] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            self.expire()
         }
     }
 
-    private func unload() {
-        guard loaded != nil else { return }
-        loaded = nil
-        Log.cuts.info("the cut model was idle for five minutes and is unloaded")
+    private func expire() {
+        switch state {
+        case .empty, .loading: return
+        case .loaded: Log.cuts.info("the cut model was idle for five minutes and is unloaded")
+        case .failed: break
+        }
+        state = .empty
     }
 
     // ADR 0019 D14
     private static func first(
         of loading: Task<WordTagger, any Error>, by deadline: ContinuousClock.Instant
     ) async -> Result<WordTagger?, any Error> {
-        let answer = Answer()
-        return await withCheckedContinuation { continuation in
-            answer.hold(continuation)
-            Task {
-                let result = await loading.result
-                answer.give(result.map { Optional($0) })
-            }
+        await withCheckedContinuation { continuation in
+            let answer = Answer(continuation)
+            Task { answer.give(await loading.result.map { Optional($0) }) }
             Task {
                 try? await Task.sleep(until: deadline, clock: .continuous)
                 answer.give(.success(nil))
@@ -205,10 +193,10 @@ public actor CutTagger: WordCutting {
     private final class Answer: Sendable {
         typealias Waiter = CheckedContinuation<Result<WordTagger?, any Error>, Never>
 
-        private let waiter = Mutex<Waiter?>(nil)
+        private let waiter: Mutex<Waiter?>
 
-        func hold(_ continuation: Waiter) {
-            waiter.withLock { $0 = continuation }
+        init(_ continuation: Waiter) {
+            waiter = Mutex(continuation)
         }
 
         func give(_ result: Result<WordTagger?, any Error>) {
@@ -225,13 +213,11 @@ extension CutTagger {
     /// The installed cut model in `models`, nil until its folder holds every file the tagger reads.
     public static func installed(in models: URL) -> URL? {
         let folder = models.appending(path: folderName, directoryHint: .isDirectory)
-        let files = [CutModel.packageName, CutModel.tokenizerName, CutModel.runtimeName]
+        let files = [CutModel.packageName, WordTagger.tokenizerName, WordTagger.runtimeName]
         let manager = FileManager.default
-        guard
-            files.allSatisfy({
-                manager.fileExists(atPath: folder.appending(path: $0).path(percentEncoded: false))
-            })
-        else { return nil }
-        return folder
+        let isWhole = files.allSatisfy {
+            manager.fileExists(atPath: folder.appending(path: $0).path(percentEncoded: false))
+        }
+        return isWhole ? folder : nil
     }
 }

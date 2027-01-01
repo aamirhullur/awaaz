@@ -5,13 +5,16 @@ import Foundation
 struct WordTagger: Sendable {
     enum Stop: Error, Equatable {
         case deadline
-        case scores(expected: Int, got: Int)
+        case wrongScoreCount
     }
 
-    struct Chunk: Equatable {
+    struct Chunk {
         let words: Range<Int>
         let tokens: [[Int32]]
     }
+
+    static let tokenizerName = "tokenizer.json"
+    static let runtimeName = "runtime.json"
 
     let tokenizer: CutTokenizer
     let runtime: CutRuntime
@@ -19,7 +22,12 @@ struct WordTagger: Sendable {
     var now: @Sendable () -> ContinuousClock.Instant = { .now }
 
     static func load(from directory: URL) throws -> WordTagger {
-        let (model, tokenizer, runtime) = try CutModel.load(from: directory)
+        let runtime = try JSONDecoder().decode(
+            CutRuntime.self, from: Data(contentsOf: directory.appending(path: runtimeName)))
+        let tokenizer = try CutTokenizer(
+            json: Data(contentsOf: directory.appending(path: tokenizerName)))
+        let model = try CutModel(in: directory)
+        _ = try model.pCut(tokenizer.line(["Warm", "up."]).ids)
         return WordTagger(tokenizer: tokenizer, runtime: runtime, scorer: model)
     }
 
@@ -47,16 +55,13 @@ struct WordTagger: Sendable {
     private func cuts(in chunk: Chunk) throws -> Set<Int> {
         let line = tokenizer.line(encoded: chunk.tokens)
         let scores = try scorer.pCut(line.ids)
-        guard scores.count == line.ids.count else {
-            throw Stop.scores(expected: line.ids.count, got: scores.count)
-        }
-        var cuts = Set<Int>()
-        for (place, first) in line.firstTokens.enumerated() {
-            // ADR 0019 D2
-            guard let first, scores[first] >= runtime.threshold else { continue }
-            cuts.insert(chunk.words.lowerBound + place)
-        }
-        return cuts
+        guard scores.count == line.ids.count else { throw Stop.wrongScoreCount }
+        // ADR 0019 D2
+        return Set(
+            zip(chunk.words, line.firstTokens).compactMap { (word, first) -> Int? in
+                guard let first, scores[first] >= runtime.threshold else { return nil }
+                return word
+            })
     }
 
     // ADR 0019 D5
@@ -75,6 +80,7 @@ struct WordTagger: Sendable {
             guard starting else { return spaced[word - segment.lowerBound] }
             return try encoded(word, spaced: false)
         }
+        func count(_ words: [[Int32]]) -> Int { words.reduce(0) { $0 + $1.count } }
         var sentences: [Range<Int>] = []
         var start = segment.lowerBound
         for word in segment where text.endsSentence[word] {
@@ -84,30 +90,23 @@ struct WordTagger: Sendable {
         if start < segment.upperBound { sentences.append(start..<segment.upperBound) }
         var units: [Range<Int>] = []
         for sentence in sentences {
-            let cost = try sentence.reduce(0) {
-                try $0 + tokens($1, starting: $1 == sentence.lowerBound).count
-            }
-            units += cost <= room ? [sentence] : sentence.map { $0..<($0 + 1) }
+            let whole = try sentence.map { try tokens($0, starting: $0 == sentence.lowerBound) }
+            units += count(whole) <= room ? [sentence] : sentence.map { $0..<($0 + 1) }
         }
         var chunks: [Chunk] = []
-        var open: (words: Range<Int>, tokens: [[Int32]], used: Int)?
+        var used = 0
         for unit in units {
-            let extra = try unit.reduce(0) { try $0 + tokens($1, starting: false).count }
-            if let current = open, current.used + extra <= room {
-                open = try (
-                    current.words.lowerBound..<unit.upperBound,
-                    current.tokens + unit.map { try tokens($0, starting: false) },
-                    current.used + extra
-                )
-                continue
+            let joined = try unit.map { try tokens($0, starting: false) }
+            if let last = chunks.last, used + count(joined) <= room {
+                chunks[chunks.count - 1] = Chunk(
+                    words: last.words.lowerBound..<unit.upperBound, tokens: last.tokens + joined)
+                used += count(joined)
+            } else {
+                let fresh = try unit.map { try tokens($0, starting: $0 == unit.lowerBound) }
+                chunks.append(Chunk(words: unit, tokens: fresh))
+                used = count(fresh)
             }
-            if let current = open {
-                chunks.append(Chunk(words: current.words, tokens: current.tokens))
-            }
-            let fresh = try unit.map { try tokens($0, starting: $0 == unit.lowerBound) }
-            open = (unit, fresh, fresh.reduce(0) { $0 + $1.count })
         }
-        if let current = open { chunks.append(Chunk(words: current.words, tokens: current.tokens)) }
         return chunks
     }
 }

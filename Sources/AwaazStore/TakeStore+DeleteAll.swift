@@ -24,21 +24,18 @@ extension TakeStore {
 
     private static func kept(of db: Database) throws -> DatabaseQueue {
         let kept = try DatabaseQueue(configuration: db.configuration)
-        let schema = try String.fetchAll(
+        let schema = try Row.fetchAll(
             db,
             sql: """
-                SELECT sql FROM main.sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
+                SELECT type, name, sql FROM main.sqlite_master
+                WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
                 ORDER BY type = 'table' DESC, rowid
-                """)
-        let tables = try String.fetchAll(
-            db,
-            sql: """
-                SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
-                """)
+                """
+        ).map { (type: $0["type"] as String, name: $0["name"] as String, sql: $0["sql"] as String) }
         try kept.write { copy in
-            for sql in schema { try copy.execute(sql: sql) }
-            for table in tables where !historyTables.contains(table) {
-                try copyRows(of: table, from: db, to: copy)
+            for part in schema { try copy.execute(sql: part.sql) }
+            for part in schema where part.type == "table" && !historyTables.contains(part.name) {
+                try copyRows(of: part.name, from: db, to: copy)
             }
             try copy.execute(sql: "DELETE FROM sqlite_sequence")
             try copyRows(of: "sqlite_sequence", from: db, to: copy)

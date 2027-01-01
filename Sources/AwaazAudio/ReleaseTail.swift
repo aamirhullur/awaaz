@@ -30,25 +30,23 @@ public struct ReleaseTail: Sendable, Equatable {
     public func isComplete(release: UInt64, through: UInt64, lastVoice: UInt64) -> Bool {
         let heard = Self.span(from: release, to: through)
         if let settled, through >= release,
-            Self.span(from: lastVoice, to: release) >= Self.ticks(settled)
+            Self.span(from: lastVoice, to: release) >= settled.hostTicks
         {
             return true
         }
-        guard heard >= Self.ticks(minimum) else { return false }
+        guard heard >= minimum.hostTicks else { return false }
         guard let quiet else { return true }
-        return heard >= Self.ticks(maximum)
-            || Self.span(from: lastVoice, to: through) >= Self.ticks(quiet)
+        return heard >= maximum.hostTicks
+            || Self.span(from: lastVoice, to: through) >= quiet.hostTicks
     }
 
     private static func span(from start: UInt64, to end: UInt64) -> UInt64 {
-        end > start ? end - start : 0
+        max(start, end) - start
     }
+}
 
-    static func ticks(_ duration: Duration) -> UInt64 {
-        let seconds =
-            Double(duration.components.seconds) + Double(duration.components.attoseconds) * 1e-18
-        return AVAudioTime.hostTime(forSeconds: max(seconds, 0))
-    }
+extension Duration {
+    var hostTicks: UInt64 { AVAudioTime.hostTime(forSeconds: max(self / .seconds(1), 0)) }
 }
 
 // ADR 0003 D110

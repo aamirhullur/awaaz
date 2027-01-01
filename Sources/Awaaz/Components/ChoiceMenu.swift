@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-struct DictionaryChoiceMenu: View {
+struct ChoiceMenu: View {
     struct Choice {
         let title: String
-        let key: String
+        let identifier: String
         let isOn: Bool
         var isSetApart = false
         let pick: () -> Void
@@ -43,11 +43,49 @@ struct DictionaryChoiceMenu: View {
             }
             let item = MenuAction.item(choice.title, perform: choice.pick)
             item.state = choice.isOn ? .on : .off
-            item.identifier = NSUserInterfaceItemIdentifier("\(identifier).\(choice.key)")
+            item.identifier = NSUserInterfaceItemIdentifier(choice.identifier)
             menu.addItem(item)
         }
-        let below = view.isFlipped ? view.bounds.maxY + Brand.Spacing.xs : -Brand.Spacing.xs
         // ADR 0012 D69
-        ModalLoop.show(menu, at: NSPoint(x: 0, y: below), in: view)
+        ModalLoop.show(menu, at: NSPoint(x: 0, y: -Brand.Spacing.xs), in: view)
+    }
+}
+
+struct MenuAnchor: NSViewRepresentable {
+    final class Holder {
+        weak var view: NSView?
+    }
+
+    let holder: Holder
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        holder.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        holder.view = view
+    }
+}
+
+// ADR 0011 D134
+final class MenuAction: NSObject {
+    private let perform: () -> Void
+
+    init(_ perform: @escaping () -> Void) {
+        self.perform = perform
+    }
+
+    @objc func run() {
+        perform()
+    }
+
+    static func item(_ title: String, perform: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(perform)
+        let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
+        item.target = action
+        item.representedObject = action
+        return item
     }
 }

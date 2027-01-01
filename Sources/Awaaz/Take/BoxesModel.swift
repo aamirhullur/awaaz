@@ -69,7 +69,7 @@ final class BoxesModel {
     }
 
     static func bundleID(ofKey key: String) -> String {
-        String(key.split(separator: "#", maxSplits: 1).first ?? Substring(key))
+        String(key.prefix { $0 != "#" })
     }
 
     static func siteName(_ host: String) -> String {
@@ -83,8 +83,8 @@ final class BoxesModel {
     // ADR 0005 D14
     static func neverLearns(_ key: String) -> Bool {
         let bundleID = bundleID(ofKey: key)
-        if codeEditors.contains(bundleID) { return true }
-        let resolver = AppProfileResolver(profiles: [.terminal])
-        return resolver.profile(for: bundleID).id == AppProfile.terminal.id
+        return codeEditors.contains(bundleID)
+            || AppProfileResolver(profiles: [.terminal]).profile(for: bundleID).id
+                == AppProfile.terminal.id
     }
 }

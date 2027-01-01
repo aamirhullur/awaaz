@@ -23,7 +23,6 @@ enum PreviewDemo: String, CaseIterable {
     private static let raw =
         "um can we do thursday instead i have the doctor on wednesday afternoon and would rather not rush it"
     private static let device = "MacBook Pro Microphone"
-    private static let microphoneError = "Microphone unavailable. Check the microphone in Settings."
 
     private static var levels: [Double] {
         (0..<38).map { index in
@@ -35,12 +34,16 @@ enum PreviewDemo: String, CaseIterable {
     static let cycle = allCases.filter { $0 != .take }
 
     var next: PreviewDemo {
-        guard let index = Self.cycle.firstIndex(of: self) else { return .armed }
+        let index = Self.cycle.firstIndex(of: self) ?? -1
         return Self.cycle[(index + 1) % Self.cycle.count]
     }
 
     // ADR 0011 D228
     func apply(to model: PreviewModel) {
+        func listen(committed: String = Self.committed, volatile: String = Self.volatile) {
+            model.showLevels(Self.levels)
+            model.setTranscript(committed: committed, volatile: volatile)
+        }
         model.phase = .idle
         model.deviceName = Self.device
         model.isLocked = false
@@ -50,17 +53,14 @@ enum PreviewDemo: String, CaseIterable {
         case .armed, .take:
             model.showLevels([])
         case .listening:
-            model.showLevels(Self.levels)
-            model.setTranscript(committed: Self.committed, volatile: Self.volatile)
+            listen()
             model.phase = .listening
         case .finalizing:
-            model.showLevels(Self.levels)
-            model.setTranscript(committed: Self.committed, volatile: Self.volatile)
+            listen()
             model.phase = .listening
             model.phase = .finalizing
         case .writing:
-            model.showLevels(Self.levels)
-            model.setTranscript(committed: Self.raw, volatile: "")
+            listen(committed: Self.raw, volatile: "")
             model.phase = .finalizing
             model.phase = .writing
             model.write(Self.written, isFinal: true)
@@ -73,7 +73,7 @@ enum PreviewDemo: String, CaseIterable {
         case .nothingHeard:
             model.phase = .nothingHeard
         case .error:
-            model.phase = .error(Self.microphoneError)
+            model.phase = .error("Microphone unavailable. Check the microphone in Settings.")
         case .learned:
             model.phase = .notice(
                 .added(

@@ -101,15 +101,15 @@ import Testing
                     configuration: TakeStore.configuration(key: key))
                 try Migrations.migrator.migrate(queue, upTo: "v12")
                 try queue.write { db in
-                    let row = MeetingRow(old)
                     try db.execute(
                         sql: """
                             INSERT INTO meetings (id, startedAt, endedAt, title, appBundleID,
                             appName, state, locale) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
-                            row.id, row.startedAt, row.endedAt, row.title, row.appBundleID,
-                            row.appName, row.state, row.locale,
+                            old.id.uuidString, old.startedAt.timeIntervalSinceReferenceDate,
+                            old.endedAt?.timeIntervalSinceReferenceDate, old.title,
+                            old.appBundleID, old.appName, old.state.rawValue, old.locale,
                         ])
                     try db.execute(
                         sql: "INSERT INTO meeting_marks VALUES (?, ?, ?, ?)",
@@ -122,7 +122,7 @@ import Testing
                 let store = try TakeStore(directory: directory, custody: custody)
                 #expect(try store.bookmarks(of: old.id).isEmpty)
                 #expect(
-                    try store.speakingMarks(of: old.id) == [
+                    try store.queue.read { try TakeStore.speakingMarks(of: old.id, $0) } == [
                         SpeakingMark(name: "Priya", start: 2, end: 4)
                     ])
                 try store.addBookmark(at: 62, to: old.id)
@@ -386,7 +386,8 @@ import Testing
             }
             #expect(try store.meeting(id: meeting.id)?.meeting == meeting)
             #expect(try store.meeting(id: meeting.id)?.lines.isEmpty == true)
-            #expect(try store.speakingMarks(of: meeting.id).isEmpty)
+            #expect(
+                try store.queue.read { try TakeStore.speakingMarks(of: meeting.id, $0) }.isEmpty)
         }
     }
 
@@ -484,7 +485,7 @@ import Testing
             try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
             try store.addMeetingNames([MeetingName(name: "Sam", source: .meet)], to: other.id)
             #expect(
-                try store.meetingNames(of: meeting.id) == [
+                try store.queue.read { try TakeStore.meetingNames(of: meeting.id, $0) } == [
                     MeetingName(name: "Fetan", source: .meet),
                     MeetingName(name: "Priya", source: .invite),
                 ])
@@ -493,8 +494,10 @@ import Testing
                 SpeakingMark(name: "Fetan", start: 3, end: 9.5),
             ]
             try store.addSpeakingMarks(marks, to: meeting.id)
-            #expect(try store.speakingMarks(of: meeting.id) == marks.reversed())
-            #expect(try store.speakingMarks(of: other.id).isEmpty)
+            #expect(
+                try store.queue.read { try TakeStore.speakingMarks(of: meeting.id, $0) }
+                    == marks.reversed())
+            #expect(try store.queue.read { try TakeStore.speakingMarks(of: other.id, $0) }.isEmpty)
             let missing = UUID()
             #expect(throws: TakeStoreError.meetingNotFound(missing)) {
                 try store.addMeetingNames([MeetingName(name: "X", source: .meet)], to: missing)
@@ -937,7 +940,7 @@ import Testing
                     arguments: ["someday", "Wren"])
             }
             #expect(
-                try store.meetingNames(of: meeting.id) == [
+                try store.queue.read { try TakeStore.meetingNames(of: meeting.id, $0) } == [
                     MeetingName(name: "Juno", source: .invite)
                 ]
             )

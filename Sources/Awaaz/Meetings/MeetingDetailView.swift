@@ -19,11 +19,7 @@ struct MeetingDetailView: View {
         VStack(spacing: 0) {
             header
             if let conversation = model.conversation {
-                if model.isSearching {
-                    results
-                } else {
-                    transcript(conversation)
-                }
+                if model.isSearching { results } else { transcript(conversation) }
             } else {
                 Spacer()
             }
@@ -31,19 +27,11 @@ struct MeetingDetailView: View {
         .background { MenuAnchor(holder: anchor) }
         .flavorTitle(model.conversation?.title ?? Page.meetings.title)
         .onExitCommand { model.close() }
-        .safeAreaInset(edge: .bottom) {
-            if let error = model.error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
+        .journalError(model.error)
     }
 
     private var header: some View {
-        HistoryHeaderLayout {
+        SearchHeaderLayout(fullSearch: Brand.Journal.searchWidth) {
             title
             actions
             PageSearchField(
@@ -81,10 +69,7 @@ struct MeetingDetailView: View {
             .padding(.leading, -Brand.Window.dayArrowSize)
             HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs / 2) {
                 if isLive {
-                    Circle()
-                        .fill(Brand.Color.listening)
-                        .frame(width: Brand.Meetings.liveDot, height: Brand.Meetings.liveDot)
-                        .accessibilityHidden(true)
+                    LiveDot().accessibilityHidden(true)
                 }
                 subtitle
                     .font(Brand.PageHeader.subtitle)
@@ -97,7 +82,7 @@ struct MeetingDetailView: View {
     }
 
     private var isLive: Bool {
-        !model.isSearching && model.conversation?.transcript.meeting.state == .recording
+        !model.isSearching && model.conversation?.isRecording == true
     }
 
     private var subtitle: Text {
@@ -153,7 +138,7 @@ struct MeetingDetailView: View {
                     if conversation.turns.isEmpty {
                         Text(
                             MeetingListRow.emptyLine(
-                                recording: conversation.transcript.meeting.state == .recording)
+                                recording: conversation.isRecording)
                         )
                         .font(Brand.Font.takeText)
                         .foregroundStyle(Brand.Color.textTertiary)
@@ -178,7 +163,7 @@ struct MeetingDetailView: View {
                 .padding(.vertical, Brand.Spacing.lg)
             }
             .defaultScrollAnchor(
-                conversation.transcript.meeting.state == .recording ? .bottom : .top,
+                conversation.isRecording ? .bottom : .top,
                 for: .initialOffset
             )
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -189,7 +174,7 @@ struct MeetingDetailView: View {
             }
             // ADR 0011 D371
             .onChange(of: conversation.turns.last?.lines.last?.id) { _, last in
-                guard atBottom, conversation.transcript.meeting.state == .recording,
+                guard atBottom, conversation.isRecording,
                     let turn = conversation.turns.last?.id, last != nil
                 else { return }
                 proxy.scrollTo(turn, anchor: .bottom)

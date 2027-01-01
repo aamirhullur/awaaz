@@ -35,11 +35,10 @@ nonisolated struct PostedKeys: Sendable, Equatable {
             let times = userInfo?["times"] as? [TimeInterval], keys.count == times.count,
             !keys.isEmpty
         else { return nil }
-        var strokes: [Stroke] = []
-        for (name, time) in zip(keys, times) {
-            guard let key = Key(rawValue: name) else { return nil }
-            strokes.append(Stroke(key: key, time: time))
+        let strokes = zip(keys, times).compactMap { name, time in
+            Key(rawValue: name).map { Stroke(key: $0, time: time) }
         }
+        guard strokes.count == keys.count else { return nil }
         self.strokes = strokes
     }
 }

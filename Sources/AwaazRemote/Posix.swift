@@ -25,43 +25,36 @@ enum Posix {
     }
 
     static func bind(_ fd: Int32, to path: String) throws(RemoteError) {
-        var address = try address(path)
-        let result = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard result == 0 else { throw failure("bind") }
+        guard try call(Darwin.bind, fd, path) == 0 else { throw failure("bind") }
     }
 
     // ADR 0015 D6
     static func connect(_ fd: Int32, to path: String) throws(RemoteError) {
+        guard try call(Darwin.connect, fd, path) == 0 else {
+            if errno == ENOENT || errno == ECONNREFUSED { throw .notRunning }
+            throw failure("connect")
+        }
+    }
+
+    private static func call(
+        _ function: (Int32, UnsafePointer<sockaddr>?, socklen_t) -> Int32, _ fd: Int32,
+        _ path: String
+    ) throws(RemoteError) -> Int32 {
         var address = try address(path)
-        let result = withUnsafePointer(to: &address) {
+        return withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                function(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard result == 0 else {
-            let code = errno
-            if code == ENOENT || code == ECONNREFUSED { throw .notRunning }
-            throw .system(call: "connect", errno: code)
-        }
     }
 
-    enum Entry: Equatable {
-        case nothing
-        case socket
-        case other
-    }
-
-    static func entry(at path: String) throws(RemoteError) -> Entry {
+    static func requireFreeOrSocket(_ path: String) throws(RemoteError) {
         var info = stat()
         guard lstat(path, &info) == 0 else {
-            if errno == ENOENT { return .nothing }
+            if errno == ENOENT { return }
             throw failure("lstat")
         }
-        return info.st_mode & S_IFMT == S_IFSOCK ? .socket : .other
+        guard info.st_mode & S_IFMT == S_IFSOCK else { throw .occupied(path) }
     }
 
     static func folder(of path: String) -> String {
@@ -117,14 +110,13 @@ enum Posix {
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else {
             return nil
         }
-        let name = withUnsafeBytes(of: info.pbi_name) { raw in
+        let text = { (raw: UnsafeRawBufferPointer) in
             String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
         }
-        let short = withUnsafeBytes(of: info.pbi_comm) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        let chosen = name.isEmpty ? short : name
-        return chosen.isEmpty ? nil : (chosen, pid_t(info.pbi_ppid))
+        let names = [
+            withUnsafeBytes(of: info.pbi_name, text), withUnsafeBytes(of: info.pbi_comm, text),
+        ]
+        return names.first { !$0.isEmpty }.map { ($0, pid_t(info.pbi_ppid)) }
     }
 
     static func nonBlocking(_ fd: Int32) {

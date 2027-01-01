@@ -9,18 +9,15 @@ struct DictionaryList<Item: Identifiable>: View {
     }
 
     let title: String
-    let footnote: String?
+    var footnote: String?
     let columns: Columns
     let items: [Item]
     let identifier: String
     let emptyTitle: String
     let emptyMessage: String
-    let pair: (Item) -> (heard: String?, written: String)
-    let trailing: (Item) -> DictionaryListRow.Trailing?
-    let edit: ((Item) -> Void)?
-    let removal: (Item) -> (title: String, help: String)
+    let line: (Item) -> DictionaryListRow.Line
+    var edit: ((Item) -> Void)?
     let remove: (Item) -> Void
-    let rowKey: (Item) -> String
     let reveal: (Item.ID) -> Void
 
     @State private var selection: Item.ID?
@@ -95,13 +92,10 @@ struct DictionaryList<Item: Identifiable>: View {
     }
 
     private func row(_ item: Item) -> DictionaryListRow {
-        let pair = pair(item)
-        let removal = removal(item)
+        let line = line(item)
         return DictionaryListRow(
-            heard: pair.heard, written: pair.written, trailing: trailing(item),
-            showsTrailing: showsTrailing, isSelected: selection == item.id,
-            identifier: "\(identifier).row.\(rowKey(item))", removalTitle: removal.title,
-            removalHelp: removal.help,
+            line: line, showsTrailing: showsTrailing, isSelected: selection == item.id,
+            identifier: "\(identifier).row.\(line.key)",
             select: { selection = item.id },
             edit: edit.map { edit in { edit(item) } },
             remove: { take(item) })

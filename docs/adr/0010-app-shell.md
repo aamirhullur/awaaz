@@ -344,7 +344,7 @@ Once, at launch: makes the menu bar item, hands the app a way to open the window
 
 ### D58. Preview lab only in Awaaz Dev
 
-Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.previewLab)
+Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent)
 
 Awaaz Dev's lab, from the next take. Awaaz has no lab.
 
@@ -602,7 +602,7 @@ Starting the server makes the data folder, takes the lock file and binds the soc
 
 ### D101. A remote request hears only the file its caller opened
 
-Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.start), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.hear)
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.handle), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.hear)
 
 The app never opens a path for a caller. If it did, a program could get a transcript of a file it cannot read itself, with Awaaz's rights, and a file in Documents or Desktop would make macOS ask the person about Awaaz for a request they did not make. So the caller opens the file and sends the open descriptor with the transcribe line (SCM_RIGHTS); a transcribe line without exactly one descriptor is refused as `noFile`, and every descriptor the server receives is closed on every path: after the request ends however it ends, with a busy answer, with a refused or unreadable line, with any other request, and when the client goes with a line unfinished. The app reads the audio straight through the descriptor by opening `/dev/fd/<n>`, which on macOS duplicates the descriptor rather than opening the file again, so no path, permission or privacy check of Awaaz's own is involved; tried 2026-11-29 with aiff and m4a, both read whole. That shares the caller's file offset, so the app seeks to the start first. Only a regular file is heard: a pipe, socket or device could leave the read waiting forever, so it is unsupported audio. No scratch copy is made.
 
@@ -620,7 +620,7 @@ With no MenuBarExtra the window scene is the app's first scene, which SwiftUI wo
 
 ### D104. The one old switch becomes Hear audio files, and nothing else
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Before each kind had its own switch, one switch, Let other apps use awaaz, let programs hear files and, once `awaaz meetings` came, read every meeting too. Settings that stored it on decode as Hear audio files on and Read takes and meetings off: the person turned it on to have files heard, before reading meetings existed or while the two could not be told apart, and letting a program read every transcript needs its own yes. Once the new switches are stored the old key is ignored and no longer written. A kind stored by a newer build that this one does not know is dropped, not fatal, so the rest of the settings still load.
 

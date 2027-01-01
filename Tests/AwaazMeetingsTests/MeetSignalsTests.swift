@@ -1,6 +1,7 @@
-import AwaazMeetings
 import Foundation
 import Testing
+
+@testable import AwaazMeetings
 
 @Suite struct MeetSignalsTests {
     let start = Date(timeIntervalSince1970: 1_800_000_000)

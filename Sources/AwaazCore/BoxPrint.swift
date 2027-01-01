@@ -16,7 +16,6 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
     /// The DOM classes, in a web view, sorted.
     public var domClasses: [String]
 
-    /// Creates a print; empty strings count as missing and classes are sorted.
     public init(
         role: String, subrole: String? = nil, placeholder: String? = nil, label: String? = nil,
         domID: String? = nil, domClasses: [String] = []
@@ -29,20 +28,14 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         self.domClasses = Array(Set(domClasses.filter { !$0.isEmpty })).sorted()
     }
 
-    /// How sure a match is, weakest first: the box's classes alone, its name, its DOM id.
-    public enum Likeness: Int, Sendable, Comparable {
+    enum Likeness: Comparable {
         case classes
         case name
         case id
-
-        public static func < (one: Likeness, other: Likeness) -> Bool {
-            one.rawValue < other.rawValue
-        }
     }
 
     // ADR 0005 D208
-    /// How `other` is the same box, or nil: same role, then same DOM id, a placeholder or label alike enough, or mostly the same DOM classes.
-    public func likeness(to other: BoxPrint) -> Likeness? {
+    func likeness(to other: BoxPrint) -> Likeness? {
         guard role == other.role, subrole == other.subrole else { return nil }
         if let domID, domID == other.domID { return .id }
         if let placeholder, let theirs = other.placeholder, Self.alike(placeholder, theirs) {

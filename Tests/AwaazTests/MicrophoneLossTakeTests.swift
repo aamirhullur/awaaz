@@ -110,16 +110,6 @@ nonisolated final class PluggedCapture: AudioCapturing {
             tail: { _ in tail }, stopLimit: stopLimit, clock: clock, hostTime: { time.now })
     }
 
-    func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
-        try await real.start(device: first)
-    }
-
-    func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
-    ) async throws -> AsyncStream<CapturedBuffer> {
-        try await real.start(device: first, pressed: pressed, preRoll: preRoll)
-    }
-
     func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
         changed: @escaping @Sendable (CaptureChange) -> Void

@@ -3,13 +3,17 @@ import Testing
 @testable import AwaazInsert
 
 @Suite struct FieldTextTests {
+    func folded(_ text: String) -> String {
+        String(FieldText.marks(text).map(\.character))
+    }
+
     @Test func normalisingFoldsChromiumAndTypographicStandIns() {
         #expect(
-            FieldText.normalized("a\u{00A0}b\u{202F}c \u{2014} \u{2018}x\u{2019} \u{201C}y\u{201D}")
-                == "a b c - 'x' \"y\"")
-        #expect(FieldText.normalized("wait\u{2026}") == "wait...")
-        #expect(FieldText.normalized("one\ntwo") == "one\ntwo")
-        #expect(FieldText.normalized("ask \u{FFFC} now") == "ask \u{FFFC} now")
+            folded("a\u{00A0}b\u{202F}c \u{2014} \u{2018}x\u{2019} \u{201C}y\u{201D}")
+                == "abc-'x'\"y\"")
+        #expect(folded("wait\u{2026}") == "wait...")
+        #expect(folded("one\ntwo") == "onetwo")
+        #expect(folded("ask \u{FFFC} now") == "ask\u{FFFC}now")
     }
 
     @Test(

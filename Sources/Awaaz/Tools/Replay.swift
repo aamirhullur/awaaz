@@ -10,17 +10,12 @@ import os
 
 // ADR 0013 D85
 nonisolated enum Replay {
-    struct Target: Sendable {
-        let bundleID: String?
-        let name: String
-    }
-
     // ADR 0013 D86
     @concurrent
     static func run(
-        file: URL, settings: Settings, target: Target, screenFile: URL? = nil,
+        file: URL, settings: Settings, bundleID: String?, appName: String, screenFile: URL?,
         store: HeadlessStore
-    ) async -> Int32 {
+    ) async throws {
         let locale = settings.locale ?? .current
         let id = UUID()
         let startedAt = Date.now
@@ -31,11 +26,7 @@ nonisolated enum Replay {
             let rules = try await opened.store.onQueue { store in try Self.rules(in: store) }
             let raw: String
             if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
-                guard
-                    let heard = await hear(
-                        file: file, with: unified, locale: locale, realtime: false, latency: nil)
-                else { return 1 }
-                raw = heard.text
+                raw = try await hear(file: file, with: unified, locale: locale).text
             } else {
                 raw = try await AppleSpeechRecognizer().transcribe(
                     file: file, locale: locale, vocabulary: rules.vocabulary.words)
@@ -44,11 +35,11 @@ nonisolated enum Replay {
                 Logger.app.notice(
                     "replay \(id, privacy: .public) heard nothing in \(file.lastPathComponent)"
                 )
-                FileHandle.standardError.write(Data("nothing heard\n".utf8))
-                return 0
+                Quit.complain("nothing heard")
+                return
             }
-            let (audio, levels, _) = try transcode(
-                file, into: StoreOpener.scratchDirectory(in: opened.store.directory), take: id)
+            let (audio, levels) = try transcode(
+                file, into: StoreOpener.scratchDirectory(in: opened.store.directory))
             defer { try? FileManager.default.removeItem(at: audio.url) }
             let final = text(
                 raw, rules: rules, locale: locale,
@@ -57,18 +48,16 @@ nonisolated enum Replay {
             print(final)
             let record = TakeRecord(
                 id: id, startedAt: startedAt, durationMs: Int((audio.duration * 1000).rounded()),
-                rawText: raw, finalText: final, mode: .dictate, appBundleID: target.bundleID,
-                appName: target.name, windowTitle: file.lastPathComponent, levels: levels)
+                rawText: raw, finalText: final, mode: .dictate, appBundleID: bundleID,
+                appName: appName, windowTitle: file.lastPathComponent, levels: levels)
             let url = audio.url
             try await opened.store.onQueue { store in try store.save(record, audio: url) }
             Logger.app.info(
                 "replay \(id, privacy: .public) stored with \(opened.custody.rawValue, privacy: .public) custody: \(raw.count) raw characters, \(final.count) final"
             )
-            return 0
         } catch {
             Logger.app.error("replay \(id, privacy: .public) failed: \(error)")
-            FileHandle.standardError.write(Data("replay failed: \(error)\n".utf8))
-            return 1
+            throw error
         }
     }
 
@@ -94,74 +83,49 @@ nonisolated enum Replay {
     static func transcribe(
         file: URL, locale: Locale, engine: AppleSpeechRecognizer.FilePassEngine,
         vocabulary: [String]
-    ) async -> Int32 {
-        do {
-            let raw = try await AppleSpeechRecognizer().transcribe(
-                file: file, locale: locale, engine: engine, vocabulary: vocabulary)
-            print(raw)
-            return 0
-        } catch {
-            FileHandle.standardError.write(Data("transcribe failed: \(error)\n".utf8))
-            return 1
-        }
+    ) async throws {
+        print(
+            try await AppleSpeechRecognizer().transcribe(
+                file: file, locale: locale, engine: engine, vocabulary: vocabulary))
     }
 
     static func transcribeUnified(
-        file: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?,
-        updatesFile: URL? = nil
-    ) async -> Int32 {
+        file: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?, updatesFile: URL?
+    ) async throws {
         guard let recognizer = EnglishModels.recognizer else {
-            FileHandle.standardError.write(
-                Data("transcribe failed: this build has no Unified models\n".utf8))
-            return 1
+            throw Quit.JobFailure(message: "transcribe failed: this build has no Unified models")
         }
-        guard
-            let heard = await hear(
-                file: file, with: recognizer, locale: locale, realtime: realtime, latency: latency,
-                updatesFile: updatesFile)
-        else { return 1 }
+        let heard = try await hear(
+            file: file, with: recognizer, locale: locale, realtime: realtime, latency: latency,
+            updatesFile: updatesFile)
         print(heard.text)
-        return 0
     }
 
     // ADR 0013 D88
     static func transcribeUnifiedList(
         list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?
-    ) async -> Int32 {
+    ) async throws {
         guard let recognizer = EnglishModels.recognizer,
             let paths = try? String(contentsOf: list, encoding: .utf8)
         else {
-            FileHandle.standardError.write(
-                Data("transcribe failed: no Unified models or no list\n".utf8))
-            return 1
+            throw Quit.JobFailure(message: "transcribe failed: no Unified models or no list")
         }
-        for path in paths.split(separator: "\n").map(String.init) where !path.isEmpty {
-            guard
-                let heard = await hear(
-                    file: URL(filePath: path), with: recognizer, locale: locale, realtime: realtime,
-                    latency: latency)
-            else { return 1 }
+        for path in paths.split(separator: "\n").map(String.init) {
+            let heard = try await hear(
+                file: URL(filePath: path), with: recognizer, locale: locale, realtime: realtime,
+                latency: latency)
             var row: [String: Any] = [
                 "file": path, "text": heard.text, "take_s": heard.seconds,
                 "finish_ms": heard.finish.milliseconds,
             ]
             // ADR 0013 D453
-            if let pasted = heard.pasted {
-                row["pass"] = pasted.rawValue
-            }
-            if let since = heard.sinceRelease {
-                row["since_release_ms"] = since.milliseconds
-            }
-            if let lag = heard.medianWordLag {
-                row["word_lag_ms"] = Int(lag * 1000)
-            }
-            if let data = try? JSONSerialization.data(withJSONObject: row) {
-                print(String(decoding: data, as: UTF8.self))
-                // ADR 0013 D89
-                fflush(stdout)
-            }
+            row["pass"] = heard.pasted?.rawValue
+            row["since_release_ms"] = heard.sinceRelease?.milliseconds
+            row["word_lag_ms"] = heard.medianWordLag.map { Int($0 * 1000) }
+            print(String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
+            // ADR 0013 D89
+            fflush(stdout)
         }
-        return 0
     }
 
     private struct Heard {
@@ -174,9 +138,10 @@ nonisolated enum Replay {
     }
 
     private static func hear(
-        file: URL, with recognizer: UnifiedRecognizer, locale: Locale, realtime: Bool,
-        latency: UnifiedLatency?, updatesFile: URL? = nil
-    ) async -> Heard? {
+        file: URL, with recognizer: UnifiedRecognizer, locale: Locale, realtime: Bool = false,
+        latency: UnifiedLatency? = nil, updatesFile: URL? = nil
+    ) async throws -> Heard {
+        let arguments = CommandLine.arguments
         do {
             let samples = try FileFeed.samples(of: file)
             if let latency {
@@ -184,13 +149,13 @@ nonisolated enum Replay {
             }
             await recognizer.setShowsTail(updatesFile != nil)
             // ADR 0013 D90
-            if CommandLine.arguments.contains("--streaming-only") {
+            if arguments.contains("--streaming-only") {
                 await recognizer.setWholeTake(false)
             }
             // ADR 0013 D91
-            await recognizer.setRollingPass(CommandLine.arguments.contains("--rolling"))
+            await recognizer.setRollingPass(arguments.contains("--rolling"))
             // ADR 0013 D453
-            if CommandLine.arguments.contains("--whole-take-wait") {
+            if arguments.contains("--whole-take-wait") {
                 await recognizer.waitForWholeTake()
             }
             await recognizer.warmUp()
@@ -200,41 +165,33 @@ nonisolated enum Replay {
             let recording = Task {
                 var lines = ""
                 for try await update in updates {
-                    let seconds = (ContinuousClock.now - began).seconds
                     let row: [String: Any] = [
-                        "t": seconds, "c": update.committed, "v": update.volatile,
-                        "p": update.volatileConfidence.map { Double($0) },
+                        "t": (ContinuousClock.now - began).seconds, "c": update.committed,
+                        "v": update.volatile, "p": update.volatileConfidence.map { Double($0) },
                     ]
-                    if let data = try? JSONSerialization.data(withJSONObject: row) {
-                        lines += String(decoding: data, as: UTF8.self) + "\n"
-                    }
+                    let data = try JSONSerialization.data(withJSONObject: row)
+                    lines += String(decoding: data, as: UTF8.self) + "\n"
                 }
                 return lines
             }
             // ADR 0013 D93
-            let arguments = CommandLine.arguments
-            let tail = arguments.firstIndex(of: "--release-tail")
-                .flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
-            let releaseAt = tail.map { samples.count - Int($0 / 1000 * SpeechAudio.sampleRate) }
+            let releaseAt = arguments.argument(after: "--release-tail").flatMap { Double($0) }
+                .map { samples.count - Int($0 / 1000 * SpeechAudio.sampleRate) }
             var releasedAt: ContinuousClock.Instant?
-            for start in FileFeed.starts(in: samples) {
+            // ADR 0013 D96
+            for start in Array(FileFeed.starts(in: samples)) + [samples.count] {
                 if let releaseAt, releasedAt == nil, start >= releaseAt {
                     releasedAt = .now
-                    if !CommandLine.arguments.contains("--no-head-start") {
+                    if !arguments.contains("--no-head-start") {
                         await recognizer.released()
                     }
                 }
-                guard let buffer = FileFeed.buffer(of: samples, from: start) else { break }
+                guard start < samples.count,
+                    let buffer = FileFeed.buffer(of: samples, from: start)
+                else { break }
                 await recognizer.feed(buffer)
                 // ADR 0013 D95
                 if realtime { try await Task.sleep(for: .milliseconds(20)) }
-            }
-            // ADR 0013 D96
-            if releaseAt != nil, releasedAt == nil {
-                releasedAt = .now
-                if !CommandLine.arguments.contains("--no-head-start") {
-                    await recognizer.released()
-                }
             }
             let released = ContinuousClock.now
             let text = try await recognizer.finish()
@@ -242,66 +199,53 @@ nonisolated enum Replay {
             if let updatesFile, let lines = try? await recording.value {
                 try lines.write(to: updatesFile, atomically: true, encoding: .utf8)
             }
-            FileHandle.standardError.write(Data("finish \(done - released)\n".utf8))
-            if let releasedAt {
-                FileHandle.standardError.write(
-                    Data("since release \(done - releasedAt)\n".utf8))
-            }
+            let sinceRelease = releasedAt.map { done - $0 }
+            Quit.complain("finish \(done - released)")
+            if let sinceRelease { Quit.complain("since release \(sinceRelease)") }
             let lags = await recognizer.lastWordLags.sorted()
-            let pasted = await recognizer.lastPasted
             return Heard(
                 text: text, seconds: Double(samples.count) / SpeechAudio.sampleRate,
-                finish: done - released, sinceRelease: releasedAt.map { done - $0 },
+                finish: done - released, sinceRelease: sinceRelease,
                 medianWordLag: lags.isEmpty ? nil : lags[lags.count / 2],
-                pasted: pasted)
+                pasted: await recognizer.lastPasted)
         } catch {
-            FileHandle.standardError.write(Data("transcribe failed: \(error)\n".utf8))
-            return nil
+            throw Quit.JobFailure(message: "transcribe failed: \(error)")
         }
     }
 
     // ADR 0013 D97
     @concurrent
-    static func exportTakes(to folder: URL, from store: HeadlessStore) async -> Int32 {
-        do {
-            let opened = try await store.open()
-            // ADR 0012 D75
-            let target = try await opened.store.onQueue { store in
-                try Exporter(store: store).export(
-                    ids: store.takes(limit: 10_000).map(\.id), to: folder)
-            }
-            print(target.path(percentEncoded: false))
-            return 0
-        } catch {
-            FileHandle.standardError.write(Data("export failed: \(error)\n".utf8))
-            return 1
+    static func exportTakes(to folder: URL, from store: HeadlessStore) async throws {
+        let opened = try await store.open()
+        // ADR 0012 D75
+        let target = try await opened.store.onQueue { store in
+            try Exporter(store: store).export(
+                ids: store.takes(limit: 10_000).map(\.id), to: folder)
         }
+        print(target.path(percentEncoded: false))
     }
 
     // ADR 0013 D98
     private static func transcode(
-        _ file: URL, into scratch: URL, take id: UUID
-    ) throws -> (RecordedAudio, [UInt8], [Float]) {
+        _ file: URL, into scratch: URL
+    ) throws -> (RecordedAudio, [UInt8]) {
         let input = try AVAudioFile(forReading: file)
         let url = scratch.appending(path: "replay-\(UUID().uuidString).m4a")
-        var finished = false
-        defer {
-            if !finished { try? FileManager.default.removeItem(at: url) }
-        }
-        var recorder = try TakeRecorder(url: url, sourceFormat: input.processingFormat)
-        var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
-        var levels: [UInt8] = []
-        var samples = TakeSamples(takeID: id)
-        try FileFeed.forEachBuffer(of: input) { buffer in
-            try recorder.append(buffer)
-            samples.append(buffer)
-            levels += bucketer.add(buffer).map {
-                LevelHistory.storedLevel(Brand.Panel.tracePoint(rms: $0))
+        do {
+            var recorder = try TakeRecorder(url: url, sourceFormat: input.processingFormat)
+            var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
+            var levels: [UInt8] = []
+            try FileFeed.forEachBuffer(of: input) { buffer in
+                try recorder.append(buffer)
+                levels += bucketer.add(buffer).map {
+                    LevelHistory.storedLevel(Brand.Panel.tracePoint(rms: $0))
+                }
             }
+            try recorder.finish()
+            return (RecordedAudio(url: url, duration: recorder.duration), levels)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
         }
-        try recorder.finish()
-        finished = true
-        return (RecordedAudio(url: url, duration: recorder.duration), levels, samples.finish())
     }
-
 }

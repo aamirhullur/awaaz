@@ -17,16 +17,12 @@ public struct Reply: Sendable, Equatable {
     /// Adds text as text events of at most 16 KiB each, cut only between characters.
     public mutating func append(text: String) {
         var piece = ""
-        var size = 0
         for character in text {
-            let count = character.utf8.count
-            if size + count > Self.pieceLimit, !piece.isEmpty {
+            if piece.utf8.count + character.utf8.count > Self.pieceLimit, !piece.isEmpty {
                 events.append(.text(piece))
                 piece = ""
-                size = 0
             }
             piece.append(character)
-            size += count
         }
         if !piece.isEmpty { events.append(.text(piece)) }
     }

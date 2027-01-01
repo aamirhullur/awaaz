@@ -4,7 +4,7 @@ import SwiftUI
 
 struct PrivacyPage: View {
     @Environment(AppState.self) private var appState
-    @State private var confirmingDeleteAll = false
+    @State private var deletingAll: AwaazConfirmation?
 
     var body: some View {
         ScrollView {
@@ -42,10 +42,12 @@ struct PrivacyPage: View {
                 .padding(.top, Brand.Window.cardGap)
                 AwaazCard("Leaving") {
                     SettingRow("Export everything", detail: Self.exportDetail) {
-                        Button("Export All...", systemImage: Brand.Symbol.export, action: exportAll)
-                            .buttonStyle(.awaaz)
-                            .disabled(!canManageHistory)
-                            .accessibilityIdentifier("privacy.exportAll")
+                        Button("Export All...", systemImage: Brand.Symbol.export) {
+                            ExportPanel.exportAll(from: appState.history)
+                        }
+                        .buttonStyle(.awaaz)
+                        .disabled(!canManageHistory)
+                        .accessibilityIdentifier("privacy.exportAll")
                     }
                     AwaazCardDivider()
                     SettingRow(
@@ -75,12 +77,12 @@ struct PrivacyPage: View {
     // ADR 0011 D358
     private var deleteButton: some View {
         Button("Delete All...", systemImage: Brand.Symbol.delete) {
-            confirmingDeleteAll = true
+            deletingAll = Self.deleteAllConfirmation
         }
         .buttonStyle(.awaazDestructive)
         .disabled(!canManageHistory || appState.deleteWaitsForTheCall)
         .accessibilityIdentifier("privacy.deleteAll")
-        .awaazConfirmation(Self.deleteAllConfirmation, isPresented: $confirmingDeleteAll) {
+        .awaazConfirmation(item: $deletingAll, confirmation: { $0 }) { _ in
             appState.deleteEverything()
         }
     }
@@ -123,10 +125,6 @@ struct PrivacyPage: View {
         } trailing: {
             trailing()
         }
-    }
-
-    private func exportAll() {
-        ExportPanel.exportAll(from: appState.history)
     }
 
     private var canManageHistory: Bool {

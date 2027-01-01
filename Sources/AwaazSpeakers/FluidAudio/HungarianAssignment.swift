@@ -1,13 +1,6 @@
-// Copied from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/Diarizer/HungarianAssignment.swift.
-// Awaaz copies the parts of FluidAudio's offline diarizer it uses rather than link the package.
-// This copy stands apart from the FluidAudio 0.17.5 copy in AwaazParakeet: neither uses the
-// other. Changes are marked Awaaz, and upstream's `#if Diarizer` guard is dropped; the rest is
-// as upstream.
-
-import Foundation
-
-// MARK: - Hungarian (O(n^3) min-cost assignment on a square cost matrix)
+// From FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Diarizer/HungarianAssignment.swift,
+// rewritten by Awaaz to the part its speaker pass runs, with upstream's numbers. ADR 0016 D1
 
 enum HungarianAssignment {
     /// Kuhn-Munkres with potentials. `cost` is row-major `n × n`,
@@ -69,37 +62,25 @@ enum HungarianAssignment {
 
     /// Max-total-score assignment on a rectangular score matrix
     /// (`scores[row][col]`, higher is better). Returns `assign[row] = col`,
-    /// or `-1` for rows left unassigned when there are more rows than columns.
+    /// or nil for rows left unassigned when there are more rows than columns.
     /// Non-finite scores are treated as worse than any finite score.
-    static func maxScoreAssignment(scores: [[Double]]) -> [Int] {
-        let rows = scores.count
-        guard rows > 0 else { return [] }
-        let cols = scores[0].count
-        guard cols > 0 else { return Array(repeating: -1, count: rows) }
-
-        let finite = scores.flatMap { $0 }.filter { $0.isFinite }
-        let maxScore = finite.max() ?? 0
-        let minScore = finite.min() ?? 0
-        let sentinel = minScore - 1
+    static func maxScoreAssignment(scores: [[Double]]) -> [Int?] {
+        guard let columns = scores.first?.count else { return [] }
+        let finite = scores.joined().filter(\.isFinite)
+        let most = finite.max() ?? 0
+        let sentinel = (finite.min() ?? 0) - 1
 
         // Pad to square; dummy cells share a constant cost so they cannot
         // influence which real pairs the solver prefers. Maximise score ⇒
-        // minimise (maxScore − score), scaled to integers for the solver.
-        let n = max(rows, cols)
-        let scale = 1e6
+        // minimise (most − score), scaled to integers for the solver.
+        let n = max(scores.count, columns)
         var cost = [Int](repeating: 0, count: n * n)
-        for r in 0..<rows {
-            precondition(scores[r].count == cols, "Jagged score matrix is not supported")
-            for c in 0..<cols {
-                let score = scores[r][c].isFinite ? scores[r][c] : sentinel
-                cost[r * n + c] = Int(((maxScore - score) * scale).rounded())
+        for (row, line) in scores.enumerated() {
+            for (column, score) in line.enumerated() {
+                let known = score.isFinite ? score : sentinel
+                cost[row * n + column] = Int(((most - known) * 1e6).rounded())
             }
         }
-
-        let assign = solve(costSquare: cost, n: n)
-        return (0..<rows).map { row in
-            let col = assign[row]
-            return col < cols ? col : -1
-        }
+        return solve(costSquare: cost, n: n).prefix(scores.count).map { $0 < columns ? $0 : nil }
     }
 }

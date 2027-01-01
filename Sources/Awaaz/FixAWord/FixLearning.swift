@@ -28,6 +28,10 @@ final class FixLearning {
         let pasted: String
         let typed: String
         let putBack: Receipt?
+
+        var isRule: Bool {
+            if case .rule = saved { true } else { false }
+        }
     }
 
     static let rememberedTakes = 8
@@ -39,62 +43,54 @@ final class FixLearning {
     static let revertsBeforeRemoval = 2
     static let firstNoticeKey = "learn.firstNoticeShown"
 
-    private enum Subject {
-        case added([LearnedChange])
-        case misfire(ReplacementRecord)
+    private struct Taught {
+        // ADR 0009 D10
+        var added: [LearnedChange] = []
+        // ADR 0009 D11
+        var misfire: ReplacementRecord?
     }
 
     // ADR 0009 D9
-    private struct Queued {
-        let message: UUID
+    private struct Gathered {
+        let bundleID: String?
         var takes: [UUID] = []
-        var bundleID: String?
         var endedAt: Date
-        // ADR 0009 D10
-        var added: [UUID: [LearnedChange]] = [:]
-        // ADR 0009 D11
-        var misfires: [UUID: ReplacementRecord] = [:]
+        var taught: [UUID: Taught] = [:]
         var weighing = 0
-        // ADR 0009 D12
-        var hasShown = false
-        var firstEver = false
-
-        var words: [LearnedChange] {
-            takes.flatMap { added[$0] ?? [] }
-        }
-
-        var learnedARule: Bool {
-            words.contains {
-                if case .rule = $0.saved { true } else { false }
-            }
-        }
 
         // ADR 0009 D13
-        var parts: [Queued] {
-            guard !learnedARule, !words.isEmpty,
-                takes.contains(where: { misfires[$0] != nil })
-            else { return [self] }
-            var asking = self
-            asking.added = [:]
-            var adding = self
-            adding.misfires = [:]
-            return [asking, adding]
-        }
-
-        // ADR 0009 D14
-        var subject: Subject? {
-            let words = words
-            if !learnedARule, let misfire = takes.lazy.compactMap({ misfires[$0] }).first {
-                return .misfire(misfire)
+        var steps: [Step] {
+            let words = takes.flatMap { taught[$0]?.added ?? [] }
+            var steps: [Step] = []
+            // ADR 0009 D14
+            if let misfire = takes.lazy.compactMap({ taught[$0]?.misfire }).first,
+                !words.contains(where: \.isRule)
+            {
+                steps.append(.remove(misfire))
             }
-            return words.isEmpty ? nil : .added(words)
+            if !words.isEmpty { steps.append(.undo(words)) }
+            return steps
         }
+    }
+
+    private struct Queued {
+        let message: UUID
+        let takes: [UUID]
+        let bundleID: String?
+        let endedAt: Date
+        let step: Step
+        // ADR 0009 D12
+        var firstEver: Bool?
     }
 
     private enum Step {
         case undo([LearnedChange])
         case putBack(Receipt, old: String)
         case remove(ReplacementRecord)
+
+        var learnedARule: Bool {
+            if case .undo(let changes) = self { changes.contains(where: \.isRule) } else { false }
+        }
     }
 
     private struct Shown {
@@ -137,7 +133,7 @@ final class FixLearning {
     private var reach: Set<String> = []
     private var noticed: [UUID] = []
     private var noticeTimes: [Date] = []
-    private var gathering: [UUID: Queued] = [:]
+    private var gathering: [UUID: Gathered] = [:]
     private var weighs: [UUID: Task<Void, Never>] = [:]
     private var queued: [Queued] = []
     private var shown: Shown?
@@ -207,28 +203,29 @@ final class FixLearning {
         var spoken: [String] = []
         let matcherRules = matcherReplacements(vocabulary.vocabulary)
         for span in shaped.spans {
-            let fired: String?
+            let fired: Replacement?
             switch span.origin {
             case .replacement(let rule):
-                fired = rule.spoken
+                fired = rule
             case .matcher(let term):
                 // ADR 0009 D19
-                fired =
-                    Self.rule(
-                        theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
-                        rules: matcherRules, words: vocabulary.vocabulary.words)?.spoken
+                fired = Self.rule(
+                    theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
+                    rules: matcherRules, words: vocabulary.vocabulary.words)
             case .heard, .snippet, .command, .cleanup:
                 fired = nil
             }
-            if let fired, !spoken.contains(fired) {
-                spoken.append(fired)
+            if let fired, !spoken.contains(fired.spoken) {
+                spoken.append(fired.spoken)
             }
         }
         guard !spoken.isEmpty else { return }
         let learned = Set(vocabulary.vocabulary.learned)
         Task { [logger] in
             do {
-                try await Self.recordFirings(spoken, in: store)
+                try await store.onQueue { [spoken] store in
+                    try store.recordFirings(spoken: spoken)
+                }
             } catch {
                 logger.error("rule firings not recorded: \(error)")
                 return
@@ -278,16 +275,14 @@ final class FixLearning {
     func watched(_ result: FieldWatchResult) {
         let message = result.message
         var gathered =
-            gathering[message]
-            ?? Queued(message: message, bundleID: result.bundleID, endedAt: result.endedAt)
+            gathering[message] ?? Gathered(bundleID: result.bundleID, endedAt: result.endedAt)
         gathered.takes.append(result.take)
         gathered.endedAt = max(gathered.endedAt, result.endedAt)
         gathered.weighing += 1
         gathering[message] = gathered
         let weigh = UUID()
         weighs[weigh] = Task {
-            await learn(from: result)
-            settle(message)
+            settle(result, taught: await learn(from: result))
             weighs[weigh] = nil
         }
     }
@@ -298,17 +293,14 @@ final class FixLearning {
         }
     }
 
-    private func learn(from result: FieldWatchResult) async {
-        guard let index = takes.firstIndex(where: { $0.id == result.take }) else { return }
+    private func learn(from result: FieldWatchResult) async -> Taught {
+        guard let index = takes.firstIndex(where: { $0.id == result.take }) else { return Taught() }
         let take = takes.remove(at: index).take
-        guard isOn, let store else { return }
-        guard result.isEdited else {
-            logger.debug("take \(result.take, privacy: .public) was left as pasted")
-            return
-        }
-        guard result.isAllUser else {
-            logger.info("take \(result.take, privacy: .public) was edited by other software")
-            return
+        guard isOn, let store, result.isEdited, result.isAllUser else {
+            logger.info(
+                "take \(result.take, privacy: .public) teaches nothing: edited \(result.isEdited), only by the person \(result.isAllUser)"
+            )
+            return Taught()
         }
         // ADR 0009 D22
         if AppFlavor.current == .dev {
@@ -318,40 +310,42 @@ final class FixLearning {
         }
         let fix = ObservedFix(
             before: result.pasted, after: result.final, shaped: take.shaped, takeID: result.take,
-            locale: take.locale, fromFallback: take.fromFallback,
-            fromWritingMode: take.fromWritingMode)
+            locale: take.locale)
         do {
             let candidates = try await Self.weigh(fix, in: store, with: learner)
-            act(on: candidates, fix: fix, result: result)
+            return act(on: candidates, fix: fix, result: result)
         } catch {
             logger.error("fix on take \(result.take, privacy: .public) not weighed: \(error)")
+            return Taught()
         }
     }
 
-    private func settle(_ message: UUID) {
-        guard var gathered = gathering[message] else { return }
+    private func settle(_ result: FieldWatchResult, taught: Taught) {
+        guard var gathered = gathering[result.message] else { return }
+        gathered.taught[result.take] = taught
         gathered.weighing -= 1
-        guard gathered.weighing == 0 else {
-            gathering[message] = gathered
-            return
-        }
-        gathering[message] = nil
-        for part in gathered.parts where part.subject != nil {
-            queue(part)
+        gathering[result.message] = gathered.weighing == 0 ? nil : gathered
+        guard gathered.weighing == 0 else { return }
+        for step in gathered.steps {
+            queue(
+                Queued(
+                    message: result.message, takes: gathered.takes, bundleID: gathered.bundleID,
+                    endedAt: gathered.endedAt, step: step))
         }
         showWhenFree()
     }
 
     // ADR 0009 D23
-    private func act(on candidates: [FixCandidate], fix: ObservedFix, result: FieldWatchResult) {
-        guard let store else { return }
-        var added: [LearnedChange] = []
-        var misfired: ReplacementRecord?
+    private func act(
+        on candidates: [FixCandidate], fix: ObservedFix, result: FieldWatchResult
+    ) -> Taught {
+        guard let store else { return Taught() }
+        var taught = Taught()
         var changed = false
         // ADR 0009 D24
         var words = Set(vocabulary.vocabulary.words)
         var reverted: Set<String> = []
-        var outcomes = 0
+        var kept = false
         for candidate in candidates {
             log(candidate, of: fix)
             func keep(
@@ -363,7 +357,14 @@ final class FixLearning {
                         takeID: result.take, kind: kind, pasted: candidate.pasted,
                         typed: candidate.typed, spoken: spoken, written: written,
                         range: candidate.range, reverts: reverts))
-                outcomes += 1
+                kept = true
+            }
+            func add(_ saved: LearnedChange.Saved) {
+                changed = true
+                taught.added.append(
+                    LearnedChange(
+                        saved: saved, pasted: candidate.pasted, typed: candidate.typed,
+                        putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
             }
             do {
                 switch candidate.decision {
@@ -374,12 +375,7 @@ final class FixLearning {
                         takeID: result.take)
                     switch outcome {
                     case .added, .replaced:
-                        changed = true
-                        added.append(
-                            LearnedChange(
-                                saved: .rule(spoken: heard), pasted: candidate.pasted,
-                                typed: candidate.typed,
-                                putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
+                        add(.rule(spoken: heard))
                         try keep(.learned, spoken: heard, written: written)
                     case .unchanged, .keptTyped:
                         logger.info("take \(result.take, privacy: .public): the rule was there")
@@ -393,24 +389,26 @@ final class FixLearning {
                     if reason == .needsRepeatedFix { try keep(.everydayWords) }
                 case .misfire(let misfire, _):
                     // ADR 0009 D26
-                    guard let record = try Self.record(of: misfire, in: store),
+                    guard
+                        let record = Self.record(
+                            of: misfire, among: try store.replacementRecords()),
                         !reverted.contains(record.replacement.spoken)
                     else { break }
-                    let reverts = try store.recordRevert(spoken: record.replacement.spoken)
+                    let rule = record.replacement
+                    let reverts = try store.recordRevert(spoken: rule.spoken)
+                    changed = true
                     // ADR 0009 D27
-                    reverted.insert(record.replacement.spoken)
+                    reverted.insert(rule.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
-                        try store.removeReplacement(
-                            spoken: record.replacement.spoken, neverLearn: false)
-                        changed = true
+                        try store.removeReplacement(spoken: rule.spoken, neverLearn: false)
                         logger.notice(
                             "take \(result.take, privacy: .public): a learned rule changed back \(reverts) times, removed"
                         )
                         try keep(
-                            .ruleRemoved, spoken: record.replacement.spoken,
-                            written: record.replacement.written, reverts: reverts)
+                            .ruleRemoved, spoken: rule.spoken, written: rule.written,
+                            reverts: reverts)
                     } else {
-                        misfired = misfired ?? record
+                        taught.misfire = taught.misfire ?? record
                     }
                 case .reject(.addWrittenAsWord(let word, let cause)):
                     // ADR 0009 D28
@@ -418,13 +416,7 @@ final class FixLearning {
                         try store.learnWord(
                             word, heard: candidate.heard, appBundleID: result.bundleID,
                             appName: result.appName, takeID: result.take)
-                        changed = true
-                        added.append(
-                            LearnedChange(
-                                saved: .word(word, heard: candidate.heard),
-                                pasted: candidate.pasted,
-                                typed: candidate.typed,
-                                putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
+                        add(.word(word, heard: candidate.heard))
                     }
                     // ADR 0009 D29
                     if let heard = candidate.heard {
@@ -441,13 +433,9 @@ final class FixLearning {
                 logger.error("fix on take \(result.take, privacy: .public) not saved: \(error)")
             }
         }
-        if changed {
-            vocabulary.reload()
-            refreshReach()
-        }
-        if outcomes > 0 { outcomesChanged() }
-        gathering[result.message]?.added[result.take] = added
-        gathering[result.message]?.misfires[result.take] = misfired
+        if changed { reloadRules() }
+        if kept { outcomesChanged() }
+        return taught
     }
 
     // ADR 0009 D30
@@ -458,8 +446,9 @@ final class FixLearning {
             logger.notice("fix on take \(take, privacy: .public): \(code, privacy: .public)")
             return
         }
-        let heard = Self.heard(in: candidate.decision) ?? candidate.pasted
-        let written = Self.written(in: candidate.decision) ?? candidate.typed
+        let words = Self.words(in: candidate.decision)
+        let heard = words.heard ?? candidate.pasted
+        let written = words.written ?? candidate.typed
         if AppFlavor.current == .dev {
             logger.notice(
                 "fix on take \(take, privacy: .public): \(code, privacy: .public), heard \(heard, privacy: .public), written \(written, privacy: .public)"
@@ -475,7 +464,7 @@ final class FixLearning {
         guard !noticed.contains(notice.message) else { return }
         let now = Date.now
         noticeTimes.removeAll { now.timeIntervalSince($0) > Self.quietWindow }
-        guard notice.learnedARule || noticeTimes.count < Self.noticesBeforeQuiet else {
+        guard notice.step.learnedARule || noticeTimes.count < Self.noticesBeforeQuiet else {
             logger.info(
                 "message \(notice.message, privacy: .public) learned quietly: notices are quiet")
             return
@@ -499,7 +488,7 @@ final class FixLearning {
                 )
                 queued.removeFirst()
                 // ADR 0009 D32
-                if next.hasShown { setNoticed(false, takes: next.takes) }
+                if next.firstEver != nil { setNoticed(false, takes: next.takes) }
                 continue
             }
             guard !isTakeRunning(), preview.phase == .idle else { return }
@@ -510,33 +499,30 @@ final class FixLearning {
 
     private func show(_ queued: Queued) {
         var queued = queued
-        if !queued.hasShown {
+        let firstEver = queued.firstEver ?? !defaults.bool(forKey: Self.firstNoticeKey)
+        if queued.firstEver == nil {
             noticed.append(queued.message)
             if noticed.count > Self.rememberedTakes { noticed.removeFirst() }
             noticeTimes.append(.now)
-            queued.firstEver = !defaults.bool(forKey: Self.firstNoticeKey)
-            queued.hasShown = true
+            queued.firstEver = firstEver
         }
-        let ownsKeys = latestPaste().map(queued.takes.contains) ?? false
-        switch queued.subject {
-        case .added(let changes):
+        let notice: PreviewNotice
+        switch queued.step {
+        case .undo(let changes):
             defaults.set(true, forKey: Self.firstNoticeKey)
             setNoticed(true, takes: queued.takes)
-            let notice = PreviewNotice.added(
+            notice = .added(
                 changes.map { PreviewNotice.Change(old: $0.pasted, new: $0.typed) },
-                ownsKeys: ownsKeys, firstEver: queued.firstEver)
-            present(notice, takes: queued.takes, step: .undo(changes), source: queued)
-        case .misfire(let record):
-            present(
-                .misfire(written: record.replacement.written, rule: Self.describe(record)),
-                takes: queued.takes, step: .remove(record), source: queued)
-        case nil:
-            break
+                ownsKeys: latestPaste().map(queued.takes.contains) ?? false, firstEver: firstEver)
+        case .remove(let record):
+            notice = .misfire(written: record.replacement.written, rule: Self.describe(record))
+        case .putBack: return
         }
+        present(notice, step: queued.step, takes: queued.takes, source: queued)
     }
 
     private func present(
-        _ notice: PreviewNotice, takes: [UUID], step: Step? = nil, source: Queued? = nil
+        _ notice: PreviewNotice, step: Step? = nil, takes: [UUID] = [], source: Queued? = nil
     ) {
         let notice = notice.forVoiceOver(NSWorkspace.shared.isVoiceOverEnabled)
         shown = step.map { Shown(notice: notice, takes: takes, step: $0, source: source) }
@@ -558,13 +544,9 @@ final class FixLearning {
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
         else { return false }
-        switch shown.step {
-        case .undo, .putBack:
-            await take(shown)
-            return true
-        case .remove:
-            return false
-        }
+        if case .remove = shown.step { return false }
+        await take(shown)
+        return true
     }
 
     private func tapped(_ notice: PreviewNotice) async {
@@ -589,83 +571,73 @@ final class FixLearning {
 
     // ADR 0009 D34
     private func undo(_ changes: [LearnedChange], takes: [UUID], step: UUID) async {
-        guard let store else { return }
-        var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
-        var wordNeverLearned = false
-        for change in changes {
+        guard store != nil else { return }
+        var ruleBack: (heard: String, written: String)?
+        let undone = undo(changes.map(\.saved))
+        for (change, result) in zip(changes, undone) {
+            if let restored = result.restored, ruleBack == nil {
+                ruleBack = (change.pasted, restored.written)
+            }
+        }
+        reloadRules()
+        if undone.contains(where: \.neverLearn) { return present(.undoneTwice) }
+        if let ruleBack {
+            return present(.ruleBack(heard: ruleBack.heard, written: ruleBack.written))
+        }
+        guard changes.count == 1, let receipt = changes[0].putBack else {
+            return present(.removed)
+        }
+        let putsBack = await canPutBack(receipt)
+        // ADR 0005 D253
+        guard noticeStep == step else {
+            logger.info("removed notice not shown: a newer take started")
+            return
+        }
+        guard putsBack else { return present(.removed) }
+        let old = changes[0].pasted
+        present(.removed(puttingBack: old), step: .putBack(receipt, old: old), takes: takes)
+    }
+
+    private func undo(
+        _ all: [LearnedChange.Saved]
+    ) -> [(restored: Replacement?, neverLearn: Bool)] {
+        guard let store else { return [] }
+        var undone: [(restored: Replacement?, neverLearn: Bool)] = []
+        for saved in all {
+            var restored: Replacement?
+            var neverLearn = false
+            defer { undone.append((restored, neverLearn)) }
             do {
-                let spoken: String
-                switch change.saved {
-                case .rule(let rule):
-                    spoken = rule
+                switch saved {
+                case .rule(let spoken):
+                    guard
+                        case .undone(_, let before, let twice) = try store.undoLearned(
+                            spoken: spoken)
+                    else { continue }
+                    (restored, neverLearn) = (before, twice)
                 case .word(let word, heard: nil):
                     try store.removeWord(word)
-                    logger.info("removed a dictionary word from its notice")
-                    continue
                 case .word(let word, let heard?):
-                    let neverLearn = try store.undoAddedWord(word, heard: heard)
-                    wordNeverLearned = wordNeverLearned || neverLearn
-                    logger.info(
-                        "removed a dictionary word from its notice\(neverLearn ? ", never learn" : "", privacy: .public)"
-                    )
-                    continue
+                    neverLearn = try store.undoAddedWord(word, heard: heard)
                 }
-                if case .undone(let rule, let restored, let neverLearn) = try store.undoLearned(
-                    spoken: spoken)
-                {
-                    undone.append((rule, restored, neverLearn))
-                    logger.info(
-                        "undid a learned rule from its notice\(restored == nil ? "" : ", the one before is back", privacy: .public)\(neverLearn ? ", never learn" : "", privacy: .public)"
-                    )
-                }
+                logger.info(
+                    "undid a learned fix\(restored == nil ? "" : ", the one before is back", privacy: .public)\(neverLearn ? ", never learn" : "", privacy: .public)"
+                )
             } catch {
-                logger.error("undo of a learned rule failed: \(error)")
+                logger.error("undo of a learned fix failed: \(error)")
             }
         }
-        vocabulary.reload()
-        refreshReach()
-        if wordNeverLearned || undone.contains(where: \.neverLearn) {
-            present(.undoneTwice, takes: takes)
-        } else if let first = changes.first, let back = undone.first(where: { $0.restored != nil }),
-            let restored = back.restored
-        {
-            let heard =
-                changes.first { $0.saved == .rule(spoken: back.rule.spoken) }?.pasted
-                ?? first.pasted
-            present(.ruleBack(heard: heard, written: restored.written), takes: takes)
-        } else if changes.count == 1, let change = changes.first, let receipt = change.putBack {
-            let putsBack = await canPutBack(receipt)
-            // ADR 0005 D253
-            guard noticeStep == step else {
-                logger.info("removed notice not shown: a newer take started")
-                return
-            }
-            if putsBack {
-                present(
-                    .removed(puttingBack: change.pasted), takes: takes,
-                    step: .putBack(receipt, old: change.pasted))
-            } else {
-                present(.removed, takes: takes)
-            }
-        } else {
-            present(.removed, takes: takes)
-        }
+        return undone
     }
 
     // ADR 0009 D35
     func undoLearned(spoken: String) {
-        guard let store else { return }
-        do {
-            if case .undone(_, let restored, let neverLearn) = try store.undoLearned(
-                spoken: spoken)
-            {
-                logger.info(
-                    "undid a learned rule from its take\(restored == nil ? "" : ", the one before is back", privacy: .public)\(neverLearn ? ", never learn" : "", privacy: .public)"
-                )
-            }
-        } catch {
-            logger.error("undo of a learned rule failed: \(error)")
-        }
+        guard store != nil else { return }
+        _ = undo([.rule(spoken: spoken)])
+        reloadRules()
+    }
+
+    private func reloadRules() {
         vocabulary.reload()
         refreshReach()
     }
@@ -674,8 +646,7 @@ final class FixLearning {
         let field = await fieldEditor.focusedField(for: receipt)
         let decision = UndoPolicy.decide(
             receipt: receipt, frontmostBundleID: fieldEditor.frontmostBundleID(), field: field)
-        if case .delete = decision { return true }
-        return false
+        return if case .delete = decision { true } else { false }
     }
 
     private func putBack(_ receipt: Receipt, old: String, step: UUID) async {
@@ -743,9 +714,8 @@ final class FixLearning {
         } catch {
             logger.error("removing a rule failed: \(error)")
         }
-        vocabulary.reload()
-        refreshReach()
-        present(.removed, takes: [])
+        reloadRules()
+        present(.removed)
     }
 
     // ADR 0009 D37
@@ -766,20 +736,12 @@ final class FixLearning {
         }
         Task { [logger] in
             do {
-                let records = try await Self.records(in: store)
+                let records = try await store.onQueue { store in try store.replacementRecords() }
                 reach = TextRules.reach(records)
             } catch {
                 logger.error("learned rules not read: \(error)")
             }
         }
-    }
-
-    private static func record(
-        of misfire: FixMisfire, in store: TakeStore
-    ) throws
-        -> ReplacementRecord?
-    {
-        record(of: misfire, among: try store.replacementRecords())
     }
 
     static func record(
@@ -794,20 +756,14 @@ final class FixLearning {
         }
     }
 
-    private static func heard(in decision: FixDecision) -> String? {
-        switch decision {
-        case .learn(let heard, _, _), .pending(let heard, _, _): heard
-        case .misfire(.replacement(let rule), _): rule.spoken
-        case .misfire(.matcher(let term), _): term
-        case .reject: nil
-        }
-    }
-
     // ADR 0009 D39
-    private static func written(in decision: FixDecision) -> String? {
+    private static func words(in decision: FixDecision) -> (heard: String?, written: String?) {
         switch decision {
-        case .learn(_, let written, _), .pending(_, let written, _): written
-        case .misfire, .reject: nil
+        case .learn(let heard, let written, _), .pending(let heard, let written, _):
+            (heard, written)
+        case .misfire(.replacement(let rule), _): (rule.spoken, nil)
+        case .misfire(.matcher(let term), _): (term, nil)
+        case .reject: (nil, nil)
         }
     }
 
@@ -860,23 +816,5 @@ final class FixLearning {
                 try store.heardTranscripts(holding: $0)
             }
         }
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func recordFirings(
-        _ spoken: [String], in store: TakeStore
-    )
-        async throws
-    {
-        try await store.onQueue { store in try store.recordFirings(spoken: spoken) }
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func records(
-        in store: TakeStore
-    ) async throws
-        -> [ReplacementRecord]
-    {
-        try await store.onQueue { store in try store.replacementRecords() }
     }
 }

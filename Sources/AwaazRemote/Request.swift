@@ -9,7 +9,7 @@ public enum Request: Sendable, Equatable {
 }
 
 /// Asks the app to hear the audio file sent with the request as an open file descriptor.
-public struct TranscribeRequest: Sendable, Equatable {
+public struct TranscribeRequest: Sendable, Equatable, Encodable {
     /// A locale identifier such as en-US, or nil for the app's own choice.
     public let locale: String?
     /// True for text with the dictionary, replacements and snippets applied, false for raw text.

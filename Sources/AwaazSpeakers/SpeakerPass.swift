@@ -1,4 +1,3 @@
-@preconcurrency import CoreML
 import Foundation
 import os
 
@@ -7,13 +6,11 @@ public final class SpeakerPass: VoiceSorting {
     private let directory: URL
     private let config = OfflineDiarizerConfig.default
     private var feed: WindowFeed
-    private var findings = Findings()
-    private var live = LiveVoices()
+    private var findings: [WindowAnalysis] = []
+    private var live: LiveVoices? = LiveVoices()
     private var models: OfflineDiarizerModels?
-    private var warmed = false
     private var busy = false
     private var finishing = false
-    private var done = false
 
     /// A pass for one call, with the speaker models in the folder `models`.
     public init(models: URL) {
@@ -31,11 +28,11 @@ public final class SpeakerPass: VoiceSorting {
     // ADR 0016 D22
     /// The voices heard so far, before the call ends; nil once it has finished.
     public func voicesSoFar() async -> LiveVoices? {
-        done ? nil : live
+        live
     }
 
     var skippedWindows: Int { feed.skipped }
-    var windows: Int { findings.windows }
+    var windows: Int { findings.count }
 
     /// Adds 16 kHz mono samples that start `start` seconds into the call; a gap before them is silence, and a part before the call's start or before what already came is dropped.
     public func add(_ samples: [Float], at start: TimeInterval) async throws {
@@ -61,27 +58,26 @@ public final class SpeakerPass: VoiceSorting {
         try await run(final: true)
         let end = Double(feed.received) / Double(WindowFeed.sampleRate)
         let sorting: SpeakerSorting
-        if let models, !findings.embeddings.isEmpty {
+        if let models, findings.contains(where: { !$0.voices.isEmpty }) {
             sorting = try await Self.cluster(findings, models: models, config: config, until: end)
         } else {
             sorting = SpeakerSorting(spans: [], speech: [], centroids: [])
         }
         try Task.checkCancellation()
         Log.speakers.notice(
-            "sorted \(sorting.speakers, privacy: .public) voices in \(end, format: .fixed(precision: 1), privacy: .public) s from \(self.findings.windows, privacy: .public) windows, \(self.feed.skipped, privacy: .public) skipped"
+            "sorted \(sorting.speakers, privacy: .public) voices in \(end, format: .fixed(precision: 1), privacy: .public) s from \(self.windows, privacy: .public) windows, \(self.feed.skipped, privacy: .public) skipped"
         )
         // ADR 0016 D9
         models = nil
-        findings = Findings()
-        live = LiveVoices()
-        done = true
+        findings = []
+        live = nil
         return sorting
     }
 
     // ADR 0016 D8
     private func begin() {
         precondition(!busy, "a pass takes one call at a time")
-        precondition(!done, "a pass sorts one call")
+        precondition(live != nil, "a pass sorts one call")
         busy = true
     }
 
@@ -93,13 +89,11 @@ public final class SpeakerPass: VoiceSorting {
         if !ready.run.isEmpty {
             try Task.checkCancellation()
             let models = try await loaded()
-            let analysis = try await Self.analyze(
-                feed.audio, windows: ready.run, models: models, config: config, warmup: !warmed)
+            let analyzed = try await Self.analyze(feed.audio, windows: ready.run, models: models)
             try Task.checkCancellation()
-            warmed = true
-            findings.keep(analysis)
+            findings += analyzed
             // ADR 0016 D22
-            live.take(analysis)
+            for window in analyzed { live?.take(window) }
         }
         feed.advance(past: ready)
     }
@@ -115,36 +109,35 @@ public final class SpeakerPass: VoiceSorting {
     // ADR 0016 D8
     @concurrent
     static func analyze(
-        _ audio: FeedAudio, windows: [Int], models: OfflineDiarizerModels,
-        config: OfflineDiarizerConfig, warmup: Bool
-    ) async throws -> WindowAnalysis {
+        _ audio: FeedAudio, windows: [Int], models: OfflineDiarizerModels
+    ) async throws -> [WindowAnalysis] {
         try Task.checkCancellation()
-        let segmentation = try await OfflineSegmentationProcessor().process(
-            audioSource: audio, segmentationModel: models.segmentationModel, config: config,
-            windowOffsets: windows, warmup: warmup)
+        let length = OfflineDiarizerConfig.default.samplesPerWindow
+        let samples = try windows.map { try audio.window(at: $0, count: length) }
+        let masks = try OfflineSegmentationProcessor.masks(
+            of: samples, by: models.segmentationModel)
         try Task.checkCancellation()
-        let extractor = OfflineEmbeddingExtractor(
-            fbankModel: models.fbankModel, embeddingModel: models.embeddingModel,
-            pldaTransform: PLDATransform(pldaRhoModel: models.pldaRhoModel, psi: models.pldaPsi),
-            config: config)
-        let embeddings = try await extractor.extractEmbeddings(
-            audioSource: audio, segmentation: segmentation, warmup: warmup)
-        return WindowAnalysis(segmentation, embeddings)
+        let voices = try OfflineEmbeddingExtractor.voices(
+            in: samples, masks: masks, models: models)
+        let rate = Double(WindowFeed.sampleRate)
+        return windows.indices.map { index in
+            WindowAnalysis(
+                offset: Double(windows[index]) / rate,
+                frameDuration: Double(length) / rate / Double(masks[index].count),
+                mask: masks[index], voices: voices[index])
+        }
     }
 
     // ADR 0016 D7
     @concurrent
     private static func cluster(
-        _ findings: Findings, models: OfflineDiarizerModels, config: OfflineDiarizerConfig,
+        _ findings: [WindowAnalysis], models: OfflineDiarizerModels, config: OfflineDiarizerConfig,
         until end: TimeInterval
     ) async throws -> SpeakerSorting {
         try Task.checkCancellation()
-        let prepared = findings.prepared
+        let sorting = try OfflineDiarizerManager.cluster(
+            findings, psi: models.pldaPsi, config: config, until: end)
         try Task.checkCancellation()
-        let manager = OfflineDiarizerManager(config: config)
-        manager.initialize(models: models)
-        let result = try manager.cluster(prepared)
-        try Task.checkCancellation()
-        return SpeakerSorting(result, until: end)
+        return sorting
     }
 }

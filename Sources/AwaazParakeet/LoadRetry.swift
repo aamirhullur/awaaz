@@ -1,3 +1,5 @@
+import os
+
 // ADR 0002 D31
 nonisolated struct LoadRetry: Sendable {
     let waits: [Duration]
@@ -6,8 +8,7 @@ nonisolated struct LoadRetry: Sendable {
 
     // ADR 0002 D32
     func run<T, C: Clock<Duration>>(
-        on clock: C, failed: (any Error, _ attempt: Int) -> Void = { _, _ in },
-        _ load: () async throws -> T
+        on clock: C, _ load: () async throws -> T
     ) async throws -> T {
         for (attempt, wait) in waits.enumerated() {
             do {
@@ -15,7 +16,8 @@ nonisolated struct LoadRetry: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                failed(error, attempt + 1)
+                Log.parakeet.error(
+                    "unified models failed to load, attempt \(attempt + 1), trying again: \(error)")
             }
             try await clock.sleep(for: wait)
         }

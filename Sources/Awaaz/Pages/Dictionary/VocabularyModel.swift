@@ -8,7 +8,7 @@ import os
 final class VocabularyModel {
     private(set) var vocabulary = Vocabulary()
     private(set) var records: [ReplacementRecord] = []
-    private(set) var wordRecords: [WordRecord] = []
+    private var wordRecords: [WordRecord] = []
     private(set) var health = LearnHealth()
     private(set) var error: String?
     var tab = DictionaryRows.Tab.all {
@@ -20,7 +20,7 @@ final class VocabularyModel {
     var filter = DictionaryFilter.all {
         didSet { if filter != oldValue { deriveListing() } }
     }
-    var sort = DictionarySort.fresh {
+    var sort = DictionarySort.name {
         didSet { if sort != oldValue { deriveListing() } }
     }
     // ADR 0011 D204
@@ -43,7 +43,7 @@ final class VocabularyModel {
     }
 
     func reload() {
-        guard let store else {
+        guard store != nil else {
             vocabulary = Vocabulary()
             records = []
             wordRecords = []
@@ -51,63 +51,13 @@ final class VocabularyModel {
             deriveRows()
             return
         }
-        do {
-            try read(store)
-            error = nil
-        } catch {
-            fail(error)
+        change { _ in }
+    }
+
+    func apply(_ edits: [DictionaryRows.Edit]) {
+        for edit in edits {
+            change { try edit.apply(to: $0) }
         }
-    }
-
-    func addWord(_ word: String) {
-        guard let word = Self.cleaned(word) else { return }
-        change { try $0.addWord(word) }
-    }
-
-    func removeWord(_ word: String) {
-        change { try $0.removeWord(word) }
-    }
-
-    // ADR 0009 D62
-    func undoAddedWord(_ word: String, heard: String) {
-        change { try $0.undoAddedWord(word, heard: heard) }
-    }
-
-    func removeLearnedWord(_ word: String) {
-        change { try $0.removeLearnedWord(word) }
-    }
-
-    func setReplacement(spoken: String, written: String) {
-        guard let spoken = Self.cleaned(spoken), let written = Self.cleaned(written) else {
-            return
-        }
-        change { try $0.setReplacement(Replacement(spoken: spoken, written: written)) }
-    }
-
-    func removeReplacement(spoken: String) {
-        change { try $0.removeReplacement(spoken: spoken) }
-    }
-
-    func setSnippet(trigger: String, text: String) {
-        guard let trigger = Self.cleaned(trigger), let text = Self.cleaned(text) else { return }
-        change { try $0.setSnippet(Snippet(trigger: trigger, text: text)) }
-    }
-
-    func removeSnippet(trigger: String) {
-        change { try $0.removeSnippet(trigger: trigger) }
-    }
-
-    func removeLearned(spoken: String) {
-        change { try $0.removeReplacement(spoken: spoken, neverLearn: true) }
-    }
-
-    func removeNeverLearn(_ pair: NeverLearnPair) {
-        change { try $0.removeNeverLearn(heard: pair.heard, written: pair.written) }
-    }
-
-    // ADR 0009 D63
-    func removeAllLearned() {
-        change { try $0.removeLearnedReplacements() }
     }
 
     private func change(_ edit: (TakeStore) throws -> Void) {
@@ -117,19 +67,16 @@ final class VocabularyModel {
         }
         do {
             try edit(store)
-            try read(store)
+            vocabulary = try store.vocabulary()
+            records = try store.replacementRecords()
+            wordRecords = try store.wordRecords()
+            health = try store.learnHealth()
+            deriveRows()
             error = nil
         } catch {
-            fail(error)
+            self.error = "Vocabulary could not be saved: \(error)"
+            Logger.app.error("vocabulary store failed: \(error)")
         }
-    }
-
-    private func read(_ store: TakeStore) throws {
-        vocabulary = try store.vocabulary()
-        records = try store.replacementRecords()
-        wordRecords = try store.wordRecords()
-        health = try store.learnHealth()
-        deriveRows()
     }
 
     private func deriveRows() {
@@ -167,15 +114,5 @@ final class VocabularyModel {
         if self[keyPath: path] != value {
             self[keyPath: path] = value
         }
-    }
-
-    private func fail(_ error: any Error) {
-        self.error = "Vocabulary could not be saved: \(error)"
-        Logger.app.error("vocabulary store failed: \(error)")
-    }
-
-    private static func cleaned(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

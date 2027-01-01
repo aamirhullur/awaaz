@@ -23,9 +23,6 @@ import Testing
     // ADR 0016 D32
     @Test(arguments: OddPoints.all)
     func matchesTheOrderedSumsToTheBit(_ points: OddPoints) throws {
-        #expect(
-            (CloseRows(points.values, count: points.count, dimension: points.dimension) != nil)
-                == points.bounded)
         let ordered = try #require(
             OrderedLinkage.linkage(points.values, count: points.count, dimension: points.dimension))
         let linkage = try #require(
@@ -35,12 +32,11 @@ import Testing
     }
 
     // ADR 0016 D32
-    @Test func farPointsAreNoCandidates() throws {
+    @Test func farPointsAreNoCandidates() {
         var random = SeededRandom(state: 11)
         let points = OddPoints.spread(200, 256, &random)
-        let close = try #require(CloseRows(points, count: 200, dimension: 256))
-        var found = 0
-        close.firstCandidates { _, candidates in found += candidates.count }
+        let state = CentroidLinkage.State(data: points, count: 200, dimension: 256)
+        let found = (1..<200).reduce(0) { $0 + state.candidates(before: $1).count }
         #expect(found < 400)
     }
 
@@ -107,14 +103,12 @@ struct OddPoints: CustomTestStringConvertible, Sendable {
     let testDescription: String
     let values: [Double]
     let dimension: Int
-    let bounded: Bool
     var count: Int { values.count / dimension }
 
-    init(_ name: String, _ dimension: Int, bounded: Bool = true, _ values: [Double]) {
+    init(_ name: String, _ dimension: Int, _ values: [Double]) {
         testDescription = name
         self.values = values
         self.dimension = dimension
-        self.bounded = bounded
     }
 
     static func spread(_ count: Int, _ dimension: Int, _ random: inout SeededRandom) -> [Double] {
@@ -174,15 +168,15 @@ struct OddPoints: CustomTestStringConvertible, Sendable {
         for row in 0..<64 { corners[row * 65] = 1 }
         all.append(OddPoints("one distance apart", 64, corners))
         let plain = spread(80, 32, &random)
-        for (name, scale, bounded) in [
-            ("just inside the smallest", 0x1.1p-30, true),
-            ("just under the smallest", 0x1p-31, false), ("tiny", 1e-30, false),
-            ("too small to square", 1e-170, false), ("large", 1e15, true),
-            ("just inside the largest", 0x1.fp59, true),
-            ("just over the largest", 0x1p61, false), ("past single precision", 1e60, false),
-            ("too large to square", 1e160, false),
+        for (name, scale) in [
+            ("just inside the smallest", 0x1.1p-30),
+            ("just under the smallest", 0x1p-31), ("tiny", 1e-30),
+            ("too small to square", 1e-170), ("large", 1e15),
+            ("just inside the largest", 0x1.fp59),
+            ("just over the largest", 0x1p61), ("past single precision", 1e60),
+            ("too large to square", 1e160),
         ] {
-            all.append(OddPoints(name, 32, bounded: bounded, plain.map { $0 * scale }))
+            all.append(OddPoints(name, 32, plain.map { $0 * scale }))
         }
         var mixed = plain
         for place in mixed.indices { mixed[place] *= pow(10, Double(place / 32 % 12) - 6) }
@@ -190,7 +184,7 @@ struct OddPoints: CustomTestStringConvertible, Sendable {
         all.append(OddPoints("one far away", 32, plain + spread(1, 32, &random).map { $0 * 1e9 }))
         all.append(OddPoints("one at zero", 32, plain + [Double](repeating: 0, count: 32)))
         all.append(
-            OddPoints("nothing but zeros", 4, bounded: false, [Double](repeating: 0, count: 80)))
+            OddPoints("nothing but zeros", 4, [Double](repeating: 0, count: 80)))
         all.append(OddPoints("two points", 32, spread(2, 32, &random)))
         all.append(OddPoints("the same two", 2, [1, 0, 1, 0]))
         all.append(OddPoints("the block's edge", 8, spread(65, 8, &random)))

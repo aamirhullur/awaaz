@@ -21,24 +21,42 @@ enum DictionaryRows {
         case setReplacement(spoken: String, written: String)
         case removeReplacement(spoken: String)
         case removeLearned(spoken: String)
+        case removeNeverLearn(NeverLearnPair)
+        // ADR 0009 D63
+        case removeAllLearned
+        // ADR 0009 D62
+        case undoAddedWord(String, heard: String)
         case setSnippet(trigger: String, text: String)
         case removeSnippet(trigger: String)
+
+        func apply(to store: TakeStore) throws {
+            switch self {
+            case .addWord(let word): try store.addWord(word)
+            case .removeWord(let word): try store.removeWord(word)
+            case .removeLearnedWord(let word): try store.removeLearnedWord(word)
+            case .setReplacement(let spoken, let written):
+                let row = DictionaryRow(heard: spoken, written: written).trimmed
+                guard !row.heard.isEmpty, !row.written.isEmpty else { return }
+                try store.setReplacement(Replacement(spoken: row.heard, written: row.written))
+            case .removeReplacement(let spoken): try store.removeReplacement(spoken: spoken)
+            case .removeLearned(let spoken):
+                try store.removeReplacement(spoken: spoken, neverLearn: true)
+            case .removeNeverLearn(let pair):
+                try store.removeNeverLearn(heard: pair.heard, written: pair.written)
+            case .removeAllLearned: try store.removeLearnedReplacements()
+            case .undoAddedWord(let word, let heard): try store.undoAddedWord(word, heard: heard)
+            case .setSnippet(let trigger, let text):
+                try store.setSnippet(Snippet(trigger: trigger, text: text))
+            case .removeSnippet(let trigger): try store.removeSnippet(trigger: trigger)
+            }
+        }
     }
 
-    enum Tab: Hashable, CaseIterable {
+    enum Tab: String, CaseIterable {
         case all
         case learned
         case snippets
         case neverLearn
-
-        var accessibilityKey: String {
-            switch self {
-            case .all: "all"
-            case .learned: "learned"
-            case .snippets: "snippets"
-            case .neverLearn: "neverLearn"
-            }
-        }
 
         var title: String {
             switch self {
@@ -62,30 +80,7 @@ enum DictionaryRows {
         }
 
         func sort(for chosen: DictionarySort) -> DictionarySort {
-            sorts.contains(chosen) ? chosen : .fresh
-        }
-
-        func includes(_ row: DictionaryRow) -> Bool {
-            switch self {
-            case .all: true
-            case .learned: row.isLearned
-            case .snippets, .neverLearn: false
-            }
-        }
-    }
-
-    static func count(
-        of tab: Tab, replacements: [DictionaryRow], snippets: [DictionaryRow],
-        neverLearn: [NeverLearnPair], query: String
-    ) -> Int {
-        switch tab {
-        case .all, .learned:
-            replacements.filter { tab.includes($0) && $0.matches(query) }.count
-        case .snippets:
-            snippets.filter { $0.matches(query) }.count
-        case .neverLearn:
-            neverLearn.filter { DictionaryRow(heard: $0.heard, written: $0.written).matches(query) }
-                .count
+            sorts.contains(chosen) ? chosen : .name
         }
     }
 
@@ -94,10 +89,26 @@ enum DictionaryRows {
         from vocabulary: Vocabulary, records: [ReplacementRecord] = [], words: [WordRecord] = []
     ) -> [DictionaryRow] {
         let histories = Dictionary(
-            records.map { ($0.replacement.spoken, history(of: $0)) },
+            records.map { record in
+                (
+                    record.replacement.spoken,
+                    DictionaryRow.History(
+                        origin: record.origin, createdAt: record.createdAt,
+                        appName: record.appName, firedCount: record.firedCount)
+                )
+            },
             uniquingKeysWith: { first, _ in first })
         let wordHistories = Dictionary(
-            words.compactMap { record in history(of: record).map { (record.word, $0) } },
+            words.compactMap { record in
+                record.origin.map {
+                    (
+                        record.word,
+                        DictionaryRow.History(
+                            origin: $0, createdAt: record.createdAt, appName: record.appName,
+                            firedCount: nil)
+                    )
+                }
+            },
             uniquingKeysWith: { first, _ in first })
         let rows =
             vocabulary.replacements.map {
@@ -107,7 +118,8 @@ enum DictionaryRows {
                 DictionaryRow(heard: $0, written: $0, history: wordHistories[$0])
             }
         var seen = Set<String>()
-        return rows.filter { seen.insert($0.id).inserted }.sorted(by: heardOrder)
+        return rows.filter { seen.insert($0.id).inserted }
+            .sorted { heardOrder($0.heard, $1.heard) }
     }
 
     static func source(
@@ -166,91 +178,50 @@ enum DictionaryRows {
 
     static func snippets(from vocabulary: Vocabulary) -> [DictionaryRow] {
         vocabulary.snippets.map { DictionaryRow(heard: $0.trigger, written: $0.text) }
-            .sorted(by: heardOrder)
+            .sorted { heardOrder($0.heard, $1.heard) }
     }
 
     // ADR 0008 D8
-    static func replacementEdits(
-        from old: DictionaryRow?, to edited: DictionaryRow?, among rows: [DictionaryRow]
+    static func edits(
+        _ kind: DictionaryDraft.Kind, from old: DictionaryRow?, to edited: DictionaryRow,
+        among rows: [DictionaryRow]
     ) throws(Taken) -> [Edit] {
-        guard let edited else {
-            return old.map { removal(of: $0, neverLearn: $0.isLearned) } ?? []
-        }
-        let removing = old.map { removal(of: $0, neverLearn: false) } ?? []
-        guard let new = cleaned(replacement: edited), !new.hasSameSides(as: old) else {
+        let edited = edited.trimmed
+        let new = DictionaryRow(
+            heard: edited.heard,
+            written: kind == .replacement && edited.written.isEmpty ? edited.heard : edited.written)
+        guard !new.heard.isEmpty, !new.written.isEmpty, !new.hasSameSides(as: old) else {
             return []
         }
-        try refuseTaken(new.heard, old: old, among: rows)
-        let addition =
-            new.isWord
-            ? Edit.addWord(new.heard) : .setReplacement(spoken: new.heard, written: new.written)
-        if let old, !old.isWord, !new.isWord, old.heard == new.heard {
-            return [addition]
+        if new.heard != old?.heard,
+            rows.contains(where: { $0.heard == new.heard && $0.id != old?.id })
+        {
+            throw Taken(heard: new.heard)
         }
-        return removing + [addition]
-    }
-
-    static func snippetEdits(
-        from old: DictionaryRow?, to new: DictionaryRow?, among rows: [DictionaryRow]
-    ) throws(Taken) -> [Edit] {
-        guard let new else {
-            return old.map { [.removeSnippet(trigger: $0.heard)] } ?? []
+        switch kind {
+        case .replacement:
+            let addition =
+                new.isWord
+                ? Edit.addWord(new.heard)
+                : .setReplacement(spoken: new.heard, written: new.written)
+            guard let old, old.isWord || new.isWord || old.heard != new.heard else {
+                return [addition]
+            }
+            return removal(of: old, neverLearn: false) + [addition]
+        case .snippet:
+            let addition = Edit.setSnippet(trigger: new.heard, text: new.written)
+            guard let old, old.heard != new.heard else { return [addition] }
+            return [.removeSnippet(trigger: old.heard), addition]
         }
-        guard let new = cleaned(snippet: new), !new.hasSameSides(as: old) else { return [] }
-        try refuseTaken(new.heard, old: old, among: rows)
-        var edits: [Edit] = []
-        if let old, old.heard != new.heard {
-            edits.append(.removeSnippet(trigger: old.heard))
-        }
-        edits.append(.setSnippet(trigger: new.heard, text: new.written))
-        return edits
-    }
-
-    private static func cleaned(replacement row: DictionaryRow) -> DictionaryRow? {
-        let heard = trimmed(row.heard)
-        guard !heard.isEmpty else { return nil }
-        let written = trimmed(row.written)
-        return DictionaryRow(heard: heard, written: written.isEmpty ? heard : written)
-    }
-
-    private static func cleaned(snippet row: DictionaryRow) -> DictionaryRow? {
-        let heard = trimmed(row.heard)
-        let written = trimmed(row.written)
-        guard !heard.isEmpty, !written.isEmpty else { return nil }
-        return DictionaryRow(heard: heard, written: written)
-    }
-
-    private static func refuseTaken(
-        _ heard: String, old: DictionaryRow?, among rows: [DictionaryRow]
-    ) throws(Taken) {
-        guard heard != old?.heard,
-            rows.contains(where: { $0.heard == heard && $0.id != old?.id })
-        else {
-            return
-        }
-        throw Taken(heard: heard)
     }
 
     // ADR 0008 D9
-    private static func removal(of row: DictionaryRow, neverLearn: Bool) -> [Edit] {
-        let replacement: Edit =
+    static func removal(of row: DictionaryRow, neverLearn: Bool) -> [Edit] {
+        let both: [Edit] =
             neverLearn
-            ? .removeLearned(spoken: row.heard) : .removeReplacement(spoken: row.heard)
-        let word: Edit = neverLearn ? .removeLearnedWord(row.heard) : .removeWord(row.heard)
-        return row.isWord ? [word, replacement] : [replacement]
-    }
-
-    private static func history(of record: ReplacementRecord) -> DictionaryRow.History {
-        DictionaryRow.History(
-            origin: record.origin, createdAt: record.createdAt, appName: record.appName,
-            firedCount: record.firedCount)
-    }
-
-    private static func history(of record: WordRecord) -> DictionaryRow.History? {
-        record.origin.map {
-            DictionaryRow.History(
-                origin: $0, createdAt: record.createdAt, appName: record.appName, firedCount: nil)
-        }
+            ? [.removeLearnedWord(row.heard), .removeLearned(spoken: row.heard)]
+            : [.removeWord(row.heard), .removeReplacement(spoken: row.heard)]
+        return row.isWord ? both : Array(both.dropFirst())
     }
 
     private static func moment(
@@ -284,14 +255,6 @@ enum DictionaryRows {
             calendar.isDate(date, inSameDayAs: yesterday)
         else { return nil }
         return "yesterday"
-    }
-
-    private static func trimmed(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func heardOrder(_ lhs: DictionaryRow, _ rhs: DictionaryRow) -> Bool {
-        heardOrder(lhs.heard, rhs.heard)
     }
 
     private static func heardOrder(_ lhs: String, _ rhs: String) -> Bool {

@@ -12,7 +12,7 @@ struct HistoryView: View {
     @State private var copiedTake: HistoryRow.ID?
     @State private var copiedReset: Task<Void, Never>?
     // ADR 0011 D154
-    @State private var scrolling = Scrolling()
+    @State private var scrolling = DayTracker()
     // ADR 0011 D155
     @FocusState private var listFocused: Bool
 
@@ -52,25 +52,21 @@ struct HistoryView: View {
                 // ADR 0011 D158
                 ForEach(model.sections) { section in
                     Group {
+                        // ADR 0011 D160
                         if section.day != model.sections.first?.day {
-                            dayHeading(section)
-                                .id(section.day)
-                                .selectionDisabled()
+                            JournalDayHeading(
+                                title: section.title, count: section.rows.count, noun: "take"
+                            )
+                            .id(section.day)
+                            .selectionDisabled()
                         }
                         rows(of: section)
                     }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(
-                        EdgeInsets(top: 0, leading: Self.inset, bottom: 0, trailing: Self.inset))
+                    .journalRow()
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
-            .background { ListSelectionHighlightOff() }
+            .journalList()
             .background { ListScrollWatch(scrolled: listScrolled) }
-            .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
             .accessibilityIdentifier("takes.list")
             .focused($listFocused)
             // ADR 0011 D159
@@ -92,32 +88,7 @@ struct HistoryView: View {
                 .padding(.bottom, Brand.Journal.selectionBarBottom)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if let error = model.error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
-    }
-
-    // ADR 0011 D160
-    private func dayHeading(_ section: HistorySection) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
-            Text(section.title)
-                .font(Brand.Journal.dayHeading)
-                .foregroundStyle(Brand.Color.textPrimary)
-            Text(section.rows.count == 1 ? "1 take" : "\(section.rows.count) takes")
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textTertiary)
-        }
-        .padding(.leading, Brand.Journal.rowPadding)
-        .padding(.top, Brand.Spacing.md)
-        .padding(.bottom, Brand.Spacing.xxs)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .journalError(model.error)
     }
 
     @ViewBuilder private func rows(of section: HistorySection) -> some View {
@@ -188,9 +159,6 @@ struct HistoryView: View {
         "empty.\(day.timeIntervalSinceReferenceDate)"
     }
 
-    private static let inset =
-        Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
-
     private func opened() {
         guard model.hasTakes, model.selection.isEmpty else { return }
         model.showNewest()
@@ -200,19 +168,20 @@ struct HistoryView: View {
     }
 
     private func rowVisibility(_ id: HistoryRow.ID, isVisible: Bool) {
-        let top = scrolling.days.row(id, isVisible: isVisible, in: model.filteredRows)
-        if let top { model.show(day: top.startedAt, scroll: false) }
+        follow(scrolling.row(id, isVisible: isVisible, in: model.filteredRows))
     }
 
     private func listScrolled() {
-        if let top = scrolling.days.listScrolled(in: model.filteredRows) {
-            model.show(day: top.startedAt, scroll: false)
-        }
+        follow(scrolling.listScrolled(in: model.filteredRows))
+    }
+
+    private func follow(_ top: HistoryRow?) {
+        if let top { model.show(day: top.startedAt, scroll: false) }
     }
 
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
-        scrolling.days.headerScrolled()
+        scrolling.headerScrolled()
         // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true
@@ -220,12 +189,9 @@ struct HistoryView: View {
             switch request {
             case .day(let day):
                 // ADR 0011 D162
-                if day == model.sections.first?.day {
-                    if let first = model.sections.first?.rows.first {
-                        proxy.scrollTo(HistoryEntry.take(first).id, anchor: .top)
-                    } else {
-                        proxy.scrollTo(Self.top(of: day), anchor: .top)
-                    }
+                if let newest = model.sections.first, newest.day == day {
+                    let top = newest.rows.first?.id.uuidString ?? Self.top(of: day)
+                    proxy.scrollTo(top, anchor: .top)
                 } else {
                     proxy.scrollTo(day, anchor: .top)
                 }
@@ -297,10 +263,5 @@ struct HistoryView: View {
         let ids: Set<HistoryRow.ID>
 
         var id: Self { self }
-    }
-
-    // ADR 0011 D166
-    private final class Scrolling {
-        var days = DayTracker()
     }
 }

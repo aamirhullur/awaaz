@@ -77,10 +77,10 @@ import os
     @Test func anEditIsListedAtOnce() throws {
         try withModel { model, _ in
             model.filter = .words
-            model.addWord("Tidefield")
+            model.apply([.addWord("Tidefield")])
             #expect(model.shownReplacements.map(\.heard) == ["GRDB", "Tidefield"])
             #expect(model.filterCounts[.words] == 2)
-            model.removeLearned(spoken: "post grass")
+            model.apply([.removeLearned(spoken: "post grass")])
             #expect(model.learnedCount == 0)
             #expect(model.tabCounts[.neverLearn] == 1)
             #expect(model.shownNeverLearn.map(\.heard) == ["post grass"])

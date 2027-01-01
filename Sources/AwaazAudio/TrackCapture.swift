@@ -5,6 +5,16 @@ final class TrackCapture<Target: Equatable & Sendable>: Sendable {
     private struct Running {
         let feed: SourceSwitch<Target>
         let follow: Task<Void, Never>
+
+        func stopFollowing() {
+            feed.stopFollowing()
+            follow.cancel()
+        }
+
+        func end() async {
+            await follow.value
+            await feed.end()
+        }
     }
 
     private enum Phase {
@@ -23,18 +33,10 @@ final class TrackCapture<Target: Equatable & Sendable>: Sendable {
     }
 
     deinit {
-        let run = state.withLock { phase -> Running? in
-            guard case .active(let run) = phase else { return nil }
-            return run
-        }
-        if let run {
-            run.feed.stopFollowing()
-            run.follow.cancel()
-            Task {
-                await run.follow.value
-                await run.feed.end()
-            }
-        }
+        let phase = state.withLock { $0 }
+        guard case .active(let run) = phase else { return }
+        run.stopFollowing()
+        Task { await run.end() }
     }
 
     // ADR 0003 D189
@@ -109,11 +111,9 @@ final class TrackCapture<Target: Equatable & Sendable>: Sendable {
         state.withLock { phase in
             switch phase {
             case .active(let run) where feed == nil || feed === run.feed:
-                run.feed.stopFollowing()
-                run.follow.cancel()
+                run.stopFollowing()
                 let stopped = Task { [self] in
-                    await run.follow.value
-                    await run.feed.end()
+                    await run.end()
                     Log.audio.notice("\(self.name, privacy: .public) track stopped")
                     state.withLock { $0 = .idle }
                 }

@@ -21,17 +21,16 @@ public struct LineMerger: Sendable {
 
     /// Takes one heard line, with whether the call played on the Mac's speakers when it was said, and returns the lines now settled in start order; on speakers a You line waits until `callHeard(through:)` passes it.
     public mutating func add(_ line: HeardLine, onSpeakers: Bool) -> [HeardLine] {
-        switch line.track {
-        case .call:
-            calls.append(line)
-            let newest = calls.map(\.end).max() ?? line.end
-            calls.removeAll { $0.end < newest - Self.kept }
-            return ([line] + settle()).sorted(by: Self.order)
-        case .you:
-            guard onSpeakers else { return ([line] + settle()).sorted(by: Self.order) }
+        if line.track == .you, onSpeakers {
             held.append(line)
             return settle()
         }
+        if line.track == .call {
+            calls.append(line)
+            let newest = calls.map(\.end).max() ?? line.end
+            calls.removeAll { $0.end < newest - Self.kept }
+        }
+        return ([line] + settle()).sorted(by: Self.order)
     }
 
     /// Notes that every call line starting before `seconds` has been added, and returns the You lines that settles, in start order.
@@ -46,10 +45,10 @@ public struct LineMerger: Sendable {
         return settle()
     }
 
-    /// Whether the You line `line` is the echo of the call lines `calls`: most of its words are the call's own, said in the same span, and it was quieter.
-    public static func isEcho(_ line: HeardLine, of calls: [HeardLine]) -> Bool {
-        guard line.track == .you else { return false }
-        let near = calls.filter { $0.track == .call && overlaps($0, line) }
+    private static func isEcho(_ line: HeardLine, of calls: [HeardLine]) -> Bool {
+        let near = calls.filter {
+            $0.start < line.end + slack && $0.end > line.start - slack
+        }
         guard let loudest = near.map(\.level).max(), line.level < loudest else { return false }
         return share(of: line, saidIn: near) >= echoOverlap
     }
@@ -58,7 +57,7 @@ public struct LineMerger: Sendable {
         let from = line.start - slack
         let to = line.end + slack
         var said: [String: Int] = [:]
-        for word in calls.filter({ overlaps($0, line) }).flatMap(\.words)
+        for word in calls.flatMap(\.words)
         where word.end >= from && word.start <= to {
             for key in keys(of: word.text) {
                 said[key, default: 0] += 1
@@ -76,10 +75,6 @@ public struct LineMerger: Sendable {
 
     static func keys(of word: String) -> [String] {
         word.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
-    }
-
-    private static func overlaps(_ call: HeardLine, _ line: HeardLine) -> Bool {
-        call.start < line.end + slack && call.end > line.start - slack
     }
 
     private static func order(_ first: HeardLine, _ second: HeardLine) -> Bool {
