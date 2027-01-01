@@ -7,54 +7,47 @@ import Observation
 // ADR 0004 D9
 @Observable
 final class HotkeyRecorderModel {
-    private(set) var isRecording = false
-    private(set) var problem: String?
-    var held: Set<Hotkey.ModifierKey> {
-        capture.held
+    private struct Recording {
+        let appState: AppState
+        let resumesHotkey: Bool
+        let monitor: Any?
+        // ADR 0004 D10
+        let resigned: Notices
     }
 
+    private(set) var problem: String?
+    private var recording: Recording?
     private var capture = HotkeyCapture()
-    @ObservationIgnored private var monitor: Any?
-    // ADR 0004 D10
-    @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private weak var appState: AppState?
-    @ObservationIgnored private var resumesHotkey = false
+
+    var isRecording: Bool { recording != nil }
+    var held: Set<Hotkey.ModifierKey> { capture.held }
 
     func toggle(in appState: AppState) {
-        isRecording ? stop() : start(in: appState)
-    }
-
-    func start(in appState: AppState) {
-        guard !isRecording else { return }
-        self.appState = appState
+        guard recording == nil else { return stop() }
         capture = HotkeyCapture()
         problem = nil
-        isRecording = true
-        resumesHotkey = appState.coordinator.isHotkeyActive
+        let resumesHotkey = appState.coordinator.isHotkeyActive
         appState.coordinator.stopHotkey()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) {
-            [weak self] event in
-            guard let self else { return event }
-            handle(event)
-            return nil
-        }
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stop() }
-        }
+        let resigned = Notices(queue: .main)
+        resigned.hear(NSApplication.didResignActiveNotification) { [weak self] in self?.stop() }
+        recording = Recording(
+            appState: appState, resumesHotkey: resumesHotkey,
+            monitor: NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) {
+                [weak self] event in
+                guard let self else { return event }
+                handle(event)
+                return nil
+            },
+            resigned: resigned)
     }
 
     func stop() {
-        guard isRecording else { return }
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-        resignObserver = nil
-        isRecording = false
+        guard let recording else { return }
+        self.recording = nil
         capture = HotkeyCapture()
-        if resumesHotkey { appState?.coordinator.startHotkey() }
-        resumesHotkey = false
+        if let monitor = recording.monitor { NSEvent.removeMonitor(monitor) }
+        recording.resigned.stop()
+        if recording.resumesHotkey { recording.appState.coordinator.startHotkey() }
     }
 
     private func handle(_ event: NSEvent) {
@@ -82,12 +75,9 @@ final class HotkeyRecorderModel {
         case .rejected(let reason):
             problem = reason
         case .recorded(let hotkey):
-            if let reason = Self.conflict(of: hotkey) {
-                problem = reason
-                return
-            }
-            problem = nil
-            appState?.settings.hotkey = hotkey
+            problem = Self.conflict(of: hotkey)
+            guard problem == nil else { return }
+            recording?.appState.settings.hotkey = hotkey
             stop()
         }
     }
@@ -98,14 +88,9 @@ final class HotkeyRecorderModel {
             (.rawMode, "Raw mode"), (.undoLastTake, "Undo last take"),
             (.copyLastTake, "Copy last take"), (.markMeeting, "Mark"),
         ]
-        if let (_, title) = own.first(where: {
-            KeyboardShortcuts.getShortcut(for: $0.0) == shortcut
-        }) {
+        for (name, title) in own where KeyboardShortcuts.getShortcut(for: name) == shortcut {
             return "\(hotkey.name) is already the \(title) shortcut."
         }
-        if shortcut.isTakenBySystem {
-            return "macOS already uses \(hotkey.name)."
-        }
-        return nil
+        return shortcut.isTakenBySystem ? "macOS already uses \(hotkey.name)." : nil
     }
 }

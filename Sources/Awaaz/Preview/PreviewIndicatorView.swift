@@ -28,12 +28,22 @@ struct PreviewIndicatorView: View {
     }
 
     private func symbol(_ name: String, _ primary: Color, _ secondary: Color) -> some View {
+        PreviewSymbol(name: name, primary: primary, secondary: secondary)
+            .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
+    }
+}
+
+struct PreviewSymbol: View {
+    let name: String
+    let primary: Color
+    let secondary: Color
+
+    var body: some View {
         Image(systemName: name)
             .symbolRenderingMode(.palette)
             .foregroundStyle(primary, secondary)
             .font(.system(size: Brand.Panel.indicatorSymbolSize))
             .frame(width: Brand.Panel.indicatorSymbolSize, height: Brand.Panel.indicatorSymbolSize)
-            .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
     }
 }
 

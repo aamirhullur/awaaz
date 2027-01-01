@@ -15,6 +15,7 @@ nonisolated final class HangWatchdog: Sendable {
     static let interval: Duration = .milliseconds(500)
     static let busyShare = 0.5
     static let busyWindow: Duration = .seconds(60)
+    static let busyQuiet: Duration = .seconds(3600)
     static let hitchLimit: Duration = .milliseconds(250)
     // ADR 0012 D18
     static let hitchQuiet: Duration = .seconds(5)
@@ -35,7 +36,7 @@ nonisolated final class HangWatchdog: Sendable {
         var started = false
         var stopped = false
         var answered = DispatchTime.now()
-        var lastBusyReport: DispatchTime?
+        var busy = Quiet(every: busyQuiet)
         var hitches = Quiet(every: hitchQuiet)
         var memory = MemoryWatch()
         var excusedWake: UInt64?
@@ -97,7 +98,7 @@ nonisolated final class HangWatchdog: Sendable {
             time.pause(every)
             let answered = state.withLock { $0.answered }
             let silent = Self.silentNanoseconds(since: answered, now: time.now())
-            if silent > UInt64(limit.seconds * 1e9) {
+            if silent > limit.nanoseconds {
                 let now = time.now()
                 let excused = state.withLock { $0.excusedWake }
                 if let wake = Self.wakeToExcuse(
@@ -163,11 +164,7 @@ nonisolated final class HangWatchdog: Sendable {
     private func restartAfterStall(silentFor seconds: Double) {
         logger.fault(
             "main thread silent for \(seconds, format: .fixed(precision: 1)) s, restarting")
-        if let file = Self.diagnosticFile(named: "freeze") {
-            Self.sample(into: file)
-            logger.fault(
-                "freeze sample written to \(file.path(percentEncoded: false), privacy: .public)")
-        }
+        writeReport(.stall)
         let bundle = Bundle.main.bundleURL.path(percentEncoded: false)
         let relaunch = Process()
         relaunch.executableURL = URL(filePath: "/bin/sh")
@@ -186,24 +183,10 @@ nonisolated final class HangWatchdog: Sendable {
     }
 
     private func reportBusy(share: Double) {
-        let report = state.withLock { state -> Bool in
-            let now = DispatchTime.now()
-            if let last = state.lastBusyReport,
-                now.uptimeNanoseconds - last.uptimeNanoseconds < 3_600_000_000_000
-            {
-                return false
-            }
-            state.lastBusyReport = now
-            return true
-        }
-        guard report else { return }
-        logger.fault(
-            "used \(Int(share * 100)) percent of a core for a minute")
-        if let file = Self.diagnosticFile(named: "busy") {
-            Self.sample(into: file)
-            logger.fault(
-                "busy sample written to \(file.path(percentEncoded: false), privacy: .public)")
-        }
+        let isDue = state.withLock { $0.busy.allows(at: DispatchTime.now().uptimeNanoseconds) }
+        guard isDue else { return }
+        logger.fault("used \(Int(share * 100)) percent of a core for a minute")
+        writeReport(.busy)
     }
 
     private func report(_ verdict: MemoryWatch.Verdict, footprint: UInt64) {
@@ -216,12 +199,7 @@ nonisolated final class HangWatchdog: Sendable {
         case .overCeiling:
             logger.fault(
                 "memory footprint \(megabytes) MB, over the \(Self.memoryCeiling >> 20) MB ceiling")
-            if let file = Self.diagnosticFile(named: "memory") {
-                Self.run("/usr/bin/footprint", ["\(getpid())"], into: file)
-                logger.fault(
-                    "memory report written to \(file.path(percentEncoded: false), privacy: .public)"
-                )
-            }
+            writeReport(.memory)
         }
     }
 
@@ -236,22 +214,45 @@ nonisolated final class HangWatchdog: Sendable {
         return result == 0 ? info.ri_phys_footprint : nil
     }
 
-    private static func run(_ tool: String, _ arguments: [String], into file: URL) {
-        guard
-            FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil),
-            let handle = try? FileHandle(forWritingTo: file)
-        else { return }
-        defer { try? handle.close() }
+    nonisolated private enum Report: String {
+        case stall = "freeze"
+        case busy
+        case memory
+    }
+
+    private func writeReport(_ report: Report) {
+        guard let file = Self.diagnosticFile(for: report) else { return }
+        let path = file.path(percentEncoded: false)
+        let kind: String
+        switch report {
+        case .stall, .busy:
+            kind = "sample"
+            // ADR 0012 D26
+            Self.run("/usr/bin/sample", ["\(getpid())", "1", "-file", path], to: .nullDevice)
+        case .memory:
+            kind = "report"
+            guard FileManager.default.createFile(atPath: path, contents: nil),
+                let handle = try? FileHandle(forWritingTo: file)
+            else { break }
+            Self.run("/usr/bin/footprint", ["\(getpid())"], to: handle)
+            try? handle.close()
+        }
+        logger.fault(
+            "\(report.rawValue, privacy: .public) \(kind, privacy: .public) written to \(path, privacy: .public)"
+        )
+    }
+
+    private static func run(_ tool: String, _ arguments: [String], to output: FileHandle) {
         let process = Process()
         process.executableURL = URL(filePath: tool)
         process.arguments = arguments
-        process.standardOutput = handle
-        process.standardError = handle
+        process.standardOutput = output
+        process.standardError = output
         guard (try? process.run()) != nil else { return }
         process.waitUntilExit()
     }
 
-    private static func diagnosticFile(named kind: String) -> URL? {
+    private static func diagnosticFile(for report: Report) -> URL? {
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Awaaz"
         let folder = URL.libraryDirectory.appending(path: "Logs").appending(path: name)
         guard
@@ -259,20 +260,7 @@ nonisolated final class HangWatchdog: Sendable {
                 at: folder, withIntermediateDirectories: true)) != nil
         else { return nil }
         let stamp = Date.now.formatted(.iso8601).replacing(":", with: "-")
-        return folder.appending(path: "\(kind)-\(stamp).txt")
-    }
-
-    // ADR 0012 D26
-    private static func sample(into file: URL) {
-        let sampler = Process()
-        sampler.executableURL = URL(filePath: "/usr/bin/sample")
-        sampler.arguments = [
-            "\(getpid())", "1", "-file", file.path(percentEncoded: false),
-        ]
-        sampler.standardOutput = FileHandle.nullDevice
-        sampler.standardError = FileHandle.nullDevice
-        guard (try? sampler.run()) != nil else { return }
-        sampler.waitUntilExit()
+        return folder.appending(path: "\(report.rawValue)-\(stamp).txt")
     }
 }
 
@@ -280,9 +268,11 @@ nonisolated private struct CPUSampler {
     private var readings: [(uptime: UInt64, cpu: UInt64)] = []
 
     mutating func share(over window: Duration) -> Double? {
-        let now = (DispatchTime.now().uptimeNanoseconds, Self.cpuNanoseconds())
+        let now = (
+            DispatchTime.now().uptimeNanoseconds, clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        )
         readings.append(now)
-        let span = UInt64(window.seconds * 1e9)
+        let span = window.nanoseconds
         while let first = readings.first, now.0 - first.uptime > span {
             readings.removeFirst()
         }
@@ -291,21 +281,9 @@ nonisolated private struct CPUSampler {
         }
         return Double(now.1 - oldest.cpu) / Double(now.0 - oldest.uptime)
     }
-
-    private static func cpuNanoseconds() -> UInt64 {
-        var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
-        let user =
-            UInt64(usage.ru_utime.tv_sec) * 1_000_000_000
-            + UInt64(usage.ru_utime.tv_usec) * 1_000
-        let system =
-            UInt64(usage.ru_stime.tv_sec) * 1_000_000_000
-            + UInt64(usage.ru_stime.tv_usec) * 1_000
-        return user + system
-    }
 }
 
-nonisolated struct Quiet: Equatable {
+nonisolated struct Quiet {
     let every: Duration
     private var last: UInt64?
 
@@ -320,17 +298,16 @@ nonisolated struct Quiet: Equatable {
     }
 }
 
-nonisolated struct MemoryWatch: Equatable {
+nonisolated struct MemoryWatch {
     enum Verdict: Equatable {
         case quiet, log, overCeiling
     }
 
-    var ceiling = HangWatchdog.memoryCeiling
     private var logs = Quiet(every: HangWatchdog.memoryLogEvery)
     private var reports = Quiet(every: HangWatchdog.memoryQuiet)
 
     mutating func check(footprint: UInt64, at now: UInt64) -> Verdict {
-        if footprint > ceiling {
+        if footprint > HangWatchdog.memoryCeiling {
             return reports.allows(at: now) ? .overCeiling : .quiet
         }
         return logs.allows(at: now) ? .log : .quiet

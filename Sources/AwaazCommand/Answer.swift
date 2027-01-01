@@ -2,7 +2,7 @@ import AwaazCore
 import AwaazRemote
 import Foundation
 
-struct Answer {
+enum Answer {
     struct Shown: Encodable {
         let meeting: MeetingInfo
         let lines: [MeetingLine]
@@ -18,24 +18,6 @@ struct Answer {
         }
     }
 
-    private(set) var meetings: [MeetingInfo] = []
-    private(set) var lines: [MeetingLine] = []
-
-    mutating func append(_ event: Event) {
-        switch event {
-        case .meeting(let meeting): meetings.append(meeting)
-        case .meetingLine(let line): lines.append(line)
-        default: break
-        }
-    }
-
-    static func json(_ value: some Encodable) -> [UInt8] {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(value) else { return [] }
-        return Array(data)
-    }
-
     static func jsonLine(_ json: [UInt8]) -> [UInt8] {
         let body = json.last == UInt8(ascii: "\n") ? json.dropLast() : json[...]
         return Array(escaped(String(decoding: body, as: UTF8.self)).utf8) + [UInt8(ascii: "\n")]
@@ -46,10 +28,7 @@ struct Answer {
         var shown = ""
         for scalar in json.unicodeScalars {
             if Printable.hides(scalar) {
-                for unit in String(scalar).utf16 {
-                    let hex = String(unit, radix: 16, uppercase: true)
-                    shown += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
-                }
+                for unit in String(scalar).utf16 { shown += String(format: "\\u%04X", unit) }
             } else {
                 shown.unicodeScalars.append(scalar)
             }

@@ -6,7 +6,6 @@ public enum TakeFailure: Sendable, Equatable, Error {
     case recognitionFailed(String)
     /// No editable field was focused when it was time to paste.
     case noEditableTarget
-    /// History could not be written.
     case storeFailed(String)
     /// The English model was still loading or compiling when the take began.
     case enginePreparing

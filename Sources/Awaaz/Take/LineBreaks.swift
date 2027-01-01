@@ -12,10 +12,8 @@ enum LineBreaks {
             AppProfileResolver(profiles: [.terminal]).profile(for: bundleID).allowsLists,
             terminalClasses.isDisjoint(with: classNames)
         else { return false }
-        return !classNames.isEmpty || !isCodeEditor(bundleID)
-    }
-
-    private static func isCodeEditor(_ bundleID: String) -> Bool {
-        BoxesModel.codeEditors.contains(bundleID) || bundleID.hasPrefix("com.jetbrains.")
+        return !classNames.isEmpty
+            || !(BoxesModel.codeEditors.contains(bundleID)
+                || bundleID.hasPrefix("com.jetbrains."))
     }
 }

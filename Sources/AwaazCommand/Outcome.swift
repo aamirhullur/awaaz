@@ -59,29 +59,26 @@ enum Outcome: Int32 {
     static let takenBack =
         "A take or the end of a meeting in Awaaz needed the recognizer, so the request stopped; try again when it ends."
 
-    static func message(_ rejection: Rejection) -> String {
+    static let outsideApp = "awaaz is not inside Awaaz.app; pass --socket <path>."
+
+    static func message(_ rejection: Rejection, ofRead isRead: Bool) -> String {
         switch rejection {
         case .newerProtocol: "This awaaz command is newer than the running app; update Awaaz."
+        case .unreadableLine where isRead:
+            "The running Awaaz is older than this awaaz command; update Awaaz."
         case .unreadableLine, .lineTooLong, .noFile:
             "Awaaz and this awaaz command do not understand each other."
         }
     }
 
     static func message(reading rejection: Rejection) -> String {
-        switch rejection {
-        case .newerProtocol:
-            "This awaaz command is older than the running app; use the awaaz inside Awaaz.app."
-        case .unreadableLine, .lineTooLong, .noFile:
-            "Awaaz and this awaaz command do not understand each other."
-        }
+        rejection == .newerProtocol
+            ? "This awaaz command is older than the running app; use the awaaz inside Awaaz.app."
+            : message(rejection, ofRead: false)
     }
 
-    static let olderApp = "The running Awaaz is older than this awaaz command; update Awaaz."
-
-    static func message(refusingRead rejection: Rejection) -> String {
-        switch rejection {
-        case .unreadableLine: olderApp
-        default: message(rejection)
-        }
+    func saying(_ message: String) -> Outcome {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        return self
     }
 }

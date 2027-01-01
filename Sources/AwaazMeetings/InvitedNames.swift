@@ -30,10 +30,7 @@ struct InvitedNames: Sendable {
 
     init(_ invites: InviteList, named: [UUID: String], dictionary: [Replacement]) {
         let rules = dictionary.map {
-            (
-                spoken: Self.parts(of: $0.spoken).flatMap(\.self),
-                written: Self.parts(of: $0.written).flatMap(\.self)
-            )
+            (spoken: Self.whole($0.spoken), written: Self.whole($0.written))
         }
         var forms: [Form: [Int]] = [:]
         for (index, person) in invites.people.enumerated() {
@@ -113,19 +110,16 @@ struct InvitedNames: Sendable {
         var found: [Found] = []
         var start = 0
         while start < keys.count {
-            var size = min(longest, keys.count - start)
-            while size > 0 {
-                let isBroken = (start..<start + size - 1).contains { sentence.words[$0].ends }
-                if !isBroken, hears(Array(keys[start..<start + size]), sentence.words[start]) {
-                    break
-                }
-                size -= 1
+            let from = start
+            let stops = stride(from: min(from + longest, keys.count), to: from, by: -1)
+            let stop = stops.first { stop in
+                !sentence.words[from..<stop - 1].contains(where: \.ends)
+                    && hears(Array(keys[from..<stop]), sentence.words[from])
             }
-            if size > 0 {
-                let stop = start + size
-                found.append(Found(start: start, stop: stop, form: Array(keys[start..<stop])))
+            if let stop {
+                found.append(Found(start: from, stop: stop, form: Array(keys[from..<stop])))
             }
-            start += max(size, 1)
+            start = stop ?? from + 1
         }
         return found
     }

@@ -71,9 +71,7 @@ public struct TakeRecorder {
     }
 
     private mutating func write(_ buffer: AVAudioPCMBuffer) throws(RecordingError) {
-        guard handle.isOpen else {
-            throw .finished(url)
-        }
+        guard handle.isOpen else { throw .finished(url) }
         guard buffer.frameLength > 0 else { return }
         let status = ExtAudioFileWrite(handle.file, buffer.frameLength, buffer.audioBufferList)
         guard status == noErr else {
@@ -85,6 +83,7 @@ public struct TakeRecorder {
     // ADR 0003 D118
     private final class Handle {
         let file: ExtAudioFileRef
+        private let url: URL
         private(set) var isOpen = true
 
         init(url: URL, client: AVAudioFormat) throws(RecordingError) {
@@ -102,12 +101,8 @@ public struct TakeRecorder {
                 throw .cannotCreate(url, "ExtAudioFileCreateWithURL \(status)")
             }
             file = created
-            do {
-                try configure(client: client)
-            } catch {
-                ExtAudioFileDispose(file)
-                throw .cannotCreate(url, error.description)
-            }
+            self.url = url
+            try configure(client: client)
         }
 
         deinit {
@@ -120,63 +115,49 @@ public struct TakeRecorder {
             ExtAudioFileDispose(file)
         }
 
-        private func configure(client: AVAudioFormat) throws(Failure) {
-            var clientFormat = client.streamDescription.pointee
+        private func configure(client: AVAudioFormat) throws(RecordingError) {
+            var format = client.streamDescription.pointee
+            let formatSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             try check(
                 ExtAudioFileSetProperty(
-                    file, kExtAudioFileProperty_ClientDataFormat,
-                    UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &clientFormat),
+                    file, kExtAudioFileProperty_ClientDataFormat, formatSize, &format),
                 "client format")
-            var converter: AudioConverterRef?
-            var converterSize = UInt32(MemoryLayout<AudioConverterRef?>.size)
-            try check(
-                ExtAudioFileGetProperty(
-                    file, kExtAudioFileProperty_AudioConverter, &converterSize, &converter),
-                "encoder")
-            guard let converter else { throw .missing("encoder") }
+            let encoder = try part(kExtAudioFileProperty_AudioConverter, "encoder")
             var bitRate = TakeRecorder.bitRate
             try check(
                 AudioConverterSetProperty(
-                    converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size),
+                    encoder, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size),
                     &bitRate),
                 "bit rate \(bitRate)")
             // ADR 0003 D119
             var config: UnsafeRawPointer?
+            let configSize = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
             try check(
                 ExtAudioFileSetProperty(
-                    file, kExtAudioFileProperty_ConverterConfig,
-                    UInt32(MemoryLayout<UnsafeRawPointer?>.size),
-                    &config),
+                    file, kExtAudioFileProperty_ConverterConfig, configSize, &config),
                 "encoder config")
-            var audioFile: AudioFileID?
-            var audioFileSize = UInt32(MemoryLayout<AudioFileID?>.size)
-            try check(
-                ExtAudioFileGetProperty(
-                    file, kExtAudioFileProperty_AudioFile, &audioFileSize, &audioFile),
-                "audio file")
-            guard let audioFile else { throw .missing("audio file") }
+            let audioFile = try part(kExtAudioFileProperty_AudioFile, "audio file")
             var reserved = TakeRecorder.reservedSeconds
             try check(
                 AudioFileSetProperty(
                     audioFile, kAudioFilePropertyReserveDuration,
-                    UInt32(MemoryLayout<Float64>.size),
-                    &reserved),
+                    UInt32(MemoryLayout<Float64>.size), &reserved),
                 "header reservation")
         }
 
-        private func check(_ status: OSStatus, _ step: String) throws(Failure) {
-            guard status == noErr else { throw .step(step, status) }
+        private func part(
+            _ id: ExtAudioFilePropertyID, _ step: String
+        ) throws(RecordingError) -> OpaquePointer {
+            var part: OpaquePointer?
+            var size = UInt32(MemoryLayout<OpaquePointer?>.size)
+            try check(ExtAudioFileGetProperty(file, id, &size, &part), step)
+            guard let part else { throw .cannotCreate(url, "no \(step)") }
+            return part
         }
 
-        enum Failure: Error, CustomStringConvertible {
-            case step(String, OSStatus)
-            case missing(String)
-
-            var description: String {
-                switch self {
-                case .step(let step, let status): "\(step) failed: \(status)"
-                case .missing(let what): "no \(what)"
-                }
+        private func check(_ status: OSStatus, _ step: String) throws(RecordingError) {
+            guard status == noErr else {
+                throw .cannotCreate(url, "\(step) failed: \(status)")
             }
         }
     }

@@ -31,12 +31,7 @@ struct Drive {
             guard runsLeft > 0 else { throw Stop() }
             runsLeft -= 1
             for offset in ready.run {
-                var window = [Float](repeating: 0, count: feed.window)
-                try window.withUnsafeMutableBufferPointer { destination in
-                    let base = try #require(destination.baseAddress)
-                    try feed.audio.copySamples(into: base, offset: offset, count: feed.window)
-                }
-                read[offset] = window
+                read[offset] = try feed.audio.window(at: offset, count: feed.window)
             }
             run += ready.run
         }
@@ -232,18 +227,8 @@ struct Drive {
 
     @Test func theKeptAudioCopiesOnlyWhatItHolds() throws {
         let audio = FeedAudio(start: 4, samples: [1, 2, 3])
-        #expect(audio.sampleCount == 7)
-        var window = [Float](repeating: 9, count: 5)
-        try window.withUnsafeMutableBufferPointer { destination in
-            let base = try #require(destination.baseAddress)
-            try audio.copySamples(into: base, offset: 5, count: 5)
-        }
-        #expect(window == [2, 3, 9, 9, 9])
-        #expect(throws: OfflineDiarizationError.self) {
-            try window.withUnsafeMutableBufferPointer { destination in
-                let base = try #require(destination.baseAddress)
-                try audio.copySamples(into: base, offset: 3, count: 2)
-            }
-        }
+        let window = try audio.window(at: 5, count: 5)
+        #expect(window == [2, 3, 0, 0, 0])
+        #expect(throws: OfflineDiarizationError.self) { try audio.window(at: 3, count: 2) }
     }
 }

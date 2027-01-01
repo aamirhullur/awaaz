@@ -118,18 +118,6 @@ final class DropCard {
         }
     }
 
-    func vanish() {
-        goes()
-        hold.cancel()
-        leaving?.vanish()
-        leaving = nil
-        window?.vanish()
-        window = nil
-        lit(false)
-        up(false)
-        freed()
-    }
-
     private func goes() {
         let gone = gone
         self.gone = {}

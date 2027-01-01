@@ -28,19 +28,6 @@ final class FrontCallApp {
         let pid: pid_t
         let bundleID: String
         let name: String
-
-        init(pid: pid_t, bundleID: String, name: String) {
-            self.pid = pid
-            self.bundleID = bundleID
-            self.name = name
-        }
-
-        init?(_ app: NSRunningApplication) {
-            guard let bundleID = app.bundleIdentifier else { return nil }
-            self.init(
-                pid: app.processIdentifier, bundleID: bundleID,
-                name: app.localizedName ?? bundleID)
-        }
     }
 
     struct Parts {
@@ -63,7 +50,7 @@ final class FrontCallApp {
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var following: pid_t?
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var notices: Notices?
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     init(parts: Parts = Parts()) {
@@ -73,65 +60,44 @@ final class FrontCallApp {
     isolated deinit { stop() }
 
     func follow() {
-        guard observers.isEmpty else { return }
+        guard notices == nil else { return }
         if let front = parts.front() { activated(front) }
-        let noticed: @Sendable (Notification) -> Void = { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let quit = note.name == NSWorkspace.didTerminateApplicationNotification
-            MainActor.assumeIsolated {
-                guard let app else { return }
-                self?.noticed(app, quit: quit)
-            }
-        }
-        observers = [
-            NSWorkspace.didActivateApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ].map { name in
-            parts.workspace.addObserver(forName: name, object: nil, queue: .main, using: noticed)
-        }
-    }
-
-    private func noticed(_ app: NSRunningApplication, quit: Bool) {
-        guard let front = parts.read(app) else { return }
-        if quit {
-            self.quit(front)
-        } else {
+        let notices = Notices(in: parts.workspace, queue: .main)
+        notices.hearApp(NSWorkspace.didActivateApplicationNotification) { [weak self] app in
+            guard let self, let front = parts.read(app) else { return }
             activated(front)
         }
+        notices.hearApp(NSWorkspace.didTerminateApplicationNotification) { [weak self] app in
+            guard let self, let front = parts.read(app) else { return }
+            quit(front)
+        }
+        self.notices = notices
     }
 
     func stop() {
-        for observer in observers { parts.workspace.removeObserver(observer) }
-        observers = []
+        notices?.stop()
         reading?.cancel()
-        reading = nil
     }
 
     func quit(_ front: Front) {
         guard following == front.pid else { return }
         following = nil
         reading?.cancel()
-        reading = nil
         app = nil
     }
 
     func activated(_ front: Front) {
         guard !AppFlavor.isAwaaz(front.bundleID) else { return }
         reading?.cancel()
-        reading = nil
         following = front.pid
+        self.app = nil
+        guard !CallApp.neverCallIDs.contains(front.bundleID.lowercased()) else { return }
         let app = CallApp(bundleID: front.bundleID, name: front.name)
-        guard !CallApp.neverCallIDs.contains(front.bundleID.lowercased()) else {
-            self.app = nil
-            return
-        }
         if CallApps.service(ofApp: front.bundleID) != nil || Browsers.contains(front.bundleID) {
             self.app = app
             return
         }
-        self.app = nil
-        let isBrowser = parts.isBrowser
-        reading = Task { [weak self] in
+        reading = Task { [weak self, isBrowser = parts.isBrowser] in
             let browser = await isBrowser(front.bundleID, front.pid)
             guard !Task.isCancelled, browser else { return }
             self?.app = app
@@ -140,5 +106,13 @@ final class FrontCallApp {
 
     func settled() async {
         await reading?.value
+    }
+}
+
+extension FrontCallApp.Front {
+    init?(_ app: NSRunningApplication) {
+        guard let bundleID = app.bundleIdentifier else { return nil }
+        self.init(
+            pid: app.processIdentifier, bundleID: bundleID, name: app.localizedName ?? bundleID)
     }
 }

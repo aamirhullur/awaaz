@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct TodaySummaryTests {
     let calendar: Calendar = {
@@ -258,7 +258,8 @@ import Testing
             row("a", at: at(15)), row("b", at: at(9)), row("c", at: at(15, 30)),
             row("d", at: at(9, 10)),
         ]
-        #expect(TodaySummary.busiestHour(of: rows, calendar: calendar) == 9)
+        let listed = TakeStats(of: rows, calendar: calendar).takesByHour
+        #expect(TodaySummary.busiestHour(byHour: listed) == 9)
         var counts = Array(repeating: 0, count: 24)
         counts[15] = 2
         counts[9] = 2

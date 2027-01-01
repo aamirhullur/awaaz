@@ -15,20 +15,15 @@ import Testing
     static func window(
         at offset: Double, _ voices: [(embedding: [Float], frames: Range<Int>)]
     ) -> WindowAnalysis {
-        let weights = (0..<4).map { frame in
-            (0..<3).map { speaker -> Float in
-                speaker < voices.count && voices[speaker].frames.contains(frame) ? 1 : 0
+        let mask = (0..<4).map { frame in
+            voices.indices.reduce(UInt8(0)) { bits, speaker in
+                voices[speaker].frames.contains(frame) ? bits | 1 << speaker : bits
             }
         }
         return WindowAnalysis(
-            SegmentationOutput(
-                logProbs: [], speakerWeights: [weights], numChunks: 1, numFrames: 4,
-                numSpeakers: 3, chunkOffsets: [offset], frameDuration: 0.5),
-            voices.enumerated().map { speaker, voice in
-                TimedEmbedding(
-                    chunkIndex: 0, speakerIndex: speaker, startFrame: voice.frames.lowerBound,
-                    endFrame: voice.frames.upperBound, frameWeights: [], startTime: 0, endTime: 0,
-                    embedding256: voice.embedding, rho128: [])
+            offset: offset, frameDuration: 0.5, mask: mask,
+            voices: voices.enumerated().map { speaker, voice in
+                WindowAnalysis.Voice(speaker: speaker, embedding: voice.embedding, rho: [])
             })
     }
 

@@ -7,10 +7,7 @@ struct DictionaryHeader: View {
     let add: () -> Void
 
     var body: some View {
-        DictionaryHeaderLayout(
-            fullSearch: Brand.Window.searchFieldWidth,
-            narrowSearch: Brand.Window.searchFieldNarrowWidth
-        ) {
+        SearchHeaderLayout(fullSearch: Brand.Window.searchFieldWidth) {
             title
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 filterMenu
@@ -24,31 +21,22 @@ struct DictionaryHeader: View {
     }
 
     private var title: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Page.dictionary.title)
-                .font(Brand.PageHeader.title)
-                .tracking(Brand.PageHeader.titleTracking)
-                .foregroundStyle(Brand.Color.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount.formatted()) words")
-                .font(Brand.PageHeader.subtitle)
-                .monospacedDigit()
-                .foregroundStyle(Brand.Color.textSecondary)
-                .lineLimit(1)
-                .padding(.top, Brand.PageHeader.subtitleGap)
-                .accessibilityIdentifier("page.subtitle")
-        }
+        PageTitle(
+            title: Text(Page.dictionary.title),
+            subtitle: Text(
+                model.wordCount == 1 ? "1 word" : "\(model.wordCount.formatted()) words")
+        )
         .fixedSize()
     }
 
     private var filterMenu: some View {
         let inForce = model.tab.showsReplacements ? model.filter : .all
-        return DictionaryChoiceMenu(
+        return ChoiceMenu(
             label: "Show", title: inForce.title, identifier: "dictionary.filter",
             choices: DictionaryFilter.allCases.map { filter in
                 .init(
                     title: filter.menuTitle(count: model.filterCounts[filter] ?? 0),
-                    key: filter.accessibilityKey, isOn: filter == inForce,
+                    identifier: "dictionary.filter.\(filter.rawValue)", isOn: filter == inForce,
                     isSetApart: filter == .unused
                 ) { [model] in
                     model.filter = filter
@@ -61,10 +49,13 @@ struct DictionaryHeader: View {
 
     private var sortMenu: some View {
         let inForce = model.tab.sort(for: model.sort)
-        return DictionaryChoiceMenu(
+        return ChoiceMenu(
             label: "Sort", title: inForce.title, identifier: "dictionary.sort",
             choices: model.tab.sorts.map { sort in
-                .init(title: sort.title, key: sort.rawValue, isOn: sort == inForce) {
+                .init(
+                    title: sort.title, identifier: "dictionary.sort.\(sort.rawValue)",
+                    isOn: sort == inForce
+                ) {
                     [model, defaults] in
                     model.sort = sort
                     sort.save(to: defaults)

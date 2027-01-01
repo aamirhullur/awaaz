@@ -160,3 +160,7 @@ enum TalkWords {
         }
     }
 }
+
+extension Set<String> {
+    func has(_ word: String?) -> Bool { word.map { contains($0) } == true }
+}

@@ -1,5 +1,20 @@
 import Foundation
 
+nonisolated struct PreviewMotions {
+    let firm: Brand.Motion.WordMotion
+    let arrive: Brand.Motion.WordMotion
+    let settleOut: Brand.Motion.WordMotion
+    let settleIn: Brand.Motion.WordMotion
+
+    init(reduceMotion: Bool) {
+        typealias Reduced = Brand.Motion.Reduced
+        firm = reduceMotion ? Reduced.textFirm : Brand.Motion.textFirm
+        arrive = reduceMotion ? Reduced.textArrive : Brand.Motion.textArrive
+        settleOut = reduceMotion ? Reduced.textSettleOut : Brand.Motion.textSettleOut
+        settleIn = reduceMotion ? Reduced.textSettleIn : Brand.Motion.textSettleIn
+    }
+}
+
 // ADR 0011 D276
 nonisolated struct PreviewText: Equatable {
     // ADR 0011 D277
@@ -125,17 +140,14 @@ nonisolated struct PreviewText: Equatable {
         _ target: [String], at now: Date, in arrival: Brand.Motion.WordMotion
     ) {
         var previous = words.last?.appearStart ?? .distantPast
+        words = Array(words.prefix(target.count))
         for (index, text) in target.enumerated() {
             if words.indices.contains(index) {
                 words[index].text = text
                 continue
             }
-            let start = max(now, leavingEnds, previous.addingTimeInterval(arrival.stagger))
-            words.append(Word(text: text, isVolatile: false, appearStart: start))
-            previous = start
-        }
-        if words.count > target.count {
-            words.removeLast(words.count - target.count)
+            previous = max(now, leavingEnds, previous.addingTimeInterval(arrival.stagger))
+            words.append(Word(text: text, isVolatile: false, appearStart: previous))
         }
     }
 
@@ -157,35 +169,21 @@ nonisolated struct PreviewText: Equatable {
         for (index, text) in target.enumerated() {
             let bare = text.drop(while: \.isWhitespace)
             guard base.indices.contains(index) else { return index }
+            let mayGrow = !isFinal && index == target.count - 1
             let expected = base[index].bare
-            if bare == expected { continue }
-            let isLast = index == target.count - 1
-            if !isFinal, isLast, expected.hasPrefix(bare) { continue }
-            return index
+            guard bare == expected || mayGrow && expected.hasPrefix(bare) else { return index }
         }
         return isFinal && base.count > target.count ? target.count : nil
     }
 
     static func tokenize(_ text: String) -> [String] {
         var tokens: [String] = []
-        var current = ""
         var inWord = false
         for character in text.drop(while: \.isWhitespace) {
-            if character.isWhitespace {
-                if inWord {
-                    tokens.append(current)
-                    current = ""
-                    inWord = false
-                }
-                current.append(character)
-            } else {
-                inWord = true
-                current.append(character)
-            }
+            if tokens.isEmpty || inWord && character.isWhitespace { tokens.append("") }
+            tokens[tokens.count - 1].append(character)
+            inWord = !character.isWhitespace
         }
-        if inWord {
-            tokens.append(current)
-        }
-        return tokens
+        return inWord ? tokens : Array(tokens.dropLast())
     }
 }

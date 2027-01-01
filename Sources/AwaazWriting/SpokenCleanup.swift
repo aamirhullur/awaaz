@@ -27,11 +27,6 @@ enum SpokenCleanup {
         "shouldnt", "wouldnt", "havent", "hasnt", "hadnt", "aint", "mustnt", "neednt",
     ]
 
-    // ADR 0008 D143
-    static func applies(to locale: Locale) -> Bool {
-        locale.language.languageCode?.identifier == "en"
-    }
-
     static func apply(_ text: ShapedText) -> ShapedText {
         let atoms = Atom.all(in: text.text)
         return cutting(text, atoms, repeatCuts(atoms, after: fillerCuts(atoms)))
@@ -146,15 +141,10 @@ enum SpokenCleanup {
                 if atom.isCapitalized, opensSentence(atoms, index) { capitalizes = true }
                 // ADR 0019 D15
                 if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil,
-                    closesSentence(atoms, cut, after: index)
+                    !atoms[last.index].endsSentence, closesSentence(atoms, cut, after: index)
                 {
-                    let before = atoms[last.index]
-                    if before.mark(Atom.anyMarks) == nil {
-                        kept[kept.count - 1].mark = mark
-                    } else if before.endsInPause {
-                        kept[kept.count - 1].mark = mark
-                        kept[kept.count - 1].dropsPause = true
-                    }
+                    kept[kept.count - 1].mark = mark
+                    kept[kept.count - 1].pause = atoms[last.index].mark(Atom.pauses)
                 }
                 continue
             }
@@ -180,11 +170,9 @@ enum SpokenCleanup {
                     at: atoms[previous].range.upperBound)
             }
             var body = atom.text
-            var closing: (text: Substring, offset: Int)?
-            if entry.dropsPause, let pause = atom.mark(Atom.pauses) {
+            if let pause = entry.pause {
                 body = atom.text[..<pause.text.startIndex]
                 dropped.append(pause.offset..<(pause.offset + 1))
-                closing = (pause.text.dropFirst(), pause.offset + 1)
             }
             if entry.capitalizes, let written = Atom.capitalized(body) {
                 let start = atom.range.lowerBound
@@ -195,8 +183,8 @@ enum SpokenCleanup {
             if let mark = entry.mark {
                 output.copy(mark.text, at: mark.offset)
             }
-            if let closing {
-                output.copy(closing.text, at: closing.offset)
+            if let pause = entry.pause {
+                output.copy(pause.text.dropFirst(), at: pause.offset + 1)
             }
         }
         output.copy(text[last.text.endIndex...], at: last.range.upperBound)
@@ -216,11 +204,13 @@ enum SpokenCleanup {
     private struct Kept {
         let index: Int
         var capitalizes = false
-        var mark: (text: Substring, offset: Int)?
-        var dropsPause = false
+        var mark: Atom.Mark?
+        var pause: Atom.Mark?
     }
 
     struct Atom {
+        typealias Mark = (text: Substring, offset: Int)
+
         static let sentenceEnds: Set<Character> = [".", "?", "!"]
         static let anyMarks: Set<Character> = [".", "?", "!", ",", ";", ":"]
         static let pauses: Set<Character> = [",", ";", ":"]
@@ -239,39 +229,19 @@ enum SpokenCleanup {
         }
 
         static func all(in text: String) -> [Atom] {
-            var atoms: [Atom] = []
-            var offset = 0
-            var start: (index: String.Index, offset: Int)?
-            for index in text.indices {
-                let character = text[index]
-                if character.isWhitespace {
-                    if let open = start {
-                        atoms.append(Atom(text[open.index..<index], at: open.offset))
-                        start = nil
-                    }
-                } else if start == nil {
-                    start = (index, offset)
-                }
-                offset += character.utf16.count
+            text.split(whereSeparator: \.isWhitespace).map {
+                Atom($0, at: $0.startIndex.utf16Offset(in: text))
             }
-            if let open = start {
-                atoms.append(Atom(text[open.index...], at: open.offset))
-            }
-            return atoms
         }
 
         var endsSentence: Bool { mark(Self.sentenceEnds) != nil }
 
         var endsInPause: Bool { mark(Self.pauses) != nil }
 
-        func mark(_ marks: Set<Character>) -> (text: Substring, offset: Int)? {
-            var start = text.endIndex
-            while start > text.startIndex, Self.closers.contains(text[text.index(before: start)]) {
-                start = text.index(before: start)
-            }
-            guard start > text.startIndex else { return nil }
-            let mark = text.index(before: start)
-            guard marks.contains(text[mark]) else { return nil }
+        func mark(_ marks: Set<Character>) -> Mark? {
+            guard let mark = text.lastIndex(where: { !Self.closers.contains($0) }),
+                marks.contains(text[mark])
+            else { return nil }
             return (text[mark...], range.lowerBound + text[..<mark].utf16.count)
         }
 
@@ -282,17 +252,14 @@ enum SpokenCleanup {
 
         var isAllCaps: Bool {
             let letters = text.unicodeScalars.filter(Self.isLetter)
-            return letters.count >= 2
-                && letters.contains(where: \.properties.isUppercase)
+            return letters.count >= 2 && letters.contains(where: \.properties.isUppercase)
                 && !letters.contains {
                     $0.properties.isLowercase || $0.properties.generalCategory == .titlecaseLetter
                 }
         }
 
         var isPronounI: Bool {
-            let stripped = { (character: Character) in "\"'(,;:.?!".contains(character) }
-            var core = text.drop(while: stripped)
-            while let end = core.last, stripped(end) { core = core.dropLast() }
+            let core = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'(,;:.?!"))
             if core == "I" { return true }
             guard core.count >= 3, core.first == "I", let apostrophe = core.dropFirst().first,
                 apostrophe == "'" || apostrophe == "\u{2019}"
@@ -308,9 +275,8 @@ enum SpokenCleanup {
 
         var word: String {
             let straight = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-            let wordy = { (character: Character) in character.isLetter || character.isNumber }
-            guard let first = straight.firstIndex(where: wordy),
-                let last = straight.lastIndex(where: wordy)
+            guard let first = straight.firstIndex(where: \.isLetterOrNumber),
+                let last = straight.lastIndex(where: \.isLetterOrNumber)
             else { return "" }
             return String(straight[first...last])
         }
@@ -327,19 +293,15 @@ enum SpokenCleanup {
             let letter = String(scalars[first])
             let capital = letter.uppercased()
             guard capital.utf16.count == letter.utf16.count else { return nil }
-            let before = String(String.UnicodeScalarView(scalars[..<first]))
-            let after = String(String.UnicodeScalarView(scalars[scalars.index(after: first)...]))
-            return before + capital + after
+            return String(scalars[..<first]) + capital
+                + String(scalars[scalars.index(after: first)...])
         }
 
         private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
-                .otherLetter:
-                true
-            default:
-                false
-            }
+            let letters: [Unicode.GeneralCategory] = [
+                .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            ]
+            return letters.contains(scalar.properties.generalCategory)
         }
 
         private static func isAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {

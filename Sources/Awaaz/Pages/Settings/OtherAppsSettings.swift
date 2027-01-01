@@ -8,6 +8,7 @@ struct OtherAppsSettings: View {
     static let shown: [Access] = [.hearFiles, .readTakes]
 
     var body: some View {
+        @Bindable var appState = appState
         AwaazCard(
             "Other apps",
             note: Text(
@@ -16,8 +17,11 @@ struct OtherAppsSettings: View {
         ) {
             ForEach(Array(Self.shown.enumerated()), id: \.element) { index, access in
                 if index > 0 { AwaazCardDivider() }
-                SettingToggle(access.name, detail: Self.detail(access), isOn: binding(access))
-                    .accessibilityIdentifier("settings.general.otherApps.\(access.rawValue)")
+                SettingToggle(
+                    access.name, detail: Self.detail(access),
+                    isOn: $appState.settings.otherAppsMay[contains: access]
+                )
+                .accessibilityIdentifier("settings.general.otherApps.\(access.rawValue)")
             }
         }
         AwaazCard("Recent requests", note: Text(Self.recentNote)) {
@@ -84,16 +88,17 @@ struct OtherAppsSettings: View {
         let refused = entry.refused ? ", refused because \(entry.access.name) was off" : ""
         return "\(entry.callerName): \(entry.summary)\(refused), at \(time)"
     }
+}
 
-    private func binding(_ access: Access) -> Binding<Bool> {
-        Binding(
-            get: { appState.settings.otherAppsMay.contains(access) },
-            set: { on in
-                if on {
-                    appState.settings.otherAppsMay.insert(access)
-                } else {
-                    appState.settings.otherAppsMay.remove(access)
-                }
-            })
+extension Set {
+    nonisolated subscript(contains member: Element) -> Bool {
+        get { contains(member) }
+        set {
+            if newValue {
+                insert(member)
+            } else {
+                remove(member)
+            }
+        }
     }
 }

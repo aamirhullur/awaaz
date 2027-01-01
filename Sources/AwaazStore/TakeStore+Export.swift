@@ -61,10 +61,7 @@ extension TakeStore {
 
     private func ids(_ sql: String) throws -> [UUID] {
         try queue.read { db in try String.fetchAll(db, sql: sql) }.map { id in
-            guard let uuid = UUID(uuidString: id) else {
-                throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
-            }
-            return uuid
+            try UUID(stored: id)
         }
     }
 }

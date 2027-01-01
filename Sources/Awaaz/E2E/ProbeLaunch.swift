@@ -6,19 +6,10 @@ import os
 nonisolated enum ProbeLaunch {
     static let flag = "--e2e-probe-system-audio"
 
-    static func report(bundleID: String?, arguments: [String]) -> URL? {
-        guard bundleID == E2EMode.bundleID, let index = arguments.firstIndex(of: flag),
-            arguments.indices.contains(index + 1)
-        else { return nil }
-        let path = arguments[index + 1]
-        guard path.hasPrefix("/"), path.count > 1 else { return nil }
-        return URL(filePath: path)
-    }
-
     @MainActor static func runIfAsked() {
-        guard
-            let report = report(
-                bundleID: Bundle.main.bundleIdentifier, arguments: CommandLine.arguments)
+        guard E2EMode.isE2EBundle,
+            let report = CommandLine.arguments.absolutePath(after: flag)
+                .map({ URL(filePath: $0) })
         else { return }
         Task {
             let lines = await SystemAudioProbe.report(

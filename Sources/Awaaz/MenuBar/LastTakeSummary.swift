@@ -10,11 +10,8 @@ struct LastTakeSummary: Equatable {
 
     // ADR 0010 D53
     init(time: String, app: String?, text: String) {
-        if let app, !app.isEmpty {
-            header = "Last take, \(time) in \(app)"
-        } else {
-            header = "Last take, \(time)"
-        }
+        let place = app ?? ""
+        header = "Last take, \(time)" + (place.isEmpty ? "" : " in \(place)")
         firstLine = Self.firstLine(of: text)
     }
 
@@ -24,16 +21,14 @@ struct LastTakeSummary: Equatable {
     ) -> String {
         let (line, isWhole) = head(of: text) { width($0) > 2 * room }
         if isWhole, width(line) <= room { return line }
-        var words = line.split(separator: " ")
-        while words.count > 1 {
-            words.removeLast()
-            let shown = cut(words)
+        let words = line.split(separator: " ")
+        for count in (1..<max(words.count, 1)).reversed() {
+            let shown = cut(words.prefix(count))
             if width(shown) <= room { return shown }
         }
-        var first = String(words.first ?? "")
-        while !first.isEmpty {
-            first.removeLast()
-            let shown = trimmed(first) + ellipsis
+        let first = words.first ?? ""
+        for count in (0..<first.count).reversed() {
+            let shown = trimmed(String(first.prefix(count))) + ellipsis
             if width(shown) <= room { return shown }
         }
         return ellipsis
@@ -55,7 +50,7 @@ struct LastTakeSummary: Equatable {
                 reach = firstReach
             } else if part.endIndex == rest.endIndex {
                 return (line, true)
-            } else if isPlenty(cut(line.split(separator: " "))) {
+            } else if isPlenty(cut(line.split(separator: " ")[...])) {
                 return (line, false)
             } else {
                 reach += reach / 2
@@ -67,16 +62,13 @@ struct LastTakeSummary: Equatable {
         (line as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
     }
 
-    private static func cut(_ words: [Substring]) -> String {
+    private static func cut(_ words: ArraySlice<Substring>) -> String {
         trimmed(words.joined(separator: " ")) + ellipsis
     }
 
     private static func trimmed(_ cut: String) -> String {
-        var cut = cut
-        while let last = cut.last, last.isWhitespace || last.isPunctuation {
-            cut.removeLast()
-        }
-        return cut
+        let end = cut.lastIndex { !$0.isWhitespace && !$0.isPunctuation }
+        return end.map { String(cut[...$0]) } ?? ""
     }
 
     private static let ellipsis = "..."

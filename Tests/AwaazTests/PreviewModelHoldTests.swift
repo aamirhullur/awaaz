@@ -112,10 +112,10 @@ import Testing
         var done = 0
         preview.carryDone = { done += 1 }
         preview.carryDoneFrame = CGRect(x: 400, y: 100, width: 50, height: 22)
-        #expect(!preview.tapCarryDone(at: CGPoint(x: 410, y: 110)), "nothing is carried")
+        #expect(!preview.tap(at: CGPoint(x: 410, y: 110)), "nothing is carried")
         preview.phase = .carrying
-        #expect(!preview.tapCarryDone(at: CGPoint(x: 10, y: 110)))
-        #expect(preview.tapCarryDone(at: CGPoint(x: 410, y: 110)))
+        #expect(!preview.tap(at: CGPoint(x: 10, y: 110)))
+        #expect(preview.tap(at: CGPoint(x: 410, y: 110)))
         #expect(done == 1)
     }
 

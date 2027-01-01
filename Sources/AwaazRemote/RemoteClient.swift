@@ -5,33 +5,8 @@ import Synchronization
 
 /// One connection to a running server: send requests, read the events it answers with.
 public final class RemoteClient: Sendable {
-    /// The events the server sends, in order, ending when the connection closes.
-    public struct Events: AsyncSequence, Sendable {
-        public typealias Element = Event
-
-        let stream: AsyncThrowingStream<Event, any Error>
-        let taken: @Sendable () -> Void
-
-        /// Reads the next event; a caller that stops reading stops the client reading the socket.
-        public struct AsyncIterator: AsyncIteratorProtocol {
-            var base: AsyncThrowingStream<Event, any Error>.AsyncIterator
-            let taken: @Sendable () -> Void
-
-            /// The next event, or nil once the connection closed.
-            public mutating func next(
-                isolation actor: isolated (any Actor)? = #isolation
-            ) async throws -> Event? {
-                let event = try await base.next(isolation: actor)
-                if event != nil { taken() }
-                return event
-            }
-        }
-
-        /// Starts reading the events.
-        public func makeAsyncIterator() -> AsyncIterator {
-            AsyncIterator(base: stream.makeAsyncIterator(), taken: taken)
-        }
-    }
+    /// The events the server sends, in order, ending when the connection closes; a caller that stops reading stops the client reading the socket.
+    public typealias Events = AsyncMapSequence<AsyncThrowingStream<Event, any Error>, Event>
 
     // ADR 0015 D5
     static let heldEvents = 1024
@@ -61,11 +36,12 @@ public final class RemoteClient: Sendable {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self)
         let waiting = Mutex(0)
         self.socket = socket
-        events = Events(stream: stream) {
+        events = stream.map { event in
             waiting.withLock { count in
                 count -= 1
                 if count == heldEvents / 2 { socket.hold(false) }
             }
+            return event
         }
         continuation.onTermination = { _ in socket.close() }
         socket.start(

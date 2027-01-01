@@ -6,8 +6,6 @@ public struct LevelBucketer: Sendable {
     /// The length of one bucket in seconds.
     public let duration: Double
 
-    private var sampleRate: Double = 0
-    private var framesPerBucket = 0
     private var frames = 0
     private var sumOfSquares: Float = 0
 
@@ -20,50 +18,19 @@ public struct LevelBucketer: Sendable {
     // ADR 0003 D166
     /// Adds one buffer and returns the RMS of every bucket it completed, oldest first.
     public mutating func add(_ buffer: AVAudioPCMBuffer) -> [Float] {
-        let rate = buffer.format.sampleRate
-        guard rate > 0 else { return [] }
-        if rate != sampleRate {
-            sampleRate = rate
-            framesPerBucket = max(1, Int((rate * duration).rounded()))
-        }
-        let count = Int(buffer.frameLength)
-        guard case .float(let samples) = buffer.channelData(0) else {
-            return add(silentFrames: count)
-        }
-        let step = samples.count > count ? max(buffer.stride, 1) : 1
+        let framesPerBucket = max(1, Int((buffer.format.sampleRate * duration).rounded()))
+        let samples = buffer.floatChannelData?[0]
+        let stride = buffer.stride
         var completed: [Float] = []
-        var index = 0
-        for _ in 0..<count {
-            guard index < samples.count else { break }
-            let sample = samples[index]
+        for frame in 0..<Int(buffer.frameLength) {
+            let sample = samples?[frame * stride] ?? 0
             sumOfSquares += sample * sample
             frames += 1
-            index += step
-            if frames == framesPerBucket {
-                completed.append(closeBucket())
-            }
+            guard frames >= framesPerBucket else { continue }
+            completed.append((sumOfSquares / Float(frames)).squareRoot())
+            frames = 0
+            sumOfSquares = 0
         }
         return completed
-    }
-
-    private mutating func add(silentFrames count: Int) -> [Float] {
-        var completed: [Float] = []
-        var remaining = count
-        while remaining > 0 {
-            let taken = min(remaining, framesPerBucket - frames)
-            frames += taken
-            remaining -= taken
-            if frames == framesPerBucket {
-                completed.append(closeBucket())
-            }
-        }
-        return completed
-    }
-
-    private mutating func closeBucket() -> Float {
-        let rms = (sumOfSquares / Float(frames)).squareRoot()
-        frames = 0
-        sumOfSquares = 0
-        return rms
     }
 }

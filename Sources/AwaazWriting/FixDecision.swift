@@ -12,18 +12,6 @@ public struct FixCandidate: Sendable, Equatable {
     // ADR 0009 D193
     /// The words as heard, without a possessive, when every pasted word went in as heard.
     public let heard: String?
-
-    /// Creates a candidate.
-    public init(
-        pasted: String, typed: String, decision: FixDecision, range: Range<Int>? = nil,
-        heard: String? = nil
-    ) {
-        self.pasted = pasted
-        self.typed = typed
-        self.decision = decision
-        self.range = range
-        self.heard = heard
-    }
 }
 
 /// What learning makes of one change, with a reason for every outcome.

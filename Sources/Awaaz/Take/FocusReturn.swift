@@ -8,7 +8,7 @@ protocol FocusReturning {
 // ADR 0001 D7
 final class PreviousAppFocus: FocusReturning {
     private var previous: pid_t?
-    private var observer: (any NSObjectProtocol)?
+    private let notices = Notices(in: NSWorkspace.shared.notificationCenter, queue: .main)
     private let activations = AppActivations()
     private let clock: any Clock<Duration>
 
@@ -18,21 +18,11 @@ final class PreviousAppFocus: FocusReturning {
         if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front != own {
             previous = front
         }
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard let pid = app?.processIdentifier, pid != own else { return }
-            MainActor.assumeIsolated {
-                self?.previous = pid
-                self?.activations.activated(pid)
-            }
-        }
-    }
-
-    isolated deinit {
-        if let observer {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        notices.hearApp(NSWorkspace.didActivateApplicationNotification) { [weak self] app in
+            let pid = app.processIdentifier
+            guard pid != own else { return }
+            self?.previous = pid
+            self?.activations.activated(pid)
         }
     }
 

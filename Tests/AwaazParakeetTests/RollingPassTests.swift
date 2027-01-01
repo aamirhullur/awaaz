@@ -111,9 +111,8 @@ import Testing
 
     @Test func theWindowIsOneEncoderRunExactly() {
         // ADR 0002 D124
-        let layout = UnifiedBatchLayout(config: UnifiedConfig())
-        #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples) == [0])
-        #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples + 640).count == 2)
+        let frame = UnifiedConfig.frameSamples
+        #expect(RollingPass.windowSamples == WholeUnifiedEngine.windowSamples / frame * frame)
     }
 
     // ADR 0002 D125

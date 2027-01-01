@@ -22,42 +22,24 @@ public struct SpeakerSorting: Equatable, Sendable {
     // ADR 0016 D15
     /// The speaker whose voice covers most of the time from `start` to `end`, the first-numbered on a tie; nil when no voice covers any of it.
     public func speaker(from start: TimeInterval, to end: TimeInterval) -> Int? {
-        var covered = [TimeInterval](repeating: 0, count: speakers)
-        for span in spans {
-            guard span.start < end else { break }
-            covered[span.speaker] += max(0, min(span.end, end) - max(span.start, start))
-        }
-        guard let most = covered.max(), most > 0 else { return nil }
-        return covered.firstIndex(of: most)
+        SpeakerSpan.speaker(from: start, to: end, in: spans, of: speakers)
     }
 
     // ADR 0016 D7
-    init(_ result: DiarizationResult, until end: TimeInterval) {
-        let heard = result.segments.compactMap {
-            segment -> (id: String, start: Double, end: Double)? in
-            let start = max(0, Double(segment.startTimeSeconds))
-            let stop = min(end, Double(segment.endTimeSeconds))
-            return stop > start ? (segment.speakerId, start, stop) : nil
+    init(_ heard: [SpeakerSpan], centroids: [Int: [Float]], until end: TimeInterval) {
+        let clipped = heard.map {
+            SpeakerSpan(start: max(0, $0.start), end: min(end, $0.end), speaker: $0.speaker)
         }
-        .sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
-        var numbers: [String: Int] = [:]
-        var spans: [SpeakerSpan] = []
-        var speech: [TimeInterval] = []
-        var centroids: [[Float]] = []
-        for span in heard {
-            let speaker: Int
-            if let number = numbers[span.id] {
-                speaker = number
-            } else {
-                speaker = speech.count
-                numbers[span.id] = speaker
-                speech.append(0)
-                centroids.append(result.speakerDatabase?[span.id] ?? [])
-            }
-            spans.append(SpeakerSpan(start: span.start, end: span.end, speaker: speaker))
+        .filter { $0.end > $0.start }.sorted(by: SpeakerSpan.startsBefore)
+        var order: [Int] = []
+        for span in clipped where !order.contains(span.speaker) { order.append(span.speaker) }
+        var speech = [TimeInterval](repeating: 0, count: order.count)
+        let spans = clipped.map { span in
+            let speaker = order.firstIndex(of: span.speaker) ?? 0
             speech[speaker] = speech[speaker] + span.end - span.start
+            return SpeakerSpan(start: span.start, end: span.end, speaker: speaker)
         }
-        self.init(spans: spans, speech: speech, centroids: centroids)
+        self.init(spans: spans, speech: speech, centroids: order.map { centroids[$0] ?? [] })
     }
 }
 
@@ -75,5 +57,21 @@ public struct SpeakerSpan: Equatable, Sendable {
         self.start = start
         self.end = end
         self.speaker = speaker
+    }
+
+    // ADR 0016 D7
+    static func startsBefore(_ lhs: SpeakerSpan, _ rhs: SpeakerSpan) -> Bool {
+        (lhs.start, lhs.end, "\(lhs.speaker + 1)") < (rhs.start, rhs.end, "\(rhs.speaker + 1)")
+    }
+
+    static func speaker(
+        from start: TimeInterval, to end: TimeInterval, in spans: [SpeakerSpan], of speakers: Int
+    ) -> Int? {
+        var covered = [TimeInterval](repeating: 0, count: speakers)
+        for span in spans where span.start < end && span.end > start {
+            covered[span.speaker] += min(span.end, end) - max(span.start, start)
+        }
+        guard let most = covered.max(), most > 0 else { return nil }
+        return covered.firstIndex(of: most)
     }
 }

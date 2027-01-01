@@ -37,11 +37,7 @@ struct SuggestionReason: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .background {
-                        RoundedRectangle(
-                            cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
-                        )
-                        .fill(isHovered ? Brand.Color.hover : Color.clear)
-                        .padding(.horizontal, -Brand.Meetings.nameWash)
+                        NameWash(color: isHovered ? Brand.Color.hover : .clear)
                     }
             }
             .buttonStyle(SpeakerSuggestionStyle())

@@ -538,7 +538,7 @@ Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.exportTakes)
 
 Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.transcode)
 
-Re-encodes the file to the history format with the recorder a live take uses, into `scratch`, cuts its level into the 80 ms buckets a live take stores, and keeps its samples. A failure part way removes the partial recording.
+Re-encodes the file to the history format with the recorder a live take uses, into `scratch`, and cuts its level into the 80 ms buckets a live take stores. A failure part way removes the partial recording.
 
 ### D99. Read screen check measures the screen read
 
@@ -596,9 +596,9 @@ A path names a suite in the temporary folder: a plain name left an empty plist i
 
 ### D108. Raw take driven by hand past shaping
 
-Where: `Tests/AwaazCoreTests/TakeMachineTests.swift` (machine)
+Where: `Tests/AwaazCoreTests/TakeStateTests.swift` (TakeStateTests.state(at:mode:))
 
-A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same path only as far as shaping, and is driven by hand after that.
+A take driven to `stage` along one path for every mode. A raw take whose shaped text differs from what was heard is driven by hand.
 
 ### D110. Dictionary All tab fixture count
 
@@ -1960,7 +1960,7 @@ A scripted join of `self` is someone letting them in, so it also decides the pre
 
 ### D340. An E2E launch reads a made-up calendar
 
-Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.calendar(arguments:), MeetingFixture.Schedule), `Tests/AwaazE2ETests/CalendarNamesTests.swift` (CalendarNames)
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.calendar(), MeetingFixture.Schedule), `Tests/AwaazE2ETests/CalendarNamesTests.swift` (CalendarNames)
 
 Every E2E launch gets a stand-in calendar instead of EventKit, so the E2E app never reads or asks for the person's own. Its access is denied unless `--e2e-calendar undecided` or `--e2e-calendar granted` says otherwise, so the other journeys see the menu as before. Asking while undecided grants it. Granted, it holds an all-day event and Kestrel weekly sync, which began two minutes before the recording, with made-up people and a room.
 

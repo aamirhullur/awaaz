@@ -1,12 +1,12 @@
 import AwaazCore
 import AwaazRemote
-import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import Awaaz
 @testable import AwaazRemote
+@testable import AwaazStore
 
 @MainActor @Suite struct MeetingReadTests {
     static let id = UUID(uuidString: "E2E00000-0000-4000-9000-0000000000AA")!

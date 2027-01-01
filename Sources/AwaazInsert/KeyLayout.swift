@@ -19,14 +19,12 @@ struct KeyLayout: Sendable {
         -> CGKeyCode?
     {
         let target = String(character)
+        let keyCodes = [preferred].compactMap(\.self) + Array(CGKeyCode(0)..<128)
         for modifiers in [UInt32(cmdKey), 0] {
-            if let preferred, self.character(at: preferred, modifiers: modifiers) == target {
-                return preferred
-            }
-            if let code = (0..<128).first(where: {
-                self.character(at: CGKeyCode($0), modifiers: modifiers) == target
+            if let code = keyCodes.first(where: {
+                self.character(at: $0, modifiers: modifiers) == target
             }) {
-                return CGKeyCode(code)
+                return code
             }
         }
         return nil

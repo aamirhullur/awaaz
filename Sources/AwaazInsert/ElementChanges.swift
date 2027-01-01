@@ -4,55 +4,50 @@ import ApplicationServices
 final class ElementChanges: @unchecked Sendable {
     private let observer: AXObserver
     private let element: AXUIElement
-    private let notifications: [String]
+    private var notifications: [String]
     private let pid: pid_t
-    private let sink: ElementChangeSink
+    fileprivate let changed: AsyncStream<Void>.Continuation
 
     static func stream(
         of element: AXUIElement, posting notifications: [String]
     ) -> AsyncStream<Void> {
         let (changes, changed) = AsyncStream<Void>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
-        guard
-            let watch = ElementChanges(
-                element: element, notifications: notifications, sink: ElementChangeSink(changed))
-        else {
+        guard let watch = ElementChanges(element, notifications, changed) else {
             changed.finish()
             return changes
         }
         changed.onTermination = { _ in
             Task { @MainActor in
-                watch.leaveRunLoop()
+                CFRunLoopRemoveSource(
+                    CFRunLoopGetMain(), AXObserverGetRunLoopSource(watch.observer), .commonModes)
                 await AccessibilityRequests.ask(watch.pid) { watch.removeNotifications() }
             }
         }
         return changes
     }
 
-    private init?(element: AXUIElement, notifications: [String], sink: ElementChangeSink) {
-        var pid: pid_t = 0
+    private init?(
+        _ element: AXUIElement, _ notifications: [String],
+        _ changed: AsyncStream<Void>.Continuation
+    ) {
         var created: AXObserver?
-        guard AXUIElementGetPid(element, &pid) == .success,
+        guard let pid = AccessibilityLandingFinder.owner(of: element),
             AXObserverCreate(pid, elementChangeCallback, &created) == .success,
             let observer = created
         else { return nil }
-        let added = notifications.filter {
-            AXObserverAddNotification(
-                observer, element, $0 as CFString, Unmanaged.passUnretained(sink).toOpaque())
-                == .success
-        }
-        guard !added.isEmpty else { return nil }
-        CFRunLoopAddSource(
-            CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         self.observer = observer
         self.element = element
-        self.notifications = added
+        self.notifications = notifications
         self.pid = pid
-        self.sink = sink
-    }
-
-    private func leaveRunLoop() {
-        CFRunLoopRemoveSource(
+        self.changed = changed
+        self.notifications = notifications.filter {
+            AXObserverAddNotification(
+                observer, element, $0 as CFString, Unmanaged.passUnretained(self).toOpaque())
+                == .success
+        }
+        guard !self.notifications.isEmpty else { return nil }
+        CFRunLoopAddSource(
             CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
 
@@ -63,18 +58,10 @@ final class ElementChanges: @unchecked Sendable {
     }
 }
 
-private final class ElementChangeSink: Sendable {
-    let changed: AsyncStream<Void>.Continuation
-
-    init(_ changed: AsyncStream<Void>.Continuation) {
-        self.changed = changed
-    }
-}
-
 private func elementChangeCallback(
     observer: AXObserver, element: AXUIElement, notification: CFString,
     refcon: UnsafeMutableRawPointer?
 ) {
     guard let refcon else { return }
-    Unmanaged<ElementChangeSink>.fromOpaque(refcon).takeUnretainedValue().changed.yield()
+    Unmanaged<ElementChanges>.fromOpaque(refcon).takeUnretainedValue().changed.yield()
 }

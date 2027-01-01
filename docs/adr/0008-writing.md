@@ -32,9 +32,9 @@ The Replacements table: every replacement and every word, sorted by the heard si
 
 ### D8. Replacement save refuses a taken heard side
 
-Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.replacementEdits)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.edits)
 
-What saving a Replacements row takes: `old` is the row as stored, nil for a new one, and `edited` the row as edited, nil to remove it. Equal sides save as a word, an empty Written as side too; changing a row from one kind to the other removes the old entry. A row without a heard side is not saved. `rows` is the table as stored: a heard side that another row already has is refused, since the store would write over that row. Removing a learned row puts its pair on Never learn, an edit never does; a learned row saved with a new written side becomes the person's own.
+What saving a Replacements row takes: `old` is the row as stored, nil for a new one, and `edited` the row as edited. Equal sides save as a word, an empty Written as side too; changing a row from one kind to the other removes the old entry. A row without a heard side is not saved. `rows` is the table as stored: a heard side that another row already has is refused, since the store would write over that row. Removing a learned row puts its pair on Never learn, an edit never does; a learned row saved with a new written side becomes the person's own.
 
 ### D9. Removing a matched-sides row removes both kinds
 
@@ -50,7 +50,7 @@ The dictionary's words and replacements as the take started, put back into what 
 
 ### D11. Preview shows dictionary-corrected words live
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.show(_:))
 
 Dictionary words show as they will be pasted, from the first time they are heard.
 
@@ -74,25 +74,25 @@ A heard span is copied unit for unit, so an offset into it is the same offset in
 
 ### D15. Common words list from wordfreq, binary searched
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords)
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords), `Sources/AwaazWriting/SortedWords.swift` (SortedWords)
 
-The most frequent English words, for the dictionary matcher's guard: a run of the text made only of these is ordinary English, which a near miss never replaces and a single dictionary word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude" too, which then stay as the recognizer wrote them. The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0, github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. They are one sorted string, searched by halves: an array literal this long slows the build, and hashing every word into a set took 30 ms, too long for the main actor at hotkey down.
+The most frequent English words, for the dictionary matcher's guard: a run of the text made only of these is ordinary English, which a near miss never replaces and a single dictionary word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude" too, which then stay as the recognizer wrote them. The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0, github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. The 4,972 most frequent of them are `EverydayWords` (0017 D25), so `CommonWords` holds only the other 24,693 and looks in both. Each part is one sorted string, searched by halves: an array literal this long slows the build, and hashing every word into a set took 30 ms, too long for the main actor at hotkey down.
 
 ### D16. Common words lookup needs lowercase
 
 Where: `Sources/AwaazWriting/CommonWords.swift` (contains)
 
-Whether `word`, lowercase, is in the list.
+Whether `word`, lowercase, is in either part of the list.
 
 ### D17. Split the word list as bytes
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.all)
+Where: `Sources/AwaazWriting/SortedWords.swift` (SortedWords.init)
 
 Split as bytes, which is far faster than as characters; nearly every word is short enough to be a small string, stored inline.
 
 ### D18. Word list kept in code point order
 
-Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.list)
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.rest)
 
 In code point order, which is how Swift orders these ASCII words.
 
@@ -124,7 +124,7 @@ How many of `terms` are the dictionary's; the rest came from the screen.
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (screenBySound)
 
-The single-word terms on screen by sound, accent-folded sound and loose sound (`looseSound`), for the reach only they have.
+The single-word terms on screen by sound, accent-folded sound and loose sound (`screenKeys`), for the reach only they have.
 
 ### D24. Forms keyed without spaces or hyphens
 
@@ -182,7 +182,7 @@ A glued word the dictionary has as written stays, even where another glued dicti
 
 ### D33. Line break counts as a sentence start
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.startsSentence(at:in:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Passage.startsSentence(at:))
 
 Whether the text at `start` begins a sentence. A line break is whitespace too, so it is looked for before the rest is skipped.
 
@@ -200,19 +200,19 @@ The runs of words that already are a dictionary word as written, which stay as t
 
 ### D36. Digits read as words match exactly only
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:in:))
 
 A digit is also read as the word it says, so "5trox" and "5 trox" are spelled like fivetrox: an exact spelling only, never a near miss.
 
 ### D37. Single dictionary words never make common words
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:in:))
 
 A word that is spelled the same is only recased or rejoined, which a dictionary word of several words always may do. A single dictionary word may not make a common word of its own, or recase a common word the text has.
 
 ### D38. Sounded-out form must not be common English
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:in:))
 
 Its sounded-out form must not be ordinary English: "ex code" stays, for "Xcode".
 
@@ -224,37 +224,37 @@ A screen word only rejoins here; a single word is `screenMatches`'s.
 
 ### D40. Near misses keep their digits
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:in:))
 
 The sound ignores digits, so a near miss must keep them: "Qorra3" is not "Qorra".
 
 ### D41. Rules for screen-word replacement
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:))
 
 The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter: "cloud" becomes "Claude", "tender" never becomes "tendor". An everyday one takes more than a label (D157), and an everyday word on screen is a name only when it is also in the dictionary or given outright (D156). Recasing is for names: "dresk" becomes "Dresk", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
 
 ### D42. Contractions never become screen words
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:))
 
 A heard apostrophe left in `source` is a contraction the engine heard, which the screen word would drop: "Let's" became "Leads" with a Leads page on screen (2026-11-04), and "don't" "Dundee" with Dundee in the chat.
 
 ### D43. A name is capitalised and nothing more
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:))
 
 Capitalised and nothing more: "TODOs" is no name for "today's".
 
 ### D44. Screen matches need the same syllable count
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:))
 
 The sound key drops vowels, so "sent", "sound" and "signed" are all "Sonnet" (SNT): the beats must match too.
 
 ### D45. Screen frequency ignored for common words
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:))
 
 How often the screen shows the heard word says nothing here: a thread about Claude quotes "cloud" as often as it names Claude (2026-11-03, where it kept every "cloud code"), while the speaker meant Claude about 9 times in 10.
 
@@ -272,7 +272,7 @@ About how many syllables `word`, lowercase letters, has: its runs of vowels, les
 
 ### D48. Loose sound drops w h y
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (looseSound)
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (screenKeys)
 
 A sound with its w, h and y sounds left out, which an accent adds or drops: "clawed" (KLWT) and "Claude" (KLT) are both KLT.
 
@@ -416,13 +416,13 @@ How often each word is on screen, lowercase. A heard word the screen shows about
 
 ### D72. Name spelling inside sentences
 
-Where: `Sources/AwaazWriting/ScreenWords.swift` (named)
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.Uses.named)
 
 How each word is spelled where it stands as a name, inside a sentence with a capital.
 
 ### D73. A common word stands as a name only by majority
 
-Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.standsAsName(asName:asWord:))
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.Uses.standsAsName)
 
 Whether a common word stands as a name: written as one at least twice, and more often than as an ordinary word. A chat thread writes names in lowercase now and then ("corrected cloud to claude", 2026-11-03, kept Claude off the list), while a word that is both ("ask Mark, then mark it done") is written both ways about as often.
 
@@ -500,7 +500,7 @@ The text for `matched`, following its capitalization when the rule adapts case: 
 
 ### D86. A blank line is one command span
 
-Where: `Sources/AwaazWriting/SpokenCommands.swift` (SpokenCommands)
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (ShapedPieces.write)
 
 A blank line is two line breaks put in by one command: one span.
 
@@ -710,7 +710,7 @@ A meeting line is a record of what people said on a call, and most of it comes f
 
 ### D125. Letters said by name
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.lettersSaid(_:source:range:startsSentence:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.lettersSaid(_:in:before:takesDot:))
 
 The engine writes a name it does not know as the letters it sounds like: it wrote three capitals for a dictionary name in a meeting test on 2026-12-04, and the tests use the made-up "RVA" for Arvia, said "ar-vee-uh", in that shape. A run of two to five capitals, as one word ("RVA"), one letter a word ("R V A", "R-V-A") or dotted ("R.V.A."), is also read as its letters' names (D126), "arvia", and that reading becomes a dictionary word only when it spells it exactly. Capitals mixed with longer words ("RV A") are words side by side, not one name, and letters match only as a whole run (D130). A run whose letters are a common word stays, which keeps the acronyms people say most (API, AWS, CEO, PR, URL, SQL, ML), since wordfreq holds them, as does one on the list of well-known acronyms (D129) or one the person's own dictionary, replacements or snippets use (D132). Only an uncommon single dictionary word is reached (D29), and only as it is written: the engine writes a common word it knows, and a recognizer spelling (D61) is the engine's sound for a word, not letters' names. With a name like Rvia in the dictionary, whose recognizer spelling is "arvia", "RVA" became Rvia in that shape in review on 2026-12-05; it stays. A near miss of the reading is never enough. The only real evidence is an exact reading, and in review on 2026-12-05 near misses turned acronyms on no list into names: "Our AML checks passed." became "Our Emel checks passed.", RTI and RTE became Arti, EDI Edie, EHR Achar and DBA Tibia. No list is complete, and each gap would err toward a wrong rewrite. Measured on 2026-12-04 and 2026-12-05 by replaying the person's takes. 4,651 real dictate takes with the person's dictionary plus that name, with or without 441 uncommon names from /usr/share/dict/propernames, came out exactly as before the letters rule. So did 248 capital runs from those takes and common acronyms, each said three ways (744 sentences), against that dictionary or those names. Against all 217,705 uncommon words of /usr/share/dict/words, 24 of the 744 changed on the first version, the eight acronyms of D129; none did once they were listed, nor with exact readings only (2026-12-05). Those word lists are light on given names, so an exact collision can still slip through until its acronym is listed.
 
@@ -740,7 +740,7 @@ A run of capitals whose letters are a well-known acronym stays, even where its l
 
 ### D130. Letters match only as a whole run
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.standsAlone(_:_:words:tokens:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.standsAlone(_:in:))
 
 Capitals are read as letters said by name (D125) only as the whole run. A single capital beside them, joined by a space or hyphen, makes them part of longer letters, and a digit joined to them without a space makes them an identifier: in review on 2026-12-04, "X Y Z R V A" became "X Y Z Arvia" and "Set the value to RVA-2." became "Arvia-2" in that shape. The pronoun I is a single capital too, so "the RVA I met" stays: the rule cannot tell it from a letter, and a missed name is better than a wrong one (D112). A capital word with a digit in it ("RVA2") is never letters at all. A lowercase word joined by a hyphen marks an acronym too ("RVA-based", "RVA-compliant", "non-RVA"): a name rarely takes a word that way, and a wrong rewrite of words like "API-based" is worse than a missed "Arvia-based".
 
@@ -1007,9 +1007,9 @@ When an item before the last has more than one sentence, or the list was asked f
 
 ### D154. A list is laid out at the paste, once the field is known
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.spokenList(take:in:of:), TakeCoordinator.insert(_:context:take:)), `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazInsert/PastedText.swift` (PastedText.of(_:mode:around:opensLine:))
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.spokenList(take:in:of:), TakeCoordinator.insert(take:)), `Sources/AwaazCore/TakeState.swift` (TakeState.laidOut(_:)), `Sources/AwaazInsert/PastedText.swift` (PastedText.of(_:mode:around:opensLine:))
 
-Where the text goes decides whether it may have lines (0005 D258), and only the paste knows that: the app read at the press may not be the one in front at the release. So the text is shaped as before, and right before the paste, when it says a list and the field keeps lines, the list takes its place. The take then stores the laid out text, through the `laidOut` event, so history, Copy and the receipt hold what was pasted. A take with no list asks the app nothing more than before. The words on the pill are not written again for this: they leave at the same moment.
+Where the text goes decides whether it may have lines (0005 D258), and only the paste knows that: the app read at the press may not be the one in front at the release. So the text is shaped as before, and right before the paste, when it says a list and the field keeps lines, the list takes its place. The take then stores the laid out text, through `laidOut`, so history, Copy and the receipt hold what was pasted. A take with no list asks the app nothing more than before. The words on the pill are not written again for this: they leave at the same moment.
 
 A list whose first line is an item needs a line of its own, so it starts with a line break unless the caret is at the start of the field or of a line.
 
@@ -1023,7 +1023,7 @@ A take stored with its list on lines can be pasted again anywhere, a terminal in
 
 ### D156. An everyday word on screen is no name
 
-Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.everydayNames, ScreenWords.init(text:), ScreenWords.init(known:adding:)), `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:spoken:screen:), DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:)), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests), `Tests/AwaazTests/ScreenWordsTakeTests.swift` (ScreenWordsTakeTests), `Tests/AwaazTests/TextRulesTests.swift` (TextRulesTests.aGuestWithAnEverydayNameStillFixesALine)
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.everydayNames, ScreenWords.init(text:), ScreenWords.init(known:adding:)), `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:holding:screen:), DictionaryMatcher.screenMatches(for:in:)), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests), `Tests/AwaazTests/ScreenWordsTakeTests.swift` (ScreenWordsTakeTests), `Tests/AwaazTests/TextRulesTests.swift` (TextRulesTests.aGuestWithAnEverydayNameStillFixesALine)
 
 Screen words are there for names the recognizer cannot spell, such as "Claude". It can spell "Wait", "Done" and "Mike", so if the person had said one of them, it would have written it. But a common word counted as a name once the screen wrote it twice with a capital right after a lowercase word (D73, D115). Rows such as "Ran the command Wait for the build" do that, and then every "what" became "Wait" for as long as that window was in front, although the recognizer had heard "what" with 97 to 99 percent confidence (2026-12-22).
 
@@ -1038,7 +1038,7 @@ Two other rules were tried on the same takes and dropped:
 
 ### D157. An everyday word is replaced only by a word that stands as a name
 
-Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.standing), `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:), DictionaryMatcher.matches(for:source:range:startsSentence:followsName:)), `Sources/AwaazWriting/EverydayWords.swift` (EverydayWords.makeUp(_:)), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests)
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.standing), `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:in:), DictionaryMatcher.matches(for:in:)), `Sources/AwaazWriting/EverydayWords.swift` (EverydayWords.makeUp(_:)), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests)
 
 An uncommon word on screen counts wherever it stands, so a label does too. A board with a "Todo" column wrote "today" as "Todo", and a build page with "Queued" on it wrote "quite" as "Queued". An everyday heard word is most likely what was said, so it takes more than a label: the screen has to write the word with a capital inside a sentence twice (D70), or it has to be a given name or a dictionary word. The same goes for a run of everyday words that spell the label together: "to do" is not "Todo". A label with a capital inside it, as GoodStep has, is a product's name and still joins "good step"; one without, as Goodstep, needs the two sentences, a given name or the dictionary, since nothing sets it apart from "Todo". A heard word that is not everyday is still fixed from a label, which is how a call's name tiles fix a misheard name. That has a price too: beside the same board "tidy" becomes "Todo".
 
@@ -1046,7 +1046,7 @@ A page that writes "Todo" inside sentences twice still reaches "today" in a take
 
 ### D158. Small words said together are never a name
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:), DictionaryMatcher.Run.isSmallWords), `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests)
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:in:), DictionaryMatcher.Run.isSmallWords), `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests)
 
 The matcher joins up to three heard words, so that "on shape" becomes "Onshape". With the first name Tobe in the dictionary, or on a call with a Tobe, it also wrote every "to be" as "Tobe". A dictionary of 200 brands and 100 first names, both drawn at random from public lists, changed "to be" 119 times in 9,086 sentences that were already right (2026-12-23), more than all its other changes together.
 

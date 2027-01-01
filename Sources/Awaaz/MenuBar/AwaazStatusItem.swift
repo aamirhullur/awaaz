@@ -17,11 +17,10 @@ final class AwaazStatusItem: NSObject {
             let meetings = appState.meetings
             status = appState.status
             meeting =
-                if case .recording = meetings.phase {
-                    meetings.isPaused
-                        ? .paused(minute: meetings.minute) : .recording(minute: meetings.minute)
-                } else {
-                    nil
+                switch meetings.phase {
+                case .recording where meetings.isPaused: .paused(minute: meetings.minute)
+                case .recording: .recording(minute: meetings.minute)
+                case .idle, .starting, .stopping, .sorting: nil
                 }
             self.isOpen = isOpen && meeting != nil
             isVisible = appState.presence.showsInMenuBar || meeting != nil
@@ -82,7 +81,6 @@ final class AwaazStatusItem: NSObject {
     }
 
     private func apply() {
-        let meetings = appState.meetings
         let look = Look(appState, isOpen: panel != nil)
         show(look)
         // ADR 0011 D375
@@ -94,8 +92,8 @@ final class AwaazStatusItem: NSObject {
             // ADR 0017 D56
             asks.endNotice()
         }
-        allowMark(meetings.canMark)
-        showTag(meetings.markedMinute)
+        allowMark(appState.meetings.canMark)
+        showTag(appState.meetings.markedMinute)
     }
 
     private func show(_ look: Look) {
@@ -114,8 +112,9 @@ final class AwaazStatusItem: NSObject {
             item.length = NSStatusItem.variableLength
             button.image = look.status.menuBarImage
             // ADR 0011 D171
-            button.title = AppFlavor.current == .dev ? "DEV" : ""
-            button.imagePosition = AppFlavor.current == .dev ? .imageLeading : .imageOnly
+            let isDev = AppFlavor.current == .dev
+            button.title = isDev ? "DEV" : ""
+            button.imagePosition = isDev ? .imageLeading : .imageOnly
             button.setAccessibilityLabel(look.status.accessibilityLabel)
         }
     }
@@ -183,8 +182,8 @@ final class AwaazStatusItem: NSObject {
             markKeys: Self.markKeys, actions: actions,
             resized: { [weak self, weak window] in
                 Task { @MainActor in
-                    guard let window else { return }
-                    self?.rehang(window)
+                    // ADR 0011 D380
+                    if let self, let window, self.panel === window { self.place(window) }
                 }
             })
         let host = NSHostingView(rootView: content.meetingSurface(radius: Brand.Meeting.radius))
@@ -194,20 +193,13 @@ final class AwaazStatusItem: NSObject {
         // ADR 0011 D378
         window.initialFirstResponder = host
         window.closes = { [weak self, weak window] in
-            guard let window, self?.panel === window else { return }
-            self?.closePanel()
+            if let self, let window, panel === window { closePanel() }
         }
         panel = window
         show(Look(appState, isOpen: true))
-        place(window, size: host.fittingSize)
+        place(window)
         window.drop()
         window.makeKeyAndOrderFront(nil)
-    }
-
-    // ADR 0011 D380
-    private func rehang(_ window: MeetingWindow) {
-        guard panel === window, let host = window.contentView else { return }
-        place(window, size: host.fittingSize)
     }
 
     private func closePanel(then done: @escaping @MainActor () -> Void = {}) {
@@ -234,11 +226,10 @@ final class AwaazStatusItem: NSObject {
     }
 
     private func togglePause() {
-        let meetings = appState.meetings
-        if meetings.isPaused {
-            meetings.resume()
+        if appState.meetings.isPaused {
+            appState.meetings.resume()
         } else {
-            meetings.pause()
+            appState.meetings.pause()
         }
     }
 
@@ -277,9 +268,7 @@ final class AwaazStatusItem: NSObject {
         }
         anchor.menuCloses = { [asks] in asks.menuCloses() }
         asks.settleItem = saved.settleItem
-        asks.answers = { [appState] call, answer in
-            appState.answer(call, answer)
-        }
+        asks.answers = { [appState] in appState.answer($0, $1) }
         // ADR 0017 D56
         asks.stops = { [appState] call in
             Task.immediate { await appState.stopKeeping(call) }
@@ -300,11 +289,10 @@ final class AwaazStatusItem: NSObject {
         }
         guard let wanted else { return }
         let window = tag ?? MeetingWindow(reach: .none)
-        let host = NSHostingView(
+        window.contentView = NSHostingView(
             rootView: MeetingMarkTag(minute: wanted).meetingSurface(radius: Brand.Meeting.tagRadius)
         )
-        window.contentView = host
-        place(window, size: host.fittingSize)
+        place(window)
         if tag == nil {
             tag = window
             window.drop()
@@ -313,8 +301,8 @@ final class AwaazStatusItem: NSObject {
     }
 
     // ADR 0011 D380
-    private func place(_ window: MeetingWindow, size: NSSize) {
-        if let place = hang(size: size) { window.rest = place.rest }
+    private func place(_ window: MeetingWindow) {
+        if let place = hang(size: window.size) { window.rest = place.rest }
     }
 
     // ADR 0011 D380

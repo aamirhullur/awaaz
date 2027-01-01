@@ -440,9 +440,9 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(window.start == 10 && window.end == 11)
         let piece = UnifiedRecognizer.piece(
             of: [
-                TokenTiming(token: " Yes", tokenId: 0, startTime: 0.2, endTime: 0.5, confidence: 1),
-                TokenTiming(
-                    token: " sir", tokenId: 0, startTime: 1.12, endTime: 1.2, confidence: 1),
+                RollingPass.Token(text: " Yes", start: 0.2, end: 0.5, confidence: 1),
+                RollingPass.Token(
+                    text: " sir", start: 1.12, end: 1.2, confidence: 1),
             ], lasting: 1)
         #expect(piece.words.last?.start == 1 && piece.words.last?.end == 1)
         let made = take.heard(piece, in: window)

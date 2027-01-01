@@ -54,9 +54,7 @@ struct SettingsMicrophoneSection: View {
                 "Keep the microphone ready after a take",
                 detail:
                     "Hears the moment before you press, so a first word is never cut. The microphone stays open for 5 minutes after each take, with its indicator on, and closes when the screen locks or the Mac sleeps. Never holds a Bluetooth headset open.",
-                isOn: Binding(
-                    get: { appState.settings.keepsMicrophoneReadyAfterTakes },
-                    set: { appState.settings.keepsMicrophoneReadyAfterTakes = $0 })
+                isOn: Bindable(appState).settings.keepsMicrophoneReadyAfterTakes
             )
             .accessibilityIdentifier("settings.microphone.keepReady")
             AwaazCardDivider()
@@ -80,9 +78,7 @@ struct SettingsMicrophoneSection: View {
             "Mute other audio while dictating",
             detail:
                 "Other apps go quiet while you dictate and come back when you stop. A call keeps playing in headphones, but not on speakers. VoiceOver is never muted.",
-            isOn: Binding(
-                get: { appState.settings.mutesOtherAudio },
-                set: { appState.settings.mutesOtherAudio = $0 })
+            isOn: Bindable(appState).settings.mutesOtherAudio
         )
         .accessibilityIdentifier("settings.microphone.mutesOtherAudio")
         if appState.settings.mutesOtherAudio {
@@ -110,7 +106,7 @@ struct SettingsMicrophoneSection: View {
     }
 
     private func row(_ entry: MicrophoneList.Entry) -> some View {
-        let inUse = entry.isConnected && entry.uid == list.current?.uid
+        let inUse = entry.uid == list.current?.uid
         return HStack(spacing: Brand.Spacing.md) {
             Image(systemName: Brand.Symbol.settingsMicrophone)
                 .foregroundStyle(Brand.Color.textSecondary)
@@ -139,7 +135,7 @@ struct SettingsMicrophoneSection: View {
                 .disabled(list.orderedUIDs.first == entry.uid)
             Button("Move Down") { shift(entry.uid, by: 1) }
                 .disabled(list.orderedUIDs.last == entry.uid)
-            if entry.isRanked, !entry.isConnected {
+            if !entry.isConnected {
                 Button("Forget") {
                     appState.settings.microphonePriority.removeAll { $0 == entry.uid }
                 }

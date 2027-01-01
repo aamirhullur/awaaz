@@ -54,19 +54,16 @@ struct PreviewNotice: Equatable {
             announcement: "Removed from your dictionary")
     }
 
-    static let removed = PreviewNotice(
-        caption: "Removed from your dictionary", symbol: .done, hold: removedHold,
-        announcement: "Removed from your dictionary")
+    static let removed = done("Removed from your dictionary", hold: removedHold)
+    static let undoneTwice = done("Removed. Undone twice, so it will not be learned again.")
 
     static func ruleBack(heard: String, written: String) -> PreviewNotice {
-        let caption = "Removed. \(heard) is written as \(written) again."
-        return PreviewNotice(
-            caption: caption, symbol: .done, hold: putBackHold, announcement: caption)
+        done("Removed. \(heard) is written as \(written) again.")
     }
 
-    static let undoneTwice = PreviewNotice(
-        caption: "Removed. Undone twice, so it will not be learned again.", symbol: .done,
-        hold: putBackHold, announcement: "Removed. Undone twice, so it will not be learned again.")
+    private static func done(_ caption: String, hold: Duration = putBackHold) -> PreviewNotice {
+        PreviewNotice(caption: caption, symbol: .done, hold: hold, announcement: caption)
+    }
 
     // ADR 0009 D68
     static func misfire(written: String, rule: String) -> PreviewNotice {

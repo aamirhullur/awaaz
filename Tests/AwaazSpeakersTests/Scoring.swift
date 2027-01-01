@@ -11,10 +11,6 @@ enum Scoring {
         }
     }
 
-    static func turns(_ result: DiarizationResult, until end: Double) -> [Fixture.Turn] {
-        turns(SpeakerSorting(result, until: end))
-    }
-
     static func der(reference: [Fixture.Turn], hypothesis: [Fixture.Turn]) -> Double {
         let end = (reference + hypothesis).map(\.end).max() ?? 0
         let count = Int(end / step) + 1

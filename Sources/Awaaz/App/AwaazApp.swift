@@ -69,11 +69,8 @@ struct AwaazApp: App {
     private func launch() {
         statusItem = AwaazStatusItem(appState: appState)
         WindowFront.openWindow = openWindow
-        appState.openMainWindow = { [openWindow] in
-            WindowFront.open(WindowID.main, with: openWindow)
-        }
-        guard AppState.opensWindowAtLaunch else { return }
-        WindowFront.open(WindowID.main, with: openWindow)
+        appState.openMainWindow = { WindowFront.openMain() }
+        if AppState.opensWindowAtLaunch { WindowFront.openMain() }
     }
 }
 
@@ -97,14 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HangWatchdog.shared.start()
         CrashRelaunch.start()
         CrashNotice.start()
+        guard AppFlavor.current == .dev else { return }
         // ADR 0012 D3
-        if AppFlavor.current == .dev, CommandLine.arguments.contains("--freeze-drill") {
+        if CommandLine.arguments.contains("--freeze-drill") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 Thread.sleep(forTimeInterval: 60)
             }
         }
         // ADR 0012 D4
-        if AppFlavor.current == .dev, CommandLine.arguments.contains("--crash-drill") {
+        if CommandLine.arguments.contains("--crash-drill") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 fatalError("crash drill")
             }

@@ -1,4 +1,5 @@
 import AVFAudio
+import AwaazCore
 import Synchronization
 import os
 
@@ -15,45 +16,45 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
 
     private struct HeldAudio {
         private(set) var buffers: [CapturedBuffer] = []
-        private(set) var seconds = 0.0
+        private var seconds = 0.0
 
-        mutating func append(_ buffer: CapturedBuffer, keeping longest: Double) {
+        var isFull: Bool { seconds >= SourceSwitch.longestHold - 1e-9 }
+
+        mutating func append(_ buffer: CapturedBuffer) {
             buffers.append(buffer)
-            seconds += Self.duration(buffer)
+            seconds += buffer.seconds
             while buffers.count > 1 {
-                let remaining = seconds - Self.duration(buffers[0])
-                guard remaining >= longest - 1e-9 else { break }
+                let remaining = seconds - buffers[0].seconds
+                guard remaining >= SourceSwitch.longestHold - 1e-9 else { break }
                 buffers.removeFirst()
                 seconds = remaining
             }
         }
+    }
 
-        private static func duration(_ buffer: CapturedBuffer) -> Double {
-            Double(buffer.buffer.frameLength) / buffer.buffer.format.sampleRate
-        }
+    private struct Next {
+        let generation: Int
+        var opened: Opened?
+        var held = HeldAudio()
+        var isHandingOver = false
     }
 
     private struct State {
         var live: Opened?
-        var incoming: Opened?
-        var waiting: Int?
-        var held = HeldAudio()
+        var next: Next?
         var retiredTail = HeldAudio()
-        var isHandingOver = false
         var through: UInt64 = 0
         var opened = 0
         var isEnded = false
 
-        var heading: Target? { incoming?.target ?? live?.target }
+        var heading: Target? { next?.opened?.target ?? live?.target }
 
-        mutating func claimHandOver(holding longest: Double) -> Bool {
-            guard !isEnded, incoming != nil, !isHandingOver, let first = held.buffers.first else {
-                return false
-            }
-            guard through >= first.time.hostTime || held.seconds >= longest - 1e-9 else {
-                return false
-            }
-            isHandingOver = true
+        mutating func claimHandOver() -> Bool {
+            guard !isEnded, let next, next.opened != nil, !next.isHandingOver,
+                let first = next.held.buffers.first,
+                through >= first.time.hostTime || next.held.isFull
+            else { return false }
+            self.next?.isHandingOver = true
             return true
         }
     }
@@ -75,18 +76,13 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
     }
 
     func begin(on target: Target?) async throws(CaptureError) {
-        let result = await withCheckedContinuation {
-            (done: CheckedContinuation<Result<Void, CaptureError>, Never>) in
-            queue.async { [self] in
-                done.resume(returning: change(to: target, reopening: false))
-            }
-        }
+        let result = await Blocking.run(on: queue) { [self] in change(to: target) }
         try result.get()
     }
 
     func follow(_ target: Target?) {
         queue.async { [self] in
-            _ = change(to: target, reopening: false)
+            _ = change(to: target)
         }
     }
 
@@ -96,23 +92,20 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
 
     func end() async {
         stopFollowing()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                retire()
-                output.finish()
-                done.resume()
-            }
+        await Blocking.run(on: queue) { [self] in
+            retire()
+            output.finish()
         }
     }
 
-    private func change(to target: Target?, reopening: Bool) -> Result<Void, CaptureError> {
+    private func change(to target: Target?, reopening: Bool = false) -> Result<Void, CaptureError> {
         let (heading, isEnded) = state.withLock { ($0.heading, $0.isEnded) }
         guard !isEnded, reopening || target != heading else { return .success(()) }
         if reopening || target == nil {
             // ADR 0003 D185
             retire()
         } else {
-            dropIncoming()
+            dropNext()
         }
         guard let target, state.withLock({ !$0.isEnded && target != $0.live?.target }) else {
             return .success(())
@@ -120,15 +113,14 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
         let began = ContinuousClock.now
         let generation = state.withLock { state -> Int in
             state.opened += 1
-            state.waiting = state.opened
-            state.held = HeldAudio()
+            state.next = Next(generation: state.opened)
             return state.opened
         }
         let source: any CaptureSource
         do throws(CaptureError) {
             source = try open(target)
             guard state.withLock({ !$0.isEnded }) else {
-                state.withLock { $0.waiting = nil }
+                state.withLock { $0.next = nil }
                 return .success(())
             }
             try source.start(into: { [weak self] in self?.receive($0, from: generation) }) {
@@ -136,119 +128,86 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
                 self?.ended(ending, of: generation)
             }
         } catch {
-            state.withLock { state in
-                state.waiting = nil
-                state.held = HeldAudio()
-            }
+            state.withLock { $0.next = nil }
             Log.audio.error(
                 "\(self.name, privacy: .public) track could not open its source: \(error)")
             return .failure(error)
         }
         let opened = Opened(generation: generation, target: target, source: source, began: began)
-        let (isFirst, handsOver) = state.withLock { state -> (Bool, Bool) in
-            state.incoming = opened
-            guard state.live != nil else {
-                promote(in: &state)
-                return (true, false)
-            }
-            return (false, state.claimHandOver(holding: Self.longestHold))
+        let takesOver = state.withLock { state -> Bool in
+            state.next?.opened = opened
+            return state.live == nil || state.claimHandOver()
         }
-        if isFirst {
-            Log.audio.notice(
-                "\(self.name, privacy: .public) track opened its source in \(ContinuousClock.now - began, privacy: .public)"
-            )
-        } else if handsOver {
+        if takesOver {
             handOver(to: generation)
         }
         return .success(())
     }
 
     private func handOver(to generation: Int) {
-        guard
-            let old = state.withLock({ state in
-                state.incoming?.generation == generation ? state.live : nil
-            })
-        else { return }
-        old.source.stop()
-        let began = state.withLock { state -> ContinuousClock.Instant? in
-            guard let incoming = state.incoming, incoming.generation == generation else {
-                return nil
+        let (old, next) = state.withLock { ($0.live, $0.next?.opened) }
+        guard let next, next.generation == generation else { return }
+        old?.source.stop()
+        state.withLock { state in
+            let held = state.next?.held.buffers ?? []
+            state.live = next
+            state.next = nil
+            forward(tailAnd: held, in: &state)
+        }
+        Log.audio.notice(
+            "\(self.name, privacy: .public) track \(old == nil ? "opened" : "switched", privacy: .public) its source in \(ContinuousClock.now - next.began, privacy: .public)"
+        )
+    }
+
+    private func dropNext() {
+        let dropped = state.withLock { $0.next.take()?.opened?.source }
+        dropped?.stop()
+    }
+
+    private func retireNext(_ next: Opened) {
+        next.source.stop()
+        state.withLock { state in
+            let buffers = state.retiredTail.buffers + (state.next?.held.buffers ?? [])
+            state.next = nil
+            state.retiredTail = HeldAudio()
+            for buffer in Self.ordered(buffers) {
+                state.retiredTail.append(buffer)
             }
-            promote(in: &state)
-            return incoming.began
-        }
-        if let began {
-            Log.audio.notice(
-                "\(self.name, privacy: .public) track switched its source in \(ContinuousClock.now - began, privacy: .public)"
-            )
         }
     }
 
-    private func promote(in state: inout State) {
-        state.live = state.incoming
-        state.incoming = nil
-        state.waiting = nil
-        state.isHandingOver = false
-        forwardHeld(in: &state)
-    }
-
-    private func forwardHeld(in state: inout State) {
-        for buffer in Self.ordered(state.retiredTail.buffers + state.held.buffers) {
-            forward(buffer, in: &state)
+    private func retire() {
+        if let next = state.withLock({ $0.next?.opened }) {
+            handOver(to: next.generation)
         }
-        state.held = HeldAudio()
-        state.retiredTail = HeldAudio()
+        state.withLock { $0.live?.source }?.stop()
+        state.withLock { state in
+            state.live = nil
+            forward(tailAnd: [], in: &state)
+        }
     }
 
     private static func ordered(_ buffers: [CapturedBuffer]) -> [CapturedBuffer] {
         buffers.sorted { $0.time.hostTime < $1.time.hostTime }
     }
 
-    private func dropIncoming(retainingTail: Bool = false) {
-        if retainingTail {
-            state.withLock { $0.incoming?.source }?.stop()
+    private func forward(tailAnd held: [CapturedBuffer], in state: inout State) {
+        for buffer in Self.ordered(state.retiredTail.buffers + held) {
+            forward(buffer, in: &state)
         }
-        let pending = state.withLock { state -> (any CaptureSource)? in
-            defer {
-                state.incoming = nil
-                state.waiting = nil
-                state.held = HeldAudio()
-                state.isHandingOver = false
-            }
-            if retainingTail {
-                let buffers = Self.ordered(state.retiredTail.buffers + state.held.buffers)
-                state.retiredTail = HeldAudio()
-                for buffer in buffers {
-                    state.retiredTail.append(buffer, keeping: Self.longestHold)
-                }
-                return nil
-            }
-            return state.incoming?.source
-        }
-        pending?.stop()
-    }
-
-    private func retire() {
-        if let incoming = state.withLock({ $0.incoming }) {
-            handOver(to: incoming.generation)
-        }
-        state.withLock { $0.live?.source }?.stop()
-        state.withLock { state in
-            state.live = nil
-            forwardHeld(in: &state)
-        }
+        state.retiredTail = HeldAudio()
     }
 
     private func receive(_ buffer: CapturedBuffer, from generation: Int) {
         let next = state.withLock { state -> Int? in
             if generation == state.live?.generation {
                 forward(buffer, in: &state)
-            } else if generation == state.waiting, buffer.time.isHostTimeValid {
-                state.held.append(buffer, keeping: Self.longestHold)
+            } else if generation == state.next?.generation, buffer.time.isHostTimeValid {
+                state.next?.held.append(buffer)
             } else {
                 return nil
             }
-            return state.claimHandOver(holding: Self.longestHold) ? state.incoming?.generation : nil
+            return state.claimHandOver() ? state.next?.generation : nil
         }
         if let next {
             queue.async { [self] in handOver(to: next) }
@@ -271,28 +230,25 @@ final class SourceSwitch<Target: Equatable & Sendable>: Sendable {
 
     private func ended(_ ending: DeviceInput.Ending, of generation: Int) {
         queue.async { [self] in
-            let (live, incoming) = state.withLock { state in
-                state.isEnded ? (nil, nil) : (state.live, state.incoming)
+            let (live, next) = state.withLock { state in
+                state.isEnded ? (nil, nil) : (state.live, state.next?.opened)
             }
             let what = ending == .gone ? "went away" : "changed rate"
             if let live, live.generation == generation {
-                if let incoming {
-                    Log.audio.notice(
-                        "\(self.name, privacy: .public) track's source \(what, privacy: .public), the next one takes over now"
-                    )
-                    handOver(to: incoming.generation)
+                Log.audio.notice(
+                    "\(self.name, privacy: .public) track's source \(what, privacy: .public), \(next == nil ? "opening it again" : "the next one takes over now", privacy: .public)"
+                )
+                if let next {
+                    handOver(to: next.generation)
                 } else {
-                    Log.audio.notice(
-                        "\(self.name, privacy: .public) track's source \(what, privacy: .public), opening it again"
-                    )
                     _ = change(to: live.target, reopening: true)
                 }
-            } else if let incoming, incoming.generation == generation {
+            } else if let next, next.generation == generation {
                 Log.audio.notice(
                     "\(self.name, privacy: .public) track's next source \(what, privacy: .public) before it took over, opening it again"
                 )
-                dropIncoming(retainingTail: true)
-                _ = change(to: incoming.target, reopening: false)
+                retireNext(next)
+                _ = change(to: next.target)
             }
         }
     }

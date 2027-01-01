@@ -8,9 +8,8 @@ extension Brand {
         static let itemPadding: CGFloat = 6
         static let itemGap: CGFloat = 5
         static let devGap: CGFloat = 4
-        static let ink = Color.appearance(light: Color.srgb(0x1D1D1F), dark: Color.srgb(0xF2F2F4))
-        static let reverseInk = Color.appearance(
-            light: Color.srgb(0xFFFFFF), dark: Color.srgb(0x1C1C1E))
+        static let ink = Color.dynamic(light: 0x1D1D1F, dark: 0xF2F2F4)
+        static let reverseInk = Color.dynamic(light: 0xFFFFFF, dark: 0x1C1C1E)
         static let dimmed: Double = 0.6
         static let highlight = Color.appearance(
             light: Color.srgb(0x000000, alpha: 0.11), dark: Color.srgb(0xFFFFFF, alpha: 0.18))

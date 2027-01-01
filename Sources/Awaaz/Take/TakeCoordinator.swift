@@ -76,7 +76,9 @@ final class TakeCoordinator {
         }
         // ADR 0011 D143
         var save: @Sendable (TakeRecord, URL?, TakeStore) async throws -> Void = {
-            try await TakeCoordinator.save($0, audio: $1, to: $2)
+            let (record, audio, store) = ($0, $1, $2)
+            // ADR 0012 D75
+            try await store.onQueue { try $0.save(record, audio: audio) }
         }
     }
 
@@ -88,18 +90,12 @@ final class TakeCoordinator {
         let recognizer: Turn
         // ADR 0001 D17
         let insert: Turn
-
-        func finishAll() {
-            capture.done.finish()
-            recognizer.done.finish()
-            insert.done.finish()
-        }
     }
 
     // ADR 0001 D79
     private struct CaptureRun {
         // ADR 0003 D7
-        var opening: Task<Result<AsyncStream<CapturedBuffer>, any Error>?, Never>?
+        var opening: Task<AsyncStream<CapturedBuffer>?, any Error>?
         var start: Task<AsyncStream<CapturedBuffer>?, Never>?
         var task: Task<TakeAudio?, Never>?
         // ADR 0001 D20
@@ -123,75 +119,63 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D79
-    private struct SessionTasks {
-        struct Ending: OptionSet {
-            let rawValue: Int
-            static let cancel = Ending(rawValue: 1)
-            static let finish = Ending(rawValue: 2)
-        }
-
-        enum Kind {
+    private final class Session {
+        // ADR 0006 D49
+        enum Job {
             case lockLimit
             case deadline
             // ADR 0006 D6
             case screenRead
             // ADR 0006 D46
             case pressRead
-
-            var stoppedBy: Ending {
-                switch self {
-                case .lockLimit, .deadline: [.cancel, .finish]
-                // ADR 0006 D49
-                case .screenRead, .pressRead: [.cancel, .finish]
-                }
-            }
         }
 
-        private var held: [Kind: Task<Void, Never>] = [:]
-
-        subscript(kind: Kind) -> Task<Void, Never>? {
-            get { held[kind] }
-            set { held[kind] = newValue }
-        }
-
-        func end(cancelling: Bool) {
-            let ending: Ending = cancelling ? .cancel : .finish
-            for (kind, task) in held where kind.stoppedBy.contains(ending) {
-                task.cancel()
-            }
-        }
-    }
-
-    private struct Session {
         let id: UUID
-        var mode: TakeMode
+        let interval = Signposts.takes.beginInterval("take")
+        let pressedAt: ContinuousClock.Instant
+        let isLocked: Bool
         let locale: Locale
         // ADR 0008 D10
         let dictionary: DictionaryMatcher?
+        let audioURL: URL?
+        // ADR 0003 D6
+        let mutedOthers: OutputRoute?
+        let turns: Turns
+        var state: TakeState
+        var isOver = false
         // ADR 0006 D5
         var screen = ScreenWords()
-        let isLocked: Bool
         // ADR 0001 D82
         var lapse = PreviewPhase.Lapse()
-        let audioURL: URL?
-        let interval: OSSignpostIntervalState
-        let pressedAt: ContinuousClock.Instant
-        // ADR 0003 D6
-        var mutedOthers: OutputRoute?
-        var releasedAt: Date?
-        var releasedClock: ContinuousClock.Instant?
+        var released: (at: Date, clock: ContinuousClock.Instant)?
         var capture = CaptureRun()
         var recognition = RecognitionRun()
-        var tasks = SessionTasks()
-        var words: [String] = []
+        var jobs: [Job: Task<Void, Never>] = [:]
         var shaped: ShapedText?
         var delivery = Delivery.pasted
         // ADR 0001 D18
         var latePaste: (receipt: Receipt, landing: Landing?)?
         // ADR 0001 D19
         var levels: [UInt8] = []
-        var machine: TakeMachine
-        let turns: Turns
+
+        init(
+            pressedAt: ContinuousClock.Instant, isLocked: Bool, state: TakeState, locale: Locale,
+            dictionary: DictionaryMatcher?, storeDirectory: URL?, mutedOthers: OutputRoute?,
+            turns: Turns
+        ) {
+            let id = UUID()
+            self.id = id
+            self.pressedAt = pressedAt
+            self.isLocked = isLocked
+            self.state = state
+            self.locale = locale
+            self.dictionary = dictionary
+            self.mutedOthers = mutedOthers
+            self.turns = turns
+            audioURL = storeDirectory.map {
+                StoreOpener.scratchDirectory(in: $0).appending(path: "\(id.uuidString).m4a")
+            }
+        }
     }
 
     // ADR 0001 D22
@@ -199,6 +183,17 @@ final class TakeCoordinator {
     static let lockLimit: Duration = .seconds(10 * 60)
     // ADR 0019 D12
     static let cutBudget: Duration = .milliseconds(150)
+    // ADR 0002 D21
+    static let quietLiveBudget: Duration = .milliseconds(1500)
+    // ADR 0002 D22
+    static let liveBudget: Duration = .seconds(8)
+    // ADR 0002 D23
+    static let liveLimit: Duration = .seconds(20)
+    // ADR 0003 D8
+    static let microphoneReadyFor: Duration = .seconds(300)
+    static let landingChecks = 4
+    // ADR 0006 D46
+    static let keysBackLimit: Duration = .seconds(2)
 
     enum LockStart: Equatable {
         // ADR 0001 D23
@@ -239,9 +234,7 @@ final class TakeCoordinator {
             {
                 keepMicrophoneReady()
             }
-            if settings.mutesOtherAudio, !oldValue.mutesOtherAudio {
-                otherAudio.prepare()
-            }
+            if !oldValue.mutesOtherAudio { startMutingOtherAudio() }
         }
     }
     // ADR 0001 D25
@@ -266,50 +259,51 @@ final class TakeCoordinator {
     }
     // ADR 0007 D26
     @ObservationIgnored var stored: ((UUID) -> Void)?
-    var hasTakeInFlight: Bool {
-        !sessions.isEmpty
-    }
+    var hasTakeInFlight: Bool { !sessions.isEmpty }
     // ADR 0017 D51
     var takesHeard: Int {
-        sessions.values.count { $0.capture.stop == nil }
+        sessions.count { $0.capture.stop == nil }
     }
     // ADR 0013 D390
     var takePhases: [String] {
-        sessions.values.map { Self.name(of: $0.machine.phase) }
+        sessions.map(\.state.stage.rawValue)
     }
     private(set) var lastReceipt: Receipt?
+    var canUndo: Bool { lastReceipt != nil }
     // ADR 0009 D72
     @ObservationIgnored private var latestPaste: UUID?
     // ADR 0001 D26
     var pastes = true
 
-    @ObservationIgnored private let preview: PreviewModel
-    @ObservationIgnored private let history: HistoryModel
-    @ObservationIgnored private let vocabulary: VocabularyModel
+    private let preview: PreviewModel
+    private let history: HistoryModel
+    private let vocabulary: VocabularyModel
+    private let parts: Parts
+    private let keys = PersonKeys()
+    private let paster: Paster
+    private let undoer: Undoer
+    private let context: ContextCapture
+    private let carrier: Carrier
+    private let outline: any CarryOutlining
+    private let logger = Logger.app
+    // ADR 0001 D80
+    let line: RecognizerLine
+    let boxes: BoxesModel
+    let learning: FixLearning
     // ADR 0001 D27
-    @ObservationIgnored private var sessions: [UUID: Session] = [:] {
+    @ObservationIgnored private var sessions: [Session] = [] {
         didSet { line.takesHold = !sessions.isEmpty }
     }
-    @ObservationIgnored private var currentID: UUID?
-    @ObservationIgnored private let capture: any AudioCapturing
-    @ObservationIgnored private let otherAudio: any OtherAudioMuting
-    @ObservationIgnored private let recognizer: any SpeechRecognizing
-    @ObservationIgnored private let liveBudgets: (quiet: Duration, words: Duration, limit: Duration)
-    @ObservationIgnored private let releaseDeadline: Duration
-    @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored private let cutter: (any WordCutting)?
+    @ObservationIgnored private var current: Session?
+    @ObservationIgnored private var tapTake: UUID?
     // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
-    // ADR 0001 D80
-    @ObservationIgnored let line: RecognizerLine
+    @ObservationIgnored private var insertLine: Task<Void, Never>?
     // ADR 0001 D73
     @ObservationIgnored var dictating: ((Dictation) -> Void)?
     // ADR 0003 D223
     @ObservationIgnored var meetingApp: String?
-    @ObservationIgnored private var insertLine: Task<Void, Never>?
-    @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
-    @ObservationIgnored private let makeHotkey: @MainActor (Hotkey) -> (any HotkeyWatching)?
     @ObservationIgnored private var hotkeyTask: Task<Void, Never>?
     // ADR 0004 D18
     @ObservationIgnored private var decoder = HotkeyDecoder()
@@ -318,38 +312,12 @@ final class TakeCoordinator {
     // ADR 0004 D19
     @ObservationIgnored private var edgesRead = 0
     @ObservationIgnored private var microphoneWatch: Task<Void, Never>?
-    @ObservationIgnored private var microphoneWanted = false
     @ObservationIgnored private var microphoneWindow: Task<Void, Never>?
-    @ObservationIgnored private var sessionObservers: [any NSObjectProtocol] = []
-    // ADR 0003 D8
-    static let microphoneReadyFor: Duration = .seconds(300)
-    @ObservationIgnored private var tapTake: UUID?
-    @ObservationIgnored private let focus: any FocusReading
-    @ObservationIgnored private let context: ContextCapture
-    @ObservationIgnored private let windowReader: any AccessibilityReading
-    @ObservationIgnored private let paster: Paster
-    @ObservationIgnored private let undoer: Undoer
-    @ObservationIgnored private let focusReturn: any FocusReturning
-    @ObservationIgnored private let landing: any LandingFinding
-    @ObservationIgnored private let frontApp: @MainActor () -> FrontApp?
-    @ObservationIgnored private let pointer: @MainActor () -> CGPoint?
-    @ObservationIgnored private let ownWindowCovers: @MainActor (CGPoint) -> Bool
-    @ObservationIgnored private let pressGivesWay: @MainActor () -> Bool
-    @ObservationIgnored private let frontChanges: @MainActor () -> AsyncStream<Void>
-    @ObservationIgnored private let notePressRead: @MainActor (String) -> Void
-    @ObservationIgnored private let landingSettle: Duration
-    @ObservationIgnored private let save:
-        @Sendable (TakeRecord, URL?, TakeStore) async throws -> Void
-    @ObservationIgnored let boxes: BoxesModel
-    @ObservationIgnored private let carrier: Carrier
+    @ObservationIgnored private var carried: (text: String, takes: [UUID])?
     var carryCheck: Task<Void, Never>? { carrier.currentCheck }
     @ObservationIgnored private(set) var boxLearning: Task<Void, Never>?
-    @ObservationIgnored private let outline: any CarryOutlining
-    @ObservationIgnored private var carried: (text: String, takes: [UUID])?
-    @ObservationIgnored let learning: FixLearning
     @ObservationIgnored private var errorReset: Task<Void, Never>?
     @ObservationIgnored private var undoing: UUID?
-    @ObservationIgnored private let logger = Logger.app
 
     init(
         preview: PreviewModel, history: HistoryModel, vocabulary: VocabularyModel,
@@ -359,35 +327,13 @@ final class TakeCoordinator {
         self.history = history
         self.vocabulary = vocabulary
         self.settings = settings
-        capture = parts.capture
-        otherAudio = parts.otherAudio
-        recognizer = parts.recognizer
-        liveBudgets = parts.liveBudgets
-        releaseDeadline = parts.releaseDeadline
-        clock = parts.clock
-        cutter = parts.cutter
+        self.parts = parts
         line = RecognizerLine(
             recognizer: parts.recognizer, pieces: parts.pieces, clock: parts.clock,
             releaseDeadline: parts.releaseDeadline)
-        let keys = PersonKeys()
-        let monitor = parts.hotkey
-        makeHotkey = { monitor($0, keys) }
-        rawShortcutHeld = parts.rawShortcutHeld
         let writes = OwnWriteRelay()
-        let paster = parts.paster(writes)
-        let undoer = parts.undoer(writes)
-        self.paster = paster
-        self.undoer = undoer
-        focusReturn = parts.focusReturn
-        landing = parts.landing
-        frontApp = parts.frontApp
-        pointer = parts.pointer
-        ownWindowCovers = parts.ownWindowCovers
-        pressGivesWay = parts.pressGivesWay
-        frontChanges = parts.frontChanges
-        notePressRead = parts.notePressRead
-        landingSettle = parts.landingSettle
-        save = parts.save
+        paster = parts.paster(writes)
+        undoer = parts.undoer(writes)
         boxes = BoxesModel(defaults: parts.defaults)
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
         outline = parts.carryOutline()
@@ -395,14 +341,11 @@ final class TakeCoordinator {
             preview: preview, vocabulary: vocabulary, writes: writes, paster: paster,
             undoer: undoer, keys: keys, parts: parts)
         let focus = parts.focus
-        self.focus = focus
-        let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
         context = ContextCapture(
             focus: { focus.snapshot(locatingCaret: false) }, reader: parts.accessibility,
-            clipboard: clipboard)
-        windowReader = parts.accessibility
+            clipboard: ClipboardWatcher(pasteboard: parts.pasteboard))
         learning.isOn = settings.learnFromFixes
-        learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
+        learning.isTakeRunning = { [weak self] in self?.hasTakeInFlight ?? false }
         learning.latestPaste = { [weak self] in self?.latestPaste }
         learning.outcomesChanged = { [weak history] in history?.reload() }
         preview.wentIdle = { [weak learning] in learning?.showWhenFree() }
@@ -410,14 +353,6 @@ final class TakeCoordinator {
             await self?.pasteAgain(take: id) ?? .failed("awaaz is not ready to paste")
         }
         preview.carryDone = { [weak self] in self?.carrier.finish() }
-    }
-
-    private var session: Session? {
-        currentID.flatMap { sessions[$0] }
-    }
-
-    private var phase: TakePhase {
-        session?.machine.phase ?? .idle
     }
 
     // ADR 0001 D75
@@ -428,9 +363,11 @@ final class TakeCoordinator {
         let heard = await line.hear(
             audio: audio, locale: locale, vocabulary: vocabulary.vocabulary.words,
             updates: updates)
-        guard shaped, case .success(let raw) = heard else { return heard }
-        let text = textRules.remote(raw.text, locale: locale)
-        return .success(FileFeed.Heard(text: text, duration: raw.duration))
+        guard shaped else { return heard }
+        return heard.map {
+            FileFeed.Heard(
+                text: textRules.remote($0.text, locale: locale), duration: $0.duration)
+        }
     }
 
     // ADR 0008 D141
@@ -443,7 +380,7 @@ final class TakeCoordinator {
     }
 
     func startMutingOtherAudio() {
-        if settings.mutesOtherAudio { otherAudio.prepare() }
+        if settings.mutesOtherAudio { parts.otherAudio.prepare() }
     }
 
     func startMicrophoneReadiness() {
@@ -454,26 +391,25 @@ final class TakeCoordinator {
                 keepMicrophoneReady()
             }
         }
-        let close: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor in self?.closeMicrophoneWindow() }
-        }
         let workspace = NSWorkspace.shared.notificationCenter
-        sessionObservers = [
-            workspace.addObserver(
-                forName: NSWorkspace.willSleepNotification, object: nil, queue: nil, using: close),
-            workspace.addObserver(
-                forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: nil,
-                using: close),
-            DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: nil,
-                using: close),
+        let closing: [(center: NotificationCenter, name: Notification.Name)] = [
+            (workspace, NSWorkspace.willSleepNotification),
+            (workspace, NSWorkspace.screensDidSleepNotification),
+            (
+                DistributedNotificationCenter.default(),
+                Notification.Name("com.apple.screenIsLocked")
+            ),
         ]
+        for (center, name) in closing {
+            _ = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                Task { @MainActor in self?.closeMicrophoneWindow() }
+            }
+        }
     }
 
     private func openMicrophoneWindow() {
         microphoneWindow?.cancel()
-        microphoneWanted = true
-        microphoneWindow = Task { [weak self, clock] in
+        microphoneWindow = Task { [weak self, clock = parts.clock] in
             try? await clock.sleep(for: Self.microphoneReadyFor)
             guard !Task.isCancelled else { return }
             self?.closeMicrophoneWindow()
@@ -482,10 +418,9 @@ final class TakeCoordinator {
     }
 
     private func closeMicrophoneWindow() {
-        microphoneWindow?.cancel()
-        microphoneWindow = nil
-        guard microphoneWanted else { return }
-        microphoneWanted = false
+        guard let microphoneWindow else { return }
+        microphoneWindow.cancel()
+        self.microphoneWindow = nil
         keepMicrophoneReady()
     }
 
@@ -493,17 +428,17 @@ final class TakeCoordinator {
     private func keepMicrophoneReady() {
         guard microphoneWatch != nil else { return }
         let device =
-            settings.keepsMicrophoneReadyAfterTakes && microphoneWanted && !isPaused
+            settings.keepsMicrophoneReadyAfterTakes && microphoneWindow != nil && !isPaused
             ? AudioDevices.pick(priority: settings.microphonePriority) : nil
         // ADR 0012 D65
-        Task.detached(priority: .userInitiated) { [capture] in
+        Task.detached(priority: .userInitiated) { [capture = parts.capture] in
             await capture.keepReady(on: device)
         }
     }
 
     func startHotkey() {
         stopHotkey()
-        guard let monitor = makeHotkey(settings.hotkey) else {
+        guard let monitor = parts.hotkey(settings.hotkey, keys) else {
             logger.notice("hotkey monitor waiting for the Accessibility grant")
             return
         }
@@ -521,7 +456,6 @@ final class TakeCoordinator {
             guard !Task.isCancelled, let self else { return }
             logger.notice("hotkey monitor stopped delivering events")
         }
-        logger.info("hotkey monitor active for \(self.settings.hotkey.logName, privacy: .public)")
     }
 
     func stopHotkey() {
@@ -530,10 +464,6 @@ final class TakeCoordinator {
         hotkey?.stop()
         hotkey = nil
         if let event = decoder.forgetPress() { hotkeyEvent(event) }
-    }
-
-    var canUndo: Bool {
-        lastReceipt != nil
     }
 
     func startUndoShortcut() {
@@ -548,7 +478,10 @@ final class TakeCoordinator {
         undoing = undo
         if await learning.undoKeyPressed() { return }
         // ADR 0001 D78
-        guard !hasTakeOnItsWay else {
+        let isOnItsWay = sessions.contains {
+            $0.state.stage != .storing && !$0.state.isCancelled
+        }
+        guard !isOnItsWay else {
             logger.notice("undo refused: a take is still on its way to its field")
             preview.showAlone(.error(PreviewPhase.undoWaitsCaption))
             return
@@ -556,20 +489,11 @@ final class TakeCoordinator {
         let receipt = lastReceipt
         lastReceipt = nil
         let outcome = await undoer.undo(receipt)
-        switch outcome {
-        case .undone:
-            logger.info("undid the last take")
-        case .nothingToUndo:
-            logger.info("undo with nothing to undo")
-        case .refused(let reason):
+        if case .refused(let reason) = outcome {
             logger.notice("undo refused: \(reason, privacy: .public)")
         }
         // ADR 0005 D253
-        guard undoing == undo else {
-            logger.info("undo outcome not shown: a newer take or undo started")
-            return
-        }
-        preview.showAlone(PreviewPhase.afterUndo(outcome))
+        if undoing == undo { preview.showAlone(PreviewPhase.afterUndo(outcome)) }
     }
 
     func startCopyShortcut() {
@@ -580,27 +504,19 @@ final class TakeCoordinator {
 
     // ADR 0005 D23
     func copyLastTake() {
-        guard let text = history.rows.first?.finalText, !text.isEmpty else {
-            logger.info("copy with nothing to copy")
-            if sessions.isEmpty {
-                preview.showAlone(.error(PreviewPhase.nothingToCopyCaption))
+        var shown = PreviewPhase.copied
+        if let text = history.rows.first?.finalText, !text.isEmpty {
+            do {
+                try paster.copyAsText(text)
+            } catch {
+                // ADR 0005 D24
+                logger.error("copying the last take failed: \(error)")
+                shown = .error(PreviewPhase.notCopiedCaption)
             }
-            return
+        } else {
+            shown = .error(PreviewPhase.nothingToCopyCaption)
         }
-        do {
-            try paster.copyAsText(text)
-        } catch {
-            // ADR 0005 D24
-            logger.error("copying the last take failed: \(error)")
-            if sessions.isEmpty {
-                preview.showAlone(.error(PreviewPhase.notCopiedCaption))
-            }
-            return
-        }
-        logger.info("copied the last take, \(text.count) characters")
-        if sessions.isEmpty {
-            preview.showAlone(.copied)
-        }
+        if sessions.isEmpty { preview.showAlone(shown) }
     }
 
     // ADR 0005 D25
@@ -616,48 +532,39 @@ final class TakeCoordinator {
             return .failed("The take could not be read")
         }
         let text = record.finalText
-        let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
-        let front = focusReturned ? frontApp() : nil
-        let read = focusReturned ? await readTarget(in: front, locatingCaret: false) : nil
+        guard sessions.isEmpty, pastes, await parts.focusReturn.returnFocus() else {
+            return pasteAgainCopy(text, take: id, focusReturned: false)
+        }
+        let front = parts.frontApp()
+        let read = await readTarget(in: front, locatingCaret: false)
         // ADR 0008 D155
         var fitted = record.mode == .dictate ? SpokenLists.onOneLine(text) : text
         var opensLine = false
-        if fitted != text, await keepsLineBreaks(read?.focus, of: front) {
+        if fitted != text, await keepsLineBreaks(read.context.focus, of: front) {
             fitted = text
             opensLine = SpokenLists.opensWithMark(text)
         }
         // ADR 0001 D30
-        guard focusReturned, sessions.isEmpty, let read else {
-            return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
-        }
         // ADR 0005 D254
-        guard frontApp()?.pid == front?.pid else {
+        guard sessions.isEmpty, parts.frontApp()?.pid == front?.pid else {
             return pasteAgainCopy(text, take: id, focusReturned: true)
         }
-        let now = read.focus
-        let outcome: PasteAgainOutcome
-        switch InsertionPolicy.decide(now: now) {
+        switch InsertionPolicy.decide(now: read.context.focus) {
         case .paste:
-            var target = read.context
-            target.focus = now
             do {
-                let pasted = PastedText.of(
-                    fitted, mode: record.mode, around: read.around, opensLine: opensLine)
-                let receipt = try paster.paste(pasted, context: target)
-                lastReceipt = receipt
-                logger.info("take \(id, privacy: .public) pasted again, \(text.count) characters")
+                let receipt = try paste(
+                    fitted, mode: record.mode, around: read.around, opensLine: opensLine,
+                    into: read.context)
                 do {
                     try store?.update(id: id, receipt: receipt)
                 } catch {
                     logger.error("take \(id, privacy: .public) receipt not stored: \(error)")
                 }
                 history.reload()
-                outcome = .pasted
+                return shown(.pasted)
             } catch PasteFailure.pasteboardRejected {
                 // ADR 0005 D26
-                logger.error(
-                    "take \(id, privacy: .public) paste again failed, the pasteboard refused the text"
-                )
+                logger.error("take \(id, privacy: .public) not pasted again: pasteboard refused")
                 return .failed(PreviewPhase.notCopiedCaption)
             } catch {
                 logger.error("take \(id, privacy: .public) paste again failed: \(error)")
@@ -670,12 +577,8 @@ final class TakeCoordinator {
         case .refuse(let reason):
             logger.notice(
                 "take \(id, privacy: .public) not pasted again: \(reason, privacy: .public)")
-            outcome = .refused
+            return shown(.refused)
         }
-        if let pill = outcome.pill {
-            preview.showAlone(pill)
-        }
-        return outcome
     }
 
     private func pasteAgainCopy(
@@ -687,12 +590,23 @@ final class TakeCoordinator {
             logger.error("take \(id, privacy: .public) paste again copy failed: \(error)")
             return .failed(PreviewPhase.notCopiedCaption)
         }
-        let outcome = PasteAgainOutcome.copied(focusReturned: focusReturned)
-        // ADR 0001 D31
-        if sessions.isEmpty, let pill = outcome.pill {
-            preview.showAlone(pill)
-        }
+        return shown(.copied(focusReturned: focusReturned))
+    }
+
+    // ADR 0001 D31
+    private func shown(_ outcome: PasteAgainOutcome) -> PasteAgainOutcome {
+        if sessions.isEmpty, let pill = outcome.pill { preview.showAlone(pill) }
         return outcome
+    }
+
+    private func paste(
+        _ text: String, mode: TakeMode, around: CaretSurroundings?, opensLine: Bool = false,
+        into target: TakeContext
+    ) throws -> Receipt {
+        let receipt = try paster.paste(
+            PastedText.of(text, mode: mode, around: around, opensLine: opensLine), context: target)
+        lastReceipt = receipt
+        return receipt
     }
 
     private func keyEdge(_ edge: KeyEdge) {
@@ -711,33 +625,28 @@ final class TakeCoordinator {
     // ADR 0013 D82
     func hotkeyEvent(_ event: HotkeyEvent) {
         logger.notice(
-            "hotkey \(String(describing: event), privacy: .public) with the current take \(Self.name(of: self.phase), privacy: .public)\(self.isPaused ? ", paused" : "", privacy: .public)"
+            "hotkey \(String(describing: event), privacy: .public) with the current take \(self.current?.state.stage.rawValue ?? "idle", privacy: .public)\(self.isPaused ? ", paused" : "", privacy: .public)"
         )
         switch event {
         case .down:
-            guard !isPaused else { return }
-            guard !AppFlavor.current.yieldsHotkey(settings.hotkey) else {
-                logger.notice("hotkey down ignored: Awaaz is running on the same key")
-                return
-            }
+            guard !isPaused, !yieldsHotkey else { return }
             // ADR 0001 D32
             carrier.pause()
             tapTake = hotkeyDown()
         case .lock:
-            guard !AppFlavor.current.yieldsHotkey(settings.hotkey) else {
-                logger.notice("hotkey lock ignored: Awaaz is running on the same key")
-                endLock()
-                return
-            }
-            lockDown()
+            if yieldsHotkey { endLock() } else { lockDown() }
         case .up:
-            handle(.hotkeyUp)
-        case .escape:
-            handle(.escape)
-        case .abandon:
-            // ADR 0004 D22
-            handle(.escape)
+            if let current { release(current, "key up") }
+        // ADR 0004 D22
+        case .escape, .abandon:
+            escape()
         }
+    }
+
+    private var yieldsHotkey: Bool {
+        let yields = AppFlavor.current.yieldsHotkey(settings.hotkey)
+        if yields { logger.notice("hotkey ignored: Awaaz is running on the same key") }
+        return yields
     }
 
     private func watchKeys() {
@@ -751,25 +660,14 @@ final class TakeCoordinator {
 
     // ADR 0001 D33
     private func lockDown() {
-        let inFlight: Bool =
-            switch phase {
-            case .idle, .failed: false
-            default: true
-            }
         let start = Self.lockStart(
-            inFlight: inFlight, inFlightIsTapTake: tapTake != nil && session?.id == tapTake,
+            inFlight: current != nil, inFlightIsTapTake: tapTake != nil && current?.id == tapTake,
             isPaused: isPaused)
         tapTake = nil
         switch start {
-        case .ignore:
-            logger.notice("lock ignored while paused")
-            endLock()
-            return
-        case .replaceTapTake:
-            logger.info("the first tap of a lock started a take, cancelling it")
-            handle(.discard)
-        case .start:
-            break
+        case .ignore: return endLock()
+        case .replaceTapTake: if let current { drop(current) }
+        case .start: break
         }
         if hotkeyDown(locked: true) == nil {
             endLock()
@@ -779,41 +677,25 @@ final class TakeCoordinator {
     }
 
     // ADR 0004 D23
-    private func keyTime(of event: HotkeyEvent) -> ContinuousClock.Instant {
+    private static func keyTime(_ seen: ContinuousClock.Instant?) -> ContinuousClock.Instant {
         let now = ContinuousClock.now
-        let seen: ContinuousClock.Instant? =
-            switch event {
-            case .down, .lock: pressSeen
-            case .up: releaseSeen
-            case .escape, .abandon: nil
-            }
         guard let seen, now - seen < .seconds(1) else { return now }
         return seen
     }
 
     @discardableResult
     private func hotkeyDown(locked: Bool = false) -> UUID? {
-        let pressedAt = keyTime(of: .down)
+        let pressedAt = Self.keyTime(pressSeen)
         // ADR 0001 D35
-        for stuck in sessions.values where Self.isStuck(releasedAt: stuck.releasedAt, now: .now) {
+        for stuck in sessions where Self.isStuck(releasedAt: stuck.released?.at, now: .now) {
             logger.error(
                 "take \(stuck.id, privacy: .public) did not end after its release, dropping it")
-            if stuck.id == currentID {
-                handle(.discard)
-            } else {
-                end(take: stuck.id, cancelling: true)
-            }
+            if stuck === current { letGo(of: stuck) }
+            end(take: stuck, cancelling: true)
         }
-        switch phase {
-        case .armed, .recording:
+        if let current, current.state.stage.records {
             logger.notice("hotkey down ignored while a take is recording")
             return nil
-        case .idle, .failed:
-            if let currentID { end(take: currentID, cancelling: true) }
-        case .finalizing, .shaping, .inserting, .storing:
-            logger.info(
-                "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
-            )
         }
         if let request = line.handOverRemote() {
             logger.notice("hotkey down cancels remote request \(request, privacy: .public)")
@@ -823,87 +705,77 @@ final class TakeCoordinator {
         undoing = nil
         preview.autoHides = true
         // ADR 0006 D46
-        let givesWay = pressGivesWay()
-        notePressRead("press, gives way: \(givesWay)")
+        let givesWay = parts.pressGivesWay()
+        parts.notePressRead("press, gives way: \(givesWay)")
         dictating?(.began(pressedAt))
-        notePressRead("press, gave way")
+        parts.notePressRead("press, gave way")
         let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
-        let rawHeld = rawShortcutHeld()
+        let rawHeld = parts.rawShortcutHeld()
         let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
-        let id = UUID()
         let locale = settings.locale ?? .current
         let turns = Turns(
             capture: Turn.join(&captureLine), recognizer: line.join(),
             insert: Turn.join(&insertLine))
-        var session = Session(
-            id: id, mode: mode, locale: locale,
-            dictionary: textRules.dictionary(for: locale, expandsSnippets: true),
-            isLocked: locked,
-            audioURL: store.map {
-                StoreOpener.scratchDirectory(in: $0.directory).appending(
-                    path: "\(id.uuidString).m4a")
-            },
-            interval: Signposts.takes.beginInterval("take"), pressedAt: pressedAt,
-            // ADR 0001 D36
-            machine: TakeMachine(vocabulary: vocabulary.vocabulary.words), turns: turns)
         // ADR 0003 D10
-        if settings.mutesOtherAudio,
-            let route = otherAudio.muteIfAudible(
+        let mutedOthers =
+            settings.mutesOtherAudio
+            ? parts.otherAudio.muteIfAudible(
                 sparing: Set(settings.neverMute.map(\.bundleID)),
-                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self)))
-        {
-            session.mutedOthers = route
-            logger.notice("take \(id, privacy: .public) muted other audio")
+                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self))) : nil
+        let take = Session(
+            pressedAt: pressedAt, isLocked: locked, state: TakeState(captured, mode),
+            locale: locale,
+            dictionary: textRules.dictionary(for: locale, expandsSnippets: true),
+            storeDirectory: store?.directory, mutedOthers: mutedOthers, turns: turns)
+        if mutedOthers != nil {
+            logger.notice("take \(take.id, privacy: .public) muted other audio")
         }
         if locked {
-            session.tasks[.lockLimit] = Task { [weak self, clock] in
+            take.jobs[.lockLimit] = Task { [weak self, clock = parts.clock] in
                 try? await clock.sleep(for: Self.lockLimit)
-                guard !Task.isCancelled else { return }
-                self?.lockLimitReached(take: id)
+                guard !Task.isCancelled, let self, take === current else { return }
+                logger.notice("take \(take.id, privacy: .public) reached the lock limit, stopping")
+                release(take, "key up")
             }
         }
-        sessions[id] = session
-        currentID = id
+        sessions.append(take)
+        current = take
         // ADR 0019 D13
-        if let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled {
+        if let cutter = parts.cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled {
             Task { await cutter.prepare() }
         }
-        // ADR 0006 D7
-        if !givesWay, settings.usesScreenWords, session.dictionary != nil,
-            captured.focus?.isSecure != true
-        {
-            readScreen(take: id)
-        }
+        if !givesWay { readScreen(beside: captured, take: take) }
         preview.isRawMode = mode == .raw
         preview.isLocked = locked
         preview.lockHint = settings.hotkey.lockHint
         logger.notice(
-            "take \(id, privacy: .public) context read in \((ContinuousClock.now - pressedAt).milliseconds, privacy: .public) ms"
+            "take \(take.id, privacy: .public) key down as \(Self.name(of: mode), privacy: .public), context read in \((ContinuousClock.now - pressedAt).milliseconds, privacy: .public) ms"
         )
-        logger.info(
-            "take \(id, privacy: .public) armed in \(captured.appName ?? "unknown app") as \(Self.name(of: mode), privacy: .public)\(locked ? ", locked" : "", privacy: .public)"
-        )
-        handle(.hotkeyDown(captured, mode), take: id)
-        if givesWay { readOnceTheKeysAreBack(take: id, rawShortcutHeld: rawHeld) }
-        return id
+        show(take)
+        startCapture(take: take)
+        // ADR 0001 D36
+        startRecognition(vocabulary: vocabulary.vocabulary.words, take: take)
+        if givesWay { readOnceTheKeysAreBack(take: take, rawShortcutHeld: rawHeld) }
+        return take.id
     }
 
     // ADR 0006 D46
-    private func readOnceTheKeysAreBack(take id: UUID, rawShortcutHeld rawHeld: Bool) {
-        let reader = windowReader
+    private func readOnceTheKeysAreBack(take: Session, rawShortcutHeld rawHeld: Bool) {
+        let reader = parts.accessibility
         let own = getpid()
-        let fronts = frontChanges()
+        let fronts = parts.frontChanges()
         let context = context
-        let landing = landing
+        let landing = parts.landing
+        let note = parts.notePressRead
         let started = ContinuousClock.now
-        sessions[id]?.tasks[.pressRead] = Task { [weak self] in
+        take.jobs[.pressRead] = Task { [weak self] in
             guard let self else { return }
             let front = await settled(hearing: fronts, within: Self.keysBackLimit) {
                 reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
             }
             // ADR 0006 D49
             if readStopped("press read") { return }
-            notePressRead(
+            note(
                 "front app \(front.map(String.init) ?? "still awaaz"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
             var back: FocusSnapshot?
@@ -917,37 +789,25 @@ final class TakeCoordinator {
             }
             // ADR 0006 D49
             if readStopped("press read") { return }
-            notePressRead(
+            note(
                 "keys back: \(back.map { "\($0.pid) \($0.role)" } ?? "no"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
             let captured = await AccessibilityRequests.askFocused(back?.pid) {
                 context.snapshot(clipboardSince: nil)
             }
-            notePressRead(
-                "read: app \(captured.appBundleID ?? "none"), window title \(captured.windowTitle == nil ? "none" : "read"), selection \(captured.selection?.count ?? 0) characters, focus \(captured.focus.map { "\($0.pid) \($0.role)" } ?? "none"), take \(sessions[id] == nil ? "gone" : Self.name(of: phase))"
+            note(
+                "read: app \(captured.appBundleID ?? "none"), window title \(captured.windowTitle == nil ? "none" : "read"), selection \(captured.selection?.count ?? 0) characters, focus \(captured.focus.map { "\($0.pid) \($0.role)" } ?? "none"), take \(take.isOver ? "gone" : take.state.stage.rawValue)"
             )
-            guard let session = sessions[id] else { return }
             let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
-            sessions[id]?.mode = mode
             logger.notice(
-                "take \(id, privacy: .public) read its press once the panel gave way, in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms\(back == nil ? ", the keys not back" : "", privacy: .public)"
+                "take \(take.id, privacy: .public) read its press once the panel gave way, in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms\(back == nil ? ", the keys not back" : "", privacy: .public)"
             )
-            handle(.contextRead(captured, mode), take: id)
+            step(take, "press read as \(Self.name(of: mode))") { $0.read(captured, mode) }
+            show(take)
             // ADR 0006 D49
             if readStopped("screen read") { return }
-            // ADR 0006 D7
-            if settings.usesScreenWords, session.dictionary != nil,
-                captured.focus?.isSecure != true
-            {
-                readScreen(take: id)
-            }
+            readScreen(beside: captured, take: take)
         }
-    }
-
-    private func lockLimitReached(take id: UUID) {
-        guard currentID == id else { return }
-        logger.notice("take \(id, privacy: .public) was locked for \(Self.lockLimit), stopping it")
-        handle(.hotkeyUp, take: id)
     }
 
     // ADR 0001 D37
@@ -962,51 +822,12 @@ final class TakeCoordinator {
     static var isRawShortcutHeld: Bool {
         guard let shortcut = KeyboardShortcuts.getShortcut(for: .rawMode) else { return false }
         let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard flags.isSuperset(of: shortcut.modifiers) else { return false }
-        return CGEventSource.keyState(
-            .combinedSessionState, key: CGKeyCode(shortcut.carbonKeyCode))
-    }
-
-    // ADR 0012 D27
-    static func name(of phase: TakePhase) -> String {
-        switch phase {
-        case .idle: "idle"
-        case .armed: "armed"
-        case .recording: "recording"
-        case .finalizing: "finalizing"
-        case .shaping: "shaping"
-        case .inserting: "inserting"
-        case .storing: "storing"
-        case .failed(let failure): "failed (\(failure))"
-        }
+        return flags.isSuperset(of: shortcut.modifiers)
+            && CGEventSource.keyState(
+                .combinedSessionState, key: CGKeyCode(shortcut.carbonKeyCode))
     }
 
     // ADR 0012 D28
-    static func name(of event: TakeEvent) -> String {
-        switch event {
-        case .hotkeyDown(_, let mode): "key down as \(name(of: mode))"
-        case .contextRead(_, let mode): "press read as \(name(of: mode))"
-        case .hotkeyUp: "key up"
-        case .escape: "escape"
-        case .discard: "discard"
-        case .transcript: "transcript"
-        case .transcriptFinished(let text): "transcript finished, \(text.count) characters"
-        case .shaped(let text): "shaped, \(text.count) characters"
-        case .laidOut(let text): "list laid out, \(text.count) characters"
-        case .inserted(let receipt): receipt == nil ? "inserted" : "inserted with a receipt"
-        case .stored: "stored"
-        case .captureEnded(_, let heard): "capture ended, \(heard ? "audio" : "nothing") heard"
-        case .failed(let failure): "failed (\(failure))"
-        }
-    }
-
-    private static func streams(_ event: TakeEvent) -> Bool {
-        switch event {
-        case .transcript: true
-        default: false
-        }
-    }
-
     private static func name(of mode: TakeMode) -> String {
         switch mode {
         case .dictate: "dictate"
@@ -1015,592 +836,547 @@ final class TakeCoordinator {
         }
     }
 
-    private func handle(_ event: TakeEvent) {
-        guard let currentID else { return }
-        handle(event, take: currentID)
+    // ADR 0012 D28
+    @discardableResult
+    private func step<Answer>(
+        _ take: Session, _ event: String, _ change: (inout TakeState) -> Answer
+    ) -> Answer? {
+        guard !take.isOver else {
+            logger.notice(
+                "take \(take.id, privacy: .public) is over, \(event, privacy: .public) dropped")
+            return nil
+        }
+        let before = take.state.stage
+        let answer = change(&take.state)
+        let after = take.state.stage
+        if event != Self.transcriptEvent || before != after {
+            logger.notice(
+                "take \(take.id, privacy: .public) \(event, privacy: .public): \(before.rawValue, privacy: .public) to \(after.rawValue, privacy: .public)\(take === self.current ? "" : ", in the background", privacy: .public)"
+            )
+        }
+        // ADR 0004 D24
+        if take === current, take.isLocked, before.records, !after.records { endLock() }
+        return answer
     }
 
-    private func handle(_ event: TakeEvent, take id: UUID) {
-        guard let before = sessions[id]?.machine.phase else {
-            logger.notice(
-                "take \(id, privacy: .public) is over, \(Self.name(of: event), privacy: .public) dropped"
-            )
-            return
-        }
-        guard let effects = sessions[id]?.machine.handle(event) else { return }
-        let after = sessions[id]?.machine.phase ?? .idle
-        if Self.name(of: before) != Self.name(of: after) || !Self.streams(event) {
-            logger.notice(
-                "take \(id, privacy: .public) \(Self.name(of: event), privacy: .public): \(Self.name(of: before), privacy: .public) to \(Self.name(of: after), privacy: .public)\(id == self.currentID ? "" : ", in the background", privacy: .public)"
-            )
-        }
-        if id == currentID {
-            // ADR 0004 D24
-            if sessions[id]?.isLocked == true, Self.records(before), !Self.records(after) {
-                endLock()
-            }
-            if event == .escape, after != .idle {
-                letGo(take: id)
-            } else {
-                reflect(event)
-            }
-        }
-        guard !effects.isEmpty else { return }
-        Task { await perform(effects, take: id) }
+    private static let transcriptEvent = "transcript"
+
+    private func release(_ take: Session, _ event: String) {
+        let ended = step(take, event) { $0.release() }
+        show(take)
+        guard ended == true else { return }
+        Task { await finish(take) }
     }
 
     // ADR 0001 D83
-    private func letGo(take id: UUID) {
+    private func escape() {
+        guard let take = current, let answer = step(take, "escape", { $0.escape() }) else { return }
+        switch answer {
+        case .drop:
+            drop(take)
+        case .hearOut:
+            letGo(of: take)
+            Task { await finish(take) }
+        case .keep:
+            letGo(of: take)
+        }
+    }
+
+    // ADR 0001 D39
+    private func drop(_ take: Session) {
+        // ADR 0004 D24
+        if take.isLocked, take.state.stage.records { endLock() }
+        letGo(of: take)
+        end(take: take, cancelling: true)
+    }
+
+    // ADR 0001 D38
+    private func fail(_ failure: TakeFailure, _ take: Session) {
+        guard !take.isOver else { return }
+        let shown = take === current
+        logger.error(
+            "take \(take.id, privacy: .public) failed while \(take.state.stage.rawValue, privacy: .public)\(shown ? "" : ", in the background", privacy: .public): \(failure.description, privacy: .public)"
+        )
+        // ADR 0004 D24
+        if shown, take.isLocked, take.state.stage.records { endLock() }
+        end(take: take, cancelling: true)
+        activity = .error(failure.description)
+        if shown { show(failure) }
+    }
+
+    // ADR 0001 D12
+    private func finish(_ take: Session) async {
+        // ADR 0001 D42
+        guard !take.isOver else { return }
+        await stopCapture(take: take)
+        guard !take.isOver, let raw = await finishRecognition(take: take),
+            let isHeard = step(
+                take, "transcript finished, \(raw.count) characters", { $0.transcribed(raw) })
+        else { return }
+        guard isHeard else {
+            if take === current { preview.phase = .unheard(after: take.lapse) }
+            return rest(take)
+        }
+        show(take)
+        guard let text = await shape(take: take),
+            let isLeft = step(take, "shaped, \(text.count) characters", { $0.shaped(text) })
+        else { return }
+        // ADR 0001 D60
+        guard isLeft else {
+            // ADR 0001 D44
+            if take === current, preview.phase.hold == nil { preview.phase = .idle }
+            return rest(take)
+        }
+        show(take)
+        var receipt: Receipt?
+        // ADR 0001 D83
+        if take.state.stage == .inserting {
+            receipt = await insert(take: take)
+            guard !take.isOver else { return }
+            step(take, receipt == nil ? "inserted" : "inserted with a receipt") { $0.inserted() }
+            show(take)
+        }
+        await store(receipt: receipt, take: take)
+    }
+
+    // ADR 0001 D45
+    private func rest(_ take: Session) {
+        logger.notice(
+            "take \(take.id, privacy: .public) ended: \(take.state.stage.rawValue, privacy: .public) to idle\(take === self.current ? "" : ", in the background", privacy: .public)"
+        )
+        if take === current { activity = .idle }
+        end(take: take, cancelling: false)
+    }
+
+    // ADR 0001 D83
+    private func letGo(of take: Session) {
         // ADR 0006 D49
-        sessions[id]?.tasks[.pressRead]?.cancel()
-        sessions[id]?.tasks[.screenRead]?.cancel()
-        currentID = nil
+        take.jobs[.pressRead]?.cancel()
+        take.jobs[.screenRead]?.cancel()
+        current = nil
         preview.phase = .idle
         activity = .idle
     }
 
-    // ADR 0001 D78
-    private var hasTakeOnItsWay: Bool {
-        sessions.values.contains {
-            !$0.machine.isCancelled && Self.isOnItsWay($0.machine.phase)
-        }
-    }
-
-    private static func isOnItsWay(_ phase: TakePhase) -> Bool {
-        switch phase {
-        case .armed, .recording, .finalizing, .shaping, .inserting: true
-        case .storing, .idle, .failed: false
-        }
-    }
-
-    private static func records(_ phase: TakePhase) -> Bool {
-        switch phase {
-        case .armed, .recording: true
-        default: false
-        }
-    }
-
     // ADR 0001 D38
-    private func reflect(_ event: TakeEvent) {
-        // ADR 0008 D154
-        if case .laidOut = event { return }
-        let text = session?.machine.previewText ?? (committed: "", volatile: "")
-        switch phase {
-        case .idle:
-            // ADR 0001 D39
-            if event == .escape || event == .discard {
-                preview.phase = .idle
-            } else if case .transcriptFinished = event {
-                preview.phase = .unheard(after: session?.lapse ?? .init())
-            }
-            activity = .idle
+    private func show(_ take: Session) {
+        guard take === current else { return }
+        // ADR 0008 D11
+        let corrected = { (text: String) in take.dictionary?.correct(text) ?? text }
+        let state = take.state
+        activity = state.stage.records ? .listening : .writing
+        switch state.stage {
         case .armed:
             preview.phase = .armed
-            activity = .listening
         case .recording:
-            // ADR 0008 D11
-            let dictionary = session?.dictionary
             preview.setTranscript(
-                committed: dictionary?.correct(text.committed) ?? text.committed,
-                volatile: dictionary?.correct(text.volatile) ?? text.volatile)
+                committed: corrected(state.text), volatile: corrected(state.volatile))
             preview.phase = .listening
-            activity = .listening
         case .finalizing:
             // ADR 0001 D40
             preview.phase = .finalizing
-            activity = .writing
-        case .shaping(_, _, let heard):
-            let transcript = session?.dictionary?.correct(heard) ?? heard
-            preview.setTranscript(committed: transcript, volatile: "")
+        case .shaping:
+            preview.setTranscript(committed: corrected(state.text), volatile: "")
             preview.phase = .finalizing
-            activity = .writing
-        case .inserting(_, let mode, let inserted):
-            if mode == .raw {
-                preview.setTranscript(committed: inserted, volatile: "")
+        case .inserting:
+            if state.mode == .raw {
+                preview.setTranscript(committed: state.text, volatile: "")
             } else {
-                preview.write(inserted, isFinal: true)
+                preview.write(state.text, isFinal: true)
             }
             preview.phase = .writing
-            activity = .writing
         case .storing:
-            preview.phase = .delivered(
-                session?.delivery ?? .pasted, after: session?.lapse ?? .init())
-            activity = .writing
-        case .failed:
-            break
+            preview.phase = .delivered(take.delivery, after: take.lapse)
         }
     }
 
-    private func perform(_ effects: [TakeEffect], take id: UUID) async {
-        for effect in effects {
-            // ADR 0001 D42
-            guard let session = sessions[id] else { return }
-            switch effect {
-            case .showPreview:
-                // ADR 0001 D43
-                break
-            case .hidePreview:
-                // ADR 0001 D44
-                if id == currentID, preview.phase.hold == nil {
-                    preview.phase = .idle
-                }
-                // ADR 0001 D45
-                if case .idle = session.machine.phase {
-                    end(take: id, cancelling: false)
-                }
-            case .startCapture:
-                startCapture(take: id)
-            case .startRecognition(let words):
-                startRecognition(vocabulary: words, take: id)
-            case .stopCapture:
-                await stopCapture(take: id)
-            case .finishRecognition:
-                await finishRecognition(take: id)
-            case .shape(let transcript, let mode):
-                await shape(transcript, mode: mode, take: id)
-            case .insert(let text, let context):
-                await insert(text, context: context, take: id)
-            case .store(let text, let raw, let context, let receipt):
-                await store(text: text, raw: raw, context: context, receipt: receipt, take: id)
-            case .cancelAll:
-                let shown = id == currentID
-                end(take: id, cancelling: true)
-                if case .failed(let failure) = session.machine.phase {
-                    if shown {
-                        show(failure)
-                    } else {
-                        logger.error(
-                            "take \(id, privacy: .public) failed in the background: \(failure)")
-                        activity = .error(failure.description)
-                    }
-                }
-            }
-        }
-    }
-
-    private func startCapture(take id: UUID) {
-        guard let session = sessions[id] else { return }
+    private func startCapture(take: Session) {
         let priority = settings.microphonePriority
         let device = AudioDevices.pick(priority: priority)
         preview.deviceName = device?.name ?? ""
         let pump = AudioPump(
-            takeID: id, recognizer: recognizer,
-            audioURL: settings.saveAudio ? session.audioURL : nil, pressedAt: session.pressedAt
+            takeID: take.id, recognizer: parts.recognizer,
+            audioURL: settings.saveAudio ? take.audioURL : nil, pressedAt: take.pressedAt
         ) { [weak self] buckets in
-            guard let self, sessions[id] != nil else { return }
+            guard let self, !take.isOver else { return }
             let heights = buckets.map(Brand.Panel.tracePoint(rms:))
-            if id == currentID {
-                preview.push(heights)
-            }
-            sessions[id]?.levels.append(contentsOf: heights.map(LevelHistory.storedLevel))
+            if take === current { preview.push(heights) }
+            take.levels.append(contentsOf: heights.map(LevelHistory.storedLevel))
         }
-        let microphone = session.turns.capture.previous
-        let pressedAt = session.pressedAt
+        let microphone = take.turns.capture.previous
+        let pressedAt = take.pressedAt
         // ADR 0003 D11
-        let preRoll = session.mutedOthers != .speakers
+        let preRoll = take.mutedOthers != .speakers
         // ADR 0003 D225
         let changed: @Sendable (CaptureChange) -> Void = { [weak self] change in
-            Task { @MainActor in self?.captureChanged(change, take: id) }
+            Task { @MainActor in self?.captureChanged(change, take: take) }
         }
         // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
-            [capture] () -> Result<AsyncStream<CapturedBuffer>, any Error>? in
+            [capture = parts.capture] () async throws -> AsyncStream<CapturedBuffer>? in
             // ADR 0003 D13
             await microphone?.value
             guard !Task.isCancelled else { return nil }
-            do {
-                return .success(
-                    try await capture.start(
-                        device: device, pressed: pressedAt, preRoll: preRoll, priority: priority,
-                        changed: changed))
-            } catch {
-                return .failure(error)
-            }
+            return try await capture.start(
+                device: device, pressed: pressedAt, preRoll: preRoll, priority: priority,
+                changed: changed)
         }
-        let starting = Task<AsyncStream<CapturedBuffer>?, Never> { [logger] in
-            switch await opening.value {
-            case nil:
-                return nil
-            case .success(let stream):
+        let starting = Task<AsyncStream<CapturedBuffer>?, Never> {
+            do {
+                guard let stream = try await opening.value else { return nil }
                 logger.notice(
-                    "take \(id, privacy: .public) capture running \((ContinuousClock.now - session.pressedAt).milliseconds, privacy: .public) ms after the press"
+                    "take \(take.id, privacy: .public) capture running \((ContinuousClock.now - pressedAt).milliseconds, privacy: .public) ms after the press"
                 )
                 return stream
-            case .failure(let error):
-                logger.error("take \(id, privacy: .public) capture failed to start: \(error)")
-                handle(.failed(.captureFailed(String(describing: error))), take: id)
+            } catch {
+                logger.error(
+                    "take \(take.id, privacy: .public) capture failed to start: \(error)")
+                fail(.captureFailed(String(describing: error)), take)
                 return nil
             }
         }
-        sessions[id]?.capture.opening = opening
-        sessions[id]?.capture.start = starting
-        sessions[id]?.capture.task = Task {
+        take.capture.opening = opening
+        take.capture.start = starting
+        take.capture.task = Task {
             guard let stream = await starting.value else { return nil }
             // ADR 0001 D46
-            let recognizing = sessions[id]?.recognition.start
+            let recognizing = take.isOver ? nil : take.recognition.start
             return await pump.run(stream, after: Task { await recognizing?.value != nil })
         }
     }
 
     // ADR 0003 D225
-    private func captureChanged(_ change: CaptureChange, take id: UUID) {
+    private func captureChanged(_ change: CaptureChange, take: Session) {
         switch change {
         case .moved(let device):
-            logger.notice("take \(id, privacy: .public) is on another microphone")
-            guard id == currentID else { return }
-            preview.deviceName = device.name
+            logger.notice("take \(take.id, privacy: .public) is on another microphone")
+            if take === current { preview.deviceName = device.name }
+        // ADR 0001 D81
         case .ended(let failure, let heard):
-            logger.error("take \(id, privacy: .public) capture ended: \(failure)")
-            captureEnded(failure.description, heard: heard, take: id)
-        }
-    }
-
-    // ADR 0001 D81
-    private func captureEnded(_ reason: String, heard: Bool, take id: UUID) {
-        if heard, let phase = sessions[id]?.machine.phase, Self.records(phase) {
-            sessions[id]?.lapse.endedByItself = true
-            // ADR 0004 D88
-            if id == currentID {
-                decoder.endTake()
-                watchKeys()
+            logger.error("take \(take.id, privacy: .public) capture ended: \(failure)")
+            if heard, !take.isOver, take.state.stage.records {
+                take.lapse.endedByItself = true
+                // ADR 0004 D88
+                if take === current {
+                    decoder.endTake()
+                    watchKeys()
+                }
+            }
+            if heard {
+                release(take, "capture ended, audio heard")
+            } else {
+                fail(.captureFailed(failure.description), take)
             }
         }
-        handle(.captureEnded(reason, heard: heard), take: id)
     }
 
-    private func stopCapture(take id: UUID) async {
-        guard sessions[id] != nil else { return }
-        sessions[id]?.releasedAt = .now
-        sessions[id]?.releasedClock = keyTime(of: .up)
-        sessions[id]?.tasks[.lockLimit]?.cancel()
-        startDeadline(take: id)
+    private func stopCapture(take: Session) async {
+        take.released = (at: .now, clock: Self.keyTime(releaseSeen))
+        take.jobs[.lockLimit]?.cancel()
+        // ADR 0001 D57
+        let deadline = parts.releaseDeadline
+        take.jobs[.deadline] = Task { [clock = parts.clock] in
+            try? await clock.sleep(for: deadline)
+            guard !Task.isCancelled, !take.isOver else { return }
+            logger.error(
+                "take \(take.id, privacy: .public) did not end \(deadline.seconds, format: .fixed(precision: 0), privacy: .public) s after its release while \(take.state.stage.rawValue, privacy: .public), dropping it"
+            )
+            fail(.stuck, take)
+        }
         // ADR 0002 D16
-        if let start = sessions[id]?.recognition.start {
-            Task { [recognizer] in
+        if let start = take.recognition.start {
+            Task { [recognizer = parts.recognizer] in
                 if await start.value != nil { await recognizer.released() }
             }
         }
-        await releaseCapture(take: id)?.value
-        logRelease("capture stopped", take: id)
+        await releaseCapture(take: take).value
+        logRelease("capture stopped", take: take)
         // ADR 0001 D47
-        _ = await sessions[id]?.capture.task?.value
-        logRelease("audio complete", take: id)
+        _ = await take.capture.task?.value
+        logRelease("audio complete", take: take)
     }
 
-    private func logRelease(_ step: String, take id: UUID) {
-        guard let released = sessions[id]?.releasedClock else { return }
+    private func logRelease(_ step: String, take: Session) {
+        guard !take.isOver, let released = take.released?.clock else { return }
         logger.notice(
-            "take \(id, privacy: .public) \(step, privacy: .public) \((ContinuousClock.now - released).milliseconds, privacy: .public) ms after the release"
+            "take \(take.id, privacy: .public) \(step, privacy: .public) \((ContinuousClock.now - released).milliseconds, privacy: .public) ms after the release"
         )
     }
 
     // ADR 0003 D16
-    private func releaseCapture(take id: UUID) -> Task<Void, Never>? {
-        guard let session = sessions[id] else { return nil }
-        if let stop = session.capture.stop { return stop }
-        let done = session.turns.capture.done
-        let starting = session.capture.start
-        let mutedOthers = session.mutedOthers
-        let stop = Task { [capture, otherAudio] in
-            if let starting, await starting.value != nil {
+    private func releaseCapture(take: Session) -> Task<Void, Never> {
+        if let stop = take.capture.stop { return stop }
+        let stop = Task { [capture = parts.capture, otherAudio = parts.otherAudio] in
+            if let starting = take.capture.start, await starting.value != nil {
                 let summary = await capture.stop()
-                sessions[id]?.capture.microphone = summary
+                take.capture.microphone = summary
                 // ADR 0001 D82
-                sessions[id]?.lapse.missedWords = summary?.missedWords == true
+                take.lapse.missedWords = summary?.missedWords == true
             }
             // ADR 0003 D17
-            if mutedOthers != nil { otherAudio.unmute() }
+            if take.mutedOthers != nil { otherAudio.unmute() }
             dictating?(.ended(.now))
-            done.finish()
+            take.turns.capture.done.finish()
             // ADR 0003 D18
             openMicrophoneWindow()
         }
-        sessions[id]?.capture.stop = stop
+        take.capture.stop = stop
         return stop
     }
 
-    private func startRecognition(vocabulary words: [String], take id: UUID) {
-        guard let session = sessions[id] else { return }
-        let locale = session.locale
-        sessions[id]?.words = words
-        let earlier = session.turns.recognizer.previous
+    private func startRecognition(vocabulary words: [String], take: Session) {
         let start = Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never> {
-            [recognizer, logger] in
+            [recognizer = parts.recognizer] in
             // ADR 0002 D17
-            let free = await line.recognizerFree(after: earlier)
-            guard sessions[id] != nil else { return nil }
+            let free = await line.recognizerFree(after: take.turns.recognizer.previous)
+            guard !take.isOver else { return nil }
             // ADR 0001 D76
             guard free else {
-                logger.error("take \(id, privacy: .public) refused, the recognizer is stuck")
-                handle(.failed(.recognizerStuck), take: id)
+                fail(.recognizerStuck, take)
                 return nil
             }
             do {
-                return try await recognizer.start(locale: locale, vocabulary: words)
+                return try await recognizer.start(locale: take.locale, vocabulary: words)
             } catch RecognitionError.modelsPreparing {
                 // ADR 0002 D18
-                logger.notice("take \(id, privacy: .public) refused, the models are preparing")
-                handle(.failed(.enginePreparing), take: id)
-                return nil
+                fail(.enginePreparing, take)
             } catch {
-                logger.error("take \(id, privacy: .public) recognition failed to start: \(error)")
-                handle(.failed(.recognitionFailed(String(describing: error))), take: id)
-                return nil
+                recognitionFailed(error, take: take)
             }
+            return nil
         }
-        sessions[id]?.recognition.start = start
-        sessions[id]?.recognition.task = Task { [logger] in
+        take.recognition.start = start
+        take.recognition.task = Task {
             guard let updates = await start.value else { return }
             do {
                 for try await update in updates {
-                    sessions[id]?.recognition.liveSoFar = update.text
-                    sessions[id]?.recognition.liveChanged?.yield()
-                    handle(
-                        .transcript(committed: update.committed, volatile: update.volatile),
-                        take: id)
+                    take.recognition.liveSoFar = update.text
+                    take.recognition.liveChanged?.yield()
+                    step(take, Self.transcriptEvent) {
+                        $0.hear(committed: update.committed, volatile: update.volatile)
+                    }
+                    show(take)
                 }
             } catch is CancellationError {
                 return
             } catch {
-                logger.error("take \(id, privacy: .public) recognition failed: \(error)")
-                handle(.failed(.recognitionFailed(String(describing: error))), take: id)
+                recognitionFailed(error, take: take)
             }
         }
     }
 
-    private func finishRecognition(take id: UUID) async {
-        guard let session = sessions[id], session.recognition.end == nil,
-            let start = session.recognition.start
-        else { return }
-        let done = session.turns.recognizer.done
+    private func recognitionFailed(_ error: any Error, take: Session) {
+        logger.error("take \(take.id, privacy: .public) recognition failed: \(error)")
+        fail(.recognitionFailed(String(describing: error)), take)
+    }
+
+    private func finishRecognition(take: Session) async -> String? {
+        guard let start = take.recognition.start else { return nil }
+        let recognizer = parts.recognizer
         // ADR 0002 D19
-        let finishing = Task { [recognizer] () -> Result<String, any Error>? in
+        let finishing = Task { () -> Result<String, any Error>? in
             guard await start.value != nil else { return nil }
             do {
                 let text = try await recognizer.finish()
                 // ADR 0001 D48
                 let fromFallback = await recognizer.lastFinishUsedFallback
-                sessions[id]?.recognition.liveFromFallback = fromFallback
+                take.recognition.liveFromFallback = fromFallback
                 // ADR 0002 D192
                 let heard = await recognizer.lastFinishWords
-                sessions[id]?.recognition.heardWords = heard
+                take.recognition.heardWords = heard
                 return .success(text)
             } catch {
                 return .failure(error)
             }
         }
-        sessions[id]?.recognition.end = Task { [recognizer] in
+        take.recognition.end = Task {
             if case .success = await finishing.value {
-                logRelease("live transcript finished", take: id)
+                logRelease("live transcript finished", take: take)
             }
             // ADR 0002 D20
-            guard sessions[id] != nil else { return }
-            sessions[id]?.recognition.liveEnded = true
-            sessions[id]?.recognition.liveChanged?.yield()
+            guard !take.isOver else { return }
+            take.recognition.liveEnded = true
+            take.recognition.liveChanged?.yield()
             // ADR 0002 D194
             await recognizer.untilPutAway()
-            done.finish()
+            take.turns.recognizer.done.finish()
         }
-        guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
-        else { return }
+        guard let result = await liveFinish(take: take, finishing: finishing), !take.isOver
+        else { return nil }
         // ADR 0006 D46
-        if sessions[id]?.tasks[.pressRead] != nil { notePressRead("transcript waits for the read") }
-        await sessions[id]?.tasks[.pressRead]?.value
-        guard sessions[id] != nil else { return }
-        switch result {
-        case .success(let text):
-            handle(.transcriptFinished(text), take: id)
-        case .failure(let error):
-            logger.error("take \(id, privacy: .public) recognition did not finish: \(error)")
-            handle(.failed(.recognitionFailed(String(describing: error))), take: id)
+        if let pressRead = take.jobs[.pressRead] {
+            parts.notePressRead("transcript waits for the read")
+            await pressRead.value
         }
+        guard !take.isOver else { return nil }
+        switch result {
+        case .success(let text): return text
+        case .failure(let error): recognitionFailed(error, take: take)
+        }
+        return nil
     }
-
-    // ADR 0002 D21
-    static let quietLiveBudget: Duration = .milliseconds(1500)
-    // ADR 0002 D22
-    static let liveBudget: Duration = .seconds(8)
-    // ADR 0002 D23
-    static let liveLimit: Duration = .seconds(20)
 
     // ADR 0002 D24
     private func liveFinish(
-        take id: UUID, finishing: Task<Result<String, any Error>?, Never>
+        take: Session, finishing: Task<Result<String, any Error>?, Never>
     ) async -> Result<String, any Error>? {
-        let samples = await sessions[id]?.capture.task?.value?.samples ?? []
+        let samples = await take.capture.task?.value?.samples ?? []
         let quiet =
             AudioLevel.loudestWindow(of: samples, sampleRate: CaptureStream.format.sampleRate)
             < AudioLevel.speechFloor
-        guard sessions[id] != nil else { return nil }
+        guard !take.isOver else { return nil }
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        sessions[id]?.recognition.liveChanged = changed
+        take.recognition.liveChanged = changed
         // ADR 0002 D178
         changed.yield()
-        let budgets = [quiet ? liveBudgets.quiet : nil, liveBudgets.words, liveBudgets.limit]
-        let elapsed = clock.stopwatch()
+        let limits = parts.liveBudgets
+        let budgets = [quiet ? limits.quiet : nil, limits.words, limits.limit]
+        let elapsed = parts.clock.stopwatch()
         let settled = await withDiscardingTaskGroup { group in
             for case let budget? in budgets {
-                group.addTask { [clock] in
+                group.addTask { [clock = parts.clock] in
                     try? await clock.sleep(for: budget)
                     changed.yield()
                 }
             }
-            let settled = await settle(take: id, quiet: quiet, elapsed: elapsed, on: changes)
+            let settled = await settle(take: take, quiet: quiet, elapsed: elapsed, on: changes)
             group.cancelAll()
             return settled
         }
-        sessions[id]?.recognition.liveChanged = nil
+        take.recognition.liveChanged = nil
         if let settled { return settled }
-        guard sessions[id] != nil else { return nil }
+        guard !take.isOver else { return nil }
         return await finishing.value
     }
 
     private func settle(
-        take id: UUID, quiet: Bool, elapsed: () -> Duration, on changes: AsyncStream<Void>
+        take: Session, quiet: Bool, elapsed: () -> Duration, on changes: AsyncStream<Void>
     ) async -> Result<String, any Error>? {
+        let limits = parts.liveBudgets
         for await _ in changes {
-            guard let session = sessions[id], !session.recognition.liveEnded else { return nil }
+            guard !take.isOver, !take.recognition.liveEnded else { return nil }
             let waited = elapsed()
-            if quiet, waited >= liveBudgets.quiet {
-                logRelease("ends with nothing heard, the live recognizer is slow", take: id)
+            if quiet, waited >= limits.quiet {
+                logRelease("ends with nothing heard, the live recognizer is slow", take: take)
                 return .success("")
             }
-            if waited >= liveBudgets.words, !session.recognition.liveSoFar.isEmpty {
+            if waited >= limits.words, !take.recognition.liveSoFar.isEmpty {
                 logRelease(
-                    "settles on the live words so far, the live recognizer is slow", take: id)
-                return .success(session.recognition.liveSoFar)
+                    "settles on the live words so far, the live recognizer is slow", take: take)
+                return .success(take.recognition.liveSoFar)
             }
-            if waited >= liveBudgets.limit {
-                logRelease("fails, the live recognizer did not finish", take: id)
-                return .failure(
-                    RecognitionError.analyzerFailed("no finish in \(liveBudgets.limit)"))
+            if waited >= limits.limit {
+                return .failure(RecognitionError.analyzerFailed("no finish in \(limits.limit)"))
             }
         }
         return nil
     }
 
     // ADR 0008 D12
-    private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
-        await sessions[id]?.tasks[.screenRead]?.value
-        guard let session = sessions[id] else { return handle(.shaped(transcript), take: id) }
+    private func shape(take: Session) async -> String? {
+        await take.jobs[.screenRead]?.value
+        guard !take.isOver else { return nil }
+        let (transcript, mode) = (take.state.raw, take.state.mode)
         let rules = textRules
-        var dictionary = session.dictionary
-        if let plain = dictionary, !session.screen.isEmpty,
+        var dictionary = take.dictionary
+        if let plain = dictionary, !take.screen.isEmpty,
             let withScreen = rules.dictionary(
-                for: session.locale, screen: session.screen, expandsSnippets: true)
+                for: take.locale, screen: take.screen, expandsSnippets: true)
         {
             logScreenWords(
-                before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
+                before: plain.correct(transcript), after: withScreen.correct(transcript),
+                take: take)
             dictionary = withScreen
         }
-        let cleaned = await cutWords(
-            Shaper.cleaned(transcript, mode: mode, locale: session.locale), mode: mode,
-            locale: session.locale, take: id)
-        guard sessions[id] != nil else { return handle(.shaped(transcript), take: id) }
-        let shaped = rules.take(cleaned: cleaned, mode: mode, dictionary: dictionary)
-        sessions[id]?.shaped = shaped
-        handle(.shaped(shaped.text), take: id)
-    }
-
-    // ADR 0019 D12
-    private func cutWords(
-        _ cleaned: ShapedText, mode: TakeMode, locale: Locale, take id: UUID
-    ) async -> ShapedText {
-        guard let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled else {
-            return cleaned
+        var cleaned = Shaper.cleaned(transcript, mode: mode, locale: take.locale)
+        // ADR 0019 D12
+        if let cutter = parts.cutter, Shaper.cleans(mode, in: take.locale), cutter.isInstalled {
+            let started = ContinuousClock.now
+            let answer = await cutter.cut(cleaned, by: started + Self.cutBudget)
+            let removed = cleaned.text.count - answer.text.text.count
+            logger.notice(
+                "take \(take.id, privacy: .public) cut \(removed) characters in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms, \(answer.fallback?.rawValue ?? "ran", privacy: .public)"
+            )
+            cleaned = answer.text
         }
-        let started = ContinuousClock.now
-        let answer = await cutter.cut(cleaned, by: started + Self.cutBudget)
-        let removed = cleaned.text.count - answer.text.text.count
-        logger.notice(
-            "take \(id, privacy: .public) cut \(removed) characters in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms, \(answer.fallback?.rawValue ?? "ran", privacy: .public)"
-        )
-        return answer.text
+        guard !take.isOver else { return nil }
+        let shaped = rules.take(cleaned: cleaned, mode: mode, dictionary: dictionary)
+        take.shaped = shaped
+        return shaped.text
     }
 
     // ADR 0006 D49
     private func readStopped(_ read: String) -> Bool {
         guard Task.isCancelled else { return false }
-        notePressRead("\(read) stopped, the take is over")
+        parts.notePressRead("\(read) stopped, the take is over")
         return true
     }
 
     // ADR 0006 D8
-    private func readScreen(take id: UUID) {
-        let reader = windowReader
+    private func readScreen(beside captured: TakeContext, take: Session) {
+        // ADR 0006 D7
+        guard settings.usesScreenWords, take.dictionary != nil, captured.focus?.isSecure != true
+        else { return }
+        let reader = parts.accessibility
         let started = ContinuousClock.now
-        sessions[id]?.tasks[.screenRead] = Task { [weak self] in
+        take.jobs[.screenRead] = Task { [weak self] in
             // ADR 0006 D49
             if self?.readStopped("screen read") ?? true { return }
-            let screen = await Self.screenWords(reader)
-            guard let self, sessions[id] != nil else { return }
-            sessions[id]?.screen = screen
+            // ADR 0012 D65
+            let screen = await Blocking.run { () -> ScreenWords in
+                guard let app = reader.frontmostApp() else { return ScreenWords() }
+                return ScreenWords(text: reader.windowText(pid: app.pid))
+            }
+            guard let self, !take.isOver else { return }
+            take.screen = screen
             logger.notice(
-                "take \(id, privacy: .public) read \(screen.names.count, privacy: .public) screen words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
+                "take \(take.id, privacy: .public) read \(screen.names.count, privacy: .public) screen words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
             )
-        }
-    }
-
-    // ADR 0012 D65
-    private nonisolated static func screenWords(
-        _ reader: any AccessibilityReading
-    ) async -> ScreenWords {
-        await Blocking.run {
-            guard let app = reader.frontmostApp() else { return ScreenWords() }
-            return ScreenWords(text: reader.windowText(pid: app.pid))
         }
     }
 
     // ADR 0017 D25
     func windowWords(pid: pid_t) async -> ScreenWords {
-        await Self.windowWords(windowReader, pid: pid)
-    }
-
-    // ADR 0012 D65
-    private nonisolated static func windowWords(
-        _ reader: any AccessibilityReading, pid: pid_t
-    ) async -> ScreenWords {
-        await Blocking.run {
+        let reader = parts.accessibility
+        // ADR 0012 D65
+        return await Blocking.run { () -> ScreenWords in
             EverydayWords.load()
             return ScreenWords(text: reader.windowText(pid: pid))
         }
     }
 
     // ADR 0006 D9
-    private func logScreenWords(before: String, after: String, take id: UUID) {
+    private func logScreenWords(before: String, after: String, take: Session) {
         let changed = TextRules.changedWords(before, after)
         guard changed > 0 else { return }
         if AppFlavor.current == .dev {
             logger.notice(
-                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
+                "take \(take.id, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
             )
         } else {
             logger.notice(
-                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
+                "take \(take.id, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
         }
     }
 
     // ADR 0001 D49
-    private func insert(_ text: String, context: TakeContext, take id: UUID) async {
-        guard let turn = sessions[id]?.turns.insert else { return }
-        logRelease("ready to insert", take: id)
-        await turn.previous?.value
-        if insertIsOver(take: id) { return }
-        defer { turn.done.finish() }
+    private func insert(take: Session) async -> Receipt? {
+        logRelease("ready to insert", take: take)
+        await take.turns.insert.previous?.value
+        if insertIsOver(take: take) { return nil }
+        defer { take.turns.insert.done.finish() }
         guard pastes else {
-            logger.notice("take \(id, privacy: .public) not inserted: pasting is off")
-            sessions[id]?.delivery = .held
-            handle(.inserted(nil), take: id)
-            return
+            take.delivery = .held
+            return nil
         }
-        let front = frontApp()
-        let focus = focus
+        let front = parts.frontApp()
+        let focus = parts.focus
         // ADR 0005 D254
         var now = await AccessibilityRequests.askFocused(front?.pid) {
             focus.snapshot(locatingCaret: true)
         }
-        if insertIsOver(take: id) { return }
+        if insertIsOver(take: take) { return nil }
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
         // ADR 0005 D27
@@ -1620,134 +1396,113 @@ final class TakeCoordinator {
         var list: ShapedText?
         if case .paste = decision {
             around = await AccessibilityRequests.askFocused(front?.pid) { focus.surroundings() }
-            list = await spokenList(take: id, in: now, of: front)
+            list = await spokenList(take: take, in: now, of: front)
+            // ADR 0005 D254
+            if let front, parts.frontApp()?.pid != front.pid {
+                decision = .clipboardOnly(
+                    reason: "The app in front changed while its field was read.")
+            }
         }
-        // ADR 0005 D254
-        if case .paste = decision, let front, frontApp()?.pid != front.pid {
-            decision = .clipboardOnly(reason: "The app in front changed while its field was read.")
-        }
-        guard !insertIsOver(take: id), let mode = sessions[id]?.mode else { return }
+        if insertIsOver(take: take) { return nil }
         // ADR 0001 D50
-        var text = text
+        var text = take.state.text
         var joined: [UUID] = []
-        if carrier.isCarrying, let carried {
+        if let carried {
             text = carried.text + " " + text
             joined = carried.takes
             endCarry()
         }
+        var receipt: Receipt?
         switch decision {
         case .paste:
-            var refreshed = context
-            refreshed.focus = now
+            var target = take.state.context
+            target.focus = now
             // ADR 0005 D28
             if let front {
-                refreshed.appBundleID = front.bundleID
-                refreshed.appName = front.name
+                target.appBundleID = front.bundleID
+                target.appName = front.name
             }
             // ADR 0008 D154
             var opensLine = false
             if joined.isEmpty, let list {
                 text = list.text
                 opensLine = SpokenLists.opensWithMark(text)
-                sessions[id]?.shaped = list
-                handle(.laidOut(text), take: id)
+                take.shaped = list
+                step(take, "list laid out, \(text.count) characters") { $0.laidOut(list.text) }
             }
             do {
-                let pasted = PastedText.of(
-                    text, mode: mode, around: around, opensLine: opensLine)
-                let receipt = try paster.paste(pasted, context: refreshed)
-                lastReceipt = receipt
-                latestPaste = id
+                let pasted = try paste(
+                    text, mode: take.state.mode, around: around, opensLine: opensLine, into: target)
+                receipt = pasted
+                latestPaste = take.id
                 // ADR 0009 D74
-                if joined.isEmpty {
-                    watch(receipt, text: text, take: id)
-                }
-                if id == currentID {
-                    preview.dispatchTarget = now?.insertionPoint
-                }
+                if joined.isEmpty { watch(pasted, text: text, take: take) }
+                if take === current { preview.dispatchTarget = now?.insertionPoint }
                 rememberBox(in: front)
-                if let landed {
-                    sessions[id]?.delivery = .landed(landed)
-                }
-                markDelivered(joined, receipt: receipt, landing: landed)
-                logger.info("take \(id, privacy: .public) inserted \(text.count) characters")
-                logRelease("pasted", take: id)
-                handle(.inserted(receipt), take: id)
-                return
+                take.delivery = landed.map(Delivery.landed) ?? .pasted
+                markDelivered(joined, receipt: pasted, landing: landed)
+                logRelease("pasted", take: take)
             } catch PasteFailure.pasteboardRejected {
                 // ADR 0005 D29
                 logger.error(
-                    "take \(id, privacy: .public) paste failed, the pasteboard refused the text")
-                sessions[id]?.delivery = .rejected
-                handle(.inserted(nil), take: id)
-                return
+                    "take \(take.id, privacy: .public) paste failed, the pasteboard refused the text"
+                )
+                take.delivery = .rejected
             } catch {
                 logger.error(
-                    "take \(id, privacy: .public) paste failed, the text stays on the clipboard: \(error)"
+                    "take \(take.id, privacy: .public) paste failed, the text stays on the clipboard: \(error)"
                 )
+                take.delivery = .clipboard
             }
         case .clipboardOnly(let reason):
             logger.notice(
-                "take \(id, privacy: .public) copied to the clipboard: \(reason, privacy: .public)")
+                "take \(take.id, privacy: .public) copied to the clipboard: \(reason, privacy: .public)"
+            )
             do {
                 try paster.copy(text)
+                take.delivery = .clipboard
                 // ADR 0001 D81
-                if settings.carriesToClick, sessions[id]?.lapse.isNone ?? true {
-                    carry(text, mode: mode, takes: joined + [id])
-                    sessions[id]?.delivery = .carried
-                    handle(.inserted(nil), take: id)
-                    return
+                if settings.carriesToClick, take.lapse.isNone {
+                    carry(text, mode: take.state.mode, takes: joined + [take.id])
+                    take.delivery = .carried
                 }
             } catch {
                 // ADR 0005 D29
-                logger.error("take \(id, privacy: .public) copy to the clipboard failed: \(error)")
-                sessions[id]?.delivery = .rejected
-                handle(.inserted(nil), take: id)
-                return
+                logger.error(
+                    "take \(take.id, privacy: .public) copy to the clipboard failed: \(error)")
+                take.delivery = .rejected
             }
         case .refuse(let reason):
             // ADR 0005 D30
-            logger.notice("take \(id, privacy: .public) not inserted: \(reason, privacy: .public)")
-            sessions[id]?.delivery = .refused
-            handle(.inserted(nil), take: id)
-            return
+            logger.notice(
+                "take \(take.id, privacy: .public) not inserted: \(reason, privacy: .public)")
+            take.delivery = .refused
         }
-        sessions[id]?.delivery = .clipboard
-        handle(.inserted(nil), take: id)
+        return receipt
     }
 
     // ADR 0001 D83
-    private func insertIsOver(take id: UUID) -> Bool {
-        guard let session = sessions[id] else {
-            logger.notice(
-                "take \(id, privacy: .public) not inserted: it ended while the field was read")
-            return true
-        }
-        guard session.machine.isCancelled else { return false }
-        logger.notice("take \(id, privacy: .public) not inserted: it was cancelled")
-        handle(.inserted(nil), take: id)
+    private func insertIsOver(take: Session) -> Bool {
+        guard take.isOver || take.state.isCancelled else { return false }
+        logger.notice(
+            "take \(take.id, privacy: .public) not inserted: it was cancelled or it ended")
         return true
     }
 
     // ADR 0008 D154
     private func spokenList(
-        take id: UUID, in field: FocusSnapshot?, of front: FrontApp?
+        take: Session, in field: FocusSnapshot?, of front: FrontApp?
     ) async -> ShapedText? {
-        guard let session = sessions[id], let shaped = session.shaped,
-            let list = SpokenLists.laidOut(shaped, mode: session.mode, locale: session.locale)
+        guard let shaped = take.shaped,
+            let list = SpokenLists.laidOut(shaped, mode: take.state.mode, locale: take.locale),
+            await keepsLineBreaks(field, of: front)
         else { return nil }
-        guard await keepsLineBreaks(field, of: front) else {
-            logger.notice(
-                "take \(id, privacy: .public) keeps its list on one line: \(field?.role ?? "nothing", privacy: .public) may not keep line breaks"
-            )
-            return nil
-        }
         return list
     }
 
     // ADR 0005 D258
     private func keepsLineBreaks(_ field: FocusSnapshot?, of front: FrontApp?) async -> Bool {
-        let focus = focus
+        let focus = parts.focus
         let classNames = await AccessibilityRequests.askFocused(front?.pid) { focus.classNames() }
         return LineBreaks.stay(in: field?.role, classNames: classNames, app: front?.bundleID)
     }
@@ -1759,38 +1514,24 @@ final class TakeCoordinator {
         case nothing
     }
 
-    static let landingChecks = 4
-    // ADR 0006 D46
-    static let keysBackLimit: Duration = .seconds(2)
-
     // ADR 0005 D32
     private func land(in front: FrontApp) async -> Found {
+        let landing = parts.landing
+        let focus = parts.focus
+        let pid = front.pid
         var tries: [(Landing, @Sendable () -> LandingField?)] = []
         let memory = settings.remembersBoxes ? await memoryKey(for: front) : nil
         // ADR 0005 D255
-        if settings.landsWherePointed, let point = pointer() {
-            if ownWindowCovers(point) {
-                logger.notice("landing: pointed: the pointer is on awaaz's own window")
-            } else {
-                tries.append((.pointed, { [landing] in landing.field(at: point, in: front.pid) }))
-            }
+        if settings.landsWherePointed, let point = parts.pointer(), !parts.ownWindowCovers(point) {
+            tries.append((.pointed, { landing.field(at: point, in: pid) }))
         }
         if let memory {
             let prints = boxes.trusted(for: memory.key)
             if !prints.isEmpty {
                 tries.append(
-                    (
-                        .remembered(app: memory.name),
-                        { [landing] in landing.field(matching: prints, in: front.pid) }
-                    ))
+                    (.remembered(app: memory.name), { landing.field(matching: prints, in: pid) }))
             }
         }
-        if tries.isEmpty {
-            logger.notice("landing: no way to try (switches off, or no box learned for this app)")
-        }
-        let landing = landing
-        let focus = focus
-        let pid = front.pid
         for (way, find) in tries {
             // ADR 0005 D33
             guard let field = await Blocking.run({ find() }) else {
@@ -1804,8 +1545,10 @@ final class TakeCoordinator {
                     "landing: \(way.caption, privacy: .public): the app refused the focus request")
                 continue
             }
-            if let now = await editableFocus(in: pid, hearing: changes) {
-                logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
+            if let now = await settledFocus(
+                in: pid, hearing: changes, within: parts.landingSettle * Self.landingChecks,
+                locatingCaret: true, where: { $0.isEditable })
+            {
                 return .landed(way, now)
             }
             let stayed = await AccessibilityRequests.askFocused(pid) {
@@ -1819,21 +1562,12 @@ final class TakeCoordinator {
     }
 
     // ADR 0005 D32
-    private func editableFocus(
-        in pid: pid_t, hearing changes: AsyncStream<Void>
-    ) async -> FocusSnapshot? {
-        await settledFocus(
-            in: pid, hearing: changes, within: landingSettle * Self.landingChecks,
-            locatingCaret: true
-        ) { $0.isEditable }
-    }
-
-    // ADR 0005 D32
     private func settledFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>, within deadline: Duration,
         locatingCaret: Bool, where accepts: @escaping @Sendable (FocusSnapshot) -> Bool
     ) async -> FocusSnapshot? {
-        await settled(hearing: changes, within: deadline) { [focus] () async -> FocusSnapshot? in
+        await settled(hearing: changes, within: deadline) {
+            [focus = parts.focus] () async -> FocusSnapshot? in
             let now = await AccessibilityRequests.askFocused(pid) {
                 focus.snapshot(locatingCaret: locatingCaret)
             }
@@ -1853,19 +1587,16 @@ final class TakeCoordinator {
             group.addTask {
                 for await _ in changes { wake.yield() }
             }
-            group.addTask { [clock] in
+            group.addTask { [clock = parts.clock] in
                 try? await clock.sleep(for: deadline)
                 wake.finish()
             }
+            defer { group.cancelAll() }
             for await _ in wakes {
                 // ADR 0006 D49
-                guard !Task.isCancelled else { break }
-                if let now = await found() {
-                    group.cancelAll()
-                    return now
-                }
+                guard !Task.isCancelled else { return nil }
+                if let now = await found() { return now }
             }
-            group.cancelAll()
             // ADR 0006 D49
             guard !Task.isCancelled else { return nil }
             return await found()
@@ -1874,7 +1605,7 @@ final class TakeCoordinator {
 
     private func rememberBox(in front: FrontApp?) {
         guard settings.remembersBoxes, let front else { return }
-        let landing = landing
+        let landing = parts.landing
         let boxes = boxes
         boxLearning = Task {
             guard let memory = await memoryKey(for: front) else { return }
@@ -1888,13 +1619,12 @@ final class TakeCoordinator {
     // ADR 0005 D35
     private func memoryKey(for front: FrontApp) async -> (key: String, name: String)? {
         guard let bundleID = front.bundleID else { return nil }
-        let appName = front.name ?? "the app"
-        guard await Browsers.contains(bundleID, at: front.url) else { return (bundleID, appName) }
-        let landing = landing
-        let pid = front.pid
-        guard let host = await Blocking.run({ landing.site(in: pid) }) else {
-            return nil
+        guard await Browsers.contains(bundleID, at: front.url) else {
+            return (bundleID, front.name ?? "the app")
         }
+        let landing = parts.landing
+        let pid = front.pid
+        guard let host = await Blocking.run({ landing.site(in: pid) }) else { return nil }
         return (BoxesModel.key(bundleID: bundleID, site: host), BoxesModel.siteName(host))
     }
 
@@ -1902,50 +1632,40 @@ final class TakeCoordinator {
         carried = (text, takes)
         outline.start()
         carrier.start(
-            settle: landingSettle,
+            settle: parts.landingSettle,
             attempt: { [weak self] point, isCurrent in
                 await self?.drop(text, mode: mode, takes: takes, at: point, isCurrent: isCurrent)
                     ?? false
             },
             missed: { [weak self] in
-                guard let self, self.preview.phase.isCarrying else { return }
-                self.logger.notice("carried take not dropped: the click found no text box")
-                self.preview.phase = .carryMissed
+                guard let self, preview.phase.isCarrying else { return }
+                logger.notice("carried take not dropped: the click found no text box")
+                preview.phase = .carryMissed
             },
             ended: { [weak self] ending in
-                guard let self else { return }
-                self.carried = nil
-                self.outline.stop()
-                guard self.preview.phase.isCarrying else { return }
                 // ADR 0001 D51
-                self.preview.phase = ending == .pastedByHand ? .idle : .leftOnClipboard
+                self?.carryEnded(showing: ending == .pastedByHand ? .idle : .leftOnClipboard)
             })
     }
 
     private func endCarry() {
         carrier.cancel()
-        carried = nil
-        outline.stop()
-        if preview.phase.isCarrying {
-            preview.phase = .leftOnClipboard
-        }
+        carryEnded(showing: .leftOnClipboard)
     }
 
-    // ADR 0005 D36
-    private func resumeCarryIfIdle() {
-        // ADR 0001 D52
-        if sessions.isEmpty, carrier.resume() {
-            preview.showAlone(.carrying)
-        }
+    private func carryEnded(showing phase: PreviewPhase) {
+        carried = nil
+        outline.stop()
+        if preview.phase.isCarrying { preview.phase = phase }
     }
 
     // ADR 0005 D37
     private func markDelivered(_ takes: [UUID], receipt: Receipt, landing: Landing?) {
         var stored = false
         for id in takes {
-            if sessions[id] != nil {
-                sessions[id]?.delivery = landing.map(Delivery.landed) ?? .pasted
-                sessions[id]?.latePaste = (receipt, landing)
+            if let take = sessions.first(where: { $0.id == id }) {
+                take.delivery = landing.map(Delivery.landed) ?? .pasted
+                take.latePaste = (receipt, landing)
                 continue
             }
             do {
@@ -1962,39 +1682,20 @@ final class TakeCoordinator {
     private func drop(
         _ text: String, mode: TakeMode, takes: [UUID], at point: CGPoint,
         isCurrent: @MainActor () -> Bool
-    ) async
-        -> Bool
-    {
+    ) async -> Bool {
         // ADR 0005 D39
-        guard !ownWindowCovers(point) else { return false }
-        let landing = landing
-        let clickedIn = await Blocking.run { landing.clickFocusedField(at: point) }
-        guard clickedIn else {
-            logger.notice("carried take not dropped: the click was not into a text field")
-            return false
-        }
-        let front = frontApp()
+        guard !parts.ownWindowCovers(point) else { return false }
+        let landing = parts.landing
+        guard await Blocking.run({ landing.clickFocusedField(at: point) }) else { return false }
+        let front = parts.frontApp()
         let read = await readTarget(in: front, locatingCaret: true)
         // ADR 0001 D53
-        guard isCurrent() else { return false }
         // ADR 0005 D254
-        guard frontApp()?.pid == front?.pid else {
-            logger.notice("carried take not dropped: the app in front changed while it was read")
-            return false
-        }
-        let now = read.focus
-        guard case .paste = InsertionPolicy.decide(now: now) else {
-            logger.notice(
-                "carried take not dropped: the focus is on \(now?.role ?? "nothing", privacy: .public)"
-            )
-            return false
-        }
-        var target = read.context
-        target.focus = now
+        guard isCurrent(), parts.frontApp()?.pid == front?.pid,
+            case .paste = InsertionPolicy.decide(now: read.context.focus)
+        else { return false }
         do {
-            let receipt = try paster.paste(
-                PastedText.of(text, mode: mode, around: read.around), context: target)
-            lastReceipt = receipt
+            let receipt = try paste(text, mode: mode, around: read.around, into: read.context)
             latestPaste = takes.last
             carried = nil
             outline.stop()
@@ -2002,10 +1703,9 @@ final class TakeCoordinator {
             let dropped = Landing.dropped(app: front?.name ?? "the app")
             markDelivered(takes, receipt: receipt, landing: dropped)
             if preview.phase.isCarrying {
-                preview.dispatchTarget = now?.insertionPoint
+                preview.dispatchTarget = read.context.focus?.insertionPoint
                 preview.phase = .landed(dropped)
             }
-            logger.info("carried take dropped, \(text.count) characters")
             return true
         } catch {
             logger.error("carried take drop failed: \(error)")
@@ -2016,20 +1716,19 @@ final class TakeCoordinator {
     // ADR 0005 D254
     private func readTarget(
         in front: FrontApp?, locatingCaret: Bool
-    ) async -> (focus: FocusSnapshot?, context: TakeContext, around: CaretSurroundings?) {
+    ) async -> (context: TakeContext, around: CaretSurroundings?) {
+        let focus = parts.focus
         guard let front else {
-            return (
-                focus.snapshot(locatingCaret: locatingCaret),
-                context.snapshot(clipboardSince: nil), focus.surroundings()
-            )
+            var target = context.snapshot(clipboardSince: nil)
+            target.focus = focus.snapshot(locatingCaret: locatingCaret)
+            return (target, focus.surroundings())
         }
-        let focus = focus
         let read = await AccessibilityRequests.askFocused(front.pid) {
             (focus: focus.snapshot(locatingCaret: locatingCaret), around: focus.surroundings())
         }
-        let context = TakeContext(
+        let target = TakeContext(
             appBundleID: front.bundleID, appName: front.name, focus: read.focus)
-        return (read.focus, context, read.around)
+        return (target, read.around)
     }
 
     // ADR 0001 D54
@@ -2041,187 +1740,149 @@ final class TakeCoordinator {
     }
 
     // ADR 0002 D192
-    private func keptWords(
-        of recognition: RecognitionRun, raw: String, take id: UUID
-    )
-        -> [HeardWord]?
-    {
-        guard !recognition.liveFromFallback else {
-            logger.info("take \(id, privacy: .public) words dropped: fallback")
+    private func keptWords(of take: Session, raw: String) -> [HeardWord]? {
+        guard !take.recognition.liveFromFallback else {
+            logger.info("take \(take.id, privacy: .public) words dropped: fallback")
             return nil
         }
-        guard let heard = recognition.heardWords else {
-            logger.info("take \(id, privacy: .public) words dropped: none heard")
+        guard let heard = take.recognition.heardWords else {
+            logger.info("take \(take.id, privacy: .public) words dropped: none heard")
             return nil
         }
         guard let words = HeardWord.aligned(heard, to: raw) else {
             let inText = raw.split(whereSeparator: \.isWhitespace).count
             logger.notice(
-                "take \(id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(inText, privacy: .public) in the text"
+                "take \(take.id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(inText, privacy: .public) in the text"
             )
             return nil
         }
-        logger.info("take \(id, privacy: .public) words kept \(words.count, privacy: .public)")
+        logger.info("take \(take.id, privacy: .public) words kept \(words.count, privacy: .public)")
         return words
     }
 
-    private func store(
-        text: String, raw: String, context: TakeContext, receipt: Receipt?, take id: UUID
-    ) async {
-        guard let session = sessions[id] else { return }
-        let audio = await session.capture.task?.value?.recording
-        guard let session = sessions[id] else { return }
+    private func store(receipt: Receipt?, take: Session) async {
+        let audio = await take.capture.task?.value?.recording
+        guard !take.isOver else { return }
+        let state = take.state
+        let context = state.context
         let duration =
-            audio?.duration ?? (session.releasedAt ?? .now).timeIntervalSince(context.startedAt)
+            audio?.duration ?? (take.released?.at ?? .now).timeIntervalSince(context.startedAt)
+        let microphone = take.capture.microphone
         let record = TakeRecord(
-            id: id, startedAt: context.startedAt, durationMs: Int((duration * 1000).rounded()),
-            rawText: raw, finalText: text, mode: session.mode,
+            id: take.id, startedAt: context.startedAt,
+            durationMs: Int((duration * 1000).rounded()),
+            rawText: state.raw, finalText: state.text, mode: state.mode,
             appBundleID: context.appBundleID, appName: context.appName,
-            windowTitle: context.windowTitle, receipt: receipt ?? session.latePaste?.receipt,
-            levels: session.levels,
-            liveText: Self.liveText(session.recognition.liveSoFar, raw: raw),
-            microphone: session.capture.microphone?.device.name,
-            microphoneTransport: session.capture.microphone?.device.transport.rawValue,
-            bridgedMs: session.capture.microphone?.bridged?.milliseconds,
+            windowTitle: context.windowTitle, receipt: receipt ?? take.latePaste?.receipt,
+            levels: take.levels,
+            liveText: Self.liveText(take.recognition.liveSoFar, raw: state.raw),
+            microphone: microphone?.device.name,
+            microphoneTransport: microphone?.device.transport.rawValue,
+            bridgedMs: microphone?.bridged?.milliseconds,
             // ADR 0007 D27
-            dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
-            landing: session.latePaste?.landing ?? session.delivery.landing,
+            dictionaryChanges: take.shaped?.dictionaryChanges ?? [],
+            landing: take.latePaste?.landing ?? take.delivery.landing,
             // ADR 0002 D192
-            words: keptWords(of: session.recognition, raw: raw, take: id),
-            cancelled: session.machine.isCancelled)
+            words: keptWords(of: take, raw: state.raw),
+            cancelled: state.isCancelled)
         guard let store else {
-            logger.error("take \(id, privacy: .public) not saved: the history store is not open")
-            handle(.failed(.storeFailed("the history store is not open")), take: id)
-            return
+            return fail(.storeFailed("the history store is not open"), take)
         }
         do {
-            try await save(record, audio?.url, store)
-            logger.info("take \(id, privacy: .public) stored, \(record.durationMs) ms of audio")
+            try await parts.save(record, audio?.url, store)
             // ADR 0007 D28
-            if let late = sessions[id]?.latePaste, record.receipt == nil {
-                try? store.update(id: id, receipt: late.receipt, landing: late.landing)
+            if !take.isOver, let late = take.latePaste, record.receipt == nil {
+                try? store.update(id: take.id, receipt: late.receipt, landing: late.landing)
             }
-            history.reloadAfterTake(id)
-            if let shaped = session.shaped {
-                learning.recordFirings(in: shaped)
-            }
+            history.reloadAfterTake(take.id)
+            if let shaped = take.shaped { learning.recordFirings(in: shaped) }
             // ADR 0001 D55
-            if sessions[id] != nil {
-                handle(.stored, take: id)
-                end(take: id, cancelling: false)
-            }
-            stored?(id)
+            if !take.isOver { rest(take) }
+            stored?(take.id)
         } catch {
-            logger.error("take \(id, privacy: .public) store failed: \(error)")
-            handle(.failed(.storeFailed(String(describing: error))), take: id)
+            logger.error("take \(take.id, privacy: .public) store failed: \(error)")
+            fail(.storeFailed(String(describing: error)), take)
         }
     }
 
-    private func watch(_ receipt: Receipt, text: String, take id: UUID) {
-        guard let session = sessions[id], let shaped = session.shaped else { return }
-        let rewritten: Bool =
-            if case .rewrite = session.mode { true } else { false }
+    private func watch(_ receipt: Receipt, text: String, take: Session) {
+        guard let shaped = take.shaped else { return }
+        let rewritten = if case .rewrite = take.state.mode { true } else { false }
         learning.pasted(
-            receipt, take: id,
+            receipt, take: take.id,
             FixLearning.PastedTake(
-                shaped: shaped, locale: session.locale,
-                fromFallback: session.recognition.liveFromFallback,
+                shaped: shaped, locale: take.locale,
+                fromFallback: take.recognition.liveFromFallback,
                 fromWritingMode: rewritten || text != shaped.text))
-    }
-
-    // ADR 0012 D75
-    private nonisolated static func save(
-        _ record: TakeRecord, audio: URL?, to store: TakeStore
-    )
-        async throws
-    {
-        try await store.onQueue { store in try store.save(record, audio: audio) }
     }
 
     // ADR 0001 D56
     // ADR 0001 D79
-    private func end(take id: UUID, cancelling: Bool) {
-        guard let session = sessions[id] else { return }
+    private func end(take: Session, cancelling: Bool) {
+        guard !take.isOver else { return }
         if cancelling {
             logger.notice(
-                "take \(id, privacy: .public) cancelled while \(Self.name(of: session.machine.phase), privacy: .public)"
+                "take \(take.id, privacy: .public) cancelled while \(take.state.stage.rawValue, privacy: .public)"
             )
-            session.recognition.task?.cancel()
-            session.capture.task?.cancel()
-            session.capture.opening?.cancel()
+            take.recognition.task?.cancel()
+            take.capture.task?.cancel()
+            take.capture.opening?.cancel()
         }
-        session.tasks.end(cancelling: cancelling)
-        session.recognition.liveChanged?.finish()
-        let captureStop = releaseCapture(take: id)
+        // ADR 0006 D49
+        for job in take.jobs.values { job.cancel() }
+        take.recognition.liveChanged?.finish()
+        let captureStop = releaseCapture(take: take)
         // ADR 0002 D25
         // ADR 0002 D27
+        let finished = take.recognition.liveEnded ? take.recognition.end : nil
         let recognizerEnd = line.puttingAway(
-            id, of: "take",
-            until: session.recognition.liveEnded
-                ? session.recognition.end ?? cancelRecognizer(of: session)
-                : cancelRecognizer(of: session))
-        sessions[id] = nil
-        if currentID == id { currentID = nil }
-        resumeCarryIfIdle()
+            take.id, of: "take", until: finished ?? cancelRecognizer(of: take))
+        take.isOver = true
+        sessions.removeAll { $0 === take }
+        if current === take { current = nil }
+        // ADR 0001 D52
+        // ADR 0005 D36
+        if sessions.isEmpty, carrier.resume() { preview.showAlone(.carrying) }
         learning.showWhenFree()
-        Signposts.takes.endInterval("take", session.interval)
-        let turns = session.turns
+        Signposts.takes.endInterval("take", take.interval)
         guard cancelling else {
-            turns.insert.done.finish()
+            take.turns.insert.done.finish()
             Task {
                 await recognizerEnd.value
-                turns.recognizer.done.finish()
+                take.turns.recognizer.done.finish()
             }
-            Self.remove(session.audioURL)
+            Self.remove(take.audioURL)
             return
         }
-        let captureTask = session.capture.task
-        let url = session.audioURL
         Task {
-            await captureStop?.value
+            await captureStop.value
             await recognizerEnd.value
-            turns.finishAll()
-            _ = await captureTask?.value
-            Self.remove(url)
-        }
-    }
-
-    // ADR 0001 D57
-    private func startDeadline(take id: UUID) {
-        guard let session = sessions[id], session.tasks[.deadline] == nil else { return }
-        sessions[id]?.tasks[.deadline] = Task { [releaseDeadline, logger, clock] in
-            try? await clock.sleep(for: releaseDeadline)
-            guard !Task.isCancelled, let session = sessions[id] else { return }
-            logger.error(
-                "take \(id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s after its release while \(Self.name(of: session.machine.phase), privacy: .public), dropping it"
-            )
-            handle(.failed(.stuck), take: id)
+            take.turns.capture.done.finish()
+            take.turns.recognizer.done.finish()
+            take.turns.insert.done.finish()
+            _ = await take.capture.task?.value
+            Self.remove(take.audioURL)
         }
     }
 
     // ADR 0002 D26
-    private func cancelRecognizer(of session: Session) -> Task<Void, Never> {
-        let start = session.recognition.start
-        let done = session.turns.recognizer.done
-        return Task { [recognizer] in
-            if let start, await start.value != nil {
+    private func cancelRecognizer(of take: Session) -> Task<Void, Never> {
+        Task { [recognizer = parts.recognizer] in
+            if let start = take.recognition.start, await start.value != nil {
                 await recognizer.cancel()
             }
-            done.finish()
+            take.turns.recognizer.done.finish()
         }
     }
 
     private static func remove(_ url: URL?) {
-        guard let url, FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
-        else { return }
-        try? FileManager.default.removeItem(at: url)
+        if let url { try? FileManager.default.removeItem(at: url) }
     }
 
     private func show(_ failure: TakeFailure) {
         preview.phase = .error(Self.caption(for: failure))
-        activity = .error(failure.description)
         errorReset?.cancel()
-        errorReset = Task { [clock] in
+        errorReset = Task { [clock = parts.clock] in
             try? await clock.sleep(for: Brand.Timing.errorHold)
             guard !Task.isCancelled, case .error = activity else { return }
             activity = .idle

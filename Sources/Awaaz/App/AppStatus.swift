@@ -32,36 +32,22 @@ enum AppStatus: Equatable {
         }
     }
 
-    var imageName: String {
-        switch self {
-        case .idle: Brand.Symbol.menuBarIdle
-        case .listening: Brand.Symbol.menuBarListening
-        case .writing: Brand.Symbol.menuBarWriting
-        case .paused: Brand.Symbol.menuBarPaused
-        case .attention: Brand.Symbol.menuBarAttention
-        case .error: Brand.Symbol.menuBarError
-        }
-    }
+    var imageName: String { look.symbol }
+
+    var label: String { look.label }
 
     var accessibilityLabel: String {
-        switch self {
-        case .idle: "awaaz, idle"
-        case .listening: "awaaz, listening"
-        case .writing: "awaaz, writing"
-        case .paused: "awaaz, paused"
-        case .attention: "awaaz, needs permissions"
-        case .error: "awaaz, error"
-        }
+        self == .attention ? "awaaz, needs permissions" : "awaaz, \(label.lowercased())"
     }
 
-    var label: String {
+    private var look: (symbol: String, label: String) {
         switch self {
-        case .idle: "Idle"
-        case .listening: "Listening"
-        case .writing: "Writing"
-        case .paused: "Paused"
-        case .attention: "Permissions needed"
-        case .error: "Error"
+        case .idle: (Brand.Symbol.menuBarIdle, "Idle")
+        case .listening: (Brand.Symbol.menuBarListening, "Listening")
+        case .writing: (Brand.Symbol.menuBarWriting, "Writing")
+        case .paused: (Brand.Symbol.menuBarPaused, "Paused")
+        case .attention: (Brand.Symbol.menuBarAttention, "Permissions needed")
+        case .error: (Brand.Symbol.menuBarError, "Error")
         }
     }
 }

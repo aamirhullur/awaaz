@@ -7,53 +7,18 @@ import os
 // ADR 0005 D230
 /// Watches each paste's region in the field it landed in until the person is done with it, then reports what it became.
 public final class FieldWatcher: OwnWriteObserving, Sendable {
-    private enum Command: Sendable {
-        case watch(Receipt, take: UUID, at: Double)
-        case takeWillStart
-        case ownWrite(pid_t?, at: Double)
-        case appTerminated(pid_t)
-        case endAll(FieldWatchEngine.Stop)
-    }
-
     private struct Inbox {
         var runLoop: CFRunLoop?
-        var commands: [Command] = []
+        var commands: [@Sendable (FieldWatchEngine) -> Void] = []
         var stopped = false
         var finished = false
     }
 
-    // ADR 0005 D99
-    private final class Worker {
-        let engine: FieldWatchEngine
-        let clock: any InputClock
-        var timer: CFRunLoopTimer?
-        var ticking = false
-        let interval: Double
-
-        init(engine: FieldWatchEngine, clock: any InputClock, interval: Double) {
-            self.engine = engine
-            self.clock = clock
-            self.interval = interval
-        }
-
-        // ADR 0005 D100
-        func reschedule() {
-            guard let timer else { return }
-            if engine.isIdle {
-                CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + 1e9)
-                ticking = false
-            } else if !ticking {
-                CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + interval)
-                ticking = true
-            }
-            // ADR 0004 D87
-            clock.watchKeys(ticking)
-        }
-    }
-
     // ADR 0005 D101
     private final class Confined: @unchecked Sendable {
-        var worker: Worker?
+        // ADR 0005 D99
+        var parts: (engine: FieldWatchEngine, timer: CFRunLoopTimer)?
+        var isTicking = false
     }
 
     // ADR 0005 D102
@@ -95,26 +60,28 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
     // ADR 0005 D229
     /// Starts watching the paste receipt records; call right after the paste, from any thread.
     public func watch(_ receipt: Receipt, take: UUID) {
-        send(.watch(receipt, take: take, at: clock.now))
+        let time = clock.now
+        send { $0.begin(receipt, take: take, at: time) }
     }
 
     // ADR 0005 D228
     /// The next take's hotkey went down: watches in the focused element re-read and go on, every other watch ends.
     public func takeWillStart() {
-        send(.takeWillStart)
+        send { $0.takeWillStart() }
     }
 
     // ADR 0005 D227
     /// Awaaz is about to write into pid's focused element: a paste, a rewrite, Undo Last Take or Put back.
     public func awaazWillWrite(pid: pid_t?) {
-        send(.ownWrite(pid, at: clock.now))
+        let time = clock.now
+        send { $0.ownWrite(pid: pid, at: time) }
     }
 
     var isFinished: Bool { inbox.withLock { $0.finished } }
 
     /// Ends every watch without a result and stops the thread. Safe to call more than once.
     public func stop() {
-        send(.endAll(.stopped))
+        send { $0.endAll(.stopped) }
         let runLoop: CFRunLoop? = inbox.withLock { inbox in
             inbox.stopped = true
             return inbox.runLoop
@@ -127,21 +94,21 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             DistributedNotificationCenter.default().removeObserver(observer)
         }
-        guard let runLoop else { return }
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
-            CFRunLoopStop(CFRunLoopGetCurrent())
-        }
-        CFRunLoopWakeUp(runLoop)
+        perform(on: runLoop) { CFRunLoopStop(CFRunLoopGetCurrent()) }
     }
 
-    private func send(_ command: Command) {
+    private func send(_ command: @escaping @Sendable (FieldWatchEngine) -> Void) {
         let runLoop: CFRunLoop? = inbox.withLock { inbox in
             guard !inbox.stopped else { return nil }
             inbox.commands.append(command)
             return inbox.runLoop
         }
+        perform(on: runLoop) { [self] in drain() }
+    }
+
+    private func perform(on runLoop: CFRunLoop?, _ work: @escaping @Sendable () -> Void) {
         guard let runLoop else { return }
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [self] in drain() }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue, work)
         CFRunLoopWakeUp(runLoop)
     }
 
@@ -153,21 +120,18 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
                 MainActor.assumeIsolated { onResult(result) }
             }
         }
-        let worker = Worker(engine: engine, clock: clock, interval: interval)
-        engine.system.handler = { [unowned worker] event in
-            worker.engine.handle(event)
-            worker.reschedule()
+        engine.system.handler = { [unowned self, unowned engine] event in
+            engine.handle(event)
+            self.reschedule()
         }
         let timer = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1e9, interval, 0, 0
-        ) { [unowned worker] _ in
-            worker.engine.tick()
-            worker.reschedule()
+        ) { [unowned self, unowned engine] _ in
+            engine.tick()
+            self.reschedule()
         }
-        let runLoop = CFRunLoopGetCurrent()
-        CFRunLoopAddTimer(runLoop, timer, .commonModes)
-        worker.timer = timer
-        confined.worker = worker
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+        if let timer { confined.parts = (engine, timer) }
         let stopped = inbox.withLock { inbox in
             inbox.runLoop = CFRunLoopGetCurrent()
             return inbox.stopped
@@ -178,7 +142,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         engine.endAll(.stopped)
         clock.watchKeys(false)
         CFRunLoopTimerInvalidate(timer)
-        confined.worker = nil
+        confined.parts = nil
         Log.watch.debug("field watcher thread finished")
     }
 
@@ -188,39 +152,46 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
             defer { inbox.commands.removeAll() }
             return inbox.commands
         }
-        guard let worker = confined.worker else { return }
+        guard let engine = confined.parts?.engine else { return }
         for command in commands {
-            switch command {
-            case .watch(let receipt, let take, let time):
-                worker.engine.begin(receipt, take: take, at: time)
-            case .takeWillStart:
-                worker.engine.takeWillStart()
-            case .ownWrite(let pid, let time):
-                worker.engine.ownWrite(pid: pid, at: time)
-            case .appTerminated(let pid):
-                worker.engine.appTerminated(pid)
-            case .endAll(let stop):
-                worker.engine.endAll(stop)
-            }
+            command(engine)
         }
-        worker.reschedule()
+        reschedule()
+    }
+
+    // ADR 0005 D100
+    private func reschedule() {
+        guard let (engine, timer) = confined.parts else { return }
+        if confined.isTicking == engine.isIdle {
+            confined.isTicking.toggle()
+            CFRunLoopTimerSetNextFireDate(
+                timer, CFAbsoluteTimeGetCurrent() + (confined.isTicking ? interval : 1e9))
+        }
+        // ADR 0004 D87
+        clock.watchKeys(confined.isTicking)
     }
 
     // ADR 0005 D105
     private func observeWorkspace() {
-        let center = NSWorkspace.shared.notificationCenter
+        let workspace = NSWorkspace.shared.notificationCenter
+        let asleep: [(NotificationCenter, Notification.Name)] = [
+            (workspace, NSWorkspace.willSleepNotification),
+            (workspace, NSWorkspace.screensDidSleepNotification),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification),
+            (
+                DistributedNotificationCenter.default(),
+                Notification.Name("com.apple.screenIsLocked")
+            ),
+        ]
         workspaceObservers.withLock { observers in
-            for name in [
-                NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                NSWorkspace.sessionDidResignActiveNotification,
-            ] {
+            for (center, name) in asleep {
                 observers.append(
                     center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                        self?.send(.endAll(.systemAsleep))
+                        self?.send { $0.endAll(.systemAsleep) }
                     })
             }
             observers.append(
-                center.addObserver(
+                workspace.addObserver(
                     forName: NSWorkspace.didTerminateApplicationNotification, object: nil,
                     queue: nil
                 ) { [weak self] notification in
@@ -228,14 +199,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
                         notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                         as? NSRunningApplication
                     guard let pid = app?.processIdentifier else { return }
-                    self?.send(.appTerminated(pid))
-                })
-            observers.append(
-                DistributedNotificationCenter.default().addObserver(
-                    forName: Notification.Name("com.apple.screenIsLocked"), object: nil,
-                    queue: nil
-                ) { [weak self] _ in
-                    self?.send(.endAll(.systemAsleep))
+                    self?.send { $0.appTerminated(pid) }
                 })
         }
     }

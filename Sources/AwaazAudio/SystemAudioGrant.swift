@@ -32,14 +32,6 @@ public enum SystemAudioGrant {
         case allowed
         case denied
         case unknown
-
-        var allowed: Bool? {
-            switch self {
-            case .allowed: true
-            case .denied: false
-            case .unknown: nil
-            }
-        }
     }
 
     // ADR 0003 D216
@@ -123,9 +115,9 @@ public enum SystemAudioGrant {
         for await event in heard {
             trace(event)
             if let answer = listening.add(event) {
-                guard answer == .denied else { return answer.allowed }
+                if answer == .allowed { return true }
                 // ADR 0003 D216
-                guard playing?.running() == true else { return nil }
+                guard answer == .denied, playing?.running() == true else { return nil }
                 // ADR 0003 D217
                 guard let now = parts.output(), now.device == output.device, carriesTone(now.format)
                 else {
@@ -158,17 +150,11 @@ public enum SystemAudioGrant {
     }
 
     static func currentOutput() -> Output? {
-        guard let device = defaultOutput(),
-            let format = AudioProperty.streamFormat(kAudioStreamPropertyPhysicalFormat, of: device)
+        guard
+            let device = AudioProperty.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice),
+            let format = AudioProperty.outputFormat(kAudioStreamPropertyPhysicalFormat, of: device)
         else { return nil }
         return Output(device: device, format: format)
-    }
-
-    static func defaultOutput() -> AudioObjectID? {
-        AudioProperty.value(
-            kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject),
-            initial: AudioObjectID(kAudioObjectUnknown)
-        ).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
     }
 
     // ADR 0003 D53
@@ -212,15 +198,13 @@ public enum SystemAudioGrant {
     }
 
     static func processObject(of pid: pid_t) -> AudioObjectID? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
-            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var address = AudioProperty.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var qualifier = pid
         var object = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         let status = AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size),
-            &qualifier, &size, &object)
+            AudioProperty.system, &address, UInt32(MemoryLayout<pid_t>.size), &qualifier, &size,
+            &object)
         guard status == noErr, object != kAudioObjectUnknown else { return nil }
         return object
     }
@@ -245,15 +229,12 @@ extension SystemAudioGrant {
     final class Tone: Sendable {
         static let frames = 1024
         static let primed = 3
-        static let outputDevice = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        static let outputDevice = AudioProperty.address(kAudioHardwarePropertyDefaultOutputDevice)
 
         private let audioQueue = Mutex<AudioQueueRef?>(nil)
         private let written = Atomic<Int>(0)
         private let ended = Atomic<Bool>(false)
-        private let outputChanged:
-            @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
+        private let outputChanged: AudioProperty.Listener
 
         init(heard: AsyncStream<Heard>.Continuation, rendered: Rendered) throws(CaptureError) {
             outputChanged = { _, _ in heard.yield(.outputChanged) }
@@ -267,9 +248,8 @@ extension SystemAudioGrant {
                         AudioQueueEnqueueBuffer(output, buffer, 0, nil)
                     }
                 }
-            var address = Tone.outputDevice
-            let watching = AudioObjectAddPropertyListenerBlock(
-                AudioObjectID(kAudioObjectSystemObject), &address, SystemAudioGrant.toneBuffers,
+            let watching = AudioProperty.listen(
+                to: Tone.outputDevice, of: AudioProperty.system, on: SystemAudioGrant.toneBuffers,
                 outputChanged)
             if watching != noErr {
                 Log.audio.error("system audio check: output not watched (\(watching))")
@@ -313,9 +293,8 @@ extension SystemAudioGrant {
 
         func stop() {
             guard !ended.exchange(true, ordering: .relaxed) else { return }
-            var address = Tone.outputDevice
-            AudioObjectRemovePropertyListenerBlock(
-                AudioObjectID(kAudioObjectSystemObject), &address, SystemAudioGrant.toneBuffers,
+            AudioProperty.unlisten(
+                to: Tone.outputDevice, of: AudioProperty.system, on: SystemAudioGrant.toneBuffers,
                 outputChanged)
             let made = audioQueue.withLock { output in
                 defer { output = nil }

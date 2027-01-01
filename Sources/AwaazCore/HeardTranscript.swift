@@ -6,7 +6,6 @@ public struct HeardTranscript: Sendable, Hashable {
     public var startedAt: Date
     public var text: String
 
-    /// Creates a transcript.
     public init(takeID: UUID, startedAt: Date, text: String) {
         self.takeID = takeID
         self.startedAt = startedAt

@@ -14,39 +14,25 @@ struct MeetingsListView: View {
             }
         }
         .flavorTitle(Page.meetings.title)
-        .safeAreaInset(edge: .bottom) {
-            if let error = model.error {
-                Text(error)
-                    .font(Brand.Font.historyMeta)
-                    .foregroundStyle(Brand.Color.danger)
-                    .lineLimit(2)
-                    .padding(Brand.Spacing.sm)
-            }
-        }
-    }
-
-    @ViewBuilder private var header: some View {
-        if model.hasMeetings {
-            withStart(subtitle: Text(count))
-                .padding(.horizontal, Brand.Window.pageMargin)
-                .padding(.top, Brand.PageHeader.top)
-                .overlay(alignment: .bottom) { Divider() }
-        } else {
-            withStart(subtitle: nil)
-                .padding(.horizontal, Brand.Window.pageMargin)
-                .padding(.top, Brand.PageHeader.top)
-        }
+        .journalError(model.error)
     }
 
     // ADR 0011 D398
-    private func withStart(subtitle: Text?) -> some View {
+    private var header: some View {
         ViewThatFits(in: .horizontal) {
-            PageHeader(Page.meetings.title, subtitle: subtitle) {
-                MeetingStartButton(arrangement: .sideBySide)
-            }
-            PageHeader(Page.meetings.title, subtitle: subtitle) {
-                MeetingStartButton(arrangement: .stacked)
-            }
+            titled(starts: .sideBySide)
+            titled(starts: .stacked)
+        }
+        .padding(.horizontal, Brand.Window.pageMargin)
+        .padding(.top, Brand.PageHeader.top)
+        .overlay(alignment: .bottom) {
+            if model.hasMeetings { Divider() }
+        }
+    }
+
+    private func titled(starts: MeetingStartButton.Arrangement) -> some View {
+        PageHeader(Page.meetings.title, subtitle: model.hasMeetings ? Text(count) : nil) {
+            MeetingStartButton(arrangement: starts)
         }
     }
 
@@ -60,7 +46,8 @@ struct MeetingsListView: View {
         List {
             ForEach(model.sections) { section in
                 Group {
-                    dayHeading(section)
+                    JournalDayHeading(
+                        title: section.title, count: section.rows.count, noun: "meeting")
                     ForEach(section.rows) { row in
                         MeetingRowView(row: row) { model.open(row.id) }
                             .onAppear {
@@ -68,36 +55,10 @@ struct MeetingsListView: View {
                             }
                     }
                 }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(
-                    EdgeInsets(top: 0, leading: Self.inset, bottom: 0, trailing: Self.inset))
+                .journalRow()
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
-        .background { ListSelectionHighlightOff() }
-        .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
+        .journalList()
         .accessibilityIdentifier("meetings.list")
     }
-
-    private func dayHeading(_ section: MeetingSection) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
-            Text(section.title)
-                .font(Brand.Journal.dayHeading)
-                .foregroundStyle(Brand.Color.textPrimary)
-            Text(section.rows.count == 1 ? "1 meeting" : "\(section.rows.count) meetings")
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textTertiary)
-        }
-        .padding(.leading, Brand.Journal.rowPadding)
-        .padding(.top, Brand.Spacing.md)
-        .padding(.bottom, Brand.Spacing.xxs)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private static let inset =
-        Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
 }

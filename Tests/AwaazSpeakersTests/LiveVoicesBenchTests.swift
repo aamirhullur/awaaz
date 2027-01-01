@@ -216,9 +216,8 @@ struct LiveVoicesBenchTests {
         static let config = OfflineDiarizerConfig.default
         let models: OfflineDiarizerModels
         var feed: WindowFeed
-        var findings = Findings()
-        var analyses: [WindowAnalysis] = []
-        var warmed = false
+        var batches: [[WindowAnalysis]] = []
+        var findings: [WindowAnalysis] { batches.flatMap { $0 } }
 
         init(models: OfflineDiarizerModels) {
             self.models = models
@@ -242,12 +241,8 @@ struct LiveVoicesBenchTests {
         {
             let ready = feed.ready(final: final, silentUntil: end, silenceGoesOn: silenceGoesOn)
             if !ready.run.isEmpty {
-                let analysis = try await SpeakerPass.analyze(
-                    feed.audio, windows: ready.run, models: models, config: Self.config,
-                    warmup: !warmed)
-                warmed = true
-                findings.keep(analysis)
-                analyses.append(analysis)
+                batches.append(
+                    try await SpeakerPass.analyze(feed.audio, windows: ready.run, models: models))
             }
             feed.advance(past: ready)
         }
@@ -255,9 +250,8 @@ struct LiveVoicesBenchTests {
         mutating func finish() async throws -> SpeakerSorting {
             try await run(final: true)
             let end = Double(feed.received) / Double(WindowFeed.sampleRate)
-            let manager = OfflineDiarizerManager(config: Self.config)
-            manager.initialize(models: models)
-            return SpeakerSorting(try manager.cluster(findings.prepared), until: end)
+            return try OfflineDiarizerManager.cluster(
+                findings, psi: models.pldaPsi, config: Self.config, until: end)
         }
     }
 
@@ -286,7 +280,7 @@ struct LiveVoicesBenchTests {
     struct Played {
         let call: Call
         let events: [Event]
-        let analyses: [WindowAnalysis]
+        let batches: [[WindowAnalysis]]
         let taken: [Int]
         let took: [Double]
         let sorting: SpeakerSorting
@@ -321,13 +315,13 @@ struct LiveVoicesBenchTests {
             }
             let spent = clock.now - began
             work += spent
-            taken.append(feeder.analyses.count)
+            taken.append(feeder.batches.count)
             took.append(spent / .seconds(1))
         }
         let began = clock.now
         let sorting = try await feeder.finish()
         return Played(
-            call: call, events: events, analyses: feeder.analyses, taken: taken, took: took,
+            call: call, events: events, batches: feeder.batches, taken: taken, took: took,
             sorting: sorting, work: work / .seconds(1), finish: (clock.now - began) / .seconds(1))
     }
 
@@ -412,7 +406,7 @@ struct LiveVoicesBenchTests {
             look(at: start)
             let began = clock.now
             while taken < played.taken[index] {
-                try rule.take(played.analyses[taken], after: played.analyses[...taken])
+                try rule.take(played.batches[taken], after: played.batches[...taken])
                 taken += 1
             }
             let spent = clock.now - began
@@ -442,9 +436,9 @@ struct LiveVoicesBenchTests {
             let played = try await Self.play(call, models: models)
             let lines = call.lines
             let end = lines.map { played.sorting.speaker(from: $0.start, to: $0.end) }
-            let windows = played.analyses.reduce(0) { $0 + $1.masks.count }
+            let windows = played.batches.joined().count
             print(
-                "BENCH | \(call.name) | \(lines.count) lines, \(Set(lines.map(\.speaker)).count) people, \(windows) windows in \(played.analyses.count) batches | pass work \(Self.format(played.work)) s, finish \(Self.format(played.finish)) s | end sort: \(played.sorting.speakers) voices, \(Self.right(lines, end)) right vs script"
+                "BENCH | \(call.name) | \(lines.count) lines, \(Set(lines.map(\.speaker)).count) people, \(windows) windows in \(played.batches.count) batches | pass work \(Self.format(played.work)) s, finish \(Self.format(played.finish)) s | end sort: \(played.sorting.speakers) voices, \(Self.right(lines, end)) right vs script"
             )
             if scene.name == "print" {
                 let cy = lines.filter { $0.speaker == "Cy" }
@@ -560,7 +554,7 @@ struct LiveVoicesBenchTests {
             let start = max(event.at, busy)
             let began = clock.now
             while taken < played.taken[index] {
-                live.take(played.analyses[taken])
+                for window in played.batches[taken] { live.take(window) }
                 taken += 1
             }
             busy = start + played.took[index] + (clock.now - began) / .seconds(1)
@@ -621,7 +615,7 @@ func pairUp(_ weights: [[Double]], columns: Int) -> [Int?] {
 protocol LiveRule {
     var name: String { get }
     var voices: Int { get }
-    mutating func take(_ analysis: WindowAnalysis, after all: ArraySlice<WindowAnalysis>) throws
+    mutating func take(_ batch: [WindowAnalysis], after all: ArraySlice<[WindowAnalysis]>) throws
     func voice(from start: Double, to end: Double) -> Int?
     // ADR 0016 D25
     func hasHeard(through end: Double) -> Bool
@@ -632,8 +626,8 @@ struct Join: LiveRule {
     var name: String { "join within \(live.joinWithin)" }
     var voices: Int { live.voices.count }
 
-    mutating func take(_ analysis: WindowAnalysis, after all: ArraySlice<WindowAnalysis>) {
-        live.take(analysis)
+    mutating func take(_ batch: [WindowAnalysis], after all: ArraySlice<[WindowAnalysis]>) {
+        for window in batch { live.take(window) }
     }
 
     func voice(from start: Double, to end: Double) -> Int? {
@@ -668,8 +662,8 @@ struct Recluster: LiveRule {
     }
     var voices: Int { made }
 
-    mutating func take(_ analysis: WindowAnalysis, after all: ArraySlice<WindowAnalysis>) throws {
-        live.take(analysis)
+    mutating func take(_ batch: [WindowAnalysis], after all: ArraySlice<[WindowAnalysis]>) throws {
+        for window in batch { live.take(window) }
         let since = live.windows - last
         let due = every > 0 ? since >= every : since >= max(15, last / 4)
         if due {
@@ -682,14 +676,14 @@ struct Recluster: LiveRule {
         }
     }
 
-    mutating func recluster(_ all: ArraySlice<WindowAnalysis>) throws {
-        var findings = Findings()
-        for analysis in all { findings.keep(analysis) }
-        let manager = OfflineDiarizerManager(config: .default)
-        manager.initialize(models: models)
-        let end = (all.last?.offsets.last ?? 0) + 10
-        guard let result = try? manager.cluster(findings.prepared) else { return }
-        let fresh = SpeakerSorting(result, until: end)
+    mutating func recluster(_ all: ArraySlice<[WindowAnalysis]>) throws {
+        let windows = all.flatMap { $0 }
+        guard let last = windows.last, windows.contains(where: { !$0.voices.isEmpty }) else {
+            return
+        }
+        let end = last.offset + 10
+        let fresh = try OfflineDiarizerManager.cluster(
+            windows, psi: models.pldaPsi, config: .default, until: end)
         runs += 1
         let ids = Array(0..<made)
         var shared = (0..<fresh.speakers).map { _ in [Double](repeating: 0, count: ids.count) }

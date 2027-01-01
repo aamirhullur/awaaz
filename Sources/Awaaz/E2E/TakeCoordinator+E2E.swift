@@ -21,7 +21,9 @@ extension TakeCoordinator.Parts {
         focus = outside
         accessibility = outside
         pasteboard = outside
-        paster = { Paster(events: log, pasteboard: log, writes: $0, copyPasteboard: clipboard) }
+        paster = {
+            Paster(events: log, pasteboard: log.pasteboard, writes: $0, copyPasteboard: clipboard)
+        }
         undoer = { Undoer(field: outside, events: log, writes: $0) }
         fieldEditor = outside
         watcher = { _, _ in outside }

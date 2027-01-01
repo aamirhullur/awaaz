@@ -1,11 +1,8 @@
-// Copied from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/Diarizer/Offline/Extraction/SilenceAwareFbank.swift.
-// Awaaz copies the parts of FluidAudio's offline diarizer it uses rather than link the package.
-// This copy stands apart from the FluidAudio 0.17.5 copy in AwaazParakeet: neither uses the
-// other. Changes are marked Awaaz, and upstream's `#if Diarizer` guard is dropped; the rest is
-// as upstream.
+// From FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Diarizer/Offline/Extraction/SilenceAwareFbank.swift,
+// rewritten by Awaaz to the part its speaker pass runs, with upstream's numbers. ADR 0016 D1
 
-import Foundation
+import CoreML
 
 /// Re-centers FBANK features on the frames that hold signal (#981).
 ///
@@ -17,47 +14,23 @@ import Foundation
 /// its output over the non-silent frames gives exactly the features of a model whose
 /// mean excluded the silent frames. Windows without a silent frame are left untouched.
 enum SilenceAwareFbank {
-    /// FBANK frame geometry: 25 ms frames every 10 ms at 16 kHz.
-    static let frameLength = 400
-    static let frameShift = 160
-
-    /// Marks each frame whose samples are all exactly zero.
-    static func silentFrames(audio: UnsafeBufferPointer<Float>, frameCount: Int) -> [Bool] {
-        var nonZeroBefore = [Int](repeating: 0, count: audio.count + 1)
-        for index in 0..<audio.count {
-            nonZeroBefore[index + 1] = nonZeroBefore[index] + (audio[index] != 0 ? 1 : 0)
+    /// Re-centers one `[1, 1, bands, frames]` output in place. A frame is 25 ms of `audio`, one
+    /// every 10 ms, at 16 kHz.
+    static func recenter(_ features: MLMultiArray, audio: [Float]) {
+        guard features.dataType == .float32, features.shape.count == 4 else { return }
+        let frames = 0..<features.shape[3].intValue
+        let voiced = frames.filter { frame in
+            audio.dropFirst(frame * 160).prefix(400).contains { $0 != 0 }
         }
-        return (0..<frameCount).map { frame in
-            let start = min(frame * frameShift, audio.count)
-            let end = min(start + frameLength, audio.count)
-            return nonZeroBefore[end] == nonZeroBefore[start]
+        guard !voiced.isEmpty, voiced.count < frames.count else { return }
+        let values = features.dataPointer.assumingMemoryBound(to: Float.self)
+        let bandStride = features.strides[2].intValue
+        let frameStride = features.strides[3].intValue
+        for band in 0..<features.shape[2].intValue {
+            let row = values + band * bandStride
+            let mean =
+                voiced.reduce(Float(0)) { $0 + row[$1 * frameStride] } / Float(voiced.count)
+            for frame in frames { row[frame * frameStride] -= mean }
         }
-    }
-
-    /// Subtracts from each band its mean over the non-silent frames.
-    ///
-    /// - Returns: `false`, leaving `features` untouched, when no frame or every frame is silent.
-    @discardableResult
-    static func recenter(
-        features: UnsafeMutablePointer<Float>,
-        bandCount: Int,
-        bandStride: Int,
-        frameStride: Int,
-        silent: [Bool]
-    ) -> Bool {
-        let voiced = silent.indices.filter { !silent[$0] }
-        guard !voiced.isEmpty, voiced.count < silent.count else { return false }
-        for band in 0..<bandCount {
-            let row = features + band * bandStride
-            var sum: Float = 0
-            for frame in voiced {
-                sum += row[frame * frameStride]
-            }
-            let mean = sum / Float(voiced.count)
-            for frame in silent.indices {
-                row[frame * frameStride] -= mean
-            }
-        }
-        return true
     }
 }

@@ -1,9 +1,9 @@
-import AwaazMeetings
 import AwaazRemote
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
 
 @MainActor @Suite struct MeetCallsTests {
     static func at(_ milliseconds: Int) -> Date {
@@ -63,7 +63,7 @@ import Testing
         calls.receive(.left, call: 2)
         #expect(calls.live == nil)
         #expect(
-            calls.meetings.values.first?.turns == [
+            calls.meetings.first?.signals.turns == [
                 MeetSignals.Turn(name: "Ada Ode", start: Self.at(1000), end: Self.at(5000))
             ])
     }
@@ -87,8 +87,8 @@ import Testing
         calls.receive(.speaking(name: "Rin Kato", start: 2000), call: 2)
         calls.end()
         #expect(calls.live == nil)
-        #expect(calls.meetings.values.allSatisfy { $0.leftAt == Self.at(5000) })
+        #expect(calls.meetings.allSatisfy { $0.signals.leftAt == Self.at(5000) })
         #expect(
-            calls.meetings.values.allSatisfy { $0.turns.allSatisfy { $0.end == Self.at(5000) } })
+            calls.meetings.allSatisfy { $0.signals.turns.allSatisfy { $0.end == Self.at(5000) } })
     }
 }

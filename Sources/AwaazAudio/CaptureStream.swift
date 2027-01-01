@@ -104,10 +104,6 @@ public final class CaptureStream: Sendable {
     }
 
     // ADR 0003 D43
-    var sentThrough: UInt64 {
-        state.withLock { $0.sentThrough }
-    }
-
     // ADR 0003 D44
     var heard: (through: UInt64, lastVoice: UInt64) {
         state.withLock { ($0.sentThrough, $0.voiceThrough) }
@@ -150,8 +146,8 @@ public final class CaptureStream: Sendable {
             guard !state.isFinished, var handover = state.handover else { return }
             let before = state.sentFrames
             defer { resume(after: before, in: &state) }
-            for (buffer, origin) in handover.lose(source == .bridge ? .bridge : .headset) {
-                send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
+            for (buffer, origin) in handover.lose(source) {
+                send(buffer, from: origin, in: &state)
             }
             state.handover = handover
         }
@@ -178,11 +174,10 @@ public final class CaptureStream: Sendable {
                 send(captured, from: source, in: &state)
                 return false
             }
-            let outcome = handover.receive(
-                captured, from: source == .bridge ? .bridge : .headset)
+            let outcome = handover.receive(captured, from: source)
             state.handover = handover
             for (buffer, origin) in outcome.send {
-                send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
+                send(buffer, from: origin, in: &state)
             }
             if outcome.endsBridge {
                 // ADR 0003 D45
@@ -219,7 +214,7 @@ public final class CaptureStream: Sendable {
     private func drain(_ state: inout State) {
         if var handover = state.handover {
             for (buffer, origin) in handover.finish() {
-                send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
+                send(buffer, from: origin, in: &state)
             }
             state.handover = handover
         }
@@ -259,24 +254,21 @@ public final class CaptureStream: Sendable {
                     state.converters[source] = nil
                 }
             }
-            if state.converters[source] == nil {
-                state.converters[source] = try FormatConverter(from: pcm.format, to: Self.format)
+            let converter =
+                try state.converters[source] ?? FormatConverter(from: pcm.format, to: Self.format)
+            state.converters[source] = converter
+            let converted = try converter.convert(pcm)
+            guard meetingTrack else {
+                emit(converted, at: captured.time, in: &state)
+                return
             }
-            if let converter = state.converters[source] {
-                let converted = try converter.convert(pcm)
-                if meetingTrack {
-                    var clock =
-                        state.trackClocks[source]
-                        ?? TrackClock(
-                            firstOutputFrame: state.sentFrames, inputRate: pcm.format.sampleRate)
-                    clock.inputFrames += AVAudioFramePosition(pcm.frameLength)
-                    clock.inputEnd = captured.end
-                    state.trackClocks[source] = clock
-                    emit(converted, at: clock.time(at: state.sentFrames), in: &state)
-                } else {
-                    emit(converted, at: captured.time, in: &state)
-                }
-            }
+            var clock =
+                state.trackClocks[source]
+                ?? TrackClock(firstOutputFrame: state.sentFrames, inputRate: pcm.format.sampleRate)
+            clock.inputFrames += AVAudioFramePosition(pcm.frameLength)
+            clock.inputEnd = captured.end
+            state.trackClocks[source] = clock
+            emit(converted, at: clock.time(at: state.sentFrames), in: &state)
         } catch {
             if meetingTrack {
                 state.converters[source] = nil
@@ -300,22 +292,19 @@ public final class CaptureStream: Sendable {
     private func emit(_ pcm: AVAudioPCMBuffer, at time: AVAudioTime?, in state: inout State) {
         guard pcm.frameLength > 0 else { return }
         let rate = Self.format.sampleRate
-        let stamped =
-            if let time, time.isHostTimeValid {
-                AVAudioTime(hostTime: time.hostTime, sampleTime: state.sentFrames, atRate: rate)
-            } else {
-                AVAudioTime(sampleTime: state.sentFrames, atRate: rate)
-            }
         let level = AudioLevel(measuring: pcm)
-        if let time, time.isHostTimeValid {
-            let end =
-                time.hostTime + AVAudioTime.hostTime(forSeconds: Double(pcm.frameLength) / rate)
+        let hostTime = time.flatMap { $0.isHostTimeValid ? $0.hostTime : nil }
+        if let hostTime {
+            let end = hostTime + AVAudioTime.hostTime(forSeconds: Double(pcm.frameLength) / rate)
             state.sentThrough = max(state.sentThrough, end)
             state.noise.add(level.decibels)
             if level.decibels >= state.noise.voiceThreshold {
                 state.voiceThrough = max(state.voiceThrough, end)
             }
         }
+        let stamped =
+            hostTime.map { AVAudioTime(hostTime: $0, sampleTime: state.sentFrames, atRate: rate) }
+            ?? AVAudioTime(sampleTime: state.sentFrames, atRate: rate)
         state.sentFrames += AVAudioFramePosition(pcm.frameLength)
         state.outbox.append(CapturedBuffer(buffer: pcm, time: stamped, level: level))
     }

@@ -7,34 +7,23 @@ import SwiftUI
 struct TodayPage: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let openTake: ((HistoryRow.ID?) -> Void)?
-    private let openDictionary: (() -> Void)?
     @State private var highlighted: HistoryRow.ID?
     @State private var isTwoColumns = true
-
-    init(
-        openTake: ((HistoryRow.ID?) -> Void)? = nil, openDictionary: (() -> Void)? = nil
-    ) {
-        self.openTake = openTake
-        self.openDictionary = openDictionary
-    }
 
     var body: some View {
         // ADR 0011 D299
         TimelineView(.everyMinute) { timeline in
-            let now = AppClock.now(or: timeline.date)
+            let history = appState.history
             content(
                 TodaySummary(
-                    rows: appState.history.rows, outcomes: appState.history.outcomes,
-                    records: appState.vocabulary.records,
-                    todayStats: appState.history.todayStats,
-                    weekStats: appState.history.weekStats, now: now),
-                now: now)
+                    rows: history.rows, outcomes: history.outcomes,
+                    records: appState.vocabulary.records, todayStats: history.todayStats,
+                    weekStats: history.weekStats, now: AppClock.now(or: timeline.date)))
         }
         .flavorTitle("Today")
     }
 
-    private func content(_ summary: TodaySummary, now: Date) -> some View {
+    private func content(_ summary: TodaySummary) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -102,9 +91,9 @@ struct TodayPage: View {
 
     private func side(_ summary: TodaySummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            TodayLearnedList(words: summary.learned, openDictionary: showDictionary) { word in
-                appState.vocabulary.removeLearned(spoken: word.heard)
-            }
+            TodayLearnedList(
+                words: summary.learned, openDictionary: { appState.page = .dictionary },
+                undo: { appState.vocabulary.apply([.removeLearned(spoken: $0.heard)]) })
             if !summary.week.isEmpty {
                 TodayWeekList(facts: summary.week)
                     .padding(.top, Brand.Today.weekTop)
@@ -115,34 +104,13 @@ struct TodayPage: View {
     private func highlight(_ id: HistoryRow.ID, proxy: ScrollViewProxy) {
         highlighted = highlighted == id ? nil : id
         guard let highlighted else { return }
-        if reduceMotion {
-            proxy.scrollTo(highlighted)
-        } else {
-            withAnimation(Brand.Motion.fade) { proxy.scrollTo(highlighted) }
-        }
+        withAnimation(reduceMotion ? nil : Brand.Motion.fade) { proxy.scrollTo(highlighted) }
     }
 
     // ADR 0011 D301
     private func open(_ id: HistoryRow.ID?) {
-        if let openTake {
-            openTake(id)
-            return
-        }
-        let history = appState.history
-        if let id {
-            history.query = ""
-            history.filter = .all
-            history.select(id, scroll: true)
-        }
+        if let id { appState.history.open(id) }
         appState.page = .takes
-    }
-
-    private func showDictionary() {
-        if let openDictionary {
-            openDictionary()
-        } else {
-            appState.page = .dictionary
-        }
     }
 }
 

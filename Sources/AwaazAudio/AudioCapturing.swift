@@ -10,20 +10,10 @@ public enum CaptureChange: Sendable, Equatable {
 // ADR 0003 D157
 /// A source of microphone buffers: `MicrophoneCapture` in the app, fakes in tests.
 public protocol AudioCapturing: Sendable {
-    /// Starts capturing from `device`, or the default input when nil, and streams buffers until `stop`.
-    func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer>
-    // ADR 0003 D156
-    /// `start(device:)` for a take whose key went down at `pressed`: a microphone kept ready begins the take a moment before it.
-    func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant
-    ) async throws -> AsyncStream<CapturedBuffer>
     // ADR 0003 D155
-    /// `start(device:pressed:)`, without the ready microphone's audio from before the press when not `preRoll`.
-    func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
-    ) async throws -> AsyncStream<CapturedBuffer>
+    // ADR 0003 D156
     // ADR 0003 D225
-    /// `start(device:pressed:preRoll:)` for a take that carries on with the next microphone of `priority` when one goes away or refuses, telling `changed` about it.
+    /// Starts capturing from `device`, or the default input when nil, and streams buffers until `stop`. A microphone kept ready begins the take a moment before `pressed`, or at it when not `preRoll`; when one goes away or refuses, the take carries on with the next of `priority` and `changed` is told.
     func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
         changed: @escaping @Sendable (CaptureChange) -> Void
@@ -36,23 +26,9 @@ public protocol AudioCapturing: Sendable {
 }
 
 extension AudioCapturing {
-    public func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant
-    ) async throws -> AsyncStream<CapturedBuffer> {
-        try await start(device: device)
-    }
-
-    public func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
-    ) async throws -> AsyncStream<CapturedBuffer> {
-        try await start(device: device, pressed: pressed)
-    }
-
-    public func start(
-        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
-        changed: @escaping @Sendable (CaptureChange) -> Void
-    ) async throws -> AsyncStream<CapturedBuffer> {
-        try await start(device: device, pressed: pressed, preRoll: preRoll)
+    /// Starts a take pressed now with no order of microphones to fall back on.
+    public func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
+        try await start(device: device, pressed: .now, preRoll: true, priority: []) { _ in }
     }
 
     public func keepReady(on device: AudioDevice?) async {}

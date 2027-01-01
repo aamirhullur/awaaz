@@ -1,14 +1,14 @@
 import AwaazCore
-import AwaazMeetings
 import AwaazRemote
 import AwaazSpeakers
-import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Synchronization
 import Testing
 
 @testable import Awaaz
+@testable import AwaazMeetings
+@testable import AwaazStore
 
 // ADR 0017 D43
 @MainActor @Suite struct MeetNamingTests {

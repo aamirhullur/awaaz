@@ -44,8 +44,8 @@ struct CountedTake {
     }
 
     // ADR 0002 D126
-    static func tokens(in window: [Float]) -> [TokenTiming] {
-        var tokens: [TokenTiming] = []
+    static func tokens(in window: [Float]) -> [RollingPass.Token] {
+        var tokens: [RollingPass.Token] = []
         var at = 0
         while at < window.count {
             guard window[at] > 0 else {
@@ -57,9 +57,9 @@ struct CountedTake {
             guard at - first == wordSamples else { continue }
             let index = Int(((window[first] - 0.1) * 1e4).rounded())
             tokens.append(
-                TokenTiming(
-                    token: " " + name(index), tokenId: 0,
-                    startTime: Double(first) / Double(rate), endTime: Double(at) / Double(rate),
+                RollingPass.Token(
+                    text: " " + name(index), start: Double(first) / Double(rate),
+                    end: Double(at) / Double(rate),
                     confidence: 1))
         }
         return tokens
@@ -71,13 +71,12 @@ actor CountingWhole: WholeTakeHearing {
 
     func transcribeWithTimings(
         _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+    ) async throws -> [RollingPass.Token] {
         if let first = CountedTake.place(of: samples) {
             windows.append(first..<(first + samples.count))
         }
         let tokens = CountedTake.tokens(in: samples)
-        return WholeUnifiedEngine.TranscriptionWithTimings(
-            text: tokens.map(\.token).joined(), tokenTimings: tokens)
+        return tokens
     }
 }
 
@@ -136,7 +135,7 @@ actor CountingWhole: WholeTakeHearing {
             path: "awaaz-pause-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let whole = CountingWhole()

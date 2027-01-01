@@ -17,19 +17,15 @@ final class ScriptedDecoder: WindowDecoding {
     }
 
     func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        script.filter { frameRange.contains($0.frame - globalFrameOffset) }
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int,
+        from state: UnifiedRnntDecoder.State?
+    ) throws -> (emissions: [UnifiedRnntDecoder.Emission], state: UnifiedRnntDecoder.State) {
+        let empty = try MLMultiArray(shape: [1], dataType: .float32)
+        return (
+            script.filter { frameRange.contains($0.frame - globalFrameOffset) },
+            UnifiedRnntDecoder.State(token: 0, h: empty, c: empty)
+        )
     }
-
-    func snapshot() -> UnifiedRnntDecoder.Snapshot {
-        let empty = try! MLMultiArray(shape: [1], dataType: .float32)
-        return UnifiedRnntDecoder.Snapshot(token: 0, h: empty, c: empty)
-    }
-
-    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) {}
-
-    func reset() throws {}
 }
 
 private final class BreakingEncoder: WindowEncoding {
@@ -113,7 +109,7 @@ private final class BreakingEncoder: WindowEncoding {
         let silence = UnifiedRecognizer.trailingSilence(for: UnifiedLatency.standard)
         let tail = [Float](repeating: 0, count: Int(silence * SpeechAudio.sampleRate))
         for buffer in buffers + [tail] where !buffer.isEmpty {
-            try await engine.appendAudio(pcm(buffer))
+            await engine.appendAudio(buffer)
             try await engine.processBufferedAudio()
         }
         _ = try await engine.finish()
@@ -125,7 +121,7 @@ private final class BreakingEncoder: WindowEncoding {
     ) async throws -> UnifiedRecognizer {
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         let vocab = folder.appending(path: "vocab.json")
         try Data(Self.vocab.utf8).write(to: vocab)

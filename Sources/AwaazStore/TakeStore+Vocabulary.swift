@@ -24,14 +24,11 @@ extension TakeStore {
 
     /// Adds a dictionary word the person typed; one that is already there is left alone.
     public func addWord(_ word: String, at date: Date = .now) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: """
-                    INSERT OR IGNORE INTO vocabulary_words (word, origin, createdAt)
-                    VALUES (?, 'typed', ?)
-                    """,
-                arguments: [word, date.timeIntervalSinceReferenceDate])
-        }
+        try queue.execute(
+            """
+            INSERT OR IGNORE INTO vocabulary_words (word, origin, createdAt)
+            VALUES (\(word), 'typed', \(date.timeIntervalSinceReferenceDate))
+            """)
     }
 
     /// Adds a dictionary word a fix in `takeID` wrote over `heard`, made in the app `appBundleID` and `appName`; returns whether it was added.
@@ -40,19 +37,13 @@ extension TakeStore {
         _ word: String, heard: String?, appBundleID: String? = nil, appName: String? = nil,
         takeID: UUID? = nil, at date: Date = .now
     ) throws -> Bool {
-        try queue.write { db in
-            try db.execute(
-                sql: """
-                    INSERT OR IGNORE INTO vocabulary_words
-                        (word, origin, heard, createdAt, appBundleID, appName, takeID)
-                    VALUES (?, 'learned', ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    word, heard, date.timeIntervalSinceReferenceDate, appBundleID, appName,
-                    takeID?.uuidString,
-                ])
-            return db.changesCount > 0
-        }
+        try queue.execute(
+            """
+            INSERT OR IGNORE INTO vocabulary_words
+                (word, origin, heard, createdAt, appBundleID, appName, takeID)
+            VALUES (\(word), 'learned', \(heard), \(date.timeIntervalSinceReferenceDate),
+                \(appBundleID), \(appName), \(takeID?.uuidString))
+            """) > 0
     }
 
     /// Every dictionary word with where it came from, sorted.
@@ -62,11 +53,9 @@ extension TakeStore {
                 WordRecord(
                     word: row["word"],
                     origin: (row["origin"] as String?).flatMap(ReplacementOrigin.init),
-                    heard: row["heard"],
-                    createdAt: (row["createdAt"] as Double?).map(
-                        Date.init(timeIntervalSinceReferenceDate:)),
+                    heard: row["heard"], createdAt: row.date("createdAt"),
                     appBundleID: row["appBundleID"], appName: row["appName"],
-                    takeID: (row["takeID"] as String?).flatMap(UUID.init(uuidString:)))
+                    takeID: row.uuid("takeID"))
             }
         }
     }
@@ -89,9 +78,7 @@ extension TakeStore {
 
     /// Removes a dictionary word; one that is not there is not an error.
     public func removeWord(_ word: String) throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM vocabulary_words WHERE word = ?", arguments: [word])
-        }
+        try queue.execute("DELETE FROM vocabulary_words WHERE word = \(word)")
     }
 
     // ADR 0009 D187
@@ -99,75 +86,40 @@ extension TakeStore {
     public func setReplacement(_ replacement: Replacement, at date: Date = .now) throws {
         try queue.write { db in
             let key = Replacement.key(replacement.spoken)
-            var same: ReplacementOrigin?
-            for row in try Self.replacementRows(db, key: key) {
-                if row.replacement.spoken == replacement.spoken {
-                    same = row.origin
-                } else if row.origin == .learned {
-                    try db.execute(
-                        sql: "DELETE FROM replacements WHERE spoken = ?",
-                        arguments: [row.replacement.spoken])
-                }
+            for row in try Self.replacementRows(db, key: key)
+            where row.origin == .learned && row.replacement.spoken != replacement.spoken {
+                try Self.deleteReplacement(row.replacement.spoken, db)
             }
-            if same == .typed {
-                try db.execute(
-                    sql: "UPDATE replacements SET written = ? WHERE spoken = ?",
-                    arguments: [replacement.written, replacement.spoken])
-            } else if same == .learned {
-                try db.execute(
-                    sql: """
-                        UPDATE replacements SET written = ?, origin = 'typed', createdAt = ?,
-                            appBundleID = NULL, appName = NULL, takeID = NULL,
-                            previousWritten = NULL, previousCreatedAt = NULL,
-                            previousAppBundleID = NULL, previousAppName = NULL,
-                            previousTakeID = NULL, previousTimesReverted = NULL
-                        WHERE spoken = ?
-                        """,
-                    arguments: [
-                        replacement.written, date.timeIntervalSinceReferenceDate,
-                        replacement.spoken,
-                    ])
-            } else {
-                try db.execute(
-                    sql: "DELETE FROM replacements WHERE spoken = ?",
-                    arguments: [replacement.spoken])
-                try db.execute(
-                    sql: """
-                        INSERT INTO replacements (spoken, written, origin, createdAt)
-                        VALUES (?, ?, 'typed', ?)
-                        """,
-                    arguments: [
-                        replacement.spoken, replacement.written,
-                        date.timeIntervalSinceReferenceDate,
-                    ])
-            }
+            try db.execute(
+                sql: """
+                    INSERT INTO replacements (spoken, written, origin, createdAt)
+                    VALUES (?, ?, 'typed', ?)
+                    ON CONFLICT (spoken) DO UPDATE SET written = excluded.written, origin = 'typed',
+                        createdAt = CASE origin WHEN 'learned' THEN excluded.createdAt
+                            ELSE createdAt END,
+                        appBundleID = NULL, appName = NULL, takeID = NULL,
+                        previousWritten = NULL, previousCreatedAt = NULL,
+                        previousAppBundleID = NULL, previousAppName = NULL,
+                        previousTakeID = NULL, previousTimesReverted = NULL
+                    """,
+                arguments: [
+                    replacement.spoken, replacement.written, date.timeIntervalSinceReferenceDate,
+                ])
             try Self.deleteNeverLearn(heard: key, written: replacement.written, db)
-        }
-    }
-
-    /// Removes the replacement for a spoken form; one that is not there is not an error.
-    public func removeReplacement(spoken: String) throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM replacements WHERE spoken = ?", arguments: [spoken])
         }
     }
 
     /// Adds a snippet, or changes what an existing trigger expands to.
     public func setSnippet(_ snippet: Snippet) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO snippets (trigger, text) VALUES (?, ?)
-                    ON CONFLICT (trigger) DO UPDATE SET text = excluded.text
-                    """,
-                arguments: [snippet.trigger, snippet.text])
-        }
+        try queue.execute(
+            """
+            INSERT INTO snippets (trigger, text) VALUES (\(snippet.trigger), \(snippet.text))
+            ON CONFLICT (trigger) DO UPDATE SET text = excluded.text
+            """)
     }
 
     /// Removes the snippet for a trigger; one that is not there is not an error.
     public func removeSnippet(trigger: String) throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM snippets WHERE trigger = ?", arguments: [trigger])
-        }
+        try queue.execute("DELETE FROM snippets WHERE trigger = \(trigger)")
     }
 }

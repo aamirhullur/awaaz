@@ -605,8 +605,9 @@ import Testing
             #expect(try store.takes(limit: 10).isEmpty)
             #expect(try store.meetings(limit: 10).isEmpty)
             #expect(try store.meeting(id: meeting.id) == nil)
-            #expect(try store.meetingNames(of: meeting.id).isEmpty)
-            #expect(try store.speakingMarks(of: meeting.id).isEmpty)
+            #expect(try store.queue.read { try TakeStore.meetingNames(of: meeting.id, $0) }.isEmpty)
+            #expect(
+                try store.queue.read { try TakeStore.speakingMarks(of: meeting.id, $0) }.isEmpty)
             #expect(try store.bookmarks(of: meeting.id).isEmpty)
         }
     }

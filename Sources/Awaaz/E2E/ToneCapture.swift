@@ -15,14 +15,15 @@ nonisolated final class ToneCapture: AudioCapturing {
         self.seconds = seconds
     }
 
-    func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
+    func start(
+        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
+        changed: @escaping @Sendable (CaptureChange) -> Void
+    ) async throws -> AsyncStream<CapturedBuffer> {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let running = open.withLock { open -> Bool in
-            guard open == nil else { return true }
+        try open.withLock { open in
+            guard open == nil else { throw CaptureError.alreadyRunning }
             open = continuation
-            return false
         }
-        if running { throw CaptureError.alreadyRunning }
         for buffer in Self.tone(seconds: seconds) {
             continuation.yield(buffer)
         }

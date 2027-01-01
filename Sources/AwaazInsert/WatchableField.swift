@@ -5,6 +5,8 @@ enum FieldReadError: Error, Sendable, Equatable {
     case invalid
     // ADR 0005 D147
     case failed
+    // ADR 0005 D256
+    case moved
 }
 
 // ADR 0005 D148
@@ -39,7 +41,7 @@ protocol FieldWatchSystem: AnyObject {
     func focusedField() -> (any WatchableField)?
     func frontmostPID() -> pid_t?
     // ADR 0005 D154
-    func observe(_ field: any WatchableField) -> Bool
+    func observe(_ field: any WatchableField)
     func unobserve(_ field: any WatchableField)
     var handler: ((FieldEvent) -> Void)? { get set }
 }

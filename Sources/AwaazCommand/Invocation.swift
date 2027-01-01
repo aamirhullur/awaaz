@@ -52,33 +52,26 @@ struct Invocation: Equatable {
             }
         }
         let json = flags.contains("--json")
+        let isPlain = locale == nil && flags.isSubset(of: ["--json"])
+        let action: Action
         switch (loose.first, loose.count) {
-        case ("status", 1) where locale == nil && limit == nil && flags.isSubset(of: ["--json"]):
-            return Invocation(action: .status, json: json, socket: socket)
-        case ("meetings", _) where locale == nil && flags.isSubset(of: ["--json"]):
-            switch Array(loose.dropFirst()) {
-            case ["list"]:
-                let request = MeetingsRequest.list(limit: limit ?? listLimit)
-                return Invocation(action: .meetings(request), json: json, socket: socket)
-            case let words where words.count == 2 && words[0] == "show" && limit == nil:
-                guard let reference = MeetingReference(words[1]) else { return nil }
-                let request = MeetingsRequest.show(reference, json ? .lines : .markdown)
-                return Invocation(action: .meetings(request), json: json, socket: socket)
-            default:
-                return nil
-            }
-        case ("meet-manifest", 1)
-        where locale == nil && limit == nil && socket == nil && flags.isEmpty:
-            return Invocation(action: .meetManifest, json: false, socket: nil)
+        case ("status", 1) where isPlain && limit == nil:
+            action = .status
+        case ("meetings", 2) where isPlain && loose[1] == "list":
+            action = .meetings(.list(limit: limit ?? listLimit))
+        case ("meetings", 3) where isPlain && loose[1] == "show" && limit == nil:
+            guard let reference = MeetingReference(loose[2]) else { return nil }
+            action = .meetings(.show(reference, json ? .lines : .markdown))
+        case ("meet-manifest", 1) where isPlain && !json && limit == nil && socket == nil:
+            action = .meetManifest
         case ("transcribe", 2) where limit == nil:
             let file = URL(filePath: loose[1], relativeTo: directory).standardizedFileURL
             let request = TranscribeRequest(
                 locale: locale, shaped: !flags.contains("--raw"), live: flags.contains("--live"))
-            return Invocation(
-                action: .transcribe(file: file.path(percentEncoded: false), request), json: json,
-                socket: socket)
+            action = .transcribe(file: file.path(percentEncoded: false), request)
         default:
             return nil
         }
+        return Invocation(action: action, json: json, socket: socket)
     }
 }

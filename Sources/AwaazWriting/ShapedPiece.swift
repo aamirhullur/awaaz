@@ -25,7 +25,14 @@ struct ShapedPieces {
     mutating func write(_ written: String, over range: Range<Int>, origin: ShapedSpan.Origin) {
         guard !written.isEmpty else { return }
         text += written
-        pieces.append(.written(written, over: range, origin: origin))
+        // ADR 0008 D86
+        if case .written(let last, let over, let writer) = pieces.last, over == range,
+            writer == origin
+        {
+            pieces[pieces.count - 1] = .written(last + written, over: range, origin: origin)
+        } else {
+            pieces.append(.written(written, over: range, origin: origin))
+        }
     }
 
     mutating func removeLast() {

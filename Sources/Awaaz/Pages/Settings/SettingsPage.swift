@@ -59,37 +59,23 @@ struct SettingsTabBar: View {
     private func bar(gap: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: gap) {
             ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
-                button(tab, shortcut: index < 9 ? Character("\(index + 1)") : nil)
+                button(tab, shortcut: Character("\(index + 1)"))
             }
             Spacer(minLength: 0)
         }
-        .background(alignment: .bottom) {
-            Rectangle()
-                .fill(Brand.Color.separator)
-                .frame(height: Brand.Panel.edgeWidth)
-        }
+        .underlineTabBar()
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
     }
 
-    @ViewBuilder private func button(_ tab: SettingsTab, shortcut: Character?) -> some View {
+    private func button(_ tab: SettingsTab, shortcut: Character) -> some View {
         let isOn = tab == selection
-        let label = Button {
+        return Button {
             selection = tab
         } label: {
             Text(tab.title)
-                .font(isOn ? Brand.Font.settingsEmphasis : Brand.Font.settingsBody)
-                .foregroundStyle(isOn ? Brand.Color.textPrimary : Brand.Color.textSecondary)
-                .lineLimit(1)
-                .padding(.bottom, Brand.Spacing.sm + Brand.Spacing.xxs)
-                .overlay(alignment: .bottom) {
-                    if isOn {
-                        Capsule(style: .continuous)
-                            .fill(Brand.Color.textPrimary)
-                            .frame(height: Brand.Window.tabUnderlineHeight)
-                    }
-                }
-                .contentShape(Rectangle())
+                .underlineTabTitle(isOn: isOn)
+                .underlineTab(isOn: isOn)
         }
         .buttonStyle(.plain)
         // ADR 0011 D221
@@ -97,10 +83,6 @@ struct SettingsTabBar: View {
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
         .accessibilityIdentifier("settings.tab.\(tab.rawValue)")
-        if let shortcut {
-            label.keyboardShortcut(KeyEquivalent(shortcut), modifiers: .command)
-        } else {
-            label
-        }
+        .keyboardShortcut(KeyEquivalent(shortcut), modifiers: .command)
     }
 }

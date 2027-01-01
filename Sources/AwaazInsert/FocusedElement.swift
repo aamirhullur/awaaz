@@ -39,7 +39,10 @@ struct FocusedElement: Sendable, Equatable {
     }
 
     // ADR 0005 D117
-    static func appKitRect(fromAccessibility rect: CGRect, primaryHeight: CGFloat) -> CGRect {
+    static func appKitRect(
+        fromAccessibility rect: CGRect,
+        primaryHeight: CGFloat = CGDisplayBounds(CGMainDisplayID()).height
+    ) -> CGRect {
         CGRect(
             x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
     }

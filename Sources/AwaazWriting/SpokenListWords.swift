@@ -29,6 +29,7 @@ enum SpokenListWords {
         stop sweep switch tag take talk tap test text throw track train try turn type update upgrade
         upload use visit wait walk wash water wipe wrap
         """)
+    static let actions = verbs.union(nounVerbs)
     static let object = words(
         """
         a an the my your our his her their its every any some no it them him me us this that these
@@ -143,6 +144,8 @@ enum SpokenListWords {
     // ADR 0008 D149
     static let people = words(
         "i we you they he she it there nobody everybody everyone somebody someone")
+    static let pronouns = people.union(subjects)
+    static let equals = words("is are")
     static let speakers = words("i we they he she")
     static let contracting = people.union(words("that what who"))
     static let acting = helpers.union(
@@ -214,7 +217,7 @@ enum SpokenListWords {
     static let titleLinks = beforeThings.union(words("today tomorrow"))
     static let measures = words(
         "seconds minutes hours days nights weeks months years times once twice")
-    static let endsPlainWords = people.union(subjects).union(helpers).union(
+    static let endsPlainWords = pronouns.union(helpers).union(
         beforeThings.subtracting(determiners))
     static let neverRequests = people.union(acting).union(beforeThings).union(portions)
     static let links = words(

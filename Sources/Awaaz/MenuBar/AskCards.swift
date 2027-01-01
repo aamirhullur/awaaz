@@ -16,11 +16,18 @@ final class AskCards {
     var announce: @MainActor (String) -> Void = SavedCards.post
     var icon: (String) -> NSImage? = { AppIcons.workspace.icon(for: $0) }
     let card: DropCard
+    private enum Shown: Equatable {
+        case ask(CallWatch.Call)
+        case notice(CallWatch.Call)
+    }
+
     private let watcher: CallWatcher
-    private var shown: CallWatch.Call?
+    private var shown: Shown?
     private var waiting: CallWatch.Call?
     private var menuIsOpen = false
-    private var noticed: CallWatch.Call?
+    private var isAsking: Bool {
+        if case .ask = shown { true } else { false }
+    }
 
     init(watcher: CallWatcher, card: DropCard = DropCard()) {
         self.watcher = watcher
@@ -57,8 +64,7 @@ final class AskCards {
             self.waiting = nil
             return answers(waiting, .notNow)
         }
-        guard shown != nil else { return }
-        card.dismiss()
+        if shown != nil { card.dismiss() }
     }
 
     // ADR 0011 D387
@@ -78,13 +84,14 @@ final class AskCards {
 
     private func sync(_ asking: CallWatch.Call?) {
         if asking != waiting { waiting = nil }
-        guard asking != shown else { return }
         guard let asking else {
+            guard isAsking else { return }
             shown = nil
             return card.dismiss()
         }
+        guard shown != .ask(asking) else { return }
         // ADR 0011 D387
-        guard shown != nil || !card.isShown, !menuIsOpen else {
+        guard isAsking || !card.isShown, !menuIsOpen else {
             waiting = asking
             return
         }
@@ -92,21 +99,32 @@ final class AskCards {
     }
 
     private func show(_ call: CallWatch.Call) {
-        settleItem()
         let ask = Self.ask(
             for: call, event: watcher.askingEvent, takesAlways: watcher.takesAlways(call))
         let content = AskCard(
             ask: ask, icon: icon(of: call),
             keep: { [weak self] in self?.answered(call, .keep) },
             notNow: { [weak self] in self?.answered(call, .notNow) })
-        shown = call
-        card.show(content, for: Brand.Meeting.askHold) { [weak self] in self?.gone(call) }
-        guard shown == call else { return }
-        announce("\(ask.title) Awaaz asks from the menu bar.")
+        hang(
+            content, as: .ask(call), for: Brand.Meeting.askHold,
+            saying: "\(ask.title) Awaaz asks from the menu bar.")
+    }
+
+    private func hang(
+        _ content: some View, as now: Shown, for hold: Duration, saying words: String
+    ) {
+        settleItem()
+        shown = now
+        card.show(content, for: hold) { [weak self] in
+            guard let self, shown == now else { return }
+            shown = nil
+            if case .ask(let call) = now { answers(call, .notNow) }
+        }
+        if shown == now { announce(words) }
     }
 
     func answered(_ call: CallWatch.Call, _ answer: Answer) {
-        guard shown == call else { return }
+        guard shown == .ask(call) else { return }
         shown = nil
         answers(call, answer)
         card.dismiss()
@@ -120,37 +138,25 @@ final class AskCards {
         show(call)
     }
 
-    private func gone(_ call: CallWatch.Call) {
-        guard shown == call else { return }
-        shown = nil
-        answers(call, .notNow)
-    }
-
     // ADR 0017 D56
     private func notice(_ kept: CallWatcher.Kept) {
-        guard shown == nil else { return }
-        settleItem()
+        guard !isAsking else { return }
         let call = kept.call
-        let title = KeepingNotice.title(
-            call: Self.ask(for: call).call, event: kept.event)
-        let content = KeepingNotice(title: title, icon: icon(of: call)) {
-            [weak self] in
-            guard let self, noticed == call else { return }
+        let title = KeepingNotice.title(call: Self.ask(for: call).call, event: kept.event)
+        let content = KeepingNotice(title: title, icon: icon(of: call)) { [weak self] in
+            guard let self, shown == .notice(call) else { return }
             endNotice()
             stops(call)
         }
-        noticed = call
-        card.show(content, for: Brand.Meeting.noticeHold) { [weak self] in
-            if self?.noticed == call { self?.noticed = nil }
-        }
-        guard noticed == call else { return }
-        announce("\(title). \(AskCard.promise)")
+        hang(
+            content, as: .notice(call), for: Brand.Meeting.noticeHold,
+            saying: "\(title). \(AskCard.promise)")
     }
 
     // ADR 0017 D56
     func endNotice() {
-        guard noticed != nil else { return }
-        noticed = nil
+        guard case .notice = shown else { return }
+        shown = nil
         card.dismiss()
     }
 }

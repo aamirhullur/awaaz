@@ -56,37 +56,37 @@ After this many notices within `quietWindow` seconds, learning goes quiet for al
 
 ### D9. One notice per message, gathered across takes
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Gathered)
 
 The notice for one message, dictated in one take or several: gathered from the result of every take in it, then waiting for the pill.
 
 ### D10. Added words kept by take
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.added)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Taught.added)
 
 The words its fixes added, by take, since the takes are weighed side by side.
 
 ### D11. Misfire asked only when no rule learned
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.misfires)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Taught.misfire)
 
 The rule in question in each take, which the notice asks about only when no rule was learned.
 
 ### D12. Shown notice requeued when a take starts
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.hasShown)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.firstEver)
 
-Whether it has shown, and was put back in the queue when a take started over it.
+Set once it has shown, so it is known to have been put back in the queue when a take started over it.
 
 ### D13. Rule notice then added words notice
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.parts)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Gathered.steps)
 
 The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid (a digit word, 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
 
 ### D14. Dictionary words never hide a rule in question
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.subject)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Gathered.steps)
 
 The words added in the order they were said, or else the first take's rule in question. Dictionary words alone never hide a rule in question.
 
@@ -236,7 +236,7 @@ Reads which learned rules feed the matcher, off the main actor.
 
 ### D39. Written side may carry a neighbouring word
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.written)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.words)
 
 The written side a decision names, when it names one: a fix of common words is learned with a word beside it, which the typed words alone leave out.
 
@@ -368,19 +368,19 @@ The line under the Dictionary's table counting what else learning from fixes has
 
 ### D61. Adding a pair by hand clears Never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/NeverLearnTable.swift` (NeverLearnTable)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.tabContent)
 
 The Never learn list: the heard and written pairs learning from fixes never turns into a rule again, marked as the Dictionary marks them, and why. Remove takes a pair off, so it can be learned again; adding the pair by hand takes it off too, in the store.
 
 ### D62. Second undo of a pair means never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.undoAddedWord)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.Edit.undoAddedWord)
 
 Undoes a word a fix added for `heard`, as the notice's Undo does: the second undo of the same pair puts it on never learn.
 
 ### D63. Clean slate does not fill Never learn
 
-Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.removeAllLearned)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.Edit.removeAllLearned)
 
 Removes every learned replacement and every word a fix added, a clean slate: none goes on never learn, so the same fixes can teach them again, and what the person typed stays.
 
@@ -458,7 +458,7 @@ The words of a region of text before and after the person edited it, lined up wo
 
 ### D76. Alignment word offsets UTF-16
 
-Where: `Sources/AwaazWriting/FixAlignment.swift` (Word)
+Where: `Sources/AwaazWriting/TextToken.swift` (TextToken.range)
 
 One word of a text and where it sits, in UTF-16 code units.
 

@@ -4,105 +4,62 @@ import AwaazStore
 import Foundation
 
 struct HistoryRow: Identifiable, Equatable {
-    let id: UUID
-    let startedAt: Date
-    let duration: Duration
-    let finalText: String
-    let rawText: String
-    let appName: String?
-    let appBundleID: String?
-    let windowTitle: String?
-    let mode: HistoryMode
-    let hasAudio: Bool
-    // ADR 0007 D16
-    let levels: [UInt8]
+    private let record: TakeRecord
     let wordCount: Int
-    // ADR 0007 D17
-    let microphone: String?
-    let microphoneTransport: AudioDevice.Transport?
-    // ADR 0003 D1
-    let bridged: Duration?
-    let dictionaryChanges: [DictionaryChange]
-    let didNotLand: Bool
-    // ADR 0001 D83
-    let isCancelled: Bool
-    let landing: Landing?
 
     init(_ record: TakeRecord) {
-        id = record.id
-        startedAt = record.startedAt
-        duration = .milliseconds(record.durationMs)
-        finalText = record.finalText
-        rawText = record.rawText
-        appName = record.appName
-        appBundleID = record.appBundleID
-        windowTitle = record.windowTitle
-        mode =
-            switch record.mode {
-            case .dictate: .dictate
-            case .raw: .raw
-            case .rewrite: .rewrite
-            }
-        hasAudio = record.audioPath != nil
-        levels = record.levels
-        wordCount = record.finalText.split(whereSeparator: \.isWhitespace).count
-        microphone = record.microphone
-        microphoneTransport = record.microphoneTransport.flatMap(AudioDevice.Transport.init)
-        bridged = record.bridgedMs.map { .milliseconds($0) }
-        dictionaryChanges = record.dictionaryChanges
-        didNotLand = MissedTake.didNotLand(record)
-        isCancelled = record.cancelled && record.receipt == nil
-        landing = record.landing
+        self.record = record
+        wordCount = TakeStats.wordCount(record.finalText)
     }
 
-    var time: String {
-        startedAt.formatted(date: .omitted, time: .shortened)
-    }
+    var id: UUID { record.id }
+    var startedAt: Date { record.startedAt }
+    var finalText: String { record.finalText }
+    var rawText: String { record.rawText }
+    var appName: String? { record.appName }
+    var appBundleID: String? { record.appBundleID }
+    var windowTitle: String? { record.windowTitle }
+    var mode: TakeMode { record.mode }
+    // ADR 0007 D16
+    var levels: [UInt8] { record.levels }
+    var dictionaryChanges: [DictionaryChange] { record.dictionaryChanges }
+    var landing: Landing? { record.landing }
+    var durationMs: Int { record.durationMs }
+    var duration: Duration { .milliseconds(durationMs) }
+    var hasAudio: Bool { record.audioPath != nil }
+    var didNotLand: Bool { MissedTake.didNotLand(record) }
+    // ADR 0001 D83
+    var isCancelled: Bool { record.cancelled && record.receipt == nil }
+    var time: String { startedAt.formatted(date: .omitted, time: .shortened) }
+    var durationLabel: String { "\(Int(duration.seconds.rounded())) s" }
+    var appLabel: String { record.appName ?? "Unknown" }
 
-    var durationLabel: String {
-        "\(Int(duration.seconds.rounded())) s"
-    }
-
-    var appLabel: String {
-        appName ?? "Unknown"
-    }
-
+    // ADR 0007 D17
     var microphoneLabel: String? {
-        guard let microphone else { return nil }
-        var label = microphone
-        if let kind = microphoneKind {
-            label += ", \(kind)"
-        }
-        let tenths = Int(((bridged?.seconds ?? 0) * 10).rounded())
-        if tenths > 0 {
-            label += " (first \(tenths / 10).\(tenths % 10) s on the Mac mic)"
-        }
-        return label
+        guard let microphone = record.microphone else { return nil }
+        let named = connection.map { "\(microphone), \($0.kind)" } ?? microphone
+        // ADR 0003 D1
+        let bridged = Duration.milliseconds(record.bridgedMs ?? 0)
+        let tenths = Int((bridged.seconds * 10).rounded())
+        guard tenths > 0 else { return named }
+        return "\(named) (first \(tenths / 10).\(tenths % 10) s on the Mac mic)"
     }
 
-    var microphoneSymbol: String? {
-        switch microphoneTransport {
-        case nil, .builtIn: nil
-        case .bluetooth: Brand.Symbol.takeHeadset
-        case .usb, .continuity, .virtual, .other: Brand.Symbol.takeMicrophone
-        }
-    }
+    var microphoneSymbol: String? { connection?.symbol }
 
     // ADR 0011 D152
-    private var microphoneKind: String? {
-        switch microphoneTransport {
+    private var connection: (kind: String, symbol: String)? {
+        switch record.microphoneTransport.flatMap(AudioDevice.Transport.init(rawValue:)) {
         case nil, .builtIn: nil
-        case .usb: "USB"
-        case .bluetooth: "Bluetooth"
-        case .continuity: "Continuity"
-        case .virtual: "Virtual"
-        case .other: "External"
+        case .bluetooth: ("Bluetooth", Brand.Symbol.takeHeadset)
+        case .usb: ("USB", Brand.Symbol.takeMicrophone)
+        case .continuity: ("Continuity", Brand.Symbol.takeMicrophone)
+        case .virtual: ("Virtual", Brand.Symbol.takeMicrophone)
+        case .other: ("External", Brand.Symbol.takeMicrophone)
         }
     }
 
-    var isShort: Bool {
-        duration < Self.shortTake
-    }
+    var isShort: Bool { duration < Self.shortTake }
 
     static let shortTake: Duration = .seconds(5)
 }

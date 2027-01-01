@@ -31,7 +31,6 @@ extension Brand.Panel {
     static let innerEdgeDark: Double = 0.14
 
     static let edgeWidth: CGFloat = 1
-    static let previewTextMaxSize: CGFloat = 17
 
     static let lockBadgeSize: CGFloat = 16
     static let lockBadgeGlyphSize: CGFloat = 8
@@ -57,7 +56,6 @@ extension Brand.Motion {
     // ADR 0011 D16
     static let dayChange: Animation = .spring(response: 0.24, dampingFraction: 1.0)
     static let rowChange: Animation = .spring(response: 0.24, dampingFraction: 1.0)
-    static let fixMark: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: fixMarkDuration)
     static let fixMarkDuration: TimeInterval = 0.25
     static let easeOutControlPoints: (Float, Float, Float, Float) = (0.23, 1, 0.32, 1)
 }
@@ -91,16 +89,6 @@ extension Brand.Motion {
                 let move = Animation.spring(spring)
                 return delay > 0 ? move.delay(delay) : move
             }
-
-            func progress(at elapsed: Double) -> Double {
-                min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
-            }
-        }
-
-        struct Frame {
-            let width: Double
-            let height: Double
-            let words: Double
         }
 
         static let wait = 0.06
@@ -109,12 +97,6 @@ extension Brand.Motion {
         static let words = Move(spring: contentOut, delay: 0)
         static let growth = Growth(
             width: width.animation, height: height.animation, words: words.animation)
-
-        static func frame(at elapsed: Double) -> Frame {
-            Frame(
-                width: width.progress(at: elapsed), height: height.progress(at: elapsed),
-                words: 1 - words.progress(at: elapsed))
-        }
     }
 }
 
@@ -128,13 +110,10 @@ extension Brand.Motion.Reduced {
 
 extension Brand.Symbol {
     static let lock = "lock.fill"
-    static let copyRaw = "doc.plaintext"
     static let copied = "checkmark"
     static let add = "plus"
-    static let remove = "minus"
     static let previousDay = "chevron.left"
     static let nextDay = "chevron.right"
-    static let undoLastTake = "arrow.uturn.backward"
     static let privacy = "checkmark.shield"
     static let fix = "pencil"
     static let takeHeadset = "headphones"
@@ -146,7 +125,6 @@ extension Brand.Font {
     // ADR 0011 D18
     static let pageTitle: SwiftUI.Font = .system(size: 15, weight: .semibold)
     static let takeText: SwiftUI.Font = .system(size: Size.takeText, weight: .regular)
-    static let detailApp: SwiftUI.Font = .system(size: 12, weight: .semibold)
     static let fixPopover: SwiftUI.Font = .system(size: 12, weight: .regular)
     static let fixBar: SwiftUI.Font = .system(size: 12, weight: .medium)
     static let fixBarSymbol: SwiftUI.Font = .system(size: 13, weight: .regular)
@@ -209,10 +187,7 @@ extension Brand {
         static let downloadPercentWidth: CGFloat = 32
         static let historyRowHeight: CGFloat = 56
         static let emptyMarkSize: CGFloat = 24
-        static let playButtonSize: CGFloat = 24
         static let audioTimeSize: CGFloat = 11
-        static let chipHeight: CGFloat = 20
-        static let chipCountOpacity: Double = 0.7
         static let fingerprintSize = CGSize(width: 34, height: 12)
         static let quietFingerprintOpacity: Double = 0.6
         static let highlightOpacity: Double = 0.14

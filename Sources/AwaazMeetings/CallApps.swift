@@ -14,14 +14,7 @@ public enum CallApps {
 
         /// How a call of this service is named, as in Record Slack Huddle.
         public var callName: String {
-            switch self {
-            case .meet: "Google Meet Call"
-            case .slackHuddle: "Slack Huddle"
-            case .teams: "Teams Call"
-            case .zoom: "Zoom Call"
-            case .facetime: "FaceTime Call"
-            case .webex: "Webex Call"
-            }
+            self == .slackHuddle ? "Slack Huddle" : "\(title) Call"
         }
 
         /// The service's own name, as in Always for Google Meet.

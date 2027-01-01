@@ -17,7 +17,7 @@ struct DictionaryWordSheet: View {
     @State private var draft: DictionaryDraft
     @FocusState private var focus: Field?
 
-    private enum Field: Hashable {
+    private enum Field: String {
         case heard
         case written
     }
@@ -31,34 +31,26 @@ struct DictionaryWordSheet: View {
         self.rows = rows
         self.save = save
         _draft = State(
-            initialValue: draft
-                ?? request.row.map { DictionaryDraft(kind: request.kind, editing: $0) }
-                ?? DictionaryDraft(kind: request.kind))
+            initialValue: draft ?? DictionaryDraft(kind: request.kind, editing: request.row))
     }
 
     var body: some View {
+        let problem = problem
         AwaazSheet(
             title: title, message: Text(message), identifier: "\(prefix).sheet",
             action: .init(
-                title: request.row == nil ? "Add" : "Save", isEnabled: canSave,
+                title: request.row == nil ? "Add" : "Save", isEnabled: problem == nil,
                 identifier: "\(prefix).confirm", perform: confirm),
             cancel: { dismiss() }
         ) {
             VStack(alignment: .leading, spacing: Brand.Spacing.md) {
-                AwaazLabeledField(label: heardTitle) {
-                    TextField(heardTitle, text: $draft.heard, prompt: Text(heardPrompt))
-                        .focused($focus, equals: .heard)
-                        .awaazField(isInvalid: isTaken, focused: focus == .heard)
-                        .accessibilityLabel(heardTitle)
-                        .accessibilityIdentifier("\(prefix).heard")
-                }
-                AwaazLabeledField(label: writtenTitle) {
-                    TextField(writtenTitle, text: $draft.written, prompt: Text(writtenPrompt))
-                        .focused($focus, equals: .written)
-                        .awaazField(focused: focus == .written)
-                        .accessibilityLabel(writtenTitle)
-                        .accessibilityIdentifier("\(prefix).written")
-                }
+                field(
+                    .heard, isSnippet ? "Say" : "Heard", text: $draft.heard,
+                    prompt: isSnippet ? "my email" : "Any spelling",
+                    isInvalid: problem?.message != nil)
+                field(
+                    .written, isSnippet ? "Expands to" : "Written as", text: $draft.written,
+                    prompt: isSnippet ? "name@example.com" : "Flickr", isInvalid: false)
                 preview
                 if let message = problem?.message {
                     Text(message)
@@ -69,6 +61,18 @@ struct DictionaryWordSheet: View {
             }
         }
         .onAppear { focus = .heard }
+    }
+
+    private func field(
+        _ field: Field, _ title: String, text: Binding<String>, prompt: String, isInvalid: Bool
+    ) -> some View {
+        AwaazLabeledField(label: title) {
+            TextField(title, text: text, prompt: Text(prompt))
+                .focused($focus, equals: field)
+                .awaazField(isInvalid: isInvalid, focused: focus == field)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("\(prefix).\(field.rawValue)")
+        }
     }
 
     private var preview: some View {
@@ -103,27 +107,12 @@ struct DictionaryWordSheet: View {
         .accessibilityIdentifier("\(prefix).preview")
     }
 
-    private var result: Result<[DictionaryRows.Edit], DictionaryDraft.Problem> {
-        draft.edits(among: rows)
-    }
-
     private var problem: DictionaryDraft.Problem? {
-        if case .failure(let problem) = result { return problem }
-        return nil
-    }
-
-    private var canSave: Bool {
-        if case .success = result { return true }
-        return false
-    }
-
-    private var isTaken: Bool {
-        if case .taken? = problem { return true }
-        return false
+        if case .failure(let problem) = draft.edits(among: rows) { problem } else { nil }
     }
 
     private func confirm() {
-        guard case .success(let edits) = result else { return }
+        guard case .success(let edits) = draft.edits(among: rows) else { return }
         dismiss()
         save(edits)
     }
@@ -131,17 +120,11 @@ struct DictionaryWordSheet: View {
     private var isSnippet: Bool { request.kind == .snippet }
 
     private var prefix: String {
-        let noun = isSnippet ? "Snippet" : "Word"
-        return "dictionary.\(request.row == nil ? "add" : "edit")\(noun)"
+        "dictionary.\(request.row == nil ? "add" : "edit")\(isSnippet ? "Snippet" : "Word")"
     }
 
     private var title: String {
-        switch (request.row == nil, isSnippet) {
-        case (true, false): "Add a word"
-        case (true, true): "Add a snippet"
-        case (false, false): "Edit word"
-        case (false, true): "Edit snippet"
-        }
+        "\(request.row == nil ? "Add a" : "Edit") \(isSnippet ? "snippet" : "word")"
     }
 
     private var message: String {
@@ -149,11 +132,6 @@ struct DictionaryWordSheet: View {
             ? "Say the words and awaaz types the text in their place."
             : "Leave Heard empty for a word awaaz should simply know, like a name or a product."
     }
-
-    private var heardTitle: String { isSnippet ? "Say" : "Heard" }
-    private var writtenTitle: String { isSnippet ? "Expands to" : "Written as" }
-    private var heardPrompt: String { isSnippet ? "my email" : "Any spelling" }
-    private var writtenPrompt: String { isSnippet ? "name@example.com" : "Flickr" }
 
     private var previewHint: String {
         isSnippet ? "What you say and what lands will show here." : "The word will show here."

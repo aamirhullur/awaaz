@@ -33,50 +33,38 @@ struct FieldWindow: Sendable, Equatable {
             }
             return read[(lower - spanStart)..<(upper - spanStart)]
         }
+        func holds(from lower: Int, to upper: Int) -> Bool {
+            slice(lower, upper)?.elementsEqual(units) ?? false
+        }
         let delta = count - fieldCount
-        let inPlace = slice(start, end).map { $0.elementsEqual(units) } ?? false
-        if delta == 0 {
-            if inPlace { return .unchanged }
-        } else {
+        let inPlace = holds(from: start, to: end)
+        if delta == 0, inPlace { return .unchanged }
+        if delta != 0 {
             // ADR 0005 D111
-            let after = inPlace && end < fieldCount
-            let moved = slice(start + delta, end + delta).map { $0.elementsEqual(units) } ?? false
-            let before = moved && start > 0
-            switch (after, before) {
+            let isBefore = start > 0 && holds(from: start + delta, to: end + delta)
+            switch (inPlace && end < fieldCount, isBefore) {
             case (true, false): return .unchanged
             case (false, true): return .shifted(by: delta)
             case (true, true): return .unresolved
             case (false, false): break
             }
         }
-        guard let now = slice(start, end + delta) else { return .unresolved }
-        let new = Array(now)
-        let limit = min(units.count, new.count)
-        let prefix = Self.commonPrefix(units, new, limit: limit)
-        let suffix = Self.commonSuffix(units, new, limit: limit - prefix)
-        let removed = units.count - prefix - suffix
-        let inserted = new.count - prefix - suffix
-        let suffixFirst = Self.commonSuffix(units, new, limit: limit)
-        let prefixAfter = Self.commonPrefix(units, new, limit: limit - suffixFirst)
-        let earliest =
-            prefixAfter + suffixFirst == prefix + suffix ? start + prefixAfter : start + prefix
+        guard let new = slice(start, end + delta) else { return .unresolved }
+        let shortest = min(units.count, new.count)
+        let prefix = Self.common(units, new, limit: shortest)
+        let suffix = Self.common(units.reversed(), new.reversed(), limit: shortest - prefix)
+        let same = prefix + suffix
+        let fullSuffix = Self.common(units.reversed(), new.reversed(), limit: shortest)
+        let leastPrefix = Self.common(units, new, limit: shortest - fullSuffix)
+        let earliest = leastPrefix + fullSuffix == same ? leastPrefix : prefix
         return .edit(
-            locations: earliest...(start + prefix), removed: removed, inserted: inserted)
+            locations: (start + earliest)...(start + prefix), removed: units.count - same,
+            inserted: new.count - same)
     }
 
-    private static func commonPrefix(_ a: [UInt16], _ b: [UInt16], limit: Int) -> Int {
-        var count = 0
-        while count < limit, a[count] == b[count] {
-            count += 1
-        }
-        return count
-    }
-
-    private static func commonSuffix(_ a: [UInt16], _ b: [UInt16], limit: Int) -> Int {
-        var count = 0
-        while count < limit, a[a.count - 1 - count] == b[b.count - 1 - count] {
-            count += 1
-        }
-        return count
+    private static func common(
+        _ a: some Sequence<UInt16>, _ b: some Sequence<UInt16>, limit: Int
+    ) -> Int {
+        zip(a, b).prefix(limit).prefix { $0 == $1 }.count
     }
 }

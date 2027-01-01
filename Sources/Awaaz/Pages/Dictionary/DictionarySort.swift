@@ -6,8 +6,6 @@ enum DictionarySort: String, CaseIterable {
     case newest
     case mostUsed
 
-    static let fresh = DictionarySort.name
-
     var title: String {
         switch self {
         case .name: "A to Z"
@@ -17,7 +15,7 @@ enum DictionarySort: String, CaseIterable {
     }
 
     static func load(from defaults: UserDefaults) -> DictionarySort {
-        defaults.string(forKey: SettingsKey.dictionarySort).flatMap(DictionarySort.init) ?? fresh
+        defaults.string(forKey: SettingsKey.dictionarySort).flatMap(DictionarySort.init) ?? .name
     }
 
     func save(to defaults: UserDefaults) {
@@ -42,16 +40,10 @@ enum DictionarySort: String, CaseIterable {
     private static func descending<Element, Key: Comparable>(
         _ elements: [Element], by key: (Element) -> Key?
     ) -> [Element] {
-        elements.enumerated()
-            .map { (offset: $0.offset, element: $0.element, key: key($0.element)) }
-            .sorted { lhs, rhs in
-                switch (lhs.key, rhs.key) {
-                case (let left?, let right?) where left != right: left > right
-                case (_?, nil): true
-                case (nil, _?): false
-                default: lhs.offset < rhs.offset
-                }
-            }
-            .map(\.element)
+        elements.sorted {
+            guard let left = key($0) else { return false }
+            guard let right = key($1) else { return true }
+            return left > right
+        }
     }
 }

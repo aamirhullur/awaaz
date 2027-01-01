@@ -2,25 +2,18 @@ import Foundation
 
 // ADR 0017 D71
 extension TalkClues {
-    private struct Offer {
-        let person: Int
-        let clue: NameClue
-    }
-
     static let least = 2
     static let lead = 2
     static let lastVoiceWords = 15
 
     var suggestions: [UUID: [NameSuggestion]] {
         let tally = tallied()
-        var offers: [UUID: [Offer]] = [:]
+        var offers: [UUID: [NameSuggestion]] = [:]
         for voice in words.keys where !names.named.contains(voice) {
             offers[voice] = offer(to: voice, from: tally)
         }
-        if offers.isEmpty, let (voice, offer) = lastLeft(tally) { offers[voice] = [offer] }
-        return offers.mapValues { offers in
-            offers.map { NameSuggestion(name: names.people[$0.person].name, clue: $0.clue) }
-        }
+        if offers.isEmpty, let (voice, last) = lastLeft(tally) { offers[voice] = [last] }
+        return offers
     }
 
     private typealias Tally = [UUID: [InvitedNames.Candidate: [Int]]]
@@ -43,7 +36,7 @@ extension TalkClues {
         score - rival >= lead && score >= 2 * rival
     }
 
-    private func offer(to voice: UUID, from tally: Tally) -> [Offer]? {
+    private func offer(to voice: UUID, from tally: Tally) -> [NameSuggestion]? {
         guard let heard = tally[voice] else { return nil }
         let scores = heard.mapValues { score($0) }
         let top = scores.values.max() ?? 0
@@ -63,10 +56,10 @@ extension TalkClues {
             return Self.isAhead(top, of: max(others.max() ?? 0, denied)) ? person : nil
         }
         guard people.count == best.count else { return nil }
-        return people.sorted().map { Offer(person: $0, clue: clue) }
+        return people.sorted().map { NameSuggestion(name: names.people[$0].name, clue: clue) }
     }
 
-    private func lastLeft(_ tally: Tally) -> (voice: UUID, offer: Offer)? {
+    private func lastLeft(_ tally: Tally) -> (voice: UUID, name: NameSuggestion)? {
         let unnamed = words.keys.filter { !names.named.contains($0) }
         let left = names.people.indices.filter { !names.isTaken($0) }
         guard names.isWhole, unnamed.count == 1, left.count == 1,
@@ -78,13 +71,12 @@ extension TalkClues {
         let settled = points.filter { point in
             point.names.contains { names.holds($0, for: point.voice) }
         }
-        guard
-            let fits = settled.map(\.clue).min(by: {
-                ($0.line, $0.words) < ($1.line, $1.words)
-            })
-        else { return nil }
+        let clues = settled.map(\.clue)
+        guard let fits = clues.min(by: { ($0.line, $0.words) < ($1.line, $1.words) }) else {
+            return nil
+        }
         let clue = NameClue(
             kind: .last, line: fits.line, words: fits.words, speaker: fits.speaker)
-        return (voice: voice, offer: Offer(person: person, clue: clue))
+        return (voice, NameSuggestion(name: names.people[person].name, clue: clue))
     }
 }

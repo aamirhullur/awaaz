@@ -19,17 +19,11 @@ enum DictionaryLearnSummary: Equatable {
         neverLearn: [NeverLearnPair]
     ) -> DictionaryLearnSummary {
         let latest = latest(in: records)
-        let count = { (tab: DictionaryRows.Tab) in
-            DictionaryRows.count(
-                of: tab, replacements: replacements, snippets: [], neverLearn: neverLearn,
-                query: "")
-        }
-        let learned = count(.learned)
-        let putBack = count(.neverLearn)
-        guard health.learned > 0 || learned > 0 || putBack > 0 || latest != nil else {
+        let learned = replacements.count(where: \.isLearned)
+        guard health.learned > 0 || learned > 0 || !neverLearn.isEmpty || latest != nil else {
             return .howTo
         }
-        return .learned(count: learned, putBack: putBack, latest: latest)
+        return .learned(count: learned, putBack: neverLearn.count, latest: latest)
     }
 
     static func latest(in records: [ReplacementRecord]) -> Latest? {
@@ -77,10 +71,10 @@ enum DictionaryLearnSummary: Equatable {
     // ADR 0009 D55
     static func otherCounts(_ health: LearnHealth) -> [DictionaryRows.HealthCount] {
         [
-            DictionaryRows.HealthCount(count: health.undone, label: "undone"),
-            DictionaryRows.HealthCount(count: health.removed, label: "removed"),
-            DictionaryRows.HealthCount(count: health.fired, label: "fired"),
-            DictionaryRows.HealthCount(count: health.reverted, label: "reverted"),
+            .init(count: health.undone, label: "undone"),
+            .init(count: health.removed, label: "removed"),
+            .init(count: health.fired, label: "fired"),
+            .init(count: health.reverted, label: "reverted"),
         ]
     }
 }

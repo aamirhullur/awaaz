@@ -1,6 +1,5 @@
 import AppKit
 import AwaazCore
-import AwaazMeetings
 import AwaazStore
 import AwaazTestSupport
 import CoreAudio
@@ -9,6 +8,7 @@ import Testing
 
 @testable import Awaaz
 @testable import AwaazAudio
+@testable import AwaazMeetings
 
 // ADR 0017 D39
 @MainActor
@@ -355,7 +355,7 @@ import Testing
         calendar.release()
         try #require(await eventually { calendar.answered == 1 })
         for _ in 0..<20 { await Task.yield() }
-        #expect(rig.watcher.schedules["us.zoom.xos"] == nil)
+        #expect(rig.watcher.schedule(of: "us.zoom.xos") == nil)
     }
 
     // ADR 0017 D34

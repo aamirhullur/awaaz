@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct TodayWeekList: View {
-    let facts: [TodaySummary.Fact]
+    let facts: [TodaySummary.Figure]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

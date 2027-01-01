@@ -152,25 +152,18 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         -> WindowAnalysis
     {
         let offset = end - 10
-        let weights = (0..<20).map { frame -> [Float] in
+        let mask = (0..<20).map { frame -> UInt8 in
             let time = offset + Double(frame) * 0.5
-            return (0..<3).map { local in
-                local == 0 && speaker != nil && time + 0.5 > start && time < end ? 1 : 0
-            }
+            return speaker != nil && time + 0.5 > start && time < end ? 1 : 0
         }
-        let embeddings = speaker.map { speaker in
+        let voices = speaker.map { speaker in
             [
-                TimedEmbedding(
-                    chunkIndex: 0, speakerIndex: 0, startFrame: 0, endFrame: 20, frameWeights: [],
-                    startTime: 0, endTime: 0,
-                    embedding256: (0..<3).map { $0 == speaker ? 1 : 0 }, rho128: [])
+                WindowAnalysis.Voice(
+                    speaker: 0, embedding: (0..<3).map { $0 == speaker ? 1 : 0 }, rho: [])
             ]
         }
         return WindowAnalysis(
-            SegmentationOutput(
-                logProbs: [], speakerWeights: [weights], numChunks: 1, numFrames: 20,
-                numSpeakers: 3, chunkOffsets: [offset], frameDuration: 0.5),
-            embeddings ?? [])
+            offset: offset, frameDuration: 0.5, mask: mask, voices: voices ?? [])
     }
 
     func finish() async throws -> SpeakerSorting {

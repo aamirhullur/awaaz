@@ -26,14 +26,14 @@ private actor HeldWhole: WholeTakeHearing {
 
     func transcribeWithTimings(
         _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+    ) async throws -> [RollingPass.Token] {
         calls += 1
         if calls == 1, !released {
             entered.yield()
             await withCheckedContinuation { held = $0 }
             returned.yield(Task.isCancelled)
         }
-        return WholeUnifiedEngine.TranscriptionWithTimings(text: " alpha", tokenTimings: [])
+        return []
     }
 
     func release() {
@@ -68,7 +68,7 @@ nonisolated private struct BrokenEncoder: WindowEncoding {
     {
         try FileManager.default.createDirectory(
             at: folder.appending(
-                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+                path: UnifiedModels.offlineEncoderFile),
             withIntermediateDirectories: true)
         let vocab = folder.appending(path: "vocab.json")
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)

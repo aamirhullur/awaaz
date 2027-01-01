@@ -67,5 +67,4 @@ extension Brand.Window {
 
 extension Brand.Symbol {
     static let today = "sun.horizon"
-    static let settingsKeys = "keyboard"
 }

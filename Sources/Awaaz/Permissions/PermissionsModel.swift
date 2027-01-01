@@ -38,21 +38,13 @@ final class PermissionsModel {
         return Locale.current.localizedString(forLanguageCode: code) ?? code
     }
 
-    // ADR 0004 D12
-    var showsGlobeKey: Bool {
-        Self.showsGlobeKey(hotkey: hotkey)
-    }
-
     var allGranted: Bool {
         microphone == .granted && accessibility == .granted
-            && Self.isSpeechDone(speech: speech, hearsWithApple: hearsWithApple)
+            && (!hearsWithApple || speech == .installed)
             && Self.isGlobeKeyDone(hotkey: hotkey, globeKey: globeKey)
     }
 
-    static func isSpeechDone(speech: SpeechAssetStatus?, hearsWithApple: Bool) -> Bool {
-        !hearsWithApple || speech == .installed
-    }
-
+    // ADR 0004 D12
     static func showsGlobeKey(hotkey: Settings.Hotkey) -> Bool {
         hotkey.usesFn
     }

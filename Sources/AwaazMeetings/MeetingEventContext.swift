@@ -13,19 +13,9 @@ public struct MeetingEventContext: Sendable, Equatable {
     // ADR 0017 D57
     /// The people the call's voices can be named from.
     public let invites: InviteList
+}
 
-    /// Creates a context.
-    public init(
-        title: String?, people: [String], companies: [String], invited: String? = nil,
-        invites: InviteList = InviteList()
-    ) {
-        self.title = title
-        self.people = people
-        self.companies = companies
-        self.invited = invited
-        self.invites = invites
-    }
-
+extension MeetingEventContext {
     /// Reads a context from `event`, recorded in the call app `callApp`, a browser when `isBrowser` says so.
     public init(_ event: CalendarEvent, callApp: String? = nil, isBrowser: Bool = false) {
         let title = Self.oneLine(event.title)
@@ -35,19 +25,15 @@ public struct MeetingEventContext: Sendable, Equatable {
         let taken = Set((people + fromMail).map { $0.lowercased() })
             .union(people.flatMap { $0.lowercased().split(separator: " ").map(String.init) })
         let fromTitle = Self.names(in: title).filter { !taken.contains($0.lowercased()) }
+        // ADR 0017 D55
+        let isLinked = event.services.contains { service in
+            callApp.map { service.runs(in: $0, isBrowser: isBrowser) } == true
+        }
         self.init(
             title: title.isEmpty ? nil : title, people: people,
             companies: Self.unique(fromMail + fromTitle),
-            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser),
+            invited: isLinked ? Self.invited(in: event) : nil,
             invites: InviteList(event))
-    }
-
-    // ADR 0017 D55
-    static func invited(in event: CalendarEvent, callApp: String?, isBrowser: Bool) -> String? {
-        guard let callApp,
-            event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
-        else { return nil }
-        return invited(in: event)
     }
 
     // ADR 0017 D55
@@ -164,8 +150,6 @@ extension MeetingEventContext {
             "btinternet.com", "comcast.net", "verizon.net", "att.net", "sbcglobal.net",
         ]
 
-        static let calendarSystems = ["calendar.google.com"]
-
         static let twoPartSuffixes: Set<String> = [
             "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.in",
             "co.jp", "co.kr", "com.br", "com.mx", "com.sg", "com.cn", "com.hk", "co.za", "com.tr",
@@ -177,7 +161,7 @@ extension MeetingEventContext {
         }
 
         static func isCalendar(_ domain: String) -> Bool {
-            calendarSystems.contains { domain == $0 || domain.hasSuffix("." + $0) }
+            ".\(domain)".hasSuffix(".calendar.google.com")
         }
 
         // ADR 0017 D55
@@ -187,13 +171,9 @@ extension MeetingEventContext {
 
         static func organization(of domain: String) -> String? {
             let labels = domain.split(separator: ".").map(String.init)
-            guard labels.count >= 2 else { return nil }
             let suffix = labels.suffix(2).joined(separator: ".")
-            let index = twoPartSuffixes.contains(suffix) ? labels.count - 3 : labels.count - 2
-            guard labels.indices.contains(index), labels[index].contains(where: \.isLetter) else {
-                return nil
-            }
-            return labels[index]
+            let label = labels.dropLast(twoPartSuffixes.contains(suffix) ? 2 : 1).last
+            return label?.contains(where: \.isLetter) == true ? label : nil
         }
     }
 

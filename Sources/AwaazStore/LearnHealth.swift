@@ -32,12 +32,7 @@ public struct LearnHealth: Sendable, Equatable {
         self.since = since
     }
 
-    enum Count: String, CaseIterable {
-        case learned
-        case undone
-        case removed
-        case putBack
-        case fired
-        case reverted
+    enum Count: String {
+        case learned, undone, removed, putBack, fired, reverted
     }
 }

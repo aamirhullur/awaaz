@@ -45,7 +45,7 @@ public struct KeychainKeyCustody: KeyCustody {
     }
 
     private func read() throws -> DataKey? {
-        var attempt = 0
+        var pauses = Self.backoff[...]
         while true {
             let (status, data) = items.copyData(matching: Self.query)
             switch status {
@@ -53,21 +53,15 @@ public struct KeychainKeyCustody: KeyCustody {
                 return try DataKey(data: data ?? Data())
             case errSecItemNotFound:
                 return nil
+            // ADR 0007 D45
+            case errSecInteractionNotAllowed, errSecNotAvailable:
+                guard let wait = pauses.popFirst() else { throw Self.error(for: status) }
+                Log.store.notice("Keychain not ready (\(status)), retrying")
+                pause(wait)
             default:
-                if Self.isTransient(status), attempt < Self.backoff.count {
-                    Log.store.notice("Keychain not ready (\(status)), retrying")
-                    pause(Self.backoff[attempt])
-                    attempt += 1
-                    continue
-                }
                 throw Self.error(for: status)
             }
         }
-    }
-
-    // ADR 0007 D45
-    static func isTransient(_ status: OSStatus) -> Bool {
-        status == errSecInteractionNotAllowed || status == errSecNotAvailable
     }
 
     static func error(for status: OSStatus) -> KeyCustodyError {
@@ -79,25 +73,26 @@ public struct KeychainKeyCustody: KeyCustody {
         }
     }
 
-    static var query: [String: Any] {
+    private static var item: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecUseDataProtectionKeychain as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecReturnData as String: true,
         ]
     }
 
-    static func addAttributes(data: Data) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: data,
-        ]
+    static var query: [String: Any] {
+        var query = item
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnData as String] = true
+        return query
+    }
+
+    private static func addAttributes(data: Data) -> [String: Any] {
+        var attributes = item
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        attributes[kSecValueData as String] = data
+        return attributes
     }
 }

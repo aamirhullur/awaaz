@@ -17,12 +17,10 @@ nonisolated final class FixedRecognizer: SpeechRecognizing {
     ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
         let (updates, continuation) = AsyncThrowingStream<TranscriptUpdate, any Error>
             .makeStream()
-        let running = output.withLock { output -> Bool in
-            guard output == nil else { return true }
+        try output.withLock { output in
+            guard output == nil else { throw RecognitionError.alreadyRunning }
             output = continuation
-            return false
         }
-        if running { throw RecognitionError.alreadyRunning }
         continuation.yield(TranscriptUpdate(committed: words, volatile: ""))
         return updates
     }

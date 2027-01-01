@@ -53,14 +53,10 @@ struct TodayLearnedList: View {
         }
         .padding(Brand.Today.learnedPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Brand.Color.surfaceElevated,
-            in: .rect(cornerRadius: Brand.Radius.md, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Brand.Radius.md, style: .continuous)
-                .strokeBorder(Brand.Color.separator, lineWidth: Brand.Panel.edgeWidth / 2)
-        }
+        .outlined(
+            Brand.Color.surfaceElevated, edge: Brand.Color.separator,
+            width: Brand.Panel.edgeWidth / 2,
+            in: .rect(cornerRadius: Brand.Radius.md, style: .continuous))
     }
 
     private func side(_ text: String, color: Color, struck: Bool) -> some View {

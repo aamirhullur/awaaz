@@ -15,11 +15,13 @@ public struct DictionaryMatcher: Sendable {
     static let accentMissDistance = 0.6
     static let accentMissEdits = 3
 
+    private typealias Sounds = [String: [(term: Int, form: String)]]
+
     private let terms: [Term]
     // ADR 0008 D22
     private let dictionaryCount: Int
     // ADR 0008 D23
-    private let screenBySound: [String: [(term: Int, form: String)]]
+    private let screenBySound: Sounds
     private let screenSeen: [String: Int]
     // ADR 0008 D156
     private let screenEveryday: Set<String>
@@ -29,9 +31,9 @@ public struct DictionaryMatcher: Sendable {
     public let screenTerms: Set<String>
     // ADR 0008 D24
     private let byForm: [String: [Int]]
-    private let bySound: [String: [(term: Int, form: String)]]
+    private let bySound: Sounds
     // ADR 0008 D25
-    private let byFoldedSound: [String: [(term: Int, form: String)]]
+    private let byFoldedSound: Sounds
     // ADR 0008 D26
     private let written: Set<String>
     // ADR 0008 D27
@@ -39,63 +41,48 @@ public struct DictionaryMatcher: Sendable {
     // ADR 0008 D132
     private let heldLetters: Set<String>
 
-    /// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
-    public init(words: [String]) {
-        self.init(words: words, screen: ScreenWords())
-    }
-
-    /// Creates a matcher for the dictionary `words` and the words on screen; a screen word the dictionary has, in any case, is the dictionary's.
-    public init(words: [String], screen: ScreenWords) {
-        self.init(words: words, spoken: [], screen: screen)
-    }
-
     // ADR 0008 D111
-    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`; capitals spelling the letters of a replacement's spoken side or of anything in `holding` stay as heard.
+    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`; capitals spelling the letters of a replacement's spoken side or of anything in `holding` stay as heard. A word without letters or digits is ignored, and a screen word the dictionary has, in any case, is the dictionary's.
     public init(
-        words: [String], replacements: [Replacement], holding: [String] = [],
+        words: [String], replacements: [Replacement] = [], holding: [String] = [],
         screen: ScreenWords = ScreenWords()
     ) {
         var seen = Set<String>()
-        self.init(
-            words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted },
-            spoken: replacements.map(\.spoken) + holding, screen: screen)
-    }
-
-    private init(words: [String], spoken: [String], screen: ScreenWords) {
-        let dictionary = words.compactMap(Term.init)
+        let dictionary = (words + replacements.map(\.written))
+            .filter { seen.insert($0).inserted }.compactMap(Term.init)
         var known: [String: Int] = [:]
         for (index, term) in dictionary.enumerated() where term.wordCount == 1 {
             known[term.forms[0]] = known[term.forms[0]] ?? index
         }
-        let fromScreen = screen.names.filter { known[Self.letters(of: $0)] == nil }
+        let fromScreen = screen.names.filter { known[$0.letters] == nil }
             .compactMap(Term.init)
         let terms = dictionary + fromScreen
         // ADR 0008 D156
         let onScreen = (screen.names + screen.everydayNames)
-            .compactMap { known[Self.letters(of: $0)] }
+            .compactMap { known[$0.letters] }
         var byForm: [String: [Int]] = [:]
-        var bySound: [String: [(term: Int, form: String)]] = [:]
-        var byFoldedSound: [String: [(term: Int, form: String)]] = [:]
+        var bySound: Sounds = [:]
+        var byFoldedSound: Sounds = [:]
         for (index, term) in terms.enumerated() {
             for form in term.forms {
                 byForm[form, default: []].append(index)
                 // ADR 0008 D28
-                guard index < dictionary.count else { continue }
                 // ADR 0008 D29
-                guard !term.isCommon, form.count >= Self.nearMissLetters else { continue }
-                bySound[PhoneticKey.of(form), default: []].append((index, form))
+                guard index < dictionary.count, !term.isCommon, form.count >= Self.nearMissLetters
+                else { continue }
+                let sound = PhoneticKey.of(form)
+                bySound[sound, default: []].append((index, form))
                 if term.wordCount == 1 {
-                    byFoldedSound[PhoneticKey.accentFolded(PhoneticKey.of(form)), default: []]
+                    byFoldedSound[PhoneticKey.accentFolded(sound), default: []]
                         .append((index, form))
                 }
             }
         }
-        var screenBySound: [String: [(term: Int, form: String)]] = [:]
+        var screenBySound: Sounds = [:]
         for index in onScreen + Array(dictionary.count..<terms.count) {
             let form = terms[index].forms[0]
             guard terms[index].wordCount == 1, form.count >= Self.nearMissLetters else { continue }
-            let sound = PhoneticKey.of(form)
-            for key in Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)]) {
+            for key in Self.screenKeys(PhoneticKey.of(form)) {
                 screenBySound[key, default: []].append((index, form))
             }
         }
@@ -103,7 +90,7 @@ public struct DictionaryMatcher: Sendable {
         dictionaryCount = dictionary.count
         self.screenBySound = screenBySound
         screenSeen = screen.seen
-        screenEveryday = Set(screen.everydayNames.map(Self.letters(of:)))
+        screenEveryday = Set(screen.everydayNames.map(\.letters))
         screenStanding = screen.standing
         screenTerms = Set(fromScreen.map(\.text))
         self.byForm = byForm
@@ -111,22 +98,14 @@ public struct DictionaryMatcher: Sendable {
         self.byFoldedSound = byFoldedSound
         written = Set(terms.map(\.text))
         gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
-        heldLetters = Self.heldLetters(dictionary.map(\.parts) + spoken.map(Self.parts(of:)))
-    }
-
-    private static func parts(of entry: String) -> [String] {
-        TextToken.tokenize(entry[...]).filter(\.isWord).map { letters(of: String($0.text)) }
-    }
-
-    private static func heldLetters(_ entries: [[String]]) -> Set<String> {
-        var held = Set<String>()
-        for parts in entries {
-            for part in parts + [parts.joined()] where !part.isEmpty {
-                held.insert(part)
-                if part.count > 1, part.hasSuffix("s") { held.insert(String(part.dropLast())) }
-            }
-        }
-        return held
+        let spoken = (replacements.map(\.spoken) + holding).compactMap(Term.init)
+        heldLetters = Set(
+            (dictionary + spoken).map(\.parts).flatMap { parts -> [String] in
+                (parts + [parts.joined()]).flatMap { part -> [String] in
+                    part.count > 1 && part.hasSuffix("s")
+                        ? [part, String(part.dropLast())] : [part]
+                }
+            })
     }
 
     // ADR 0008 D110
@@ -137,152 +116,107 @@ public struct DictionaryMatcher: Sendable {
 
     /// `text` with every run the dictionary corrects replaced, left to right.
     public func correct(_ text: String) -> String {
-        guard !terms.isEmpty, !text.isEmpty else { return text }
-        return corrected(text).text
+        correct(ShapedText(heard: text)).text
+    }
+
+    // ADR 0017 D25
+    /// `correct(_:)`, except that a word taken from the screen is put back as heard wherever `keeps` holds for the heard word and the screen word.
+    public func correct(
+        _ text: String, keeping keeps: (_ heard: String, _ screen: String) -> Bool
+    ) -> String {
+        let corrected = correct(ShapedText(heard: text))
+        return corrected.spans.map { span in
+            if case .matcher(let term) = span.origin, screenTerms.contains(term) {
+                let heard = corrected.heardText(in: span.heardRange)
+                if keeps(heard, term) { return heard }
+            }
+            return corrected.text(in: span.range)
+        }
+        .joined()
     }
 
     /// `correct(_:)` as a pass over shaped text: each dictionary word it writes is one span over the words it replaced.
     public func correct(_ text: ShapedText) -> ShapedText {
-        guard !terms.isEmpty, !text.text.isEmpty else { return text }
-        return text.passed(through: corrected(text.text).pieces)
+        guard !terms.isEmpty else { return text }
+        return text.passed(through: corrected(Passage(text.text)).pieces)
     }
 
-    private func corrected(_ text: String) -> ShapedPieces {
-        let tokens = TextToken.tokenize(text[...])
-        let words = tokens.indices.filter { tokens[$0].isWord }
-        let protected = writtenRuns(words, in: tokens)
+    private func corrected(_ passage: Passage) -> ShapedPieces {
+        let words = passage.words
+        let protected = writtenRuns(in: passage)
         // ADR 0008 D30
-        let glued = words.indices.dropLast().map { Self.glues(tokens[words[$0] + 1].text) }
-        // ADR 0008 D159
-        var speller = NumberSpeller()
-        let compared = words.map { Word(tokens[$0].text, speller: &speller) }
+        let glued = words.indices.map {
+            $0 + 1 < words.count && Self.glues(passage.separator(after: $0))
+        }
         var matches: [Match] = []
         for first in words.indices where first == 0 || !glued[first - 1] {
-            var run = Run()
             for last in first..<min(first + Self.spelledLetters.upperBound, words.count) {
                 if last > first,
-                    !Self.joins(tokens[words[last] - 1].text) || compared[last - 1].isPossessive
+                    !Self.joins(passage.separator(after: last - 1)) || words[last - 1].isPossessive
                 {
                     break
                 }
-                run.append(compared[last])
+                let run = Run(first...last, in: passage)
                 if run.count > Self.longestRun, !run.spellsLetters { break }
-                if last < glued.count, glued[last] { continue }
-                let start = tokens[words[first]].text.startIndex
-                let end = tokens[words[last]].text.endIndex
-                let range = first...last
                 // ADR 0008 D31
-                guard !Self.cuts(range, protected) else { continue }
-                let source = text[start..<end]
-                let ending = run.isPossessive ? source.suffix(2) : ""
-                let heard = source.dropLast(ending.count)
-                let startsSentence = Self.startsSentence(at: start, in: text)
-                var found =
-                    run.spellsLetters
-                        && Self.standsAlone(range, compared, words: words, tokens: tokens)
-                        && !Self.beforeName(last, words: words, tokens: tokens)
-                    ? lettersSaid(run, source: heard, range: range, startsSentence: startsSentence)
-                    : []
-                if run.count <= Self.longestRun {
-                    found += self.matches(
-                        for: run, source: heard, range: range, startsSentence: startsSentence,
-                        followsName: Self.followsName(first, words: words, tokens: tokens))
-                }
-                matches += found.map {
-                    Match(
-                        term: $0.term, range: $0.range, replacement: $0.replacement + ending,
-                        distance: $0.distance)
-                }
+                guard !glued[last], !Self.cuts(run.range, protected) else { continue }
+                matches += lettersSaid(run, in: passage, before: passage.separator(after: last))
+                if run.count <= Self.longestRun { matches += self.matches(for: run, in: passage) }
             }
         }
         var first = 0
-        for last in words.indices where last == glued.count || !glued[last] {
-            if last > first {
-                // ADR 0008 D32
-                if !protected[first].contains(last) {
-                    matches += gluedMatches(
-                        first...last, compared, words: words, tokens: tokens, in: text)
-                    matches += dottedLetters(
-                        first...last, compared, words: words, tokens: tokens, in: text)
-                }
+        for last in words.indices where !glued[last] {
+            // ADR 0008 D32
+            if last > first, !protected[first].contains(last) {
+                let run = Run(first...last, in: passage)
+                matches += gluedMatches(run, in: passage) + dottedLetters(run, in: passage)
             }
             first = last + 1
         }
-        return splice(chosen(matches, words: words.count), into: tokens, words: words)
+        return splice(chosen(matches, words: words.count), into: passage)
     }
 
-    // ADR 0008 D33
-    private static func startsSentence(at start: String.Index, in text: String) -> Bool {
-        let before = text[..<start].last { $0.isNewline || !$0.isWhitespace }
-        return before.map { $0.isNewline || ".!?".contains($0) } ?? true
+    private func match(
+        _ term: Int, _ run: Run, distance: Double, writing replacement: String? = nil,
+        takesDot: Bool = false
+    ) -> Match {
+        Match(
+            term: term, range: run.range,
+            replacement: (replacement ?? terms[term].text(replacing: run)) + run.ending,
+            distance: distance, takesDot: takesDot)
     }
 
-    private func gluedMatches(
-        _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken],
-        in text: String
-    ) -> [Match] {
-        let parts = range.map { compared[$0].letters }
-        let separators = range.dropLast().map { String(tokens[words[$0] + 1].text) }
-        let whole = text[
-            tokens[words[range.lowerBound]].text
-                .startIndex..<tokens[words[range.upperBound]].text.endIndex]
-        let ending = compared[range.upperBound].isPossessive ? whole.suffix(2) : ""
-        let source = whole.dropLast(ending.count)
-        var found: [Match] = []
-        for index in gluedTerms {
+    private func gluedMatches(_ run: Run, in passage: Passage) -> [Match] {
+        let parts = passage.words[run.range].map(\.letters)
+        let separators = run.range.dropLast().map { String(passage.separator(after: $0)) }
+        return gluedTerms.compactMap { index in
             let term = terms[index]
             guard let glued = term.glued, glued.separators == separators,
                 glued.parts != parts, zip(glued.parts, parts).contains(where: { $0.0 == $0.1 }),
-                zip(glued.parts, parts).allSatisfy({ $0.0 == $0.1 || Self.soundsLike($0.1, $0.0) })
-            else { continue }
-            let replacement = term.text(
-                replacing: source,
-                startsSentence: Self.startsSentence(at: source.startIndex, in: text))
-            guard replacement != source else { continue }
-            let heard = parts.joined()
-            let distance =
-                Double(Self.editDistance(heard, term.forms[0]))
-                / Double(max(heard.count, term.forms[0].count))
-            found.append(
-                Match(
-                    term: index, range: range, replacement: replacement + ending, distance: distance
-                ))
+                zip(glued.parts, parts).allSatisfy({ $0.0 == $0.1 || Self.soundsLike($0.1, $0.0) }),
+                term.text(replacing: run) != run.source
+            else { return nil }
+            return match(index, run, distance: Self.miss(run.joined, term.forms[0]).distance)
         }
-        return found
     }
 
-    private func dottedLetters(
-        _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken],
-        in text: String
-    ) -> [Match] {
-        guard range.dropLast().allSatisfy({ tokens[words[$0] + 1].text == "." }),
-            Self.standsAlone(range, compared, words: words, tokens: tokens)
-        else { return [] }
-        let after = words[range.upperBound] + 1
-        let separator = after < tokens.count ? tokens[after].text : ""
-        let next = tokens.dropFirst(after + 1).first
-        let gap = separator.first == "." ? separator.dropFirst() : separator
-        guard !Self.beforeName(gap, next: next) else { return [] }
-        var run = Run()
-        for index in range { run.append(compared[index]) }
-        let start = tokens[words[range.lowerBound]].text.startIndex
-        let source = text[start..<tokens[words[range.upperBound]].text.endIndex]
-        let takesDot =
-            separator.first == "." && separator.dropFirst().first != "."
-            && !Self.dotEndsSentence(separator, next: next)
-        return lettersSaid(
-            run, source: source, range: range,
-            startsSentence: Self.startsSentence(at: start, in: text)
-        ).map { match in
-            var match = match
-            match.takesDot = takesDot
-            return match
+    private func dottedLetters(_ run: Run, in passage: Passage) -> [Match] {
+        guard run.range.dropLast().allSatisfy({ passage.separator(after: $0) == "." }) else {
+            return []
         }
+        let separator = passage.separator(after: run.range.upperBound)
+        guard separator.first == "." else {
+            return lettersSaid(run, in: passage, before: separator)
+        }
+        let gap = separator.dropFirst()
+        let endsSentence = Self.dotEndsSentence(gap, next: passage.word(after: run.range))
+        return lettersSaid(
+            run, in: passage, before: gap, takesDot: gap.first != "." && !endsSentence)
     }
 
     // ADR 0008 D127
-    private static func dotEndsSentence(_ separator: Substring, next: TextToken?) -> Bool {
-        let rest = separator.dropFirst().drop { closers.contains($0) }
+    private static func dotEndsSentence(_ gap: Substring, next: Word?) -> Bool {
+        let rest = gap.drop { closers.contains($0) }
         guard rest.allSatisfy(\.isWhitespace) else { return false }
         guard let next else { return true }
         return rest.contains(where: \.isNewline) || next.text.first?.isUppercase == true
@@ -293,45 +227,36 @@ public struct DictionaryMatcher: Sendable {
     ]
 
     // ADR 0008 D131
-    private static func beforeName(_ gap: Substring, next: TextToken?) -> Bool {
+    private static func beforeName(_ gap: Substring, next: Word?) -> Bool {
         !gap.isEmpty && gap.allSatisfy { $0 == " " || $0 == "\t" }
             && next?.text.first?.isUppercase == true
     }
 
-    private static func beforeName(_ last: Int, words: [Int], tokens: [TextToken]) -> Bool {
-        let after = words[last] + 1
-        guard after < tokens.count else { return false }
-        return beforeName(tokens[after].text, next: tokens.dropFirst(after + 1).first)
-    }
-
     // ADR 0008 D130
-    private static func standsAlone(
-        _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken]
-    ) -> Bool {
-        var neighbors: [(word: Int, separator: Substring)] = []
-        if range.lowerBound > 0 {
-            neighbors.append((range.lowerBound - 1, tokens[words[range.lowerBound] - 1].text))
-        }
-        if range.upperBound + 1 < words.count {
-            neighbors.append((range.upperBound + 1, tokens[words[range.upperBound] + 1].text))
-        }
-        return neighbors.allSatisfy { word, separator in
-            let neighbor = compared[word]
-            let isLetter = neighbor.isCapitals && neighbor.letters.count == 1
-            let isJoined = !separator.contains(where: \.isWhitespace)
-            let hasDigit = neighbor.letters.contains(where: \.isNumber)
-            let isLowercase = tokens[words[word]].text.first?.isLowercase == true
-            return !(joins(separator) && isLetter) && !(isJoined && hasDigit)
-                && !(isJoined && separator.contains("-") && isLowercase)
+    private static func standsAlone(_ range: ClosedRange<Int>, in passage: Passage) -> Bool {
+        let sides = [
+            (word: range.lowerBound - 1, gap: range.lowerBound - 1),
+            (word: range.upperBound + 1, gap: range.upperBound),
+        ]
+        return sides.allSatisfy { word, gap in
+            guard passage.words.indices.contains(word) else { return true }
+            let neighbor = passage.words[word]
+            let separator = passage.separator(after: gap)
+            if joins(separator), neighbor.isCapitals, neighbor.letters.count == 1 { return false }
+            return separator.contains(where: \.isWhitespace)
+                || !(neighbor.letters.contains(where: \.isNumber)
+                    || (separator.contains("-") && neighbor.text.first?.isLowercase == true))
         }
     }
 
     // ADR 0008 D125
     private func lettersSaid(
-        _ run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
+        _ run: Run, in passage: Passage, before gap: Substring, takesDot: Bool = false
     ) -> [Match] {
         guard run.spellsLetters, !CommonWords.contains(run.joined),
-            !Self.wellKnownAcronyms.contains(run.joined), !heldLetters.contains(run.joined)
+            !Self.wellKnownAcronyms.contains(run.joined), !heldLetters.contains(run.joined),
+            Self.standsAlone(run.range, in: passage),
+            !Self.beforeName(gap, next: passage.word(after: run.range))
         else { return [] }
         let said = Self.reading(of: run.joined)
         return (byForm[said] ?? []).filter { index in
@@ -340,8 +265,8 @@ public struct DictionaryMatcher: Sendable {
         }
         .map { index in
             let written = terms[index].text(
-                replacing: source.prefix(1), startsSentence: startsSentence)
-            return Match(term: index, range: range, replacement: written, distance: 0)
+                replacing: run.source.prefix(1), startsSentence: run.startsSentence)
+            return match(index, run, distance: 0, writing: written, takesDot: takesDot)
         }
     }
 
@@ -378,17 +303,13 @@ public struct DictionaryMatcher: Sendable {
     }
 
     // ADR 0008 D35
-    private func writtenRuns(_ words: [Int], in tokens: [TextToken]) -> [[Int]] {
-        var lasts = [[Int]](repeating: [], count: words.count)
-        for first in words.indices {
-            var source = ""
-            for last in first..<min(first + Self.longestRun, words.count) {
-                if last > first { source += tokens[words[last] - 1].text }
-                source += tokens[words[last]].text
-                if written.contains(source) { lasts[first].append(last) }
+    private func writtenRuns(in passage: Passage) -> [[Int]] {
+        let words = passage.words
+        return words.indices.map { first in
+            (first..<min(first + Self.longestRun, words.count)).filter { last in
+                written.contains(String(passage.text(in: first...last)))
             }
         }
-        return lasts
     }
 
     private static func cuts(_ range: ClosedRange<Int>, _ protected: [[Int]]) -> Bool {
@@ -400,159 +321,128 @@ public struct DictionaryMatcher: Sendable {
         }
     }
 
-    private func matches(
-        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
-        followsName: Bool
-    ) -> [Match] {
+    private func matches(for run: Run, in passage: Passage) -> [Match] {
         guard !run.isAllNumbers, !run.isSmallWords else { return [] }
-        var found: [Match] = []
         // ADR 0008 D36
         var spelled = byForm[run.joined] ?? []
         if run.spoken != run.joined {
             spelled += (byForm[run.spoken] ?? []).filter { !spelled.contains($0) }
         }
-        for index in spelled {
-            let term = terms[index]
-            let replacement = term.text(replacing: source, startsSentence: startsSentence)
-            guard replacement != source else { continue }
+        var found = spelled.filter { spells($0, run) }.map { match($0, run, distance: 0) }
+        if !run.isAllCommon, !run.hasNumber, run.joined.count >= Self.nearMissLetters {
+            let sound = PhoneticKey.of(run.joined)
+            found += nearMisses(
+                bySound[sound], for: run, edits: Self.nearMissEdits, distance: Self.nearMissDistance
+            )
+            if run.count == 1 {
+                found += nearMisses(
+                    byFoldedSound[PhoneticKey.accentFolded(sound)], for: run,
+                    edits: Self.accentMissEdits, distance: Self.accentMissDistance)
+            }
+        }
+        return found + screenMatches(for: run, in: passage)
+    }
+
+    private func spells(_ index: Int, _ run: Run) -> Bool {
+        let term = terms[index]
+        guard term.text(replacing: run) != run.source,
             // ADR 0008 D37
-            if term.wordCount == 1 {
-                guard !term.isCommon, !(run.count == 1 && run.isAllCommon) else { continue }
-            }
+            term.wordCount > 1 || !(term.isCommon || (run.count == 1 && run.isAllCommon)),
             // ADR 0008 D38
-            if run.joined != term.forms[0], run.isAllCommon { continue }
-            if index >= dictionaryCount {
-                // ADR 0008 D39
-                guard run.count > 1 else { continue }
-                // ADR 0008 D157
-                guard
-                    screenStanding.contains(term.forms[0])
-                        || term.text.dropFirst().contains(where: \.isUppercase)
-                        || !EverydayWords.makeUp(source)
-                else { continue }
-            }
-            found.append(Match(term: index, range: range, replacement: replacement, distance: 0))
-        }
-        guard !run.isAllCommon, !run.hasNumber, run.joined.count >= Self.nearMissLetters else {
-            return found
-                + screenMatches(
-                    for: run, source: source, range: range, startsSentence: startsSentence,
-                    followsName: followsName)
-        }
-        for (index, form) in bySound[PhoneticKey.of(run.joined)] ?? [] {
-            let term = terms[index]
+            run.joined == term.forms[0] || !run.isAllCommon
+        else { return false }
+        if index < dictionaryCount { return true }
+        // ADR 0008 D39
+        // ADR 0008 D157
+        return run.count > 1
+            && (screenStanding.contains(term.forms[0])
+                || term.text.dropFirst().contains(where: \.isUppercase)
+                || !EverydayWords.makeUp(run.source))
+    }
+
+    private func nearMisses(
+        _ candidates: [(term: Int, form: String)]?, for run: Run, edits: Int, distance: Double
+    ) -> [Match] {
+        (candidates ?? []).compactMap { index, form in
             // ADR 0008 D40
-            guard run.count <= term.wordCount + 1,
+            guard run.count <= terms[index].wordCount + 1,
                 run.joined.filter(\.isNumber) == form.filter(\.isNumber)
-            else { continue }
-            let edits = Self.editDistance(run.joined, form)
-            let distance = Double(edits) / Double(max(run.joined.count, form.count))
-            guard edits > 0, edits <= Self.nearMissEdits, distance <= Self.nearMissDistance
-            else { continue }
-            found.append(
-                Match(
-                    term: index, range: range,
-                    replacement: term.text(replacing: source, startsSentence: startsSentence),
-                    distance: distance))
+            else { return nil }
+            let miss = Self.miss(run.joined, form)
+            guard miss.edits > 0, miss.edits <= edits, miss.distance <= distance else { return nil }
+            return match(index, run, distance: miss.distance)
         }
-        guard run.count == 1 else { return found }
-        found += screenMatches(
-            for: run, source: source, range: range, startsSentence: startsSentence,
-            followsName: followsName)
-        let folded = PhoneticKey.accentFolded(PhoneticKey.of(run.joined))
-        for (index, form) in byFoldedSound[folded] ?? [] {
-            let term = terms[index]
-            guard run.joined.filter(\.isNumber) == form.filter(\.isNumber) else { continue }
-            let edits = Self.editDistance(run.joined, form)
-            let distance = Double(edits) / Double(max(run.joined.count, form.count))
-            guard edits > 0, edits <= Self.accentMissEdits, distance <= Self.accentMissDistance
-            else { continue }
-            found.append(
-                Match(
-                    term: index, range: range,
-                    replacement: term.text(replacing: source, startsSentence: startsSentence),
-                    distance: distance))
-        }
-        return found
     }
 
     // ADR 0008 D41
-    private func screenMatches(
-        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
-        followsName: Bool
-    ) -> [Match] {
+    private func screenMatches(for run: Run, in passage: Passage) -> [Match] {
         // ADR 0008 D42
         guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
             run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter),
-            !source.contains("'")
+            !run.source.contains("'")
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
-        let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
-        let heardAsName = source.first?.isUppercase == true && !startsSentence
+        let heardAsName = run.source.first?.isUppercase == true && !run.startsSentence
+        let followsName = Self.followsName(run.range.lowerBound, in: passage)
         var found: [Match] = []
-        for (index, form) in keys.flatMap({ screenBySound[$0] ?? [] }) {
+        for (index, form) in Self.screenKeys(sound).flatMap({ screenBySound[$0] ?? [] }) {
             let term = terms[index]
             let fromDictionary = index < dictionaryCount
             // ADR 0008 D156
-            guard fromDictionary || heardAsName || !screenEveryday.contains(form) else { continue }
+            guard fromDictionary || heardAsName || !screenEveryday.contains(form),
+                // ADR 0008 D44
+                Self.syllables(form) == Self.syllables(run.joined)
+            else { continue }
             // ADR 0008 D43
             let isName =
                 term.text.first?.isUppercase == true
                 && term.text.dropFirst().allSatisfy { !$0.isLetter || $0.isLowercase }
-            let sameSound =
-                PhoneticKey.of(form) == sound
-                || PhoneticKey.accentFolded(PhoneticKey.of(form)) == PhoneticKey.accentFolded(sound)
-            // ADR 0008 D44
-            guard Self.syllables(form) == Self.syllables(run.joined) else { continue }
-            let sameStart =
-                form.first == run.joined.first
-                || (form.first.map { "aeiou".contains($0) } == true
-                    && run.joined.first.map { "aeiou".contains($0) } == true)
+            let sameLetter = form.first == run.joined.first
             if form == run.joined {
                 guard isName, !run.isAllCommon else { continue }
             } else {
-                guard !form.hasPrefix(run.joined), !run.joined.hasPrefix(form), sameStart else {
-                    continue
-                }
+                guard !form.hasPrefix(run.joined), !run.joined.hasPrefix(form),
+                    sameLetter || [form, run.joined].allSatisfy(Self.opensWithVowel)
+                else { continue }
                 if run.isAllCommon {
                     // ADR 0008 D45
-                    guard sameSound, !followsName,
-                        fromDictionary || (isName && form.first == run.joined.first)
-                    else { continue }
                     // ADR 0008 D157
                     guard
-                        fromDictionary || screenStanding.contains(form)
-                            || !EverydayWords.contains(run.joined)
+                        PhoneticKey.accentFolded(PhoneticKey.of(form))
+                            == PhoneticKey.accentFolded(sound), !followsName,
+                        fromDictionary
+                            || (isName && sameLetter
+                                && (screenStanding.contains(form)
+                                    || !EverydayWords.contains(run.joined)))
                     else { continue }
                 } else {
                     guard screenSeen[run.joined, default: 0] * 2 < screenSeen[form, default: 0]
                     else { continue }
                 }
             }
-            let edits = Self.editDistance(run.joined, form)
-            let distance = Double(edits) / Double(max(run.joined.count, form.count))
-            guard edits <= Self.accentMissEdits, distance <= Self.accentMissDistance else {
-                continue
-            }
-            let replacement = term.text(replacing: source, startsSentence: startsSentence)
-            guard replacement != source, !found.contains(where: { $0.term == index }) else {
-                continue
-            }
-            found.append(
-                Match(term: index, range: range, replacement: replacement, distance: 1 + distance))
+            let miss = Self.miss(run.joined, form)
+            guard miss.edits <= Self.accentMissEdits, miss.distance <= Self.accentMissDistance,
+                term.text(replacing: run) != run.source,
+                !found.contains(where: { $0.term == index })
+            else { continue }
+            found.append(match(index, run, distance: 1 + miss.distance))
         }
         return found
     }
 
+    private static func opensWithVowel(_ word: String) -> Bool {
+        word.first.map { "aeiou".contains($0) } == true
+    }
+
     // ADR 0008 D46
-    static func followsName(_ index: Int, words: [Int], tokens: [TextToken]) -> Bool {
-        guard index > 0 else { return false }
-        let between = { (word: Int) in tokens[words[word] - 1].text }
-        guard between(index).allSatisfy(\.isWhitespace) else { return false }
-        let previous = tokens[words[index - 1]].text
+    private static func followsName(_ index: Int, in passage: Passage) -> Bool {
+        guard index > 0, passage.separator(after: index - 1).allSatisfy(\.isWhitespace) else {
+            return false
+        }
+        let previous = passage.words[index - 1].text
         if previous.lowercased().hasSuffix("'s") || previous.hasSuffix("s'") { return true }
         guard previous.first?.isUppercase == true, previous != "I", index > 1 else { return false }
-        return !between(index - 1).contains(where: { ".!?\n".contains($0) })
+        return !passage.separator(after: index - 2).contains { ".!?\n".contains($0) }
     }
 
     // ADR 0008 D47
@@ -580,29 +470,28 @@ public struct DictionaryMatcher: Sendable {
     }
 
     // ADR 0008 D48
-    private static func looseSound(_ key: String) -> String {
-        key.filter { !"WHY".contains($0) }
+    private static func screenKeys(_ sound: String) -> Set<String> {
+        Set([sound, PhoneticKey.accentFolded(sound), sound.filter { !"WHY".contains($0) }])
     }
 
     // ADR 0008 D49
     private func chosen(_ matches: [Match], words: Int) -> [Match] {
-        var ends: [Spot: [Int]] = [:]
+        var ends: [Int: [Int: [Int]]] = [:]
         for match in matches {
-            ends[Spot(term: match.term, first: match.range.lowerBound), default: []]
+            ends[match.term, default: [:]][match.range.lowerBound, default: []]
                 .append(match.range.upperBound)
         }
         let tightest = matches.filter { match in
             !match.range.contains { first in
-                (ends[Spot(term: match.term, first: first)] ?? []).contains { last in
+                (ends[match.term]?[first] ?? []).contains { last in
                     last <= match.range.upperBound
                         && (first > match.range.lowerBound || last < match.range.upperBound)
                 }
             }
         }
-        let ranked = tightest.sorted { lhs, rhs in
-            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
-            if lhs.range.count != rhs.range.count { return lhs.range.count > rhs.range.count }
-            return lhs.range.lowerBound < rhs.range.lowerBound
+        let ranked = tightest.sorted {
+            ($0.distance, $1.range.count, $0.range.lowerBound)
+                < ($1.distance, $0.range.count, $1.range.lowerBound)
         }
         var taken = [Bool](repeating: false, count: words)
         var chosen: [Match] = []
@@ -613,43 +502,29 @@ public struct DictionaryMatcher: Sendable {
         return chosen.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
-    private struct Spot: Hashable {
-        let term: Int
-        let first: Int
-    }
-
-    private func splice(
-        _ matches: [Match], into tokens: [TextToken], words: [Int]
-    ) -> ShapedPieces {
-        var offsets = [0]
-        for token in tokens {
-            offsets.append(offsets[offsets.count - 1] + token.text.utf16.count)
-        }
+    private func splice(_ matches: [Match], into passage: Passage) -> ShapedPieces {
+        let tokens = passage.tokens
         var output = ShapedPieces()
-        var index = 0
-        var pending = matches[...]
-        while index < tokens.count {
-            if let match = pending.first, words[match.range.lowerBound] == index {
-                let end = words[match.range.upperBound] + 1
-                let dot = match.takesDot ? 1 : 0
-                output.write(
-                    match.replacement, over: offsets[index]..<(offsets[end] + dot),
-                    origin: .matcher(term: terms[match.term].text))
-                if match.takesDot {
-                    output.copy(tokens[end].text.dropFirst(), at: offsets[end] + dot)
-                }
-                index = end + dot
-                pending = pending.dropFirst()
-                continue
+        var copied = 0
+        for match in matches {
+            let first = passage.words[match.range.lowerBound].token
+            let last = passage.words[match.range.upperBound].token
+            for token in tokens[copied..<first] {
+                output.copy(token.text, at: token.range.lowerBound)
             }
-            output.copy(tokens[index].text, at: offsets[index])
-            index += 1
+            copied = last + 1
+            var end = tokens[last].range.upperBound
+            if match.takesDot { end += 1 }
+            output.write(
+                match.replacement, over: tokens[first].range.lowerBound..<end,
+                origin: .matcher(term: terms[match.term].text))
+            if match.takesDot {
+                output.copy(tokens[copied].text.dropFirst(), at: end)
+                copied += 1
+            }
         }
+        for token in tokens[copied...] { output.copy(token.text, at: token.range.lowerBound) }
         return output
-    }
-
-    private static func letters(of word: String) -> String {
-        word.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     // ADR 0008 D50
@@ -663,26 +538,70 @@ public struct DictionaryMatcher: Sendable {
         !joins(separator) && !separator.contains(where: \.isWhitespace)
     }
 
+    static func miss(_ heard: String, _ form: String) -> (edits: Int, distance: Double) {
+        let edits = editDistance(heard, form)
+        return (edits, Double(edits) / Double(max(heard.count, form.count)))
+    }
+
     static func editDistance(_ a: String, _ b: String) -> Int {
-        let a = Array(a)
-        let b = Array(b)
-        guard !a.isEmpty else { return b.count }
-        guard !b.isEmpty else { return a.count }
+        editDistances(Array(a), Array(b))[b.count]
+    }
+
+    static func editDistances<Item: Equatable>(_ a: [Item], _ b: [Item]) -> [Int] {
         var previous = Array(0...b.count)
         var current = previous
-        for i in 1...a.count {
-            current[0] = i
-            for j in 1...b.count {
-                let substitution = previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)
-                current[j] = min(substitution, previous[j] + 1, current[j - 1] + 1)
+        for (row, item) in a.enumerated() {
+            current[0] = row + 1
+            for (column, other) in b.enumerated() {
+                current[column + 1] = min(
+                    previous[column] + (item == other ? 0 : 1), previous[column + 1] + 1,
+                    current[column] + 1)
             }
             swap(&previous, &current)
         }
-        return previous[b.count]
+        return previous
+    }
+
+    private struct Passage {
+        let text: String
+        let tokens: [TextToken]
+        let words: [Word]
+
+        init(_ text: String) {
+            self.text = text
+            let tokens = TextToken.tokenize(text[...])
+            self.tokens = tokens
+            // ADR 0008 D159
+            var speller = NumberSpeller()
+            words = tokens.indices.filter { tokens[$0].isWord }
+                .map { Word(tokens[$0].text, token: $0, speller: &speller) }
+        }
+
+        func separator(after word: Int) -> Substring {
+            let next = words[word].token + 1
+            return next < tokens.count ? tokens[next].text : ""
+        }
+
+        func word(after range: ClosedRange<Int>) -> Word? {
+            words.dropFirst(range.upperBound + 1).first
+        }
+
+        func text(in range: ClosedRange<Int>) -> Substring {
+            text[words[range.lowerBound].text.startIndex..<words[range.upperBound].text.endIndex]
+        }
+
+        // ADR 0008 D33
+        func startsSentence(at word: Int) -> Bool {
+            let before = text[..<words[word].text.startIndex]
+                .last { $0.isNewline || !$0.isWhitespace }
+            return before.map { $0.isNewline || ".!?".contains($0) } ?? true
+        }
     }
 
     // ADR 0008 D52
     private struct Word {
+        let text: Substring
+        let token: Int
         // ADR 0008 D53
         let letters: String
         // ADR 0008 D54
@@ -694,14 +613,16 @@ public struct DictionaryMatcher: Sendable {
         let isPossessive: Bool
         let isCapitals: Bool
 
-        init(_ text: Substring, speller: inout NumberSpeller) {
+        init(_ text: Substring, token: Int, speller: inout NumberSpeller) {
+            self.text = text
+            self.token = token
             let whole = text.lowercased()
             isPossessive = text.count > 3 && whole.hasSuffix("'s") && !CommonWords.contains(whole)
             let lowered = isPossessive ? String(whole.dropLast(2)) : whole
             isCapitals = text.dropLast(isPossessive ? 2 : 0).allSatisfy {
                 $0.isASCII && $0.isUppercase
             }
-            letters = lowered.filter { $0.isLetter || $0.isNumber }
+            letters = lowered.filter(\.isLetterOrNumber)
             spoken = speller.spoken(letters)
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)
@@ -710,34 +631,40 @@ public struct DictionaryMatcher: Sendable {
     }
 
     private struct Run {
-        var count = 0
-        var joined = ""
-        var spoken = ""
-        var isAllCommon = true
-        private var isAllSmall = true
-        var isAllNumbers = true
-        var hasNumber = false
-        var isPossessive = false
-        var isCapitals = true
-
-        var spellsLetters: Bool {
-            isCapitals && DictionaryMatcher.spelledLetters.contains(joined.count)
-                && (count == 1 || count == joined.count)
-        }
-
+        let range: ClosedRange<Int>
+        let source: Substring
+        let ending: Substring
+        let startsSentence: Bool
+        let joined: String
+        let spoken: String
+        let isAllCommon: Bool
+        let isAllNumbers: Bool
+        let hasNumber: Bool
+        let spellsLetters: Bool
         // ADR 0008 D158
-        var isSmallWords: Bool { count > 1 && isAllSmall && !spellsLetters }
+        let isSmallWords: Bool
 
-        mutating func append(_ word: Word) {
-            count += 1
-            isPossessive = word.isPossessive
-            joined += word.letters
-            spoken += word.spoken
-            isAllCommon = isAllCommon && word.isCommon
-            isAllSmall = isAllSmall && word.isSmall
-            isAllNumbers = isAllNumbers && word.isNumber
-            hasNumber = hasNumber || word.isNumber
-            isCapitals = isCapitals && word.isCapitals
+        var count: Int { range.count }
+
+        init(_ range: ClosedRange<Int>, in passage: Passage) {
+            let words = passage.words[range]
+            let whole = passage.text(in: range)
+            self.range = range
+            ending = passage.words[range.upperBound].isPossessive ? whole.suffix(2) : ""
+            source = whole.dropLast(ending.count)
+            startsSentence = passage.startsSentence(at: range.lowerBound)
+            let joined = words.map(\.letters).joined()
+            let spellsLetters =
+                words.allSatisfy(\.isCapitals)
+                && DictionaryMatcher.spelledLetters.contains(joined.count)
+                && (range.count == 1 || range.count == joined.count)
+            self.joined = joined
+            self.spellsLetters = spellsLetters
+            spoken = words.map(\.spoken).joined()
+            isAllCommon = words.allSatisfy(\.isCommon)
+            isAllNumbers = words.allSatisfy(\.isNumber)
+            hasNumber = words.contains(where: \.isNumber)
+            isSmallWords = range.count > 1 && words.allSatisfy(\.isSmall) && !spellsLetters
         }
     }
 
@@ -746,7 +673,7 @@ public struct DictionaryMatcher: Sendable {
         let range: ClosedRange<Int>
         let replacement: String
         let distance: Double
-        var takesDot = false
+        let takesDot: Bool
     }
 
     private struct Term: Sendable {
@@ -765,15 +692,13 @@ public struct DictionaryMatcher: Sendable {
             let text = word.trimmingCharacters(in: .whitespacesAndNewlines)
             let tokens = TextToken.tokenize(text[...])
             let words = tokens.filter(\.isWord)
-            let parts = words.map { $0.text.lowercased().filter { $0.isLetter || $0.isNumber } }
+            let parts = words.map(\.text.letters)
             let written = parts.joined()
             guard !written.isEmpty else { return nil }
             let separators = tokens.filter { !$0.isWord }.map { String($0.text) }
             glued =
                 words.count > 1 && tokens.first?.isWord == true && tokens.last?.isWord == true
-                    && separators.allSatisfy({
-                        DictionaryMatcher.glues($0[...])
-                    })
+                    && separators.allSatisfy({ DictionaryMatcher.glues($0[...]) })
                 ? (parts, separators) : nil
             self.text = text
             self.parts = parts
@@ -783,8 +708,12 @@ public struct DictionaryMatcher: Sendable {
             adaptsCase = text == text.lowercased()
         }
 
+        func text(replacing run: Run) -> String {
+            text(replacing: run.source, startsSentence: run.startsSentence)
+        }
+
         // ADR 0008 D59
-        func text(replacing source: Substring, startsSentence: Bool = true) -> String {
+        func text(replacing source: Substring, startsSentence: Bool) -> String {
             // ADR 0008 D60
             let opensWithDigit = source.first?.isNumber == true && startsSentence
             guard adaptsCase, source.first?.isUppercase == true || opensWithDigit else {
@@ -821,6 +750,10 @@ public struct DictionaryMatcher: Sendable {
             "v": ["vee"], "x": ["ex"], "z": ["zee", "zed"],
         ]
     }
+}
+
+extension StringProtocol {
+    fileprivate var letters: String { lowercased().filter(\.isLetterOrNumber) }
 }
 
 extension ClosedRange {

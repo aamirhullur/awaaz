@@ -5,46 +5,28 @@ import AwaazCore
 public enum SpokenCommands {
     /// Applies every command in `text`, left to right, and returns the result.
     public static func apply(_ text: String) -> String {
-        String(applied(text).characters)
+        String(applied(text).letters.map(\.character))
     }
 
     static func apply(_ text: ShapedText) -> ShapedText {
-        let output = applied(text.text)
         var pieces = ShapedPieces()
-        var inserted: (text: String, over: Range<Int>)?
-        for (character, source) in zip(output.characters, output.sources) {
-            switch source {
-            case .copied(let offset):
-                if let run = inserted {
-                    pieces.write(run.text, over: run.over, origin: .command)
-                    inserted = nil
-                }
-                pieces.copy(Substring(String(character)), at: offset)
-            case .inserted(let range):
-                // ADR 0008 D86
-                if let run = inserted, run.over == range {
-                    inserted = (run.text + String(character), range)
-                } else {
-                    if let run = inserted {
-                        pieces.write(run.text, over: run.over, origin: .command)
-                    }
-                    inserted = (String(character), range)
-                }
+        for letter in applied(text.text).letters {
+            let character = String(letter.character)
+            switch letter.source {
+            case .copied(let offset): pieces.copy(character[...], at: offset)
+            case .inserted(let range): pieces.write(character, over: range, origin: .command)
             }
-        }
-        if let run = inserted {
-            pieces.write(run.text, over: run.over, origin: .command)
         }
         return text.passed(through: pieces.pieces)
     }
 
     // ADR 0019 D6
     package static func untouchedOffsets(in text: String) -> Set<Int> {
-        var offsets = Set<Int>()
-        for source in applied(text).sources {
-            if case .copied(let offset) = source { offsets.insert(offset) }
-        }
-        return offsets
+        Set(
+            applied(text).letters.compactMap { letter -> Int? in
+                guard case .copied(let offset) = letter.source else { return nil }
+                return offset
+            })
     }
 
     // ADR 0019 D6
@@ -52,86 +34,62 @@ public enum SpokenCommands {
         applied(text).commands
     }
 
-    private static func applied(_ text: String) -> Output {
-        var output = Output()
+    private static func applied(_ text: String) -> (letters: [Letter], commands: [String]) {
+        var letters: [Letter] = []
+        var commands: [String] = []
         var index = text.startIndex
-        var offset = 0
-        func move(to next: String.Index) {
-            offset += text.utf16.distance(from: index, to: next)
-            index = next
-        }
         while index < text.endIndex {
+            let offset = index.utf16Offset(in: text)
             guard let (command, end) = match(in: text, at: index) else {
-                output.append(text[index], from: .copied(offset))
-                move(to: text.index(after: index))
+                letters.append(Letter(character: text[index], source: .copied(offset)))
+                index = text.index(after: index)
                 continue
             }
-            let spoken = offset..<(offset + text.utf16.distance(from: index, to: end))
             switch command {
             case .newLine, .newParagraph:
-                output.commands.append("\(command)")
-                trimTrailingSpaces(of: &output)
+                commands.append("\(command)")
+                trimEnd(of: &letters) { $0 == " " || $0 == "\t" }
+                let spoken = offset..<end.utf16Offset(in: text)
                 for _ in 0..<(command == .newLine ? 1 : 2) {
-                    output.append("\n", from: .inserted(spoken))
+                    letters.append(Letter(character: "\n", source: .inserted(spoken)))
                 }
-                move(to: skipWhitespace(in: text, from: end))
+                index = skipWhitespace(in: text, from: end)
             case .scratchThat:
-                let before = output.characters
-                scratchLastSentence(of: &output)
-                output.commands.append(
-                    "\(command): " + String(before[output.characters.count...]))
+                let before = letters.map(\.character)
+                scratchLastSentence(of: &letters)
+                commands.append("\(command): " + String(before[letters.count...]))
                 // ADR 0008 D87
-                move(
-                    to: output.characters.isEmpty || output.characters.last == "\n"
-                        ? skipWhitespace(in: text, from: end) : end)
+                let isLineStart = letters.last.map { $0.character == "\n" } ?? true
+                index = isLineStart ? skipWhitespace(in: text, from: end) : end
             }
         }
-        return output
+        return (letters, commands)
     }
 
-    private struct Output {
+    private struct Letter {
         enum Source {
             // ADR 0008 D88
             case copied(Int)
             case inserted(Range<Int>)
         }
 
-        private(set) var characters: [Character] = []
-        private(set) var sources: [Source] = []
-        var commands: [String] = []
-
-        mutating func append(_ character: Character, from source: Source) {
-            characters.append(character)
-            sources.append(source)
-        }
-
-        mutating func removeLast() {
-            characters.removeLast()
-            sources.removeLast()
-        }
-
-        mutating func keep(_ count: Int) {
-            characters.removeSubrange(count...)
-            sources.removeSubrange(count...)
-        }
+        let character: Character
+        let source: Source
     }
 
-    // ADR 0008 D144
-    static let phrases: [[String]] = Command.allCases.flatMap(\.spellings)
-
-    private enum Command: CaseIterable {
+    private enum Command {
         case newParagraph
         case newLine
         case scratchThat
-
-        var spellings: [[String]] {
-            switch self {
-            case .newParagraph: [["new", "paragraph"]]
-            case .newLine: [["new", "line"], ["newline"]]
-            case .scratchThat: [["scratch", "that"]]
-            }
-        }
     }
+
+    private static let spellings: [(words: [String], command: Command)] = [
+        (["new", "paragraph"], .newParagraph), (["new", "line"], .newLine),
+        (["newline"], .newLine), (["scratch", "that"], .scratchThat),
+    ]
+
+    // ADR 0008 D144
+    static let phrases: [[String]] = spellings.map { $0.words }
 
     // ADR 0008 D89
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?"]
@@ -148,18 +106,14 @@ public enum SpokenCommands {
     private static func match(
         in text: String, at start: String.Index
     ) -> (Command, end: String.Index)? {
-        guard text[start].isLetter else { return nil }
-        if start > text.startIndex {
-            let previous = text[text.index(before: start)]
-            guard !previous.isLetter, !previous.isNumber else { return nil }
-        }
-        for command in Command.allCases {
-            for spelling in command.spellings {
-                if let wordsEnd = matchWords(spelling, in: text, at: start),
-                    let end = commandEnd(in: text, after: wordsEnd)
-                {
-                    return (command, end)
-                }
+        guard text[start].isLetter,
+            start == text.startIndex || !text[text.index(before: start)].isLetterOrNumber
+        else { return nil }
+        for (words, command) in spellings {
+            if let wordsEnd = matchWords(words, in: text, at: start),
+                let end = commandEnd(in: text, after: wordsEnd)
+            {
+                return (command, end)
             }
         }
         return nil
@@ -186,29 +140,20 @@ public enum SpokenCommands {
 
     // ADR 0008 D91
     private static func commandEnd(in text: String, after wordsEnd: String.Index) -> String.Index? {
-        guard wordsEnd < text.endIndex else { return wordsEnd }
-        let next = text[wordsEnd]
+        let rest = text[wordsEnd...]
+        guard let next = rest.first else { return wordsEnd }
         if trailingPunctuation.contains(next) {
-            var end = wordsEnd
-            while end < text.endIndex, trailingPunctuation.contains(text[end]) {
-                end = text.index(after: end)
-            }
-            return end
+            return rest.firstIndex { !trailingPunctuation.contains($0) } ?? text.endIndex
         }
         guard next.isWhitespace else { return nil }
-        let following = skipWhitespace(in: text, from: wordsEnd)
-        guard following == text.endIndex || text[following].isUppercase else { return nil }
-        return wordsEnd
+        let following = rest.first { !$0.isWhitespace }
+        return following?.isUppercase != false ? wordsEnd : nil
     }
 
-    private static func scratchLastSentence(of output: inout Output) {
-        while let last = output.characters.last, last.isWhitespace {
-            output.removeLast()
-        }
-        while let last = output.characters.last, sentencePunctuation.contains(last) {
-            output.removeLast()
-        }
-        output.keep(endOfLastSentence(in: output.characters))
+    private static func scratchLastSentence(of letters: inout [Letter]) {
+        trimEnd(of: &letters, while: \.isWhitespace)
+        trimEnd(of: &letters, while: sentencePunctuation.contains)
+        letters.removeSubrange(endOfLastSentence(in: letters.map(\.character))...)
     }
 
     private static func endOfLastSentence(in text: [Character]) -> Int {
@@ -240,10 +185,8 @@ public enum SpokenCommands {
         return letters.count > 1 && letters.allSatisfy { $0.count == 1 }
     }
 
-    private static func trimTrailingSpaces(of output: inout Output) {
-        while let last = output.characters.last, last == " " || last == "\t" {
-            output.removeLast()
-        }
+    private static func trimEnd(of letters: inout [Letter], while trims: (Character) -> Bool) {
+        while let last = letters.last, trims(last.character) { letters.removeLast() }
     }
 
     private static func skipWhitespace(in text: String, from start: String.Index) -> String.Index {

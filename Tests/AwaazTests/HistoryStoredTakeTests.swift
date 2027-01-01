@@ -59,7 +59,6 @@ import Testing
             #expect(short.outcomes == whole.outcomes, "\(step)")
             #expect(short.todayStats == whole.todayStats, "\(step)")
             #expect(short.weekStats == whole.weekStats, "\(step)")
-            #expect(short.stats == whole.stats, "\(step)")
             #expect(short.chips == whole.chips, "\(step)")
             #expect(short.selection == whole.selection, "\(step)")
             #expect(short.shownDay == whole.shownDay, "\(step)")

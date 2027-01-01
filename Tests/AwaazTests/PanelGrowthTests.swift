@@ -30,7 +30,12 @@ import Testing
         let top = bottom + lines
         var cuts = 0
         for ms in 0...600 {
-            let close = Brand.Motion.CardClose.frame(at: Double(ms) / 1000)
+            let elapsed = Double(ms) / 1000
+            let close = (
+                width: Brand.Motion.CardClose.width.progress(at: elapsed),
+                height: Brand.Motion.CardClose.height.progress(at: elapsed),
+                words: 1 - Brand.Motion.CardClose.words.progress(at: elapsed)
+            )
             let edges = [
                 ("right edge", close.width, card - (card - pill) * close.width, left, right),
                 ("top edge", close.height, tall - (tall - bottom) * close.height, bottom, top),
@@ -44,5 +49,11 @@ import Testing
             }
         }
         #expect(cuts > 0, "no edge crossed the text")
+    }
+}
+
+extension Brand.Motion.CardClose.Move {
+    fileprivate func progress(at elapsed: Double) -> Double {
+        min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
     }
 }

@@ -23,25 +23,9 @@ public struct ScreenWords: Sendable, Equatable {
     // ADR 0008 D157
     let standing: Set<String>
 
-    /// No words, as for a take whose screen could not be read.
-    public init() {
-        names = []
-        known = []
-        seen = [:]
-        everydayNames = []
-        standing = []
-    }
-
-    /// The words worth keeping from `text`, the front window's text with a line break between separate pieces of it.
-    public init(text: String) {
-        var seen: [String: Int] = [:]
-        var counts: [String: Int] = [:]
-        var spelled: [String: String] = [:]
-        // ADR 0008 D72
-        var named: [String: String] = [:]
-        var insideSentence: [String: Int] = [:]
-        var asName: [String: Int] = [:]
-        var asWord: [String: Int] = [:]
+    /// The words worth keeping from `text`, the front window's text with a line break between separate pieces of it; none, as for a take whose screen could not be read, without it.
+    public init(text: String = "") {
+        var uses: [String: Uses] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             var afterLowercase = false
             for token in TextToken.tokenize(line) {
@@ -58,37 +42,58 @@ public struct ScreenWords: Sendable, Equatable {
                     word.contains(where: \.isLowercase)
                 else { continue }
                 let lowered = word.lowercased()
-                seen[lowered, default: 0] += 1
-                if follows, word.first?.isUppercase == true {
-                    insideSentence[lowered, default: 0] += 1
-                    if named[lowered] == nil { named[lowered] = String(word) }
-                }
-                if CommonWords.contains(lowered) {
-                    if word == lowered {
-                        asWord[lowered, default: 0] += 1
-                    } else if follows {
-                        asName[lowered, default: 0] += 1
-                    } else {
-                        continue
-                    }
-                }
-                counts[lowered, default: 0] += 1
-                if spelled[lowered] == nil { spelled[lowered] = String(word) }
+                uses[lowered, default: Uses()]
+                    .add(word, insideSentence: follows, isCommon: CommonWords.contains(lowered))
             }
         }
-        let kept = counts.keys.filter { word in
-            (!CommonWords.contains(word) && !Self.isInflected(word))
-                || Self.standsAsName(
-                    asName: asName[word, default: 0], asWord: asWord[word, default: 0])
+        let kept = uses.filter { word, use in
+            use.count > 0
+                && ((!CommonWords.contains(word) && !Self.isInflected(word))
+                    || use.standsAsName)
         }
-        let spelling = { (word: String) in named[word] ?? spelled[word] }
-        names = kept.filter { !EverydayWords.contains($0) }
-            .sorted { (counts[$0]!, $1) > (counts[$1]!, $0) }
-            .prefix(Self.mostWords).compactMap(spelling)
+        names = kept.filter { !EverydayWords.contains($0.key) }
+            .sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }
+            .prefix(Self.mostWords).map(\.value.spelling)
         known = []
-        self.seen = seen
-        everydayNames = kept.filter(EverydayWords.contains).sorted().compactMap(spelling)
-        standing = Set(insideSentence.filter { $0.value >= Self.nameUses }.keys)
+        seen = uses.mapValues(\.seen)
+        everydayNames = kept.filter { EverydayWords.contains($0.key) }
+            .sorted { $0.key < $1.key }.map(\.value.spelling)
+        standing = Set(uses.filter { $0.value.insideSentence >= Self.nameUses }.keys)
+    }
+
+    private struct Uses {
+        var seen = 0
+        var count = 0
+        var insideSentence = 0
+        var asName = 0
+        var asWord = 0
+        var spelled: Substring?
+        // ADR 0008 D72
+        var named: Substring?
+
+        // ADR 0008 D73
+        var standsAsName: Bool { asName >= ScreenWords.nameUses && asName > asWord }
+        var spelling: String { String(named ?? spelled ?? "") }
+
+        mutating func add(_ word: Substring, insideSentence follows: Bool, isCommon: Bool) {
+            seen += 1
+            let isCapitalized = word.first?.isUppercase == true
+            if follows, isCapitalized {
+                insideSentence += 1
+                named = named ?? word
+            }
+            if isCommon {
+                if word.allSatisfy(\.isLowercase) {
+                    asWord += 1
+                } else if follows {
+                    asName += 1
+                } else {
+                    return
+                }
+            }
+            count += 1
+            spelled = spelled ?? word
+        }
     }
 
     // ADR 0017 D25
@@ -96,7 +101,7 @@ public struct ScreenWords: Sendable, Equatable {
     public init(known names: [String], adding screen: ScreenWords = ScreenWords()) {
         var known = screen.known
         for name in names {
-            for token in TextToken.tokenize(name[...]) where token.isWord {
+            for token in TextToken.words(in: name) {
                 let word = String(Self.withoutPossessive(token.text))
                 guard word.contains(where: \.isLetter),
                     !known.contains(where: { $0.lowercased() == word.lowercased() })
@@ -122,11 +127,6 @@ public struct ScreenWords: Sendable, Equatable {
 
     /// Whether the screen gave nothing to write.
     public var isEmpty: Bool { names.isEmpty && everydayNames.isEmpty }
-
-    // ADR 0008 D73
-    static func standsAsName(asName: Int, asWord: Int) -> Bool {
-        asName >= nameUses && asName > asWord
-    }
 
     // ADR 0008 D74
     static func isInflected(_ word: String) -> Bool {

@@ -17,7 +17,7 @@ final class EnglishDownload {
     }
 
     private(set) var phase: Phase
-    let byteCount: Int64
+    let byteCount = ModelArchive.english.byteCount
     @ObservationIgnored var installed: (URL) -> Void = { _ in }
     @ObservationIgnored private let downloader: ModelDownloader?
     // ADR 0002 D8
@@ -25,23 +25,21 @@ final class EnglishDownload {
     @ObservationIgnored private var watching = false
 
     init(location: ModelLocation, downloads: Bool, downloader: @autoclosure () -> ModelDownloader) {
-        byteCount = ModelArchive.english.byteCount
-        switch location {
-        case .bundled:
+        switch (location, downloads) {
+        case (.missing, true):
+            phase = .waiting
+            self.downloader = downloader()
+        case (.downloaded, true):
+            phase = .ready
+            self.downloader = nil
+        case (.bundled, _), (_, false):
             phase = .notNeeded
             self.downloader = nil
-        case .downloaded:
-            phase = downloads ? .ready : .notNeeded
-            self.downloader = nil
-        case .missing:
-            phase = downloads ? .waiting : .notNeeded
-            self.downloader = downloads ? downloader() : nil
         }
     }
 
     init(showing phase: Phase) {
         self.phase = phase
-        byteCount = ModelArchive.english.byteCount
         downloader = nil
     }
 
@@ -52,14 +50,15 @@ final class EnglishDownload {
         case .waiting, .failed: break
         case .notNeeded, .downloading, .preparing, .ready: return
         }
-        if let unpacked {
-            phase = .preparing
-            installed(unpacked)
-            return
-        }
+        if let unpacked { return install(unpacked) }
         guard let downloader else { return }
         watch(downloader)
         Task { await downloader.start() }
+    }
+
+    private func install(_ directory: URL) {
+        phase = .preparing
+        installed(directory)
     }
 
     func loaded() {
@@ -92,8 +91,7 @@ final class EnglishDownload {
         case .ready(let directory):
             Logger.app.notice("English model downloaded, loading it")
             unpacked = directory
-            phase = .preparing
-            installed(directory)
+            install(directory)
         case .failed(let failure):
             phase = .failed(Self.message(for: failure))
         }

@@ -11,7 +11,6 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
     /// When the pair was added; nil in a file that did not say.
     public var at: Date?
 
-    /// Creates a pair, normalising both sides.
     public init(
         heard: String, written: String, reason: NeverLearnReason = .removed, at: Date? = nil
     ) {
@@ -24,17 +23,14 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
     // ADR 0009 D170
     /// Whether a candidate rule from `heard` to `written` is this pair, as the change alone.
     public func matches(heard: String, written: String) -> Bool {
-        let pair = Self.change(self.heard, self.written)
-        let candidate = Self.change(Replacement.key(heard), Replacement.key(written))
-        return pair.heard == candidate.heard && pair.written == candidate.written
+        Self.change(self.heard, self.written)
+            == Self.change(Replacement.key(heard), Replacement.key(written))
     }
 
-    private static func change(
-        _ heard: String, _ written: String
-    ) -> (heard: ArraySlice<Substring>, written: ArraySlice<Substring>) {
+    private static func change(_ heard: String, _ written: String) -> [ArraySlice<Substring>] {
         var heard = heard.split(separator: " ")[...]
         var written = written.split(separator: " ")[...]
-        guard heard != written else { return (heard, written) }
+        guard heard != written else { return [heard, written] }
         while let first = heard.first, first == written.first {
             heard.removeFirst()
             written.removeFirst()
@@ -43,14 +39,7 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
             heard.removeLast()
             written.removeLast()
         }
-        return (heard, written)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case heard
-        case written
-        case reason
-        case at
+        return [heard, written]
     }
 
     // ADR 0007 D77
@@ -60,13 +49,12 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
         self.init(
             heard: try container.decode(String.self, forKey: .heard),
             written: try container.decode(String.self, forKey: .written),
-            reason: (try container.decodeIfPresent(String.self, forKey: .reason))
+            reason: try container.decodeIfPresent(String.self, forKey: .reason)
                 .flatMap(NeverLearnReason.init(rawValue:)) ?? .removed,
             at: try container.decodeIfPresent(Date.self, forKey: .at))
     }
 }
 
-/// Why a pair is never learned.
 public enum NeverLearnReason: String, Sendable, Hashable, Codable {
     /// The person removed the learned rule on the Dictionary page.
     case removed

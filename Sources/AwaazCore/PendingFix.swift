@@ -8,13 +8,10 @@ public struct PendingFix: Sendable, Hashable, Codable {
     public var written: String
     /// The take whose pasted words were fixed.
     public var takeID: UUID
-    /// The app the fix was made in.
     public var appBundleID: String?
     public var appName: String?
-    /// When the fix was made.
     public var at: Date
 
-    /// Creates a pending fix, normalising the heard side.
     public init(
         heard: String, written: String, takeID: UUID, appBundleID: String? = nil,
         appName: String? = nil, at: Date = .now

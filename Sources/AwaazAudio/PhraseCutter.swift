@@ -167,16 +167,12 @@ public struct PhraseCutter: Sendable {
         let voiced = decibels >= noise.voiceThreshold
         times.append(start)
         handle(rule.add(rms: rms, voiced: voiced))
-        trimTimes()
         return voiced && decibels >= AudioLevel.speechFloor
     }
 
     private mutating func close(at limit: UInt64?) {
-        if !partial.isEmpty {
-            bucket()
-        }
+        bucket()
         handle(rule.close(), before: limit)
-        trimTimes()
     }
 
     private mutating func handle(_ found: [PhraseRule.Event], before limit: UInt64? = nil) {
@@ -190,6 +186,11 @@ public struct PhraseCutter: Sendable {
                 events.append(.ended(limit.map { min($0, time) } ?? time, level: level))
             }
         }
+        let keep = min(rule.settled, rule.count - PhraseRule.quietBuckets - 1) - timesBase
+        guard keep > 64 else { return }
+        let dropped = min(keep, times.count)
+        times.removeFirst(dropped)
+        timesBase += dropped
     }
 
     private func time(of bucket: Int) -> UInt64? {
@@ -197,14 +198,6 @@ public struct PhraseCutter: Sendable {
         if index >= 0, index < times.count { return times[index] }
         if index >= times.count { return bucketEnd }
         return times.first
-    }
-
-    private mutating func trimTimes() {
-        let keep = min(rule.settled, rule.count - PhraseRule.quietBuckets - 1) - timesBase
-        guard keep > 64 else { return }
-        let dropped = min(keep, times.count)
-        times.removeFirst(dropped)
-        timesBase += dropped
     }
 
     private static func ticks(_ frames: Int) -> UInt64 {

@@ -77,34 +77,27 @@ struct OnboardingView: View {
                     }
                 }
             }
-            trailingButtons
+            if model.flow.mode == .firstLaunch && model.flow.step != .done {
+                primary("Continue") {
+                    withAnimation(Brand.Motion.stepChange(reduceMotion: reduceMotion)) {
+                        model.advance()
+                    }
+                }
+            } else {
+                if model.flow.step == .done {
+                    Button("Open Takes", action: model.openTakes)
+                }
+                primary("Done", action: model.finish)
+            }
         }
         .buttonBorderShape(.capsule)
         .padding(.top, Brand.Spacing.md)
-    }
-
-    @ViewBuilder private var trailingButtons: some View {
-        switch (model.flow.mode, model.flow.step) {
-        case (.somethingChanged, _):
-            primary("Done", action: model.finish)
-        case (.firstLaunch, .permissions), (.firstLaunch, .key):
-            primary("Continue") {
-                withAnimation(Brand.Motion.stepChange(reduceMotion: reduceMotion)) {
-                    model.advance()
-                }
-            }
-        case (.firstLaunch, .done):
-            Button("Open Takes", action: model.openTakes)
-            primary("Done", action: model.finish)
-        case (.firstLaunch, .welcome), (.firstLaunch, .tryIt):
-            EmptyView()
-        }
     }
 
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(!model.canContinue)
+            .disabled(!model.flow.canContinue(model.grants))
     }
 }

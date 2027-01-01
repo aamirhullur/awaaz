@@ -218,7 +218,7 @@ What the app's boxes are remembered under: the app, or in a browser, the app and
 
 ### D36. Paused carry resumes when no take runs
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.resumeCarryIfIdle)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
 Starts a paused carry's clock again once no take is running: the take said over it ended without inserting, so did not join it.
 
@@ -266,7 +266,7 @@ What `element` reports about itself, before any judgement.
 
 ### D44. Type id check guards unsafeDowncast
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.selectedRange); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.element, AccessibilityFocusReader.unpack), `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart.element(_:_:))
 
 The type id check above is the invariant the downcast relies on.
 
@@ -412,9 +412,9 @@ Counts clicks, so a check can tell whether a newer click came while it waited.
 
 ### D68. Carry generation guards late attempts
 
-Where: `Sources/AwaazInsert/Carrier.swift` (generation)
+Where: `Sources/AwaazInsert/Carrier.swift` (Carrier.Carry)
 
-Counts carries, so a click's late attempt never lands a take carried after it.
+Each carry is its own object, compared by identity, so a click's late attempt never lands a take carried after it.
 
 ### D69. Field edits in UTF-16 units
 
@@ -556,13 +556,13 @@ Ends an element's watches together: five minutes after the first of them began, 
 
 ### D92. New paste joins the element's message
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.completeReadBack)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.readBack)
 
 Earlier takes' watches in the element stay, and this one joins their message. Their own reads take this paste as Awaaz's write: beside a region it moves it, inside one it ends it.
 
 ### D93. Refresh reads window only when needed
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (refresh)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (reread)
 
 Reads the field's length and, when anything may have moved, the window around the region; follows the edit, or ends the watch when the field emptied, went away or lost the region.
 
@@ -586,7 +586,7 @@ Whether the person pressed or repeated a key, or pressed the mouse, in the last 
 
 ### D97. End all watches in an element
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (endElement)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (refresh)
 
 Ends the watch and every other watch in its element with the same stop, each with its own result, as when the field emptied on send.
 
@@ -598,7 +598,7 @@ Ends the watch, and reports it when `stop` comes with a result and the last-know
 
 ### D99. Worker lives on watcher thread
 
-Where: `Sources/AwaazInsert/FieldWatcher.swift` (Worker)
+Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher.Confined.parts)
 
 The parts that live on the watcher thread.
 
@@ -612,7 +612,7 @@ Runs the poll only while something is read back or watched.
 
 Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher.Confined)
 
-The worker, set and read only on the watcher thread, which is what makes the unchecked conformance sound.
+The engine, its timer and whether it ticks, set and read only on the watcher thread, which is what makes the unchecked conformance sound.
 
 ### D102. Poll interval for silent apps
 
@@ -816,13 +816,7 @@ Only what can be seen: a hidden box never takes a take.
 
 Where: `Sources/AwaazInsert/PasteLocation.swift` (PasteLocation)
 
-A paste proven by reading the field back: the element held from paste time, the range the text really landed in, and a little text on each side. Kept in memory only, for as long as the watch on it runs.
-
-### D136. Context characters per side
-
-Where: `Sources/AwaazInsert/PasteLocation.swift` (contextLength)
-
-How many characters of context are kept on each side.
+A paste proven by reading the field back: the range the text really landed in and the field's text then. Kept in memory only, for as long as the watch on it runs.
 
 ### D137. Paste range in UTF-16
 
@@ -926,11 +920,11 @@ Where: `Sources/AwaazInsert/WatchableField.swift` (FieldWatchSystem)
 
 The Accessibility surface beyond one element: the focus, and notifications. The real one is `AccessibilityWatchSystem`; tests use a fake. Used only on the watcher's thread.
 
-### D154. Observe nests and may refuse
+### D154. Observe nests
 
 Where: `Sources/AwaazInsert/WatchableField.swift` (observe)
 
-Starts delivering the element's and its app's notifications to `handler`; false when the app refused them, and the watch polls instead. Calls nest: each needs an `unobserve`.
+Starts delivering the element's and its app's notifications to `handler`; when the app refuses them, the poll that runs for every watch follows it alone. Calls nest: each needs an `unobserve`.
 
 ### D155. InputClock seam
 
@@ -1336,9 +1330,9 @@ An object replacement character in the field matches any one pasted character, s
 
 ### D222. Which stand-ins the read-back folds
 
-Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.normalized)
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.fold)
 
-no-break and other fixed-width spaces become a space, dash variants a hyphen, curly quotes straight ones and the ellipsis three periods. The object replacement character, which stands in for a mention or an emoji, stays as it is.
+dash variants become a hyphen, curly quotes straight ones and the ellipsis three periods. Spaces of every width are left out before the folding. The object replacement character, which stands in for a mention or an emoji, stays as it is.
 
 ### D223. Read-back anchor slack in UTF-16 units
 
@@ -1512,7 +1506,7 @@ selects exactly the pasted range, waits until the field shows that selection and
 
 Where: `Sources/AwaazInsert/ElementChanges.swift` (ElementChanges)
 
-One element's postings of the notifications it is asked for: an app's focused-element changes for a landing, a field's selection changes for an undo (D253), and an app's focused window, focused element and title changes for a call's tab (ADR 0017 D39). The observer is added before the focus request or the first read, so a change that comes before the wait starts is kept. It is added where the caller runs it: for a landing or an undo inside the caller's request, so off the main thread for another app (D254); for a call's tab on the main actor, as before. Its run loop source then joins the main run loop, where the callback only wakes the stream and asks the app nothing. The callback holds its sink unretained: the watch keeps the sink, and the stream's end keeps the watch until its source has left the main run loop, on the main actor; the callback runs only on that run loop, so none comes after. Only then is the notification removed, again off the main thread for another app, so the observer is never used on two threads at once.
+One element's postings of the notifications it is asked for: an app's focused-element changes for a landing, a field's selection changes for an undo (D253), and an app's focused window, focused element and title changes for a call's tab (ADR 0017 D39). The observer is added before the focus request or the first read, so a change that comes before the wait starts is kept. It is added where the caller runs it: for a landing or an undo inside the caller's request, so off the main thread for another app (D254); for a call's tab on the main actor, as before. Its run loop source then joins the main run loop, where the callback only wakes the stream and asks the app nothing. The callback holds the watch unretained: the stream's end keeps it until its source has left the main run loop, on the main actor; the callback runs only on that run loop, so none comes after. Only then is the notification removed, again off the main thread for another app, so the observer is never used on two threads at once.
 
 ### D252. Carry ring follows pointer events
 
@@ -1534,13 +1528,13 @@ The wait also suspends the press that asked for the undo, and a take or another 
 
 ### D254. Other apps asked off the main thread, Awaaz on it
 
-Where: `Sources/AwaazInsert/AccessibilityRequests.swift` (AccessibilityRequests); `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart.focusedApp); `Sources/AwaazInsert/FieldElement.swift` (FieldElement.pid); `Sources/AwaazInsert/FieldEditing.swift` (FieldEditing.focusedField(for:)); `Sources/AwaazInsert/Undoer.swift` (Undoer.ask); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert, TakeCoordinator.readTarget); `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.putBackShowing)
+Where: `Sources/AwaazInsert/AccessibilityRequests.swift` (AccessibilityRequests); `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart.focusedApp); `Sources/AwaazInsert/FieldElement.swift` (FieldElement.pid); `Sources/AwaazInsert/FieldEditing.swift` (FieldEditing.focusedField(for:)); `Sources/AwaazInsert/Undoer.swift` (Undoer.undoNamingField); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert, TakeCoordinator.readTarget); `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.putBackShowing)
 
 An app answers each Accessibility request at its own pace, up to the 0.2 s messaging timeout (D213), and a paste or an undo makes a dozen: one that stopped answering held the main thread, the pill and the keys for up to that long per request (issue #4). So each request a paste, a landing, a drop, a paste again, an undo or a put back makes to another app runs off the main thread, on a Dispatch queue through `Blocking.run` rather than a thread of the Swift pool (ADR 0012 D65), and the main actor awaits it. A request to Awaaz's own elements stays on the main actor: the system answers it in this process, on the calling thread, where its SwiftUI traps off the main thread (D236). A caller that cannot name the app keeps the main actor too, as before. So each caller names the app it asks: a paste, landing, drop or paste again the app in front (FrontApp, never Awaaz), and an undo or put back the receipt's process (a put back's is the watched field's, FieldWatchResult.pid), only once that app is seen in front, so nothing is asked off the main thread while Awaaz is in front. An await lets the main actor run anything else meanwhile, Escape included, so nothing checked before a request is trusted after it. The undo carries the element it checked, and its owner, into the select, the wait and the deletion, never looking the focus up again until its last check, and asks each request of that owner: Awaaz coming to the front mid-undo is then never asked off the main thread. Its last check and a deletion through the selected text attribute are one request on that element; the Delete key, which must be posted from the main actor, follows the last check with only the hop back, and the app in front is checked once more there. A take reads its field, then checks that its session still runs right before it pastes, copies or carries, so a take Escape ended delivers nothing; it checks right after its first read too, so a take Escape ended during that read neither asks the app again nor lands in it, and only then joins a carried take (ADR 0001 D50). A put back pastes only into the field its deletion used, and its last read before the Cmd-V compares the focused element with that field, so only the post itself and its trip to the app remain. Each read off the main thread starts from an application element whose process is not Awaaz's, and the focused application is looked up on the main actor before the read leaves it (D255): looking it up off the main thread, as this record first did, is itself answered by Awaaz while one of its windows holds the keys. A paste again or a drop off the main thread reads only the field and names its app from FrontApp, never the context reader, which looks the front app up again. The field watcher, on its own thread, reads the focus of the app NSWorkspace names in front (D255). Right before it pastes, a take, a paste again or a drop checks on the main actor that the app in front is still the one whose field it read; if not, the take goes to the clipboard, the paste again copies, and the drop waits for another click. A field change inside that app during the read is not new: a read on the main thread had the same gap, since the other app's focus moves while Awaaz waits either way, and Cmd-V and the Delete key land wherever the focus is when they arrive. The take's context at hotkey down is still read on the main actor, before the take arms (#4).
 
 ### D255. Every Accessibility request starts at AccessibilityStart
 
-Where: `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart); `Sources/AwaazInsert/AccessibilityRequests.swift` (AccessibilityRequests.ask, AccessibilityRequests.askFocused); `Sources/AwaazInsert/Undoer.swift` (Undoer.askFocused); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.land); `Sources/AwaazInsert/AccessibilityWatchSystem.swift` (AccessibilityWatchSystem.focusedField, AccessibilityWatchSystem.frontmostPID); `Tests/AwaazTests/AccessibilityStartTests.swift` (AccessibilityStartTests)
+Where: `Sources/AwaazCore/AccessibilityStart.swift` (AccessibilityStart); `Sources/AwaazInsert/AccessibilityRequests.swift` (AccessibilityRequests.ask, AccessibilityRequests.askFocused); `Sources/AwaazInsert/Undoer.swift` (Undoer.undoNamingField); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.land); `Sources/AwaazInsert/AccessibilityWatchSystem.swift` (AccessibilityWatchSystem.focusedField, AccessibilityWatchSystem.frontmostPID); `Tests/AwaazTests/AccessibilityStartTests.swift` (AccessibilityStartTests)
 
 On 2026-12-14 Awaaz crashed mid meeting, which stopped the recording and left the meeting interrupted. The field watcher's thread asked the system-wide element for the focused application while the meeting panel held the keys. The system answered that request in this process, on the watcher's thread, and AppKit called the panel's main actor code there, where Swift's isolation check traps. NSWorkspace said another app was in front: the panel is nonactivating (ADR 0011 D382), so checking the app in front first would not have helped. Any read of the system-wide element off the main thread could do the same, the reads of D254 included: each looked the focused application up there, and that lookup is itself answered by Awaaz while one of its windows holds the keys.
 
@@ -1552,7 +1546,7 @@ The one request off the main thread that still starts at the system-wide element
 
 ### D256. A window read counts only when the length held
 
-Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.read, FieldWatchEngine.refresh, FieldWatchEngine.Read)
+Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.read, FieldWatchEngine.reread)
 
 A refresh reads the field's length, then the window around the region at a span made for that length (D93, D110): two Accessibility requests, and the app goes on between them. When it writes in that gap, the window comes from the new text at the old length's span, and the diff takes the mix for an edit that was never made. On 2026-12-15 `script/release.sh` at 6e360343 hung under the address sanitizer for this reason (ADR 0013 D441): "Oh. " written before the region turned the read of "Hi. Hello there." into "Oh. Hi. Hello th", a 16 unit replacement across the region, so the watch ended without a result, as an own write right after Awaaz's write (D89) and as straddled otherwise. A person meets the same gap: a second take pasted into the same field while the watcher reads, or a key typed while it reads, can end the watch on the take before, so its fix is never learned, or move its region by an edit that was not made, so the text it reports is wrong.
 

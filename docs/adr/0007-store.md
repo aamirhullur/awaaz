@@ -104,7 +104,7 @@ The stored trace: one byte per 80 ms bucket.
 
 ### D17. Older takes have no microphone name
 
-Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphone)
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneLabel)
 
 The microphone's name; nil for takes saved before it was kept.
 
@@ -210,27 +210,21 @@ Where: `Sources/Awaaz/Tools/VocabularySync.swift` (VocabularySync)
 
 `--export-vocabulary <file>` writes the dictionary, replacements, snippets, which replacements were learned and the pairs never to learn as JSON; `--import-vocabulary <file>` merges such a file into this build's store, adding and updating, and deleting only the rules for pairs the file never learns. A file from before learning from fixes still imports. script/dev-sync.sh runs the first in Awaaz and the second in Awaaz Dev, so dev takes hear the same words, and a rule removed in Awaaz goes from Awaaz Dev too, while the two never share a database. `--remove-words <file>` removes the dictionary words listed in it, one per line.
 
-### D35. Settings hotkey decodes leniently to Fn
-
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
-
-Leniently, so a key this build cannot read falls back to Fn and nothing else is lost.
-
 ### D36. A stored setting that cannot be read takes its default, and the rest stay
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.load(from:fallback:), Settings.init(from:)), `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.oneUnreadableValueKeepsTheRest())
+Where: `Sources/AwaazCore/Settings.swift` (Settings.load(from:fallback:), Settings.init(olderKeysIn:)), `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.oneUnreadableValueKeepsTheRest())
 
-A value that does not decode takes its default rather than throwing every other setting back to the defaults, such as a time to keep takes that only a newer build knows. Each setting used to see to that in its own line of the decoder, and nine did not, so one of them unreadable lost the hotkey, the microphones and everything else, for good at the next change (found by reading, 2026-12-29). Now `load` sees to it for all of them, the ones added later too: when the decode names the key it stopped at, that key is left out and the rest are decoded again. The test damages every stored key in turn. Builds before the switch stored one choice of three, which maps onto it.
+A value that does not decode takes its default rather than throwing every other setting back to the defaults, such as a time to keep takes that only a newer build knows. Each setting used to see to that in its own line of the decoder, and nine did not, so one of them unreadable lost the hotkey, the microphones and everything else, for good at the next change (found by reading, 2026-12-29). Now `load` sees to it for all of them, the ones added later too: it starts from the defaults, puts each stored value over them in turn, and drops one that leaves the whole unreadable. So a key this build cannot read, the hotkey's too, falls back to its default (Fn) and nothing else is lost. The test damages every stored key in turn. Builds before the switch stored one choice of three, which maps onto it.
 
 ### D37. Legacy retention days map to longer choice
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Builds before the five choices stored days, which the nearest longer choice stands for.
 
 ### D38. Legacy settings keys kept
 
-Where: `Sources/AwaazCore/Settings.swift` (LegacyKeys)
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(olderKeysIn:))
 
 Keys older builds stored that no setting has now.
 
@@ -242,7 +236,7 @@ Unlocks awaaz.sqlite; derived so the database and the audio files never share a 
 
 ### D40. Wrapping key from the enclave key agreeing with itself
 
-Where: `Sources/AwaazStore/EnclaveKeyCustody.swift` (EnclaveKeyCustody.wrappingKey(from:))
+Where: `Sources/AwaazStore/EnclaveKeyCustody.swift` (EnclaveKeyCustody.wrappingKey())
 
 A symmetric key only this enclave key can reproduce: HKDF over its agreement with itself.
 
@@ -272,7 +266,7 @@ Another instance created the key between the read and the add; use theirs.
 
 ### D45. Keychain not-ready statuses are retried
 
-Where: `Sources/AwaazStore/KeychainKeyCustody.swift` (KeychainKeyCustody.isTransient(_:))
+Where: `Sources/AwaazStore/KeychainKeyCustody.swift` (KeychainKeyCustody.read())
 
 Statuses the keychain returns while it is still unlocking at login.
 
@@ -338,7 +332,7 @@ The key bytes as lowercase hex, the form SQLCipher's raw key takes.
 
 ### D56. Take dates stored as reference-date seconds
 
-Where: `Sources/AwaazStore/TakeRow.swift` (TakeRow)
+Where: `Sources/AwaazStore/TakeRow.swift` (TakeRow), `Sources/AwaazStore/StoredColumns.swift` (Row.date(_:))
 
 A row of the takes table: a TakeRecord flattened to columns. Dates are stored as seconds since the reference date so they round-trip exactly; mode, receipt, the dictionary's changes and the landing are JSON text, levels a blob, each NULL when the take has none.
 
@@ -374,15 +368,15 @@ Lets a pair be learned again with its undos forgotten, so every way out of never
 
 ### D62. Pairs let back in start from no undos
 
-Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.forgetUndos(heard:written:_:))
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.deleteNeverLearn(heard:written:_:))
 
-Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo` sums them: a pair let back in starts from no undos, or its next single undo would be counted as the third and put it straight back on never learn.
+Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo` sums them, when a pair leaves never learn: a pair let back in starts from no undos, or its next single undo would be counted as the third and put it straight back on never learn.
 
 ### D63. Undos count by the change alone
 
 Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.undoRows(of:_:))
 
-The undo counts of `pair`'s change in any phrase, which `countUndo` sums and `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too: "squash march" to "squash merge" undone once and "please march" to "please merge" once is the same change undone twice.
+The undo counts of `pair`'s change in any phrase, which `countUndo` sums and `deleteNeverLearn` deletes. Never learn matches the change alone, so undos count by it too: "squash march" to "squash merge" undone once and "please march" to "please merge" once is the same change undone twice.
 
 ### D65. Every open restores owner-only permissions
 
@@ -494,7 +488,7 @@ Each export makes a fresh folder named for the local date, with a unique suffix 
 
 ### D83. Every launch relocks, skips links, tolerates vanishing
 
-Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:while:file:))
+Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:descends:while:file:))
 
 as every launch does so a folder an older build or another tool loosened is put right. Symbolic links are skipped, never followed. An item that vanishes on the way (a journal SQLite just removed) is not an error; one that refuses is logged and the rest go on. The walk reads each folder entry by entry and stops between two when the store closes (D122); the next launch starts it again.
 
@@ -580,7 +574,7 @@ as Keep takes for does, a few takes at a time (D124). Fix outcomes left by takes
 
 Where: `Sources/AwaazStore/TakeStore+Stats.swift` (TakeStore.stats(from:to:calendar:))
 
-The count and the time spoken are summed in SQL. Words, hours and misses are folded in Swift over a narrow projection of the span (start, final text, whether a receipt is there, whether it was cancelled), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
+Count, time spoken, words, hours and misses are folded in Swift over a narrow projection of the span (start, length, final text, whether a receipt is there, whether it was cancelled), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
 
 ### D98. Late receipts: Paste again and carried takes
 
@@ -604,7 +598,7 @@ Layout: `<directory>/awaaz.sqlite` and `<directory>/takes/<uuid>.m4a.enc`. The d
 
 ### D101. Sealed audio owner only, unclaimed files go
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.save(_:audioData:), TakeStore.writeOwnerOnly(_:to:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.removeUnclaimedAudio(among:reached:), TakeStore.sweepUnclaimedAudio(among:givingWay:reached:))
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.save(_:audioData:), TakeStore.writeOwnerOnly(_:to:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.removeUnclaimedAudio(among:changedBefore:reached:), TakeStore.sweepUnclaimedAudio(among:changedBefore:reached:))
 
 A sealed file is created 0600 in one step (an exclusive create), inside the save's transaction, so it is never readable by others and a failed write rolls the row back. A file already at that name can only be a leftover whose row is gone, since the insert before it refuses a take id that is stored: a history undo re-saves a deleted take whose file did not delete, so the save removes the leftover first. A save that fails once its file is begun (a write that stops partway when the disk fills, a commit that fails after the write) removes the file before it throws, so a failed save leaves nothing.
 
@@ -752,7 +746,7 @@ Two indexes, on a meeting's line ends and on its You lines with a speaker, would
 
 ### D122. The store is handed over before its files are checked
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.init(directory:custody:sweepsAudio:), TakeStore.removeIfPresent(_:)), `Sources/AwaazStore/TakeStore+Housekeeping.swift` (TakeStore.startHousekeeping(), TakeStore.keepHouse(reached:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.sweepUnclaimedAudio(among:changedBefore:givingWay:reached:), TakeStore.wasChanged(_:before:)), `Sources/AwaazStore/FolderLock.swift` (FolderLock.applyToTop(of:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.open, StoreOpener.Opened.housekeeping), `Sources/Awaaz/App/AppState.swift` (AppState.reloadHistory(after:)), `Tests/AwaazStoreTests/HousekeepingTests.swift` (HousekeepingTests), `Tests/AwaazStoreTests/HousekeepingStressTests.swift` (HousekeepingStressTests)
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.init(directory:custody:sweepsAudio:), TakeStore.removeIfPresent(_:)), `Sources/AwaazStore/TakeStore+Housekeeping.swift` (TakeStore.startHousekeeping(), TakeStore.keepHouse(reached:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.sweepUnclaimedAudio(among:changedBefore:reached:), TakeStore.wasChanged(_:before:)), `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:descends:while:file:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.open, StoreOpener.Opened.housekeeping), `Sources/Awaaz/App/AppState.swift` (AppState.reloadHistory(after:)), `Tests/AwaazStoreTests/HousekeepingTests.swift` (HousekeepingTests), `Tests/AwaazStoreTests/HousekeepingStressTests.swift` (HousekeepingStressTests)
 
 Opening the store checked the mode of every audio file (D83) and swept for audio no take names (D101) before it returned. Until then the Takes and Meetings pages were empty, the dictionary was not loaded, and a take that finished was typed but not saved. On a GitHub runner (run 51700893720) that took 123 ms at 5,000 takes, 1.1 s at 40,000 and 3.5 s at 80,000, and 4.6 to 12 s at 40,000 with a cold disk, where the database and its migrations alone took under 1 ms, and about 0.1 s cold.
 
@@ -776,7 +770,7 @@ A store opened with `TakeStore.init` alone starts nothing, so a test's store has
 
 ### D123. Export All streams from a clone of the database
 
-Where: `Sources/AwaazStore/Exporter.swift` (Exporter.exportAll, Exporter.writeTakes, Exporter.writeMeetings), `Sources/AwaazStore/JSONArrayFile.swift` (JSONArrayFile), `Sources/AwaazStore/TakeStore+Export.swift` (TakeStore.moment()), `Sources/AwaazStore/StoreQueue+Copy.swift` (StoreQueue.copy(_:to:cloning:)), `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.fixOutcomes(takes:), TakeStore.pendingFixes(takes:)), `Tests/AwaazStoreTests/ExportStreamTests.swift`, `Tests/AwaazStoreTests/StoreCloneTests.swift`
+Where: `Sources/AwaazStore/Exporter.swift` (Exporter.exportAll, Exporter.writeTakes, Exporter.writeMeetings), `Sources/AwaazStore/JSONArrayFile.swift` (JSONArrayFile), `Sources/AwaazStore/TakeStore+Export.swift` (TakeStore.moment()), `Sources/AwaazStore/StoreQueue+Copy.swift` (StoreQueue.copy(_:to:cloning:)), `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.fixOutcomes(takes:), TakeStore.pendingFixes(takes:)), `Sources/AwaazStore/StoredColumns.swift` (TakeStore.list(of:)), `Tests/AwaazStoreTests/ExportStreamTests.swift`, `Tests/AwaazStoreTests/StoreCloneTests.swift`
 
 Export All read every line and word of every meeting in one database read, made a second set of records from them and encoded one block of JSON, so its memory grew by about 10 MB for each hour of meetings (+1,979 MB of heap at 200 one-hour meetings of 900 lines, run 51710554738), and the read held the store's one queue, so another read waited 1.7 s at 500 meetings (run 51692948986). `JSONArrayFile` writes `takes.json` and `meetings.json` one part at a time: one meeting, or 100 takes, which are read, encoded and written together because each of those steps cost more one take at a time. It encodes each part as an array and drops that array's brackets, so the encoder does the indenting and the file has the bytes it had when the whole array was encoded at once. That only holds for an encoder that pretty prints, as `Exporter.encoder` does.
 
@@ -788,7 +782,7 @@ The fixes of a list of takes are looked up by one JSON list of ids. One variable
 
 ### D124. Retention lets go of the store between a few takes
 
-Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:), TakeStore.deleteOldestTakes(startedBefore:keeping:), TakeStore.removeAudio(of:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.deleteMeetings(startedBefore:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.prune()), `Tests/AwaazStoreTests/RetentionHoldsTests.swift`
+Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:), TakeStore.deleteOldestTakes(startedBefore:keeping:), TakeStore.removeAudio(of:), TakeStore.inShortHolds(_:beforeEach:_:), TakeStore.sweepUnclaimedAudio(among:changedBefore:reached:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.deleteMeetings(startedBefore:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.giveWay()), `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.prune()), `Tests/AwaazStoreTests/RetentionHoldsTests.swift`
 
 A pass deletes the oldest takes past keeping in transactions of at most 50 takes, and starts no further take once 4 ms have gone by. In one transaction a shorter Keep takes for held the store for as long as the whole delete took, since a deleted row's pages are written twice, once to the journal and once as zeros, and every page the app opens or saves waited behind it; removing the audio files under the lock took longer still, 6 s of 10 for 39,000 takes on a GitHub runner. A meeting goes with everything stored for it in a transaction of its own, so the longest meeting is the longest hold. Before each hold the pass lets every access in flight and those waiting go first: the store's lock is not fair, so a thread that lets go and asks again at once can win over one that was waiting.
 

@@ -10,10 +10,7 @@ enum PermissionRowState {
 
 extension PermissionRowState {
     var isGranted: Bool {
-        if case .granted = self {
-            return true
-        }
-        return false
+        if case .granted = self { true } else { false }
     }
 
     // ADR 0011 D223

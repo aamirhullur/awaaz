@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct DictionaryLearnSummaryTests {
     // ADR 0013 D225
@@ -64,7 +64,7 @@ import Testing
         let health = LearnHealth(learned: 4, removed: 1, fired: 9)
         let putBack = [NeverLearnPair(heard: "tech tips", written: "tech debt")]
         let lists = Self.lists(Self.records, neverLearn: putBack)
-        let learnedTab = lists.replacements.filter(DictionaryRows.Tab.learned.includes)
+        let learnedTab = lists.replacements.filter(\.isLearned)
         let summary = Self.make(health: health, records: Self.records, neverLearn: putBack)
         #expect(learnedTab.count == 3)
         #expect(

@@ -1,12 +1,12 @@
 import AwaazCore
 import AwaazHotkey
-import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazInsert
 
 // ADR 0005 D258
 @MainActor

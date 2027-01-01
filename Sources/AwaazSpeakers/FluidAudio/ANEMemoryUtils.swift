@@ -1,139 +1,48 @@
-// Copied from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/Shared/ANEMemoryUtils.swift.
-// Awaaz copies the parts of FluidAudio's offline diarizer it uses rather than link the package.
-// This copy stands apart from the FluidAudio 0.17.5 copy in AwaazParakeet: neither uses the
-// other. Changes are marked Awaaz, and upstream's `#if Diarizer` guard is dropped; the rest is
-// as upstream.
+// From FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Shared/ANEMemoryUtils.swift,
+// rewritten by Awaaz to the part its speaker pass runs, with upstream's numbers. ADR 0016 D1
 
-import Accelerate
 import CoreML
-import Darwin
 import Foundation
 
-/// Shared ANE optimization utilities for all ML pipelines
-public enum ANEMemoryUtils {
-
-    /// ANE requires 64-byte alignment for optimal DMA transfers
-    public static let aneAlignment = 64
-
-    /// ANE tile size for matrix operations
-    public static let aneTileSize = 16
-
-    /// Errors that can occur during ANE memory operations
-    public enum ANEMemoryError: Error, LocalizedError {
-        case allocationFailed
-        case invalidShape
-        case unsupportedDataType
-        case invalidArrayBounds
-
-        public var errorDescription: String? {
-            switch self {
-            case .allocationFailed:
-                return "Failed to allocate ANE-aligned memory."
-            case .invalidShape:
-                return "Invalid shape for ANE-aligned array."
-            case .unsupportedDataType:
-                return "Unsupported MLMultiArray data type for ANE memory operation."
-            case .invalidArrayBounds:
-                return "Array bounds exceeded for zero-copy view."
-            }
+extension MLMultiArray {
+    /// `values` in memory the Neural Engine reads directly: 64-byte aligned, each row padded to 16
+    /// values. The rows are copied in one piece, so give one row, or rows that need no padding.
+    static func aligned(_ values: [Float], shape: [Int]) throws -> MLMultiArray {
+        guard values.count == shape.reduce(1, *) else {
+            throw OfflineDiarizationError.processingFailed(
+                "\(values.count) values do not fill \(shape)")
         }
+        let padded = Array(shape.dropLast()) + [(shape[shape.count - 1] + 15) / 16 * 16]
+        var strides = [1]
+        for size in padded.dropFirst().reversed() { strides.insert(strides[0] * size, at: 0) }
+        let room = padded.reduce(1, *)
+        let memory = UnsafeMutableRawPointer.allocate(
+            byteCount: room * MemoryLayout<Float>.stride, alignment: 64)
+        let floats = memory.initializeMemory(as: Float.self, repeating: 0, count: room)
+        floats.update(from: values, count: values.count)
+        return try MLMultiArray(
+            dataPointer: memory, shape: shape.map { NSNumber(value: $0) }, dataType: .float32,
+            strides: strides.map { NSNumber(value: $0) }, deallocator: { $0.deallocate() })
     }
 
-    /// Create ANE-aligned MLMultiArray with optimized memory layout
-    public static func createAlignedArray(
-        shape: [NSNumber],
-        dataType: MLMultiArrayDataType,
-        zeroClear: Bool = true
-    ) throws -> MLMultiArray {
-        // Calculate element size
-        let elementSize = getElementSize(for: dataType)
+    var floats: [Float] {
+        let first = dataPointer.assumingMemoryBound(to: Float.self)
+        return Array(UnsafeBufferPointer(start: first, count: count))
+    }
+}
 
-        // Calculate optimal strides for ANE
-        let strides = calculateOptimalStrides(for: shape)
+extension MLDictionaryFeatureProvider {
+    convenience init(_ arrays: [String: MLMultiArray]) throws {
+        try self.init(dictionary: arrays.mapValues { MLFeatureValue(multiArray: $0) })
+    }
+}
 
-        // Calculate actual elements needed based on strides (accounts for padding)
-        // The total elements needed is the stride of the first dimension times the first dimension size
-        let totalElementsNeeded: Int
-        if !shape.isEmpty {
-            totalElementsNeeded = strides[0].intValue * shape[0].intValue
-        } else {
-            totalElementsNeeded = 0
+extension MLFeatureProvider {
+    func array(_ name: String) throws -> MLMultiArray {
+        guard let array = featureValue(for: name)?.multiArrayValue else {
+            throw OfflineDiarizationError.processingFailed("no \(name) among \(featureNames)")
         }
-
-        // Align the allocation size to ANE requirements
-        let bytesNeeded = totalElementsNeeded * elementSize
-        // Ensure at least one alignment unit is allocated even for empty arrays
-        let alignedBytes = max(
-            aneAlignment, ((bytesNeeded + aneAlignment - 1) / aneAlignment) * aneAlignment)
-
-        // Allocate page-aligned memory for ANE DMA
-        var alignedPointer: UnsafeMutableRawPointer?
-        let result = posix_memalign(&alignedPointer, aneAlignment, alignedBytes)
-
-        guard result == 0, let pointer = alignedPointer else {
-            throw ANEMemoryError.allocationFailed
-        }
-
-        // Zero-initialize the memory if requested
-        if zeroClear {
-            memset(pointer, 0, alignedBytes)
-        }
-
-        // Create MLMultiArray with aligned memory
-        let array = try MLMultiArray(
-            dataPointer: pointer,
-            shape: shape,
-            dataType: dataType,
-            strides: strides,
-            deallocator: { bytes in
-                // `posix_memalign` requires `free` for cleanup; `deallocate()` would trap.
-                Darwin.free(bytes)
-            }
-        )
-
         return array
     }
-
-    /// Calculate optimal strides for ANE tile processing
-    public static func calculateOptimalStrides(for shape: [NSNumber]) -> [NSNumber] {
-        var strides: [Int] = []
-        var currentStride = 1
-
-        // Calculate strides from last dimension to first
-        for i in (0..<shape.count).reversed() {
-            strides.insert(currentStride, at: 0)
-            let dimSize = shape[i].intValue
-
-            // Align dimension stride to ANE tile boundaries when beneficial
-            if i == shape.count - 1 && dimSize % aneTileSize != 0 {
-                // Pad the innermost dimension to tile boundary
-                let paddedSize = ((dimSize + aneTileSize - 1) / aneTileSize) * aneTileSize
-                currentStride *= paddedSize
-            } else {
-                currentStride *= dimSize
-            }
-        }
-
-        return strides.map { NSNumber(value: $0) }
-    }
-
-    /// Get element size in bytes for a given data type
-    public static func getElementSize(for dataType: MLMultiArrayDataType) -> Int {
-        switch dataType {
-        case .float16:
-            return 2
-        case .float32, .float:
-            return 4
-        case .float64, .double:
-            return 8
-        case .int32:
-            return MemoryLayout<Int32>.stride
-        @unknown default:
-            return MemoryLayout<Float>.stride
-        }
-    }
-
-    // Awaaz: no zero-copy views, float16 conversion or stride-aware copies; the diarizer
-    // makes aligned arrays only.
 }

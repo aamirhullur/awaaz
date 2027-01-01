@@ -31,9 +31,7 @@ struct PreviewSettlingWords: View {
     }
 
     private var settlesAt: Date {
-        text.settlesAt(
-            firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
-            arrive: reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive,
-            in: reduceMotion ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn)
+        let motions = PreviewMotions(reduceMotion: reduceMotion)
+        return text.settlesAt(firm: motions.firm, arrive: motions.arrive, in: motions.settleIn)
     }
 }

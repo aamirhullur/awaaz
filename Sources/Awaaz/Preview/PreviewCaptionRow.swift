@@ -42,7 +42,7 @@ struct PreviewCaptionRow: View {
                 Text(model.hint)
                     .font(Brand.Font.panelHint)
                     .tracking(Brand.Font.Tracking.panelCaption)
-                    .foregroundStyle(hintColor)
+                    .foregroundStyle(contrast.hintColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutProbe("hint", drawn: showsHint && !model.hint.isEmpty)
@@ -67,12 +67,8 @@ struct PreviewCaptionRow: View {
         switch model.shownPhase {
         case .error: Brand.Color.danger
         case .carryMissed: Brand.Color.accent
-        case .nothingHeard: hintColor
+        case .nothingHeard: contrast.hintColor
         default: Brand.Color.textSecondary
         }
-    }
-
-    private var hintColor: Color {
-        contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
     }
 }

@@ -59,35 +59,33 @@ public struct Exporter: Sendable {
         try files.createDirectory(
             at: staging, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
-        var published = false
-        defer {
-            if !published {
-                do {
-                    try files.removeItem(at: staging)
-                } catch {
-                    Log.store.error("Could not remove partial export: \(error)")
-                }
+        do {
+            let written = try writeTakes(ids, from: source, to: staging, leavingOutGone: everything)
+            if includingDictionary {
+                try Self.encoder.encode(try source.vocabulary()).write(
+                    to: staging.appending(path: "dictionary.json"), options: .atomic)
+                let exported = Set(written)
+                let fixes = Fixes(
+                    replacements: try source.replacementRecords(),
+                    pending: try source.pendingFixes().filter {
+                        everything || exported.contains($0.takeID)
+                    },
+                    outcomes: try source.fixOutcomes(takes: written))
+                try Self.encoder.encode(fixes).write(
+                    to: staging.appending(path: "fixes.json"), options: .atomic)
             }
+            if includingMeetings { try writeMeetings(from: source, to: staging) }
+            let target = try Self.publish(staging, in: folder, date: date)
+            Log.store.info("Exported \(written.count) takes")
+            return target
+        } catch {
+            do {
+                try files.removeItem(at: staging)
+            } catch {
+                Log.store.error("Could not remove partial export: \(error)")
+            }
+            throw error
         }
-        let written = try writeTakes(ids, from: source, to: staging, leavingOutGone: everything)
-        if includingDictionary {
-            try Self.encoder.encode(try source.vocabulary()).write(
-                to: staging.appending(path: "dictionary.json"), options: .atomic)
-            let exported = Set(written)
-            let fixes = Fixes(
-                replacements: try source.replacementRecords(),
-                pending: try source.pendingFixes().filter {
-                    everything || exported.contains($0.takeID)
-                },
-                outcomes: try source.fixOutcomes(takes: written))
-            try Self.encoder.encode(fixes).write(
-                to: staging.appending(path: "fixes.json"), options: .atomic)
-        }
-        if includingMeetings { try writeMeetings(from: source, to: staging) }
-        let target = try Self.publish(staging, in: folder, date: date)
-        published = true
-        Log.store.info("Exported \(written.count) takes")
-        return target
     }
 
     private func writeTakes(
@@ -96,7 +94,6 @@ public struct Exporter: Sendable {
         var takes = try JSONArrayFile<TakeRecord>(
             creating: staging.appending(path: "takes.json"), encoder: Self.encoder)
         var written: [UUID] = []
-        written.reserveCapacity(ids.count)
         for start in stride(from: 0, to: ids.count, by: Self.takesAtOnce) {
             try autoreleasepool {
                 let some = Array(ids[start..<min(start + Self.takesAtOnce, ids.count)])
@@ -146,15 +143,14 @@ public struct Exporter: Sendable {
     private static func publish(_ staging: URL, in folder: URL, date: Date) throws -> URL {
         let files = FileManager.default
         let name = folderName(for: date)
-        let target = folder.appending(path: name)
+        var target = folder.appending(path: name)
         do {
             try files.moveItem(at: staging, to: target)
-            return target
         } catch CocoaError.fileWriteFileExists {
-            let unique = folder.appending(path: "\(name)-\(UUID().uuidString)")
-            try files.moveItem(at: staging, to: unique)
-            return unique
+            target = folder.appending(path: "\(name)-\(UUID().uuidString)")
+            try files.moveItem(at: staging, to: target)
         }
+        return target
     }
 
     static func folderName(for date: Date) -> String {

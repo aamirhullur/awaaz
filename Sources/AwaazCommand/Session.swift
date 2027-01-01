@@ -22,7 +22,7 @@ struct Session {
                     errno == ENOENT
                     ? "it does not exist" : String(cString: strerror(errno)).lowercased()
                 if invocation.json { writeJSON(Wire.line(.failed(.fileUnreadable))) }
-                return complain("awaaz could not open \(file): \(reason).", .failed)
+                return .failed.saying("awaaz could not open \(file): \(reason).")
             }
             audio = opened
         }
@@ -31,9 +31,9 @@ struct Session {
         do {
             client = try RemoteClient(path: socket)
         } catch .notRunning {
-            return complain(Self.notReachable, .notRunning)
+            return .notRunning.saying(Self.notReachable)
         } catch {
-            return complain("Could not reach Awaaz at \(socket): \(error).", .failed)
+            return .failed.saying("Could not reach Awaaz at \(socket): \(error).")
         }
         defer { client.close() }
         let interrupted = OSAllocatedUnfairLock(initialState: false)
@@ -43,7 +43,7 @@ struct Session {
         case .status:
             client.send(.status)
         case .meetManifest:
-            return complain(Invocation.usage, .usage)
+            return .usage.saying(Invocation.usage)
         case .transcribe(_, let request):
             interrupt = Self.cancelOnInterrupt(client, interrupted: interrupted)
             client.send(.transcribe(request), file: audio)
@@ -51,7 +51,8 @@ struct Session {
             client.send(.meetings(request))
         }
         var redrawn = false
-        var answer = Answer()
+        var meetings: [MeetingInfo] = []
+        var lines: [MeetingLine] = []
         do {
             for try await event in client.events {
                 if invocation.json, !invocation.reads { writeJSON(Wire.line(event)) }
@@ -63,63 +64,57 @@ struct Session {
                     guard !invocation.json, terminal else { continue }
                     let line = LiveLine.fitting(
                         Printable.cleaned(update.text, keepingLines: false), columns: columns)
-                    write(Array("\r\u{1B}[2K\(line)".utf8), to: .standardOutput)
+                    write("\r\u{1B}[2K\(line)")
                     redrawn = true
                 case .finished(let transcript):
-                    if redrawn { write(Array("\r\u{1B}[2K".utf8), to: .standardOutput) }
-                    if !invocation.json {
-                        say(
-                            terminal
-                                ? Printable.cleaned(transcript.text, keepingLines: true)
-                                : transcript.text)
-                    }
+                    if redrawn { write("\r\u{1B}[2K") }
+                    if !invocation.json { say(shown(transcript.text)) }
                     return .done
                 case .failed(let failure):
-                    if redrawn { write(Array("\n".utf8), to: .standardOutput) }
+                    if redrawn { write("\n") }
                     // ADR 0015 D13
                     if failure == .cancelled, !interrupted.withLock({ $0 }) {
-                        return complain(Outcome.takenBack, .busy)
+                        return .busy.saying(Outcome.takenBack)
                     }
                     if case .meetings(let request) = invocation.action {
-                        return complain(
-                            Outcome.message(failure, reading: request), Outcome(failure))
+                        return Outcome(failure).saying(Outcome.message(failure, reading: request))
                     }
-                    return complain(Outcome.message(failure, locale: locale), Outcome(failure))
-                case .rejected(let rejection) where invocation.reads:
-                    return complain(Outcome.message(refusingRead: rejection), .failed)
+                    return Outcome(failure).saying(Outcome.message(failure, locale: locale))
                 case .rejected(let rejection):
-                    return complain(Outcome.message(rejection), .failed)
+                    return .failed.saying(
+                        Outcome.message(rejection, ofRead: invocation.reads))
                 case .text(let piece):
-                    let shown = terminal ? Printable.cleaned(piece, keepingLines: true) : piece
-                    write(Array(shown.utf8), to: .standardOutput)
-                case .meeting, .meetingLine:
-                    answer.append(event)
+                    write(shown(piece))
+                case .meeting(let meeting):
+                    meetings.append(meeting)
+                case .meetingLine(let line):
+                    lines.append(line)
                 case .done:
-                    return show(answer)
+                    return show(meetings, lines)
                 }
             }
-            return complain("Awaaz closed the connection.", .failed)
+            return .failed.saying("Awaaz closed the connection.")
         } catch let rejection as Rejection {
-            return complain(Outcome.message(reading: rejection), .failed)
+            return .failed.saying(Outcome.message(reading: rejection))
         } catch {
-            return complain("Lost Awaaz: \(error).", .failed)
+            return .failed.saying("Lost Awaaz: \(error).")
         }
     }
 
-    func show(_ answer: Answer) -> Outcome {
+    func show(_ meetings: [MeetingInfo], _ lines: [MeetingLine]) -> Outcome {
         guard case .meetings(let request) = invocation.action else { return .done }
-        switch (request, invocation.json) {
-        case (.list, true):
-            writeJSON(Answer.json(answer.meetings))
-        case (.list, false):
-            if answer.meetings.isEmpty { return complain("Awaaz has no meetings yet.", .done) }
-            for meeting in answer.meetings { say(Answer.row(meeting)) }
-        case (.show, true):
-            guard let meeting = answer.meetings.first else {
-                return complain("Awaaz sent no meeting.", .failed)
+        switch request {
+        case .list where invocation.json:
+            writeJSON(Wire.json(meetings))
+        case .list:
+            if meetings.isEmpty { return .done.saying("Awaaz has no meetings yet.") }
+            for meeting in meetings { say(Answer.row(meeting)) }
+        case .show where invocation.json:
+            guard let meeting = meetings.first else {
+                return .failed.saying("Awaaz sent no meeting.")
             }
-            writeJSON(Answer.json(Answer.Shown(meeting: meeting, lines: answer.lines)))
-        case (.show, false):
+            writeJSON(Wire.json(Answer.Shown(meeting: meeting, lines: lines)))
+        case .show:
             break
         }
         return .done
@@ -162,21 +157,24 @@ struct Session {
         return interrupt
     }
 
+    func shown(_ text: String) -> String {
+        terminal ? Printable.cleaned(text, keepingLines: true) : text
+    }
+
     // ADR 0015 D17
     func writeJSON(_ json: [UInt8]) {
-        write(Answer.jsonLine(json), to: .standardOutput)
+        write(Answer.jsonLine(json))
     }
 
     func say(_ text: String) {
-        write(Array((text + "\n").utf8), to: .standardOutput)
+        write(text + "\n")
     }
 
-    func complain(_ message: String, _ outcome: Outcome) -> Outcome {
-        write(Array((message + "\n").utf8), to: .standardError)
-        return outcome
+    func write(_ text: String) {
+        write(Array(text.utf8))
     }
 
-    func write(_ bytes: [UInt8], to handle: FileHandle) {
-        handle.write(Data(bytes))
+    func write(_ bytes: [UInt8]) {
+        FileHandle.standardOutput.write(Data(bytes))
     }
 }

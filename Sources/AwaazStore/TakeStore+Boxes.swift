@@ -26,8 +26,8 @@ extension TakeStore {
 
     /// Keeps `key`'s boxes as `memory` has them, or removes them when it has none.
     public func saveBoxes(_ key: String, from memory: BoxMemory) throws {
-        guard memory.boxes[key] != nil else { return try forgetBoxes(key) }
-        try queue.write { db in try Self.save(key, from: memory, in: db) }
+        guard let boxes = memory.boxes[key] else { return try forgetBoxes(key) }
+        try queue.write { db in try Self.save(key, boxes, name: memory.names[key], in: db) }
     }
 
     // ADR 0007 D116
@@ -39,7 +39,9 @@ extension TakeStore {
                 arguments: [Self.legacyBoxesImport])
             guard done != true else { return }
             if let legacy {
-                for key in legacy.boxes.keys { try Self.save(key, from: legacy, in: db) }
+                for (key, boxes) in legacy.boxes {
+                    try Self.save(key, boxes, name: legacy.names[key], in: db)
+                }
             }
             try db.execute(
                 sql: "INSERT INTO imports (name) VALUES (?)", arguments: [Self.legacyBoxesImport])
@@ -48,10 +50,10 @@ extension TakeStore {
 
     private static let legacyBoxesImport = "landing_boxes"
 
-    private static func save(_ key: String, from memory: BoxMemory, in db: Database) throws {
-        guard let boxes = memory.boxes[key] else { return }
-        let stored = StoredBoxes(name: memory.names[key], boxes: boxes)
-        let json = String(decoding: try JSONEncoder().encode(stored), as: UTF8.self)
+    private static func save(
+        _ key: String, _ boxes: [BoxMemory.Box], name: String?, in db: Database
+    ) throws {
+        let json = try TakeRow.json(StoredBoxes(name: name, boxes: boxes))
         try db.execute(
             sql: """
                 INSERT INTO landing_boxes (key, json) VALUES (?, ?)
@@ -62,8 +64,6 @@ extension TakeStore {
 
     /// Removes `key`'s boxes; an unknown key is not an error.
     public func forgetBoxes(_ key: String) throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM landing_boxes WHERE key = ?", arguments: [key])
-        }
+        try queue.execute("DELETE FROM landing_boxes WHERE key = \(key)")
     }
 }

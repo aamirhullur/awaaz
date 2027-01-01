@@ -1,9 +1,9 @@
 import AwaazCore
-import AwaazStore
 import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0009 D159
 @Suite struct TakeLineTests {
@@ -67,7 +67,7 @@ import Testing
             text:
                 "You changed this to Marc. Mark is an everyday word, so awaaz will not change it everywhere. Marc is in your Dictionary as a word.",
             actionTitle: "Always write Marc",
-            action: .setReplacement(Replacement(spoken: "Mark", written: "Marc")),
+            action: .edit(.setReplacement(spoken: "Mark", written: "Marc")),
             underlines: [NSRange(location: 7, length: 4)])
         #expect(lines(text, outcomes: [word], words: ["Marc"]) == [expected])
         var noticed = word
@@ -97,7 +97,7 @@ import Testing
                     id: 0,
                     text:
                         "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word.",
-                    actionTitle: "Undo", action: .undoAddedWord("5TROX", heard: "5 trox"),
+                    actionTitle: "Undo", action: .edit(.undoAddedWord("5TROX", heard: "5 trox")),
                     underlines: [NSRange(location: 13, length: 6)])
             ])
         var noticed = word
@@ -156,8 +156,8 @@ import Testing
             ])
         #expect(
             found.map(\.action) == [
-                .removeLearned(spoken: "etme"), .removeWord("cvix"),
-                .removeTyped(spoken: "post grass"),
+                .edit(.removeLearned(spoken: "etme")), .edit(.removeWord("cvix")),
+                .edit(.removeReplacement(spoken: "post grass")),
             ])
         #expect(found.allSatisfy { $0.actionTitle == "Remove" })
         #expect(
@@ -215,7 +215,7 @@ import Testing
                     text:
                         "You changed Aetme back in two takes, so etme to Aetme is out of your Dictionary.",
                     actionTitle: "Add it back",
-                    action: .setReplacement(Replacement(spoken: "etme", written: "Aetme")),
+                    action: .edit(.setReplacement(spoken: "etme", written: "Aetme")),
                     underlines: [NSRange(location: 4, length: 5)])
             ])
         let added = ReplacementRecord(

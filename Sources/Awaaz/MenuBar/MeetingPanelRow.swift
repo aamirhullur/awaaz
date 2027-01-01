@@ -7,7 +7,7 @@ struct MeetingPanelRow: View {
     let row: MeetingExcerpt.Row
     let isFlagged: Bool
     let isPaused: Bool
-    var names = ShortNames([])
+    let names: ShortNames
 
     var body: some View {
         switch row.content {

@@ -21,7 +21,6 @@ public struct ShapedText: Sendable, Hashable, Codable {
         removed = []
     }
 
-    /// Creates shaped text from its parts; the passes build it.
     public init(heard: String, text: String, spans: [ShapedSpan], removed: [Range<Int>] = []) {
         self.heard = heard
         self.text = text
@@ -31,10 +30,8 @@ public struct ShapedText: Sendable, Hashable, Codable {
 
     /// The spans that share at least one code unit with `range`, or the one that holds an empty `range`.
     public func spans(overlapping range: Range<Int>) -> [ShapedSpan] {
-        spans.filter { span in
-            range.isEmpty
-                ? span.range.contains(range.lowerBound)
-                : span.range.overlaps(range)
+        spans.filter {
+            range.isEmpty ? $0.range.contains(range.lowerBound) : $0.range.overlaps(range)
         }
     }
 
@@ -42,22 +39,16 @@ public struct ShapedText: Sendable, Hashable, Codable {
     public func heardRange(of range: Range<Int>) -> Range<Int>? {
         guard range.lowerBound >= 0, range.upperBound <= text.utf16.count else { return nil }
         let covering = spans(overlapping: range)
-        guard !covering.isEmpty, covering.allSatisfy(\.origin.keepsHeardPlaces) else { return nil }
+        guard let first = covering.first else { return nil }
         // ADR 0008 D14
-        var lower: Int?
-        var upper = 0
-        var expected: Int?
-        for span in covering {
-            let start = max(range.lowerBound, span.range.lowerBound)
-            let end = min(range.upperBound, span.range.upperBound)
-            let heardStart = span.heardRange.lowerBound + (start - span.range.lowerBound)
-            let heardEnd = span.heardRange.lowerBound + (end - span.range.lowerBound)
-            if let expected, expected != heardStart { return nil }
-            lower = lower ?? heardStart
-            upper = heardEnd
-            expected = heardEnd
-        }
-        return lower.map { $0..<upper }
+        let shift = first.heardRange.lowerBound - first.range.lowerBound
+        guard
+            covering.allSatisfy({
+                $0.origin.keepsHeardPlaces
+                    && $0.heardRange.lowerBound - $0.range.lowerBound == shift
+            })
+        else { return nil }
+        return (range.lowerBound + shift)..<(range.upperBound + shift)
     }
 
     /// The transcript text in `range`, a range of `heard`.
@@ -72,11 +63,8 @@ public struct ShapedText: Sendable, Hashable, Codable {
 
     private static func slice(_ string: String, _ range: Range<Int>) -> String {
         let units = string.utf16
-        let lower = units.index(
-            units.startIndex, offsetBy: max(0, min(range.lowerBound, units.count)))
-        let upper = units.index(
-            units.startIndex, offsetBy: max(0, min(range.upperBound, units.count)))
-        return String(units[lower..<upper]) ?? ""
+        let inside = range.clamped(to: 0..<units.count)
+        return String(units.dropFirst(inside.lowerBound).prefix(inside.count)) ?? ""
     }
 }
 
@@ -113,7 +101,6 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
     /// The transcript part the span came from: the same text for a heard span, else the words the pass wrote over; empty when none.
     public let heardRange: Range<Int>
 
-    /// Creates a span.
     public init(range: Range<Int>, origin: Origin, heardRange: Range<Int>) {
         self.range = range
         self.origin = origin

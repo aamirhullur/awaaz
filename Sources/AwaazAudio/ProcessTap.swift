@@ -2,48 +2,81 @@ import CoreAudio
 import Foundation
 import Synchronization
 
+struct TapDevice: Sendable {
+    let tap: AudioObjectID
+    let device: AudioObjectID
+
+    enum Failure: Error {
+        case tap(OSStatus)
+        case device(OSStatus)
+    }
+
+    init(_ description: CATapDescription, named name: String) throws(Failure) {
+        description.uuid = UUID()
+        description.isPrivate = true
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        var status = AudioHardwareCreateProcessTap(description, &tap)
+        guard status == noErr else {
+            throw .tap(status)
+        }
+        var device = AudioObjectID(kAudioObjectUnknown)
+        status = AudioHardwareCreateAggregateDevice(
+            Self.aggregate(of: description, named: name), &device)
+        guard status == noErr else {
+            AudioHardwareDestroyProcessTap(tap)
+            throw .device(status)
+        }
+        self.tap = tap
+        self.device = device
+    }
+
+    static func aggregate(of description: CATapDescription, named name: String) -> CFDictionary {
+        let prefix = name.lowercased().replacing(" ", with: "-")
+        let settings: [String: Any] = [
+            kAudioAggregateDeviceNameKey: name,
+            kAudioAggregateDeviceUIDKey: "\(prefix)-\(UUID().uuidString)",
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
+        ]
+        return settings as CFDictionary
+    }
+
+    func destroy() {
+        AudioHardwareDestroyAggregateDevice(device)
+        AudioHardwareDestroyProcessTap(tap)
+    }
+}
+
 // ADR 0003 D186
 final class ProcessTap: CaptureSource {
-    private let tap: AudioObjectID
-    private let device: AudioObjectID
+    private let tapped: TapDevice
     private let input: DeviceInput
     private let released = Atomic<Bool>(false)
 
     init(processes: [AudioObjectID]) throws(CaptureError) {
         let description = CATapDescription(monoMixdownOfProcesses: processes)
-        description.uuid = UUID()
-        description.isPrivate = true
         // ADR 0003 D187
         description.muteBehavior = .unmuted
-        var tap = AudioObjectID(kAudioObjectUnknown)
-        var status = AudioHardwareCreateProcessTap(description, &tap)
-        guard status == noErr else {
-            throw .engineFailed("call tap not made (\(status))")
-        }
-        let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Awaaz Call",
-            kAudioAggregateDeviceUIDKey: "awaaz-call-\(UUID().uuidString)",
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
-        ]
-        var device = AudioObjectID(kAudioObjectUnknown)
-        status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)
-        guard status == noErr else {
-            AudioHardwareDestroyProcessTap(tap)
-            throw .engineFailed("call tap's device not made (\(status))")
+        let tapped: TapDevice
+        do throws(TapDevice.Failure) {
+            tapped = try TapDevice(description, named: "Awaaz Call")
+        } catch {
+            switch error {
+            case .tap(let status): throw .engineFailed("call tap not made (\(status))")
+            case .device(let status):
+                throw .engineFailed("call tap's device not made (\(status))")
+            }
         }
         do throws(CaptureError) {
             // ADR 0003 D233
             input = try DeviceInput(
-                device: device, splitOnHostClockBreak: true, checksStart: false)
+                device: tapped.device, splitOnHostClockBreak: true, checksStart: false)
         } catch {
-            AudioHardwareDestroyAggregateDevice(device)
-            AudioHardwareDestroyProcessTap(tap)
+            tapped.destroy()
             throw error
         }
-        self.tap = tap
-        self.device = device
+        self.tapped = tapped
     }
 
     deinit {
@@ -52,7 +85,7 @@ final class ProcessTap: CaptureSource {
 
     var format: AudioStreamBasicDescription? {
         AudioProperty.value(
-            kAudioTapPropertyFormat, of: tap, initial: AudioStreamBasicDescription())
+            kAudioTapPropertyFormat, of: tapped.tap, initial: AudioStreamBasicDescription())
     }
 
     func start(
@@ -65,7 +98,6 @@ final class ProcessTap: CaptureSource {
     func stop() {
         input.stop()
         guard !released.exchange(true, ordering: .acquiringAndReleasing) else { return }
-        AudioHardwareDestroyAggregateDevice(device)
-        AudioHardwareDestroyProcessTap(tap)
+        tapped.destroy()
     }
 }

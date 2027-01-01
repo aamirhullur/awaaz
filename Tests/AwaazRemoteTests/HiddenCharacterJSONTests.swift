@@ -19,7 +19,7 @@ import Testing
         let meeting = MeetingInfo(
             id: UUID(), started: Date(timeIntervalSince1970: 1_791_000_000), ended: nil,
             title: title, app: "Parley", minutes: 1, state: .ready, lineCount: 0, people: [])
-        let printed = Answer.jsonLine(Answer.json([meeting]))
+        let printed = Answer.jsonLine(Wire.json([meeting]))
         let shown = String(decoding: printed, as: UTF8.self)
         #expect(!shown.unicodeScalars.dropLast().contains(where: Printable.hides))
         let list = try #require(

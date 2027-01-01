@@ -17,7 +17,7 @@ public struct SystemAccessibility: AccessibilityReading {
 
     public func windowTitle(pid: pid_t) -> String? {
         guard let app = AccessibilityStart.app(pid),
-            let window = Self.element(app, kAXFocusedWindowAttribute)
+            let window = AccessibilityStart.element(app, kAXFocusedWindowAttribute)
         else { return nil }
         AXUIElementSetMessagingTimeout(window, Self.messagingTimeout)
         return Self.string(window, kAXTitleAttribute)
@@ -26,7 +26,7 @@ public struct SystemAccessibility: AccessibilityReading {
     public func focusedText() -> FocusedText {
         // ADR 0005 D255
         guard let app = AccessibilityStart.focusedApp() ?? appInFront(),
-            let element = Self.element(app, kAXFocusedUIElementAttribute)
+            let element = AccessibilityStart.element(app, kAXFocusedUIElementAttribute)
         else { return FocusedText() }
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
         // ADR 0006 D12
@@ -57,7 +57,7 @@ public struct SystemAccessibility: AccessibilityReading {
     /// The text of the front window of `pid`, walked depth first in reading order.
     public func windowText(pid: pid_t) -> String {
         guard let app = AccessibilityStart.app(pid),
-            let window = Self.element(app, kAXFocusedWindowAttribute)
+            let window = AccessibilityStart.element(app, kAXFocusedWindowAttribute)
         else { return "" }
         let deadline = Date.now.addingTimeInterval(Self.walkBudget)
         var stack: [(element: AXUIElement, depth: Int, parent: Int)] = [(window, 0, -1)]
@@ -100,22 +100,7 @@ public struct SystemAccessibility: AccessibilityReading {
         return text
     }
 
-    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
-            return nil
-        }
-        return value
-    }
-
     static func string(_ element: AXUIElement, _ name: String) -> String? {
-        attribute(element, name) as? String
-    }
-
-    static func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
-        guard let value = attribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID()
-        else { return nil }
-        // ADR 0006 D16
-        return unsafeDowncast(value, to: AXUIElement.self)
+        AccessibilityStart.attribute(element, name) as? String
     }
 }

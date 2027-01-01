@@ -149,15 +149,11 @@ package enum ModelHome {
         let manager = FileManager.default
         guard
             let shipped = try? manager.contentsOfDirectory(
-                atPath: bundledModels.path(percentEncoded: false)),
-            let settled = try? manager.contentsOfDirectory(
-                at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+                atPath: bundledModels.path(percentEncoded: false))
         else { return }
-        for entry in settled {
-            // ADR 0014 D32
-            guard !shipped.contains(where: { suffix(of: entry, for: $0) != nil }) else {
-                continue
-            }
+        // ADR 0014 D32
+        for entry in entries(beside: home)
+        where !shipped.contains(where: { suffix(of: entry, for: $0) != nil }) {
             try? manager.removeItem(at: entry)
             Log.parakeet.notice(
                 "removed the settled copy of \(entry.lastPathComponent, privacy: .public), a model this build no longer ships"
@@ -168,17 +164,17 @@ package enum ModelHome {
     // ADR 0014 D33
     // ADR 0014 D105
     private static func removeLeftovers(beside home: URL) {
-        let manager = FileManager.default
-        guard
-            let siblings = try? manager.contentsOfDirectory(
-                at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-        else { return }
-        for sibling in siblings {
-            guard let rest = suffix(of: sibling, for: home.lastPathComponent),
+        for entry in entries(beside: home) {
+            guard let rest = suffix(of: entry, for: home.lastPathComponent),
                 rest.hasPrefix(".partial") || rest == ".fingerprint"
             else { continue }
-            try? manager.removeItem(at: sibling)
+            try? FileManager.default.removeItem(at: entry)
         }
+    }
+
+    private static func entries(beside home: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
     }
 
     // ADR 0014 D106

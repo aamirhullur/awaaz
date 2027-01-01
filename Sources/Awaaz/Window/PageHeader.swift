@@ -7,7 +7,7 @@ struct PageHeader<Title: View, Actions: View>: View {
 
     init(
         subtitle: Text? = nil, @ViewBuilder title: () -> Title,
-        @ViewBuilder actions: () -> Actions
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) {
         self.subtitle = subtitle
         self.title = title()
@@ -17,22 +17,8 @@ struct PageHeader<Title: View, Actions: View>: View {
     var body: some View {
         // ADR 0011 D398
         TitleFirst(spacing: Brand.Spacing.lg) {
-            VStack(alignment: .leading, spacing: 0) {
-                title
-                    .font(Brand.PageHeader.title)
-                    .tracking(Brand.PageHeader.titleTracking)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle {
-                    subtitle
-                        .font(Brand.PageHeader.subtitle)
-                        .monospacedDigit()
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .padding(.top, Brand.PageHeader.subtitleGap)
-                        .accessibilityIdentifier("page.subtitle")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            PageTitle(title: title, subtitle: subtitle)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 actions
             }
@@ -41,12 +27,34 @@ struct PageHeader<Title: View, Actions: View>: View {
     }
 }
 
+struct PageTitle<Title: View>: View {
+    let title: Title
+    let subtitle: Text?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title
+                .font(Brand.PageHeader.title)
+                .tracking(Brand.PageHeader.titleTracking)
+                .foregroundStyle(Brand.Color.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                subtitle
+                    .font(Brand.PageHeader.subtitle)
+                    .monospacedDigit()
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .padding(.top, Brand.PageHeader.subtitleGap)
+                    .accessibilityIdentifier("page.subtitle")
+            }
+        }
+    }
+}
+
 // ADR 0011 D398
 struct TitleFirst: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
         let fit = measure(width: proposal.width, subviews)
         let width = proposal.width ?? fit.title.width + spacing + fit.actions.width
         return CGSize(width: width, height: max(fit.title.height, fit.actions.height))
@@ -55,7 +63,6 @@ struct TitleFirst: Layout {
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        guard subviews.count == 2 else { return }
         let fit = measure(width: bounds.width, subviews)
         let frames = Self.frames(in: bounds, title: fit.title, actions: fit.actions)
         subviews[0].place(at: frames.title.origin, anchor: .topLeading, proposal: fit.across)
@@ -92,32 +99,11 @@ struct TitleFirst: Layout {
     }
 }
 
-extension PageHeader where Actions == EmptyView {
-    init(subtitle: Text? = nil, @ViewBuilder title: () -> Title) {
-        self.init(subtitle: subtitle, title: title) { EmptyView() }
-    }
-}
-
 extension PageHeader where Title == Text {
     init(
         _ title: String, subtitle: Text? = nil,
-        @ViewBuilder actions: () -> Actions
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) {
         self.init(subtitle: subtitle, title: { Text(title) }, actions: actions)
     }
-}
-
-extension PageHeader where Title == Text, Actions == EmptyView {
-    init(_ title: String, subtitle: Text? = nil) {
-        self.init(subtitle: subtitle, title: { Text(title) }) { EmptyView() }
-    }
-}
-
-#Preview("Header with an action") {
-    PageHeader("Dictionary", subtitle: Text("7 words")) {
-        Button("Add a Word", systemImage: Brand.Symbol.add) {}
-    }
-    .padding(Brand.Window.pageMargin)
-    .frame(width: 700)
-    .background(Brand.Color.background)
 }

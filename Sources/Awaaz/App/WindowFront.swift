@@ -26,10 +26,7 @@ enum WindowFront {
         open(WindowID.main, with: openWindow)
     }
 
-    @discardableResult
-    static func openMain() -> Bool {
-        guard let openWindow else { return false }
-        open(WindowID.main, with: openWindow)
-        return true
+    static func openMain() {
+        if let openWindow { open(WindowID.main, with: openWindow) }
     }
 }

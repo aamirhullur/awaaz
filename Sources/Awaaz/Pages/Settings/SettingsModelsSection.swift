@@ -82,10 +82,7 @@ struct SettingsModelsSection: View {
         case .installed?:
             SuccessLabel("Installed")
         case .downloading?:
-            HStack(spacing: Brand.Spacing.xs) {
-                ProgressView().controlSize(.small)
-                Text("Downloading").foregroundStyle(Brand.Color.textSecondary)
-            }
+            WorkingLabel(title: "Downloading")
         case .unsupported?:
             Text("Not supported").foregroundStyle(Brand.Color.textTertiary).fixedSize()
         case .notInstalled?:

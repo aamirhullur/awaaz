@@ -14,11 +14,7 @@ struct DictionaryTabBar<Trailing: View>: View {
             trailing
                 .padding(.bottom, Brand.Spacing.xs)
         }
-        .background(alignment: .bottom) {
-            Rectangle()
-                .fill(Brand.Color.separator)
-                .frame(height: Brand.Panel.edgeWidth)
-        }
+        .underlineTabBar()
     }
 
     private func button(_ tab: DictionaryRows.Tab) -> some View {
@@ -29,26 +25,16 @@ struct DictionaryTabBar<Trailing: View>: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.xs) {
                 Text(tab.title)
-                    .font(isOn ? Brand.Font.settingsEmphasis : Brand.Font.settingsBody)
-                    .foregroundStyle(isOn ? Brand.Color.textPrimary : Brand.Color.textSecondary)
+                    .underlineTabTitle(isOn: isOn)
                 Text(count, format: .number)
                     .font(Brand.Font.monoMeta)
                     .foregroundStyle(Brand.Color.textTertiary)
             }
-            .lineLimit(1)
-            .padding(.bottom, Brand.Spacing.sm + Brand.Spacing.xxs)
-            .overlay(alignment: .bottom) {
-                if isOn {
-                    Capsule(style: .continuous)
-                        .fill(Brand.Color.textPrimary)
-                        .frame(height: Brand.Window.tabUnderlineHeight)
-                }
-            }
-            .contentShape(Rectangle())
+            .underlineTab(isOn: isOn)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(tab.title), \(count)")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier("dictionary.tab." + tab.accessibilityKey)
+        .accessibilityIdentifier("dictionary.tab." + tab.rawValue)
     }
 }

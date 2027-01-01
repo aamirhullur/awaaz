@@ -14,19 +14,4 @@ public struct WordRecord: Sendable, Equatable, Codable {
     public var appName: String?
     /// The take whose fix added a learned word.
     public var takeID: UUID?
-
-    /// Creates a record.
-    public init(
-        word: String, origin: ReplacementOrigin? = nil, heard: String? = nil,
-        createdAt: Date? = nil, appBundleID: String? = nil, appName: String? = nil,
-        takeID: UUID? = nil
-    ) {
-        self.word = word
-        self.origin = origin
-        self.heard = heard
-        self.createdAt = createdAt
-        self.appBundleID = appBundleID
-        self.appName = appName
-        self.takeID = takeID
-    }
 }

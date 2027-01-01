@@ -68,14 +68,16 @@ enum Quit {
 
     static func reply(to sender: NSApplication) -> NSApplication.TerminateReply {
         answer(AppDelegate.quit) { closed in
-            guard closed else { exitNow() }
+            guard closed else {
+                Logger.app.fault("store still busy after quit, exiting without exit handlers")
+                cutOff(0)
+            }
             sender.reply(toApplicationShouldTerminate: true)
         }
     }
 
-    static func exitNow() -> Never {
-        Logger.app.fault("store still busy after quit, exiting without exit handlers")
-        cutOff(0)
+    nonisolated struct JobFailure: Error {
+        let message: String?
     }
 
     // ADR 0012 D74
@@ -104,8 +106,20 @@ enum Quit {
         return Headless(quit: close, ending: ending)
     }
 
-    static func run(_ job: @escaping @MainActor (HeadlessStore) async -> Int32) {
-        let started = headless(job)
+    static func run(
+        _ what: String, _ job: @escaping @MainActor (HeadlessStore) async throws -> Void
+    ) {
+        let started = headless({ store in
+            do {
+                try await job(store)
+                return 0
+            } catch let failure as JobFailure {
+                if let message = failure.message { complain(message) }
+            } catch {
+                complain("\(what) failed: \(error)")
+            }
+            return 1
+        })
         AppDelegate.quit = started.quit
         Task {
             let ending = await started.ending.value
@@ -116,6 +130,10 @@ enum Quit {
             }
             end(ending.code)
         }
+    }
+
+    nonisolated static func complain(_ line: String) {
+        FileHandle.standardError.write(Data("\(line)\n".utf8))
     }
 
     nonisolated static func end(_ code: Int32) -> Never {

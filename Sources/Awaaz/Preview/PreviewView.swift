@@ -23,14 +23,7 @@ struct PreviewView: View {
                             dark: dark, increasedContrast: contrast == .increased),
                         lineWidth: Brand.Panel.edgeWidth)
             }
-            .shadow(
-                color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: dark)),
-                radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
-            )
-            .shadow(
-                color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
-                radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
-            )
+            .panelShadow(dark: dark)
             .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
             .animation(Brand.Motion.standAside, value: model.standsAside)
             .overlay(alignment: .topTrailing) {
@@ -186,44 +179,20 @@ struct CarryActions: View {
     var body: some View {
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             Text("Done")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Brand.Color.textPrimary)
-                .lineLimit(1)
             Text("esc")
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(hintColor)
                 .padding(.horizontal, 3)
-                .frame(minWidth: 15, minHeight: 15)
-                .overlay {
-                    RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
-                        .strokeBorder(Brand.Color.separator, lineWidth: 1)
-                }
+                .pillKeyCap(contrast)
                 .layoutProbe("done.esc")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .frame(height: 22)
-        .background(Brand.Color.surface, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
-        .layoutProbe("done")
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            model.carryDoneFrame = frame
-        }
+        .pillButton(probe: "done") { model.carryDoneFrame = $0 }
         .accessibilityElement()
         .accessibilityLabel("Done, keep it copied")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.carryDone?() }
         .accessibilityIdentifier("pill.carryDone")
         .fixedSize()
-    }
-
-    private var hintColor: Color {
-        contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
     }
 }
 
