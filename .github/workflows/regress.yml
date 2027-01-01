@@ -138,6 +138,8 @@ jobs:
           fail-on-cache-miss: true
       - name: Sound
         run: brew install blackhole-2ch switchaudio-osx
+      - name: Keep the app's quieter log lines
+        run: sudo log config --subsystem com.razah.awaaz.dev --mode level:info,persist:info
       - name: Use both apps
         env:
           PARTS: ${{ inputs.parts || 'walk,screens,speed,words' }}

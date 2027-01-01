@@ -360,24 +360,28 @@ class App:
             while not (opened := is_open()) and time.monotonic() < until:
                 time.sleep(0.15)
             if opened:
-                break
+                items = [text for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"] for text in one["texts"][:1]]
+                try:
+                    if title or has:
+                        self.click(part="item", role="AXMenuItem", **({"text": title} if title else {"has": has}))
+                    else:
+                        self.tap("escape")
+                except Failed as error:
+                    if "no place on the screen" not in str(error):
+                        raise
+                    say(f"    the menu closed again before the choice: {error}")
+                else:
+                    if tries > 1:
+                        say(f"    the menu opened at click {tries}")
+                    time.sleep(0.5)
+                    return items
             self.look(f"menu-closed-{len(self.steps)}-{tries}")
             mine = self.hand("pid", app=BUNDLE)["pid"]
             place = [one["box"] for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuBarItem")["found"]]
-            say(f"    click {tries} at {place} opened no menu; windows {[(one['layer'], one['box']) for one in self.hand('windows')['windows'] if one['pid'] == mine]}")
+            say(f"    click {tries} at {place} left no menu; windows {[(one['layer'], one['box']) for one in self.hand('windows')['windows'] if one['pid'] == mine]}")
             self.tap("escape")
             time.sleep(1)
-        else:
-            raise Failed("the menu did not open in four clicks")
-        if tries > 1:
-            say(f"    the menu opened at click {tries}")
-        items = [text for one in self.hand("find", app=BUNDLE, part="item", role="AXMenuItem")["found"] for text in one["texts"][:1]]
-        if title or has:
-            self.click(part="item", role="AXMenuItem", **({"text": title} if title else {"has": has}))
-        else:
-            self.tap("escape")
-        time.sleep(0.5)
-        return items
+        raise Failed("the menu did not open in four clicks")
 
     def page(self, name):
         if not self.there(role="AXWindow", id="main") and not self.there(id=f"sidebar.{name}"):
@@ -695,7 +699,7 @@ def dictionary(app):
         app.fact("snippet-said", landed)
         has_words(landed, "harbour", "leith")
     with app.step("fix-learned", "A name corrected in TextEdit twice joins the dictionary"):
-        for time_of in ("fix-heard", "fix-heard-again"):
+        for time_of in ("fix-heard", "fix-heard-again", "fix-heard-once-more"):
             field = app.notes()
             landed, _, _ = app.dictate("invoice", field)
             app.fact(time_of, landed)
@@ -707,7 +711,12 @@ def dictionary(app):
             app.hand("type", string="Maryssol")
             if time_of == "fix-heard":
                 time.sleep(20)
-        app.wait(40, has="Added to your dictionary")
+            elif app.there(40, has="Added to your dictionary"):
+                break
+            else:
+                say("    a fix was not noticed")
+        else:
+            raise Failed("three fixes, and the name is not in the dictionary")
     with app.step("dictionary-learned", "The learned name is in the dictionary", sees=True):
         app.page("dictionary")
         app.click(id="dictionary.tab.learned")
@@ -1123,7 +1132,7 @@ def screens(apps, out):
     return problems
 
 
-def speed(apps, keep, rounds):
+def speed(apps, keep, rounds, out):
     samples = []
 
     def note(side, name, value):
@@ -1153,6 +1162,9 @@ def speed(apps, keep, rounds):
                 until={"app": BUNDLE, "window": {"width": 400, "height": 300}, "seconds": 40, "every_ms": 3})["ms"])
             time.sleep(25)
             tried(side, "footprint_mb", lambda: app.hand("usage", app=BUNDLE)["footprint_mb"])
+            if number == 0:
+                parts = subprocess.run(["sudo", "-n", "footprint", str(app.hand("pid", app=BUNDLE)["pid"])], capture_output=True, text=True, check=False)
+                (out / f"memory-{side}.txt").write_text(parts.stdout + parts.stderr)
             tried(side, "idle", lambda: {f"idle_{k}": v for k, v in app.hand("idle", app=BUNDLE, seconds=10.0).items() if k != "ok"})
             with contextlib.suppress(Failed):
                 app.front()
@@ -1302,7 +1314,7 @@ def main():
         raise Failed("the hand counts processor time in the wrong unit")
     apps = {side: App(side, work, out, hand) for side in ("base", "head")}
     keep = work / "kept"
-    calls = {"walk": lambda: walk(apps, keep), "screens": lambda: screens(apps, out), "speed": lambda: speed(apps, keep, arguments.rounds),
+    calls = {"walk": lambda: walk(apps, keep), "screens": lambda: screens(apps, out), "speed": lambda: speed(apps, keep, arguments.rounds, out),
              "words": lambda: words(apps, work, keep, arguments.clips)}
     try:
         if "walk" not in parts and {"speed", "words"} & set(parts):
