@@ -95,6 +95,15 @@ def compare_trees(folder):
     return found
 
 
+def by_person(meeting):
+    """What each person of a meeting said, whatever the order in which two who spoke at once are written."""
+    words = {}
+    pieces = re.split(r"(You|Speaker \d+), (?:\d+:)?\d+:\d\d, ", meeting)
+    for person, text in zip(pieces[1::2], pieces[2::2]):
+        words[person] = f"{words.get(person, '')} {text}".strip()
+    return words
+
+
 def compare_facts(base, head):
     """What the takes typed, and what the menu said. The words are heard live, so a comma may come and go; a word may not."""
     found = []
@@ -104,8 +113,11 @@ def compare_facts(base, head):
             continue
         one, two = base[name], head[name]
         if name == "meeting":
-            if errors(one, two) > 0.15 * max(len(spoken(one)), 1):
-                found.append(finding("different", "walk", name, f"The meeting reads \"{two}\", before \"{one}\""))
+            before, after = by_person(one), by_person(two)
+            for person in before.keys() | after.keys():
+                was, now = before.get(person, ""), after.get(person, "")
+                if errors(was, now) > max(3, 0.1 * len(spoken(was))):
+                    found.append(finding("different", "walk", name, f"{person} said \"{now}\", before \"{was}\""))
         elif isinstance(one, str) and spoken(one) != spoken(two):
             found.append(finding("different", "walk", name, f"It wrote \"{two}\", before \"{one}\""))
         elif isinstance(one, (int, float)) and name.endswith(("_ms", "_s")):
@@ -190,7 +202,7 @@ def floor_of(name):
 
 
 def weigh(name, base, head):
-    """slower or faster when nearly every pair says so, the worst of each side left out; unsure when the numbers are far apart and still overlap."""
+    """slower or faster when nearly every pair says so, the worst quarter of each side left out; unsure when the numbers are far apart and still overlap."""
     floor = floor_of(name)
 
     def clear(base, head):
@@ -199,7 +211,7 @@ def weigh(name, base, head):
         is_far = abs(new - old) > max(floor, old / 6)
         return "slower" if is_far and above >= 0.94 else "faster" if is_far and above <= 0.06 else None
 
-    calm, after = (sorted(values)[:-1] if len(values) >= 4 else values for values in (base, head))
+    calm, after = (sorted(values)[:len(values) - len(values) // 4] for values in (base, head))
     if verdict := clear(base, head) or clear(calm, after):
         return verdict
     old, new = statistics.median(calm), statistics.median(head)
@@ -491,6 +503,11 @@ def self_test():
     assert kinds(compare_facts({"n": 12, "ready_s": 8, "t_ms": 900, "l": ["at 3:41 PM"]}, {"n": 3, "ready_s": 11, "t_ms": 60000, "l": ["at 12:02 AM"]})) == [("different", "n"), ("different", "t_ms")]
     aborts = [{"side": side, "file": side, "exception": "SIGABRT", "at": [at], "top": []} for side, at in (("base", "quit"), ("head", "quit"), ("head", "quit"), ("head", "save"))]
     assert [one["kind"] for one in compare_crashes(aborts)] == ["already", "broken", "broken"]
+    talk = "You, 0:03, We looked at the cabin You, 0:09, and the garden Speaker 1, 0:03, We looked at the cabin and the garden"
+    swapped = "Speaker 1, 0:03, We looked at the cabin Speaker 1, 0:09, and the garden. You, 1:00:03, We looked at the cabin and the garden"
+    assert compare_facts({"meeting": talk}, {"meeting": swapped}) == []
+    assert kinds(compare_facts({"meeting": talk}, {"meeting": talk.replace("Speaker 1", "Speaker 2")})) == [("different", "meeting")] * 2
+    assert weigh("press_to_pill_ms", [184, 186, 187, 193, 194, 195, 515, 542], [342, 360, 453, 480, 599, 610, 650, 706]) == "slower"
     assert compare_facts({"a": "Move it, please."}, {"a": "Move it please"}) == []
     assert kinds(compare_facts({"a": "Move it", "menu": ["x"]}, {"a": "Move that", "menu": []})) == [("different", "a"), ("different", "menu")]
     with tempfile.TemporaryDirectory() as place:

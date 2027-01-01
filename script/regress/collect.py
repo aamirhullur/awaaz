@@ -167,7 +167,7 @@ FAULTS = {
     "words": ("Sources/AwaazWriting/SpokenCleanup.swift", '["um", "uh", "er",', '["um", "er",'),
     "feel": ("Sources/Awaaz/Preview/PreviewPanel.swift", "    private func present() {\n",
              "    private func present() {\n        Thread.sleep(forTimeInterval: 0.15)\n"),
-    "hearing": ("Sources/AwaazParakeet/FluidAudio/Tokenizer.swift", "for id in ids {", "for id in ids.dropLast(ids.count > 60 ? 12 : 0) {"),
+    "hearing": ("Sources/AwaazParakeet/FluidAudio/WholeUnifiedEngine.swift", "from: merged,", "from: Array(merged.dropLast(merged.count > 60 ? 12 : 0)),"),
 }
 
 
