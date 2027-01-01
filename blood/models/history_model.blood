@@ -1,0 +1,886 @@
+namespace awaaz.models
+
+/// Where the list should scroll.
+@derive(Eq, Show)
+pub enum HistoryScrollRequest {
+    Day(i64)
+    Take(std.Uuid)
+}
+
+/// How pasting a take again ended.
+@derive(Eq, Show)
+pub enum PasteAgainOutcome {
+    Pasted
+    Copied { focus_returned: bool }
+    Refused
+    Failed(str)
+}
+
+// ADR 0011 D296
+pub fn PasteAgainOutcome.caption(o: PasteAgainOutcome) -> Option<str> {
+    match o {
+        .Pasted => .None
+        .Copied { .. } => .Some("Copied, paste with Cmd-V")
+        .Refused => .Some("Not pasted. The focused field is a password field.")
+        .Failed(message) => .Some(message.clone())
+    }
+}
+
+/// What the preview shows of it.
+pub fn PasteAgainOutcome.pill(o: PasteAgainOutcome) -> Option<PreviewPhase> {
+    match o {
+        .Pasted => .Some(.Inserted)
+        .Copied { focus_returned } => if focus_returned { .Some(.ClipboardFallback) } else { .None }
+        .Refused => .Some(.Error(PreviewPhase.PASSWORD_FIELD_CAPTION))
+        .Failed(_) => .None
+    }
+}
+
+/// What a row says of its last paste, until `until_ms`.
+@derive(Eq, Show)
+pub struct PasteAgainNote {
+    pub take: std.Uuid
+    pub caption: str
+    pub until_ms: i64
+}
+
+/// A deleted take with all an undo puts back.
+pub struct RemovedTake {
+    pub take: awaaz.store.TakeToSave
+    pub outcomes: Vec<awaaz.store.FixOutcome>
+    pub pending_fixes: Vec<awaaz.core.PendingFix>
+}
+
+// ADR 0011 D144
+/// A search of the takes older than the list. The app runs it with `HistorySearch.run`, off the main thread, and answers the model with `searched`.
+@derive(Eq, Show)
+pub struct HistorySearch {
+    pub ticket: u64
+    pub query: str
+    pub limit: u64
+    pub before_ms: i64
+    /// When the page stops waiting with the last answer on it.
+    pub slow_at_ms: i64
+}
+
+/// What a search found: up to one take more than its limit, which says there are more.
+pub struct HistorySearch.Found {
+    pub takes: Vec<awaaz.store.TakeRecord>
+    pub outcomes: Vec<awaaz.store.FixOutcome>
+}
+
+/// Runs the search; `.None` once `goes_on` says no.
+pub fn HistorySearch.run(s: HistorySearch, store: awaaz.store.TakeStore, goes_on: || -> bool from { goes_on }) -> Option<HistorySearch.Found>
+    needs { awaaz.db.Db, std.sys.Clock } fails { awaaz.store.TakeStoreError }
+{
+    let .Some(takes) = store.search(s.query, s.limit.to_i64() + 1, s.before_ms, goes_on)? else { return .None }
+    let ids: Vec<std.Uuid> = []
+    for i in 0..std.num.min(takes.len(), s.limit) { ids.push(takes[i].id) }
+    let outcomes = store.fix_outcomes(ids)?
+    .Some(HistorySearch.Found { takes, outcomes })
+}
+
+priv struct EveryMatch { query: str, found: Vec<HistoryRow> }
+
+// ADR 0011 D140
+/// The Takes page: the takes listed by day, the search, the selection and what was undone. Every function that reads takes the store and the time.
+pub struct HistoryModel {
+    pub calendar: Calendar
+    /// The newest takes, then in `found` the older ones the search found; a place in the list counts through both.
+    pub rows: Vec<HistoryRow>
+    pub found: Vec<HistoryRow>
+    // ADR 0011 D141
+    /// The places of the takes the filter and the search leave.
+    pub filtered: Vec<u64>
+    // ADR 0011 D142
+    pub sections: Vec<HistorySection>
+    pub has_older: bool
+    pub found_has_older: bool
+    pub search: Option<HistorySearch>
+    pub search_is_slow: bool
+    pub today_stats: Option<awaaz.store.TakeStats>
+    pub week_stats: Option<awaaz.store.TakeStats>
+    pub outcomes: Map<std.Uuid, Vec<awaaz.store.FixOutcome>>
+    pub error: Option<str>
+    pub is_exporting_all: bool
+    // ADR 0007 D108
+    /// Delete All is taking the audio away; the app runs `TakeStore.remove_deleted_audio` and answers with `audio_removed`.
+    pub is_deleting_all: bool
+    pub has_stored_history: bool
+    pub today_ms: i64
+    pub shown_day_ms: i64
+    pub day_direction: HistoryDayDirection
+    pub filter: HistoryFilter
+    pub query: str
+    pub selection: Set<std.Uuid>
+    pub scroll_request: Option<HistoryScrollRequest>
+    pub text_focus_request: Option<std.Uuid>
+    pub paste_again_note: Option<PasteAgainNote>
+    pub pasting_again: Option<std.Uuid>
+    // ADR 0011 D143
+    /// The oldest time the person asked to see, so a reload reads as deep.
+    priv depth_ms: Option<i64>
+    // ADR 0011 D143
+    /// The day of the last whole read, which a take saved the same day adds to.
+    priv whole_read_day_ms: Option<i64>
+    // ADR 0011 D144
+    /// The search the list answers, which stays the last one until the next is answered.
+    priv listed_query: str
+    priv every_match: Option<EveryMatch>
+    priv found_limit: u64
+    priv end_reached: Option<std.Uuid>
+    priv tickets: u64
+}
+
+pub const HistoryModel.LIMIT: u64 = 200
+
+pub fn HistoryModel.new(move calendar: Calendar, now_ms: i64) -> HistoryModel {
+    let today_ms = calendar.start_of_day(now_ms)
+    HistoryModel {
+        calendar, rows: [], found: [], filtered: [], sections: [], has_older: false, found_has_older: false, search: .None, search_is_slow: false
+        today_stats: .None, week_stats: .None, outcomes: Map.new(), error: .None, is_exporting_all: false, is_deleting_all: false
+        has_stored_history: false, today_ms, shown_day_ms: today_ms, day_direction: .Next, filter: .All, query: "", selection: Set.new()
+        scroll_request: .None, text_focus_request: .None, paste_again_note: .None, pasting_again: .None, depth_ms: .None
+        whole_read_day_ms: .None, listed_query: "", every_match: .None, found_limit: HistoryModel.LIMIT, end_reached: .None, tickets: 0
+    }
+}
+
+/// How many takes the list has, those the search found included.
+pub fn HistoryModel.count(m: HistoryModel) -> u64 { m.rows.len() + m.found.len() }
+
+/// The take at a place in the list.
+pub fn HistoryModel.at(m: HistoryModel, place: u64) -> view HistoryRow from { m } {
+    if place < m.rows.len() { m.rows[place] } else { m.found[place - m.rows.len()] }
+}
+
+pub fn HistoryModel.place_of(m: HistoryModel, id: std.Uuid) -> Option<u64> {
+    for i in 0..m.count() { if m.at(i).id == id { return .Some(i) } }
+    .None
+}
+
+pub fn HistoryModel.reload(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.db.Db, awaaz.store.StoreHost } {
+    m.reload_restoring(store, [], now_ms)
+}
+
+priv fn HistoryModel.reload_restoring(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, restored: [std.Uuid], now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else {
+        m.has_stored_history = false
+        m.has_older = false
+        m.find(now_ms)
+        m.set_rows([])
+        m.outcomes.clear()
+        m.today_stats = .None
+        m.week_stats = .None
+        return
+    }
+    m.whole_read_day_ms = .None
+    let read = try { m.read_whole(open, restored, now_ms)? }
+    if read is .Err(e) { m.failed("History could not be read", e) }
+}
+
+priv fn HistoryModel.read_whole(mut m: HistoryModel, store: awaaz.store.TakeStore, restored: [std.Uuid], now_ms: i64)
+    needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError }
+{
+    m.has_stored_history = store.has_history()?
+    m.today_ms = m.calendar.start_of_day(now_ms)
+    let records = store.takes_since(std.num.min(m.depth_ms ?? m.today_ms, m.today_ms))?
+    if records.len() < HistoryModel.LIMIT { records = store.takes(HistoryModel.LIMIT.to_i64(), .None)? }
+    let oldest_ms: Option<i64> = if records.is_empty() { .None } else { .Some(records[records.len() - 1].started_at_ms) }
+    m.has_older = if oldest_ms is .Some(oldest) { !store.takes(1, .Some(oldest))?.is_empty() } else { false }
+    let found: Vec<HistoryRow> = []
+    // ADR 0011 D144
+    if m.is_searching() && m.has_older && oldest_ms is .Some(oldest) {
+        let ids = m.ids()
+        for id in restored { ids.push(id) }
+        found = rows_of(store.takes_among(ids, m.listed_query, oldest)?)
+    }
+    m.found = found
+    m.set_rows(rows_of(move records))
+    m.find(now_ms)
+    m.read_stats(store, now_ms)?
+    m.outcomes = grouped_outcomes(store.fix_outcomes(m.ids())?)
+    m.error = .None
+    m.drop_gone_from_selection()
+    m.whole_read_day_ms = .Some(m.today_ms)
+}
+
+priv fn rows_of(move records: Vec<awaaz.store.TakeRecord>) -> Vec<HistoryRow> {
+    let rows: Vec<HistoryRow> = Vec.with_capacity(records.len())
+    for record in move records { rows.push(HistoryRow.new(move record)) }
+    rows
+}
+
+priv fn grouped_outcomes(move outcomes: Vec<awaaz.store.FixOutcome>) -> Map<std.Uuid, Vec<awaaz.store.FixOutcome>> {
+    let by_take: Map<std.Uuid, Vec<awaaz.store.FixOutcome>> = Map.new()
+    for outcome in move outcomes {
+        let id = outcome.take_id
+        let group = by_take.remove(id) ?? []
+        group.push(move outcome)
+        by_take.insert(id, group)
+    }
+    by_take
+}
+
+priv fn HistoryModel.ids(m: HistoryModel) -> Vec<std.Uuid> {
+    let ids: Vec<std.Uuid> = Vec.with_capacity(m.count())
+    for row in m.rows { ids.push(row.id) }
+    for row in m.found { ids.push(row.id) }
+    ids
+}
+
+priv fn HistoryModel.set_rows(mut m: HistoryModel, move rows: Vec<HistoryRow>) {
+    m.rows = rows
+    m.every_match = .None
+    m.derive()
+}
+
+priv fn HistoryModel.drop_gone_from_selection(mut m: HistoryModel) {
+    if m.selection.is_empty() { return }
+    let kept: Set<std.Uuid> = Set.new()
+    for i in 0..m.count() {
+        let id = m.at(i).id
+        if m.selection.contains(id) { kept.insert(id) }
+    }
+    m.set_selection(move kept)
+}
+
+// ADR 0011 D143
+/// Takes in a take just stored, reading only what is as new when the rest still stands.
+pub fn HistoryModel.reload_after_take(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, now_ms: i64) needs { awaaz.store.StoreHost } {
+    if store is .Some(open) {
+        let read = try { m.read_newest(open, id, now_ms)? }
+        if read is .Ok(true) { return }
+    }
+    m.reload(store, now_ms)
+}
+
+priv fn HistoryModel.read_newest(mut m: HistoryModel, store: awaaz.store.TakeStore, id: std.Uuid, now_ms: i64) -> bool
+    needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError }
+{
+    if m.is_searching() || m.rows.len() <= HistoryModel.LIMIT { return false }
+    if m.whole_read_day_ms != .Some(m.calendar.start_of_day(now_ms)) { return false }
+    let newest = m.rows[0].started_at_ms
+    let oldest = m.rows[m.rows.len() - 1].started_at_ms
+    let records = store.takes_since(newest)?
+    let known: u64 = 0
+    while known < m.rows.len() && m.rows[known].started_at_ms >= newest { known += 1 }
+    if !records.any({ r => r.id == id }) { return false }
+    if store.count_takes_since(oldest)? != (m.rows.len() - known + records.len()).to_i64() { return false }
+    let ids = records.map { r => r.id }
+    let fixes = grouped_outcomes(store.fix_outcomes(ids)?)
+    m.has_older = !store.takes(1, .Some(oldest))?.is_empty()
+    m.read_stats(store, now_ms)?
+    let rows = rows_of(move records)
+    let old: Vec<HistoryRow> = std.mem.take(mut m.rows)
+    let place: u64 = 0
+    for row in move old {
+        if place >= known { rows.push(move row) }
+        place += 1
+    }
+    m.set_rows(move rows)
+    for id in ids {
+        match fixes.remove(id) {
+            .Some(group) => { m.outcomes.insert(id, group) }
+            .None => { m.outcomes.remove(id) }
+        }
+    }
+    m.has_stored_history = true
+    m.error = .None
+    m.drop_gone_from_selection()
+    true
+}
+
+/// The clock passed midnight.
+pub fn HistoryModel.day_changed(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    m.today_ms = m.calendar.start_of_day(now_ms)
+    m.derive()
+    if store is .Some(open) {
+        let read = try { m.read_stats(open, now_ms)? }
+        if read is .Err(e) { m.failed("History could not be read", e) }
+    }
+}
+
+priv fn HistoryModel.read_stats(mut m: HistoryModel, store: awaaz.store.TakeStore, now_ms: i64)
+    needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError }
+{
+    let day = m.calendar.day(now_ms)
+    let today = store.stats(day.lo_ms, day.hi_ms, { ms => m.calendar.hour(ms) })?
+    let span = m.calendar.week(now_ms)
+    let week = store.stats(span.lo_ms, span.hi_ms, { ms => m.calendar.hour(ms) })?
+    m.today_stats = .Some(today)
+    m.week_stats = .Some(week)
+}
+
+/// The end of the list came into view: read more.
+pub fn HistoryModel.load_older(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    if !awaaz.core.is_blank(m.query) {
+        if !m.found_has_older {
+            m.end_reached = m.last_listed()
+            return
+        }
+        m.found_limit += HistoryModel.LIMIT
+        m.found_has_older = false
+        m.find(now_ms)
+        return
+    }
+    if !m.has_older || m.rows.is_empty() { return }
+    let .Some(open) = store else { return }
+    let oldest = m.rows[m.rows.len() - 1].started_at_ms
+    match try open.takes(HistoryModel.LIMIT.to_i64(), .Some(oldest)) {
+        .Ok(older) => {
+            if older.is_empty() { return }
+            m.depth_ms = .Some(older[older.len() - 1].started_at_ms)
+            m.reload(store, now_ms)
+        }
+        .Err(e) => m.failed("History could not be read", e)
+    }
+}
+
+priv fn HistoryModel.last_listed(m: HistoryModel) -> Option<std.Uuid> {
+    if m.filtered.is_empty() { .None } else { .Some(m.at(m.filtered[m.filtered.len() - 1]).id) }
+}
+
+pub fn HistoryModel.has_takes(m: HistoryModel) -> bool { !m.rows.is_empty() }
+
+/// The places of the shown day's takes, the earliest first, whatever the filter.
+pub fn HistoryModel.shown_rows(m: HistoryModel) -> Vec<u64> {
+    let day = m.calendar.day(m.shown_day_ms)
+    let places: Vec<u64> = []
+    let i = m.rows.len()
+    while i > 0 {
+        i -= 1
+        if day.contains(m.rows[i].started_at_ms) { places.push(i) }
+    }
+    places
+}
+
+pub fn HistoryModel.stats(m: HistoryModel) -> HistoryDayStats {
+    let stats = HistoryDayStats {}
+    let day = m.calendar.day(m.shown_day_ms)
+    for row in m.rows { if day.contains(row.started_at_ms) { stats.add(row) } }
+    stats
+}
+
+// ADR 0011 D145
+/// The filter menu's choices for the shown day: all, each app from the most takes down, and those that did not land.
+pub fn HistoryModel.chips(m: HistoryModel) -> Vec<HistoryChip> {
+    let day = m.calendar.day(m.shown_day_ms)
+    let apps: Vec<HistoryChip> = []
+    let total: u64 = 0
+    let missed: u64 = 0
+    for row in m.rows {
+        if !day.contains(row.started_at_ms) { continue }
+        total += 1
+        if row.did_not_land { missed += 1 }
+        let at: u64 = 0
+        while at < apps.len() && !apps[at].filter.admits(row) { at += 1 }
+        if at < apps.len() { apps[at].count += 1 } else { apps.push(HistoryChip { filter: .App(row.app_label().to_owned()), count: 1 }) }
+    }
+    apps.sort_by { a, b => if a.count != b.count { b.count.cmp(a.count) } else { a.title().cmp(b.title()) } }
+    let chips: Vec<HistoryChip> = [HistoryChip { filter: .All, count: total }]
+    let is_listed = !(m.filter is .App(_)) || apps.any({ one => one.filter == m.filter })
+    chips.append_move(move apps)
+    if !is_listed { chips.push(HistoryChip { filter: m.filter.clone(), count: 0 }) }
+    if missed > 0 || m.filter is .Missed { chips.push(HistoryChip { filter: .Missed, count: missed }) }
+    chips
+}
+
+// ADR 0011 D146
+pub fn HistoryModel.missed_today_count(m: HistoryModel) -> i64 { if m.today_stats is .Some(stats) { stats.not_landed } else { 0 } }
+
+pub fn HistoryModel.shown_day_title(m: HistoryModel) -> str {
+    let date = m.calendar.long_day(m.shown_day_ms)
+    let back = m.calendar.day_number(m.today_ms) - m.calendar.day_number(m.shown_day_ms)
+    if back == 0 { "Today, $date" } else if back == 1 { "Yesterday, $date" } else { date }
+}
+
+pub fn HistoryModel.can_show_next_day(m: HistoryModel) -> bool { m.shown_day_ms < m.today_ms }
+
+pub fn HistoryModel.show_day_by(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, days: i64, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let day = m.calendar.add_days(m.shown_day_ms, days)
+    m.show(store, std.num.min(day, m.calendar.start_of_day(now_ms)), now_ms)
+}
+
+// ADR 0011 D147
+/// Shows the day of `day_ms` and scrolls to it, reading as far back as it is.
+pub fn HistoryModel.show(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, day_ms: i64, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let midnight = m.calendar.start_of_day(day_ms)
+    if HistoryDayDirection.of(m.shown_day_ms, midnight) is .Some(direction) { m.day_direction = direction }
+    if m.has_older && !m.rows.is_empty() && midnight < m.rows[m.rows.len() - 1].started_at_ms {
+        m.depth_ms = .Some(midnight)
+        m.reload(store, now_ms)
+    }
+    m.settle_on(midnight)
+    m.scroll_request = .Some(.Day(midnight))
+}
+
+/// Shows the day of `day_ms`, which the list has scrolled to on its own.
+pub fn HistoryModel.follow(mut m: HistoryModel, day_ms: i64) {
+    let midnight = m.calendar.start_of_day(day_ms)
+    if midnight == m.shown_day_ms { return }
+    if HistoryDayDirection.of(m.shown_day_ms, midnight) is .Some(direction) { m.day_direction = direction }
+    m.settle_on(midnight)
+}
+
+priv fn HistoryModel.settle_on(mut m: HistoryModel, midnight: i64) {
+    m.shown_day_ms = midnight
+    if !(m.filter is .All) {
+        let day = m.calendar.day(midnight)
+        let admits = m.rows.any({ row => day.contains(row.started_at_ms) && m.filter.admits(row) })
+        if !admits { m.filter = .All }
+    }
+    m.derive()
+}
+
+pub fn HistoryModel.nearest_day_with_takes(m: HistoryModel) -> Option<i64> {
+    let nearest: Option<i64> = .None
+    for row in m.rows {
+        let day = m.calendar.start_of_day(row.started_at_ms)
+        if nearest is .Some(best) && (best - m.shown_day_ms).abs() <= (day - m.shown_day_ms).abs() { continue }
+        nearest = .Some(day)
+    }
+    nearest
+}
+
+/// Whether the list answers a search.
+pub fn HistoryModel.is_searching(m: HistoryModel) -> bool { !m.listed_query.is_empty() }
+
+pub fn HistoryModel.set_filter(mut m: HistoryModel, move filter: HistoryFilter) {
+    m.filter = filter
+    m.derive()
+}
+
+pub fn HistoryModel.set_query(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, query: str, now_ms: i64) needs { awaaz.store.StoreHost } {
+    if query == m.query { return }
+    m.query = query.clone()
+    m.found_limit = HistoryModel.LIMIT
+    m.found_has_older = false
+    m.end_reached = .None
+    m.find_in(store is .Some(_), now_ms)
+    // ADR 0011 D151
+    if m.is_searching() || !m.has_older || m.rows.is_empty() { return }
+    if m.shown_day_ms < m.calendar.start_of_day(m.rows[m.rows.len() - 1].started_at_ms) {
+        m.show(store, m.rows[0].started_at_ms, now_ms)
+    }
+}
+
+/// The one take selected.
+pub fn HistoryModel.selected(m: HistoryModel) -> Option<u64> {
+    if m.selection.len() != 1 { return .None }
+    for i in 0..m.count() { if m.selection.contains(m.at(i).id) { return .Some(i) } }
+    .None
+}
+
+/// Selects `ids`; the shown day follows a take selected alone.
+pub fn HistoryModel.set_selection(mut m: HistoryModel, move ids: Set<std.Uuid>) {
+    let is_same = ids.len() == m.selection.len()
+    for id in ids.items_view() { is_same = is_same && m.selection.contains(id) }
+    m.selection = ids
+    if is_same { return }
+    if m.selected() is .Some(place) { m.follow(m.at(place).started_at_ms) }
+}
+
+pub fn HistoryModel.select(mut m: HistoryModel, id: std.Uuid, scroll: bool) {
+    let one: Set<std.Uuid> = Set.new()
+    one.insert(id)
+    m.set_selection(move one)
+    if scroll { m.scroll_request = .Some(.Take(id)) }
+}
+
+/// Clears the search and the filter, shows the take and puts the cursor in its text.
+pub fn HistoryModel.focus_text(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, now_ms: i64) needs { awaaz.store.StoreHost } {
+    m.set_query(store, "", now_ms)
+    m.set_filter(.All)
+    m.select(id, true)
+    m.text_focus_request = .Some(id)
+}
+
+pub fn HistoryModel.show_newest(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    if m.selection.is_empty() && !m.rows.is_empty() { m.show(store, m.rows[0].started_at_ms, now_ms) }
+}
+
+pub fn HistoryModel.taught_a_word(m: HistoryModel, id: std.Uuid) -> bool { teaches(m.outcomes, id) }
+
+pub fn teaches(outcomes: Map<std.Uuid, Vec<awaaz.store.FixOutcome>>, id: std.Uuid) -> bool {
+    let .Some(fixes) = outcomes.get_view(id) else { return false }
+    for fix in fixes { if fix.kind is .Learned | .AddedWord { return true } }
+    false
+}
+
+/// The places of the selected takes, the oldest first.
+pub fn HistoryModel.selected_rows(m: HistoryModel) -> Vec<u64> {
+    let places: Vec<u64> = []
+    let i = m.count()
+    while i > 0 {
+        i -= 1
+        if m.selection.contains(m.at(i).id) { places.push(i) }
+    }
+    places
+}
+
+// ADR 0011 D148
+/// Whether the quiet between takes shows: only when none of a day's takes are left out.
+pub fn HistoryModel.shows_quiet(m: HistoryModel) -> bool { m.filter is .All && !m.is_searching() }
+
+/// Deletes the takes and gives back what an undo needs of those that went.
+pub fn HistoryModel.delete(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, ids: [std.Uuid], now_ms: i64) -> Vec<RemovedTake> needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return [] }
+    let removed: Vec<RemovedTake> = []
+    let failure: Option<awaaz.store.TakeStoreError> = .None
+    let done = try { m.remove(open, ids, mut removed, mut failure)? }
+    if done is .Err(e) {
+        failure = .Some(e.clone())
+        removed.clear()
+    }
+    let left = m.selection.clone()
+    for id in ids { left.remove(id) }
+    m.set_selection(move left)
+    m.reload(store, now_ms)
+    if failure is .Some(e) { m.failed("A take could not be deleted", e) }
+    removed
+}
+
+priv fn HistoryModel.remove(m: HistoryModel, store: awaaz.store.TakeStore, ids: [std.Uuid], mut removed: Vec<RemovedTake>, mut failure: Option<awaaz.store.TakeStoreError>)
+    needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError }
+{
+    // ADR 0011 D149
+    let outcomes = grouped_outcomes(store.fix_outcomes(ids)?)
+    let pending: Map<std.Uuid, Vec<awaaz.core.PendingFix>> = Map.new()
+    for fix in store.pending_fixes_of(ids)? {
+        let group = pending.remove(fix.take_id) ?? []
+        group.push(fix.clone())
+        pending.insert(fix.take_id, group)
+    }
+    // ADR 0007 D125
+    let oldest_first: Vec<std.Uuid> = Vec.with_capacity(ids.len())
+    let wanted: Set<std.Uuid> = Set.new()
+    for id in ids { wanted.insert(id) }
+    let place = m.count()
+    while place > 0 {
+        place -= 1
+        let id = m.at(place).id
+        if wanted.remove(id) { oldest_first.push(id) }
+    }
+    for id in ids { if wanted.remove(id) { oldest_first.push(id) } }
+    let gone: Vec<std.Uuid> = []
+    for record in store.stored_takes(oldest_first)? {
+        match try store.audio_of(record) {
+            .Ok(audio) => {
+                let id = record.id
+                gone.push(id)
+                removed.push(RemovedTake {
+                    take: awaaz.store.TakeToSave { record: record.clone(), audio }
+                    outcomes: outcomes.remove(id) ?? []
+                    pending_fixes: pending.remove(id) ?? []
+                })
+            }
+            .Err(e) => if failure is .None { failure = .Some(e.clone()) }
+        }
+    }
+    let left = store.delete_all_of(gone)?
+    if failure is .None { failure = left }
+}
+
+/// Puts deleted takes back and selects them.
+pub fn HistoryModel.restore(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, move removed: Vec<RemovedTake>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return }
+    let ids: Vec<std.Uuid> = removed.map { one => one.take.record.id }
+    let done = try { put_back(open, move removed)? }
+    m.reload_restoring(store, ids, now_ms)
+    if done is .Err(e) { m.failed("A take could not be restored", e) }
+    let chosen: Set<std.Uuid> = Set.new()
+    for id in ids { chosen.insert(id) }
+    m.set_selection(move chosen)
+}
+
+priv fn put_back(store: awaaz.store.TakeStore, move removed: Vec<RemovedTake>) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    // ADR 0009 D44
+    let learned_at: Map<str, i64> = Map.new()
+    if removed.any({ one => !one.pending_fixes.is_empty() }) {
+        for rule in store.replacement_records()? {
+            if rule.origin != .Learned { continue }
+            let key = awaaz.core.Replacement.key(rule.replacement.spoken)
+            let at = rule.created_at_ms ?? std.i64.MIN
+            let latest = std.num.max(at, learned_at.get(key) ?? std.i64.MIN)
+            learned_at.insert(key, latest)
+        }
+    }
+    let takes: Vec<awaaz.store.TakeToSave> = Vec.with_capacity(removed.len())
+    let outcomes: Vec<awaaz.store.FixOutcome> = []
+    let pending: Vec<awaaz.core.PendingFix> = []
+    for one in move removed {
+        let RemovedTake { take, outcomes: fixes, pending_fixes } = move one
+        take.record.audio_path = .None
+        takes.push(take)
+        outcomes.append_move(fixes)
+        for fix in move pending_fixes {
+            let is_spent = fix.at_ms < (learned_at.get(fix.heard) ?? std.i64.MIN)
+            if !is_spent { pending.push(fix) }
+        }
+    }
+    let together = try { store.restore(takes, outcomes, pending)? }
+    if together is .Ok(_) { return }
+    // ADR 0007 D125
+    for i in 0..takes.len() {
+        let id = takes[i].record.id
+        let own: Vec<awaaz.store.FixOutcome> = []
+        for fix in outcomes { if fix.take_id == id { own.push(fix.clone()) } }
+        let own_pending: Vec<awaaz.core.PendingFix> = []
+        for fix in pending { if fix.take_id == id { own_pending.push(fix.clone()) } }
+        store.restore(takes[i..i + 1], own, own_pending)?
+    }
+}
+
+/// Deletes every take and meeting, and leaves the audio to the app: see `is_deleting_all`.
+pub fn HistoryModel.delete_all(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, key: awaaz.store.DataKey, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return }
+    if m.is_exporting_all || m.is_deleting_all { return }
+    // ADR 0007 D108
+    let done = try { m.empty(open, key, now_ms)? }
+    if done is .Err(e) {
+        m.reload(store, now_ms)
+        m.failed("Not all history could be deleted", e)
+    }
+    m.is_deleting_all = true
+}
+
+priv fn HistoryModel.empty(mut m: HistoryModel, store: awaaz.store.TakeStore, key: awaaz.store.DataKey, now_ms: i64)
+    needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError }
+{
+    store.delete_history(key)?
+    m.has_stored_history = false
+    m.depth_ms = .None
+    m.has_older = false
+    m.find(now_ms)
+    m.set_rows([])
+    m.outcomes.clear()
+    m.selection.clear()
+    m.read_stats(store, now_ms)?
+    m.error = .None
+}
+
+// ADR 0007 D108
+/// The deleted takes' audio is gone, or would not go.
+pub fn HistoryModel.audio_removed(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, result: Result<(), awaaz.store.TakeStoreError>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return }
+    let failure: Option<awaaz.store.TakeStoreError> = .None
+    if result is .Err(e) { failure = .Some(e.clone()) } else {
+        match try open.has_history() {
+            .Ok(has) => { m.has_stored_history = has }
+            .Err(e) => { failure = .Some(e.clone()) }
+        }
+    }
+    if failure is .Some(e) {
+        m.reload(store, now_ms)
+        m.failed("Not all history could be deleted", e)
+    }
+    m.is_deleting_all = false
+}
+
+/// Whether an export of all history may start; the app then writes it off the main thread and answers with `exported_all`.
+pub fn HistoryModel.export_all(mut m: HistoryModel) -> bool {
+    if m.is_exporting_all || m.is_deleting_all { return false }
+    m.is_exporting_all = true
+    true
+}
+
+pub fn HistoryModel.exported_all(mut m: HistoryModel, result: Result<str, awaaz.store.TakeStoreError>) {
+    m.is_exporting_all = false
+    m.exported(result)
+}
+
+/// An export of some takes ended.
+pub fn HistoryModel.exported(mut m: HistoryModel, result: Result<str, awaaz.store.TakeStoreError>) {
+    match result {
+        .Ok(_) => { m.error = .None }
+        .Err(e) => m.failed("The export failed", e)
+    }
+}
+
+/// Saves the person's fix of a take's text.
+pub fn HistoryModel.set_final_text(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, text: str, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return }
+    match try open.update_text(id, text) {
+        .Ok(_) => {
+            m.error = .None
+            // ADR 0011 D150
+            m.reload(store, now_ms)
+        }
+        .Err(e) => m.failed("The fix could not be saved", e)
+    }
+}
+
+/// Whether the app should paste the take again now; it answers with `pasted_again`.
+pub fn HistoryModel.paste_again(mut m: HistoryModel, id: std.Uuid) -> bool {
+    if m.pasting_again is .Some(_) { return false }
+    m.pasting_again = .Some(id)
+    true
+}
+
+pub fn HistoryModel.pasted_again(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, outcome: PasteAgainOutcome, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(take) = m.pasting_again else { return }
+    m.pasting_again = .None
+    m.reload(store, now_ms)
+    m.paste_again_note = match outcome.caption() {
+        .Some(caption) => .Some(PasteAgainNote { take, caption, until_ms: now_ms + Timing.PASTE_AGAIN_NOTE_HOLD })
+        .None => .None
+    }
+}
+
+/// Does what is due: a search that has run long shows what is already known, and a paste's note goes.
+pub fn HistoryModel.tick(mut m: HistoryModel, now_ms: i64) {
+    if m.paste_again_note is .Some(note) && note.until_ms <= now_ms { m.paste_again_note = .None }
+    let is_slow = if m.search is .Some(search) { !m.search_is_slow && search.slow_at_ms <= now_ms } else { false }
+    if is_slow {
+        let query = awaaz.core.trimmed(m.query).to_owned()
+        m.list(m.found_holding(query), query, false)
+        m.search_is_slow = true
+    }
+}
+
+/// When `tick` is next due.
+pub fn HistoryModel.next_ms(m: HistoryModel) -> Option<i64> {
+    let next = std.i64.MAX
+    if m.paste_again_note is .Some(note) { next = note.until_ms }
+    if m.search is .Some(search) && !m.search_is_slow { next = std.num.min(next, search.slow_at_ms) }
+    if next == std.i64.MAX { .None } else { .Some(next) }
+}
+
+priv fn HistoryModel.found_holding(m: HistoryModel, query: str) -> Vec<HistoryRow> { rows_holding(m.found, query) }
+
+// ADR 0007 D99
+/// The rows the store's search would find.
+priv fn rows_holding(rows: [HistoryRow], query: str) -> Vec<HistoryRow> {
+    let kept: Vec<HistoryRow> = []
+    for row in rows {
+        let holds = awaaz.store.TakeStore.holds(row.final_text, query) || awaaz.store.TakeStore.holds(row.raw_text, query)
+            || (if row.app_name is .Some(name) { awaaz.store.TakeStore.holds(name, query) } else { false })
+        if holds { kept.push(row.clone()) }
+    }
+    kept
+}
+
+/// Lists by the filter and the search: `filtered`, and the days with their takes and the quiet between them.
+priv fn HistoryModel.derive(mut m: HistoryModel) {
+    let needle = Needle.caseless(m.listed_query)
+    m.filtered.clear()
+    for i in 0..m.rows.len() {
+        let row = m.rows[i]
+        if !m.filter.admits(row) { continue }
+        if needle.is_empty() || needle.is_in(row.final_text) || needle.is_in(row.raw_text) || needle.is_in(row.app_label()) { m.filtered.push(i) }
+    }
+    for i in 0..m.found.len() { if m.filter.admits(m.found[i]) { m.filtered.push(m.rows.len() + i) } }
+    let sections: Vec<HistorySection> = []
+    let day = TimeSpan { lo_ms: 0, hi_ms: 0 }
+    for place in m.filtered {
+        let started_at_ms = m.at(place).started_at_ms
+        if sections.is_empty() || !day.contains(started_at_ms) {
+            day = m.calendar.day(started_at_ms)
+            sections.push(m.empty_section(day.lo_ms))
+        }
+        sections[sections.len() - 1].rows.push(place)
+    }
+    if m.listed_query.is_empty() && !sections.any({ s => s.day_ms == m.shown_day_ms }) {
+        let at: u64 = 0
+        while at < sections.len() && sections[at].day_ms >= m.shown_day_ms { at += 1 }
+        sections.insert(at, m.empty_section(m.shown_day_ms)) ?? {}
+    }
+    let shows_quiet = m.shows_quiet()
+    for s in 0..sections.len() {
+        let entries: Vec<HistoryEntry> = Vec.with_capacity(sections[s].rows.len())
+        for i in 0..sections[s].rows.len() {
+            let place = sections[s].rows[i]
+            entries.push(.Take(place))
+            if !shows_quiet || i + 1 == sections[s].rows.len() { continue }
+            if HistoryQuietGap.of(m.at(sections[s].rows[i + 1]), m.at(place), m.calendar) is .Some(gap) { entries.push(.Quiet(gap)) }
+        }
+        sections[s].entries = entries
+    }
+    m.sections = sections
+}
+
+priv fn HistoryModel.empty_section(m: HistoryModel, day_ms: i64) -> HistorySection {
+    HistorySection { day_ms, title: HistorySection.title_of(day_ms, m.today_ms, m.calendar), rows: [], entries: [] }
+}
+
+priv fn HistoryModel.find(mut m: HistoryModel, now_ms: i64) { m.find_in(true, now_ms) }
+
+// ADR 0011 D144
+/// Answers the search from what is known, or leaves `search` for the app to run.
+priv fn HistoryModel.find_in(mut m: HistoryModel, has_store: bool, now_ms: i64) {
+    m.search = .None
+    m.search_is_slow = false
+    let query = awaaz.core.trimmed(m.query).to_owned()
+    if query.is_empty() || !m.has_older || !has_store || m.rows.is_empty() {
+        m.list([], query, false)
+        return
+    }
+    // ADR 0011 D144
+    let known: Option<Vec<HistoryRow>> = .None
+    if m.every_match is .Some(every) && awaaz.store.TakeStore.holds(query, every.query) { known = .Some(rows_holding(every.found, query)) }
+    if known is .Some(_) {
+        m.list(known ?? [], query, false)
+        return
+    }
+    m.tickets += 1
+    m.search = .Some(HistorySearch {
+        ticket: m.tickets, query, limit: m.found_limit, before_ms: m.rows[m.rows.len() - 1].started_at_ms
+        slow_at_ms: now_ms + Timing.SEARCH_IS_SLOW
+    })
+}
+
+/// Takes a search's answer, unless another search has begun since.
+pub fn HistoryModel.searched(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, ticket: u64, move result: Result<HistorySearch.Found, awaaz.store.TakeStoreError>, now_ms: i64)
+    needs { awaaz.store.StoreHost }
+{
+    let .Some(search) = m.search else { return }
+    if search.ticket != ticket { return }
+    let query = search.query.clone()
+    let limit = search.limit
+    m.search = .None
+    m.search_is_slow = false
+    match move result {
+        .Ok(found) => {
+            let HistorySearch.Found { takes, outcomes } = move found
+            let has_older = takes.len() > limit
+            takes.truncate(limit)
+            let fixes = grouped_outcomes(move outcomes)
+            for take in takes { if fixes.remove(take.id) is .Some(group) { m.outcomes.insert(take.id, group.clone()) } }
+            m.list(rows_of(move takes), query, has_older)
+            if !has_older { m.every_match = .Some(EveryMatch { query, found: m.found.clone() }) }
+            // ADR 0011 D144
+            let waits = m.end_reached is .Some(_) && m.end_reached == m.last_listed()
+            m.end_reached = .None
+            if waits && has_older { m.load_older(store, now_ms) }
+        }
+        .Err(e) => {
+            m.list(m.found_holding(query), query, false)
+            m.failed("History could not be read", e)
+        }
+    }
+}
+
+/// Runs the searches there are to run, on this thread.
+pub fn HistoryModel.finish_search(mut m: HistoryModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return }
+    while m.search is .Some(search) {
+        let ticket = search.ticket
+        let found = try { search.run(open, || true)? }
+        match move found {
+            .Ok(.Some(found)) => m.searched(store, ticket, .Ok(found), now_ms)
+            .Ok(.None) => return
+            .Err(e) => m.searched(store, ticket, .Err(e), now_ms)
+        }
+    }
+}
+
+// ADR 0011 D144
+priv fn HistoryModel.list(mut m: HistoryModel, move matches: Vec<HistoryRow>, query: str, has_older: bool) {
+    m.found_has_older = has_older
+    if query == m.listed_query && matches == m.found { return }
+    m.listed_query = query.clone()
+    m.found = matches
+    m.derive()
+}
+
+priv fn HistoryModel.failed(mut m: HistoryModel, what: str, e: awaaz.store.TakeStoreError) { m.error = .Some("$what: $e") }

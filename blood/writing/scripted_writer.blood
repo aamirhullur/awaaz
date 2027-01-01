@@ -1,0 +1,42 @@
+namespace awaaz.writing
+
+/// What a scripted writer does with every request.
+@derive(Eq, Show)
+pub enum ScriptedReply {
+    /// Writes this text.
+    Write(str)
+    /// Answers with this text instead of writing.
+    Answer(str)
+    /// Refuses, with this reason.
+    CannotApply(str)
+    /// Fails with this message.
+    Failure(str)
+    /// Never answers; stops only when its task is cancelled.
+    Hang
+    /// Writes the input over and over, well past any sane length.
+    OverLong
+}
+
+/// A stand-in writer that gives one scripted reply to every request, for tests and the E2E app.
+// ADR 0008 D138
+pub layer ScriptedWriter(move reply: ScriptedReply): Writer needs { std.tasks.Tasks } {
+    fn write(request: WriteRequest) -> WriterAnswer fails { WriterFailure } {
+        match reply {
+            .Write(text) => .Write(text.clone())
+            .Answer(text) => .Answer(text.clone())
+            .CannotApply(reason) => .CannotApply { reason: reason.clone() }
+            .Failure(message) => { fail WriterFailure { message: message.clone() } }
+            .Hang => {
+                try { std.tasks.sleep(std.time.seconds(1_000_000_000))? } catch { std.tasks.Cancelled => {} }
+                fail WriterFailure { message: "cancelled" }
+            }
+            .OverLong => {
+                let input = request.material()
+                let count = std.text.grapheme_count(input)
+                let text = input.to_owned()
+                while std.text.grapheme_count(text) <= count * 2 + 20 { text.push(" "); text.push(input) }
+                .Write(text)
+            }
+        }
+    }
+}

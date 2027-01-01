@@ -1,0 +1,157 @@
+/// The bar over selected words and the popover it opens: Sources/Awaaz/FixAWord/FixBarView.swift and FixAWordView.swift.
+namespace awaaz.screens
+
+/// Both lie over the whole page, `width` wide and under a header `header` tall, the page `page_top` under the window's edge, at what `fix.place` says of the text.
+fn fix_overlay(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, fix: TakeFix, text: str, page_top: f32, header: f32, width: f32) {
+    if !fix.shows_bar && fix.popover is .None { return }
+    let laid = take_text_laid(mut v, text, fix.place.width.to_f32())
+    let words = laid.bounds(fix.lit())
+    let words_on_page = awaaz.fixes.Rect { x: words.x + fix.place.x - PAGE_LEFT, y: words.y + fix.place.y - page_top.to_f64(), width: words.width, height: words.height }
+    if fix.popover is .Some(open) { fix_popover(l, mut v, open, fix.field_focused, words_on_page, width) } else { fix_bar(l, mut v, words_on_page, header, width) }
+}
+
+/// The page starts beside the sidebar; what the engine says of a press counts from the window's edge.
+const PAGE_LEFT: f64 = awaaz.look.Sidebar.WIDTH.to_f64() + 1.0
+
+fn at_point(mut v: ui.View<TakesMsg>, key: str, x: f32, y: f32, body: |mut ui.View<TakesMsg>| -> ()) {
+    v.row(key, ui.Box { w: .Hug, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } }) { mut v => body(mut v) }
+}
+
+pub fn fix_bar_width<Msg>(mut v: ui.View<Msg>) -> f32 {
+    let words = v.measure_text("Fix", awaaz.look.Font.FIX_BAR.font(0.0))
+    (awaaz.look.FixBar.LEADING_PADDING + awaaz.look.symbol_box(awaaz.look.Font.FIX_BAR_SYMBOL.size) + awaaz.look.FixBar.SYMBOL_GAP + words + awaaz.look.FixBar.TRAILING_PADDING).ceil()
+}
+
+// ADR 0011 D114
+fn fix_bar(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, words: awaaz.fixes.Rect, header: f32, width: f32) {
+    let bar = fix_bar_width(mut v)
+    let pill = awaaz.look.FixBar.HEIGHT
+    let arrow = awaaz.look.FixBar.ARROW_HEIGHT
+    let shown = awaaz.fixes.Rect { x: 0.0, y: header.to_f64(), width: width.to_f64(), height: std.f64.MAX }
+    let put = awaaz.fixes.FixBarPlacement.new(words, shown, awaaz.fixes.FixBarMetrics {
+        width: bar.to_f64(), height: (pill + arrow).to_f64(), gap: awaaz.look.FixBar.GAP.to_f64(), margin: awaaz.look.FixBar.MARGIN.to_f64(), arrow_inset: awaaz.look.FixBar.ARROW_INSET.to_f64()
+    })
+    let is_above = put.edge == .Above
+    let edge = awaaz.look.Panel.EDGE_WIDTH
+    let face = l.surface_elevated()
+    let rim = l.panel_outer_edge(false, l.page())
+    let light = l.panel_inner_edge(false, face)
+    let outer = v.style(ui.Style {
+        bg: .Some(rim), corners: .Capsule, shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
+    })
+    let inner = v.style(ui.Style { bg: .Some(face), corners: .Capsule, border_w: edge, border: .Some(light) })
+    let pressed = v.style(ui.Style { pressed_opacity: .Some(awaaz.look.FixBar.PRESSED_OPACITY), inherit_hover: true })
+    at_point(mut v, "fix.bar", put.frame.x.to_f32() - edge, put.frame.y.to_f32() - edge) { mut v =>
+        v.stack("bar", ui.Box.fixed(bar + 2.0 * edge, pill + arrow + 2.0 * edge)) { mut v =>
+            v.col("pill", ui.Box { w: .Hug, pad: ui.Insets { top: if is_above { 0.0 } else { arrow } } }) { mut v =>
+                v.row("rim", ui.Box { pad: ui.Insets.all(edge), style: outer, ..ui.Box.fixed(bar + 2.0 * edge, pill + 2.0 * edge) }) { mut v =>
+                    v.row("face", ui.Box { style: inner, align: .Center, pad: ui.Insets { left: awaaz.look.FixBar.LEADING_PADDING }, ..ui.Box.fixed(bar, pill) }) { mut v =>
+                        v.row("label", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.FixBar.SYMBOL_GAP, style: pressed }) { mut v =>
+                            l.symbol(mut v, "symbol", awaaz.look.Symbol.FIX, awaaz.look.Font.FIX_BAR_SYMBOL, l.text_secondary())
+                            l.text(mut v, "text", "Fix", awaaz.look.Font.FIX_BAR, l.text_primary())
+                        }
+                    }
+                }
+            }
+            v.canvas_static("arrow", ui.Size { w: bar + 2.0 * edge, h: pill + arrow + 2.0 * edge }) { mut c =>
+                let tip = ui.canvas.Pt.new(put.arrow_x.to_f32() + edge, if is_above { pill + arrow + edge } else { edge })
+                let base = if is_above { pill + edge } else { arrow + edge }
+                let into: f32 = if is_above { -1.0 } else { 1.0 }
+                draw_arrow(mut c, tip, base, into, awaaz.look.FixBar.ARROW_WIDTH / 2.0, rim, light, face)
+            }
+        }
+        v.describe_label("Fix")
+        v.on_click(.Fix(.Open))
+    }
+}
+
+/// An arrow that joins a shape at `base`; `into` is the way into the shape.
+fn draw_arrow(mut c: ui.canvas.Ctx, tip: ui.canvas.Pt, base: f32, into: f32, half: f32, rim: ui.Color, light: ui.Color, face: ui.Color) {
+    let grown = ui.canvas.StrokeStyle { width: 2.0, ink: rim }
+    let (left, right) = (ui.canvas.Pt.new(tip.x - half, base), ui.canvas.Pt.new(tip.x + half, base))
+    c.line(left, tip, grown)
+    c.line(tip, right, grown)
+    // It reaches past the pill's own edges, so that no line crosses where they join.
+    let deep = base + into * 2.0
+    let slope = half / std.f32.abs(tip.y - base) * 2.0
+    let (in_left, in_right) = (ui.canvas.Pt.new(tip.x - half - slope, deep), ui.canvas.Pt.new(tip.x + half + slope, deep))
+    c.tri_solid(in_left, tip, in_right, light, 0)
+    let nearer = ui.canvas.Pt.new(tip.x, tip.y + into * 1.4)
+    c.tri_solid(ui.canvas.Pt.new(in_left.x + 1.4, deep), nearer, ui.canvas.Pt.new(in_right.x - 1.4, deep), face, 0)
+}
+
+const POPOVER_ARROW: f32 = 10.0
+const POPOVER_RADIUS: f32 = 12.0
+const POPOVER_MARGIN: f32 = 8.0
+
+fn fix_popover(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, open: awaaz.fixes.FixAWord, focused: bool, words: awaaz.fixes.Rect, width: f32) {
+    let wide = awaaz.look.Window.FIX_POPOVER_WIDTH
+    let edge = awaaz.look.Panel.EDGE_WIDTH
+    let face = l.surface_elevated()
+    let rim = l.panel_outer_edge(false, l.page())
+    let light = l.panel_inner_edge(false, face)
+    let x = std.num.max(std.num.min(words.mid_x().to_f32() - wide / 2.0, width - wide - POPOVER_MARGIN), POPOVER_MARGIN)
+    let top = words.max_y().to_f32()
+    let style = v.style(ui.Style {
+        bg: .Some(face), border_w: edge, border: .Some(light), radius: POPOVER_RADIUS, squircle: true
+    })
+    let outer = v.style(ui.Style {
+        bg: .Some(rim), radius: POPOVER_RADIUS + edge, squircle: true
+        shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
+    })
+    v.rect("fix.outside", ui.Box.fill())
+    v.on_click(.Fix(.Cancel))
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Fix(.Cancel))
+    if open.can_always() { v.key(ui.KeyIn.Enter, ui.Mods {}, .Fix(.Always)) }
+    at_point(mut v, "fix.popover", x - edge, top) { mut v =>
+        v.stack("popover", ui.Box { w: .Hug }) { mut v =>
+            v.col("place", ui.Box { w: .Hug, pad: ui.Insets { top: POPOVER_ARROW } }) { mut v =>
+                v.col("rim", ui.Box { w: .Fixed(wide + 2.0 * edge), pad: ui.Insets.all(edge), style: outer }) { mut v =>
+                    v.col("face", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets.xy(awaaz.look.Spacing.MD + awaaz.look.Spacing.XXS, awaaz.look.Spacing.MD), style }) { mut v =>
+                        fix_popover_rows(l, mut v, open, focused, face)
+                    }
+                    // A press inside is not one outside.
+                    v.on_input_masked(ui.InputMask.of(.Down)) { move _ => ui.Reply<TakesMsg>.Take }
+                }
+            }
+            v.canvas_static("arrow", ui.Size { w: wide + 2.0 * edge, h: POPOVER_ARROW + 4.0 }) { mut c =>
+                let tip = std.num.max(std.num.min(words.mid_x().to_f32() - x, wide - 2.0 * POPOVER_RADIUS), 2.0 * POPOVER_RADIUS)
+                draw_arrow(mut c, ui.canvas.Pt.new(tip + edge, 1.0), POPOVER_ARROW + edge, 1.0, POPOVER_ARROW, rim, light, face)
+            }
+        }
+    }
+}
+
+fn fix_popover_rows(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, open: awaaz.fixes.FixAWord, focused: bool, face: ui.Color) {
+    let label = awaaz.look.Window.FIX_LABEL_WIDTH
+    let inner = awaaz.look.Window.FIX_POPOVER_WIDTH - 2.0 * (awaaz.look.Spacing.MD + awaaz.look.Spacing.XXS) - label - awaaz.look.Spacing.SM
+    let t = awaaz.look.Font.FIX_POPOVER
+    v.row("heard", ui.Box { align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
+        v.row("label", ui.Box { w: .Fixed(label) }) { mut v => l.text(mut v, "text", "Heard", t, l.text_tertiary()) }
+        heard_mark(l, mut v, "mark", open.heard(), t, inner, face)
+    }
+    v.row("write", ui.Box { align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
+        v.row("label", ui.Box { w: .Fixed(label) }) { mut v => l.text(mut v, "text", "Write as", t, l.text_tertiary()) }
+        l.field(mut v, "takes.fix.writeAs", "Write as", open.written, inner, awaaz.look.FieldLook { focused }, face) { move text => .Fix(.Written(move text)) }
+    }
+    let enabled = open.can_always()
+    v.row("buttons", ui.Box { justify: .End, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS, pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v =>
+        l.button(mut v, "takes.fix.once", "Once", awaaz.look.ButtonSpec { small: true, enabled }, .Fix(.Once))
+        l.button(mut v, "takes.fix.always", "Always", awaaz.look.ButtonSpec { kind: .Primary, small: true, enabled }, .Fix(.Always))
+    }
+}
+
+/// Words as they were heard: struck through, on a tint. It is no wider than `most`.
+fn heard_mark(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, words: str, t: awaaz.look.Type, most: f32, on: ui.Color) {
+    let ink = l.listening()
+    let inset = awaaz.look.Window.PAIR_TINT_INSET
+    let wide = std.num.min(v.measure_text(words, t.font(0.0)).ceil(), most - 2.0 * inset)
+    let tint = v.style(ui.Style { bg: .Some(awaaz.look.wash(ink, awaaz.look.Window.PAIR_TINT_OPACITY, on)), radius: awaaz.look.Radius.XS, squircle: true, clip_children: true })
+    let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
+    let strike = v.style(ui.Style { bg: .Some(ink) })
+    v.stack(key, ui.Box { style: tint, ..ui.Box.fixed(wide + 2.0 * inset, t.line()) }) { mut v =>
+        v.row("words", ui.Box { w: .Hug, pad: ui.Insets { left: inset } }) { mut v => v.text_box("text", words, .Fixed(wide), .Fixed(t.line()), style) }
+        v.row("strike", ui.Box { w: .Hug, pad: ui.Insets { left: inset, top: (t.line() / 2.0).ceil() } }) { mut v => v.rect("line", ui.Box { style: strike, ..ui.Box.fixed(wide, 1.0) }) }
+    }
+    v.describe_label(words)
+}

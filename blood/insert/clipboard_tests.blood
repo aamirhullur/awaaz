@@ -1,0 +1,28 @@
+namespace awaaz.insert
+
+test "a copy is one plain text item, and each write moves the change count" {
+    provide { Pasteboard.Private, std.Log.Null } {
+        assert Pasteboard.contents() == PasteboardContents {}
+        assert Pasteboard.change_count() == 0
+        copy_text("caf\u{E9}")
+        assert Pasteboard.contents() == PasteboardContents.plain("caf\u{E9}")
+        assert !Pasteboard.contents().items[0].has(TRANSIENT_TYPE)
+        copy_text("")
+        assert Pasteboard.change_count() == 2
+    }
+}
+
+priv layer RefusingBoard: Pasteboard {
+    fn change_count() -> i64 { 0 }
+    fn contents() -> PasteboardContents { PasteboardContents {} }
+    fn write(contents: PasteboardContents) -> i64 fails { PasteFailure } {
+        fail PasteFailure.PasteboardRejected { item_count: contents.items.len() }
+    }
+}
+
+test "a refused copy does not fail the caller" {
+    provide { RefusingBoard, std.Log.Null } {
+        copy_text("text")
+        assert Pasteboard.change_count() == 0
+    }
+}

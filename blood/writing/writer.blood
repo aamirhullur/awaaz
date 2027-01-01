@@ -1,0 +1,47 @@
+namespace awaaz.writing
+
+/// One call to the writer: the shaped text plus everything the prompt is built from.
+@derive(Eq, Show)
+pub struct WriteRequest {
+    /// The transcript after the shaping pass.
+    pub shaped: str
+    /// Dictate, raw or rewrite; raw never reaches a writer.
+    pub mode: awaaz.core.TakeMode = .Dictate
+    /// The profile of the app the text is going into.
+    pub profile: awaaz.core.AppProfile = awaaz.core.AppProfile.default()
+    /// What was on screen when the take started.
+    pub context: awaaz.core.TakeContext
+    /// Personal dictionary words the writer must spell this way.
+    pub vocabulary: Vec<str> = []
+    /// The previous take's text when this take continues it.
+    pub previous_take: Option<str> = .None
+}
+
+/// The text the writer works on: the selection in a rewrite, else the dictated words.
+pub fn WriteRequest.material(r: WriteRequest) -> view str {
+    match r.mode {
+        .Rewrite(selection) => selection
+        _ => r.shaped
+    }
+}
+
+/// The three ways a writer can answer, so a question or a refusal is never typed into a field.
+@derive(Eq, Show)
+pub enum WriterAnswer {
+    /// Text to type in place of the shaped text.
+    Write(str)
+    /// A reply to show the person, never typed.
+    Answer(str)
+    /// The writer could not apply the request, with a short reason.
+    CannotApply { reason: str }
+}
+
+/// What went wrong in a writer, in words for the log.
+@derive(Eq, Show)
+pub struct WriterFailure { pub message: str }
+
+/// Turns one write request into an answer, stopping when its task is cancelled.
+// ADR 0008 D133
+pub shareable service Writer {
+    fn write(request: WriteRequest) -> WriterAnswer fails { WriterFailure };
+}

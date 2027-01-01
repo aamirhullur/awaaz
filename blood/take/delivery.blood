@@ -1,0 +1,28 @@
+namespace awaaz.take
+
+/// The app in front when a take started.
+@derive(Eq, Show)
+pub struct FrontApp {
+    pub pid: i32
+    pub bundle_id: Option<str> = .None
+    pub name: Option<str> = .None
+    // ADR 0005 D13
+    /// Where its bundle is.
+    pub path: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct RecordedAudio { pub path: str, pub duration_s: f64 }
+
+// ADR 0001 D10
+@derive(Eq, Show)
+pub struct TakeAudio {
+    // ADR 0001 D11
+    pub samples: Vec<f32>
+    pub recording: Option<RecordedAudio>
+}
+
+// ADR 0001 D9
+pub fn MissedTake.did_not_land(record: awaaz.store.TakeRecord) -> bool {
+    awaaz.store.TakeStats.did_not_land(record.final_text, record.receipt.is_some())
+}

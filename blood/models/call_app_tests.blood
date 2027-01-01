@@ -1,0 +1,158 @@
+// ADR 0017 D24
+namespace awaaz.models
+
+const CHROME: str = "com.google.Chrome"
+
+/// A Mac with these apps open and these processes on the microphone.
+struct CallMac {
+    processes: Vec<awaaz.audio.AudioProcess> = []
+    open: Vec<OpenApp> = []
+    names: Map<i32, str> = Map.new()
+    named: Vec<str> = []
+}
+
+fn CallMac.open_app(mut m: CallMac, name: str, id: str, policy: CallApp.Policy) {
+    let pid = 1000 + m.open.len().to_i32()
+    m.open.push(OpenApp { pid, bundle_id: id.clone(), policy })
+    m.names.insert(pid, name.clone())
+}
+/// A process on the microphone; `app` is the bundle id of the app it runs from, empty outside one.
+fn CallMac.on_microphone(mut m: CallMac, bundle_id: str, app: str, executable: str) {
+    let pid = 2000 + m.processes.len().to_i32()
+    m.processes.push(awaaz.audio.AudioProcess { object: pid.to_u32(), pid, bundle_id: bundle_id.clone(), executable: executable.clone(), app: app.clone(), is_recording: true })
+}
+/// The app itself, open and on the microphone.
+fn CallMac.app_on_microphone(mut m: CallMac, name: str, id: str, policy: CallApp.Policy) {
+    m.open_app(name, id, policy)
+    m.on_microphone(id, id, "/Applications/$name.app/Contents/MacOS/$name")
+}
+
+layer CallMac.Hal(open: Vec<str>): awaaz.audio.Hal {
+    fn processes() -> Vec<awaaz.audio.AudioProcess> { [] }
+    fn input_devices() -> Vec<awaaz.audio.HalDevice> { [] }
+    fn uptime_ns() -> u64 { 0 }
+    fn listen(signal: awaaz.audio.Signal) -> i32 { let _ = signal; 0 }
+    fn unlisten(signal: awaaz.audio.Signal) { let _ = signal }
+    fn set_ticking(every_ns: Option<u64>) { let _ = every_ns }
+    fn is_app_running(bundle_id: str) -> bool { open.contains(bundle_id) }
+}
+
+fn CallMac.mic_users(mut m: CallMac) -> Vec<awaaz.meetings.CallWatch.MicUser> {
+    let ids = [app.bundle_id.clone() for app in m.open]
+    let apps: Set<str> = Set.new()
+    provide { CallMac.Hal(ids) } { for id in awaaz.audio.recording_apps(m.processes, 1) { apps.insert(id.clone()) } }
+    let named: Vec<str> = []
+    let users = CallApp.users(apps, m.open, { app => { named.push(app.bundle_id.clone()); if m.names.contains(app.pid) { .Some(m.names.get(app.pid) ?? "") } else { .None } } })
+    m.named = named
+    [awaaz.meetings.CallWatch.MicUser { bundle_id: user.app.bundle_id.clone(), name: user.name.clone(), is_browser: awaaz.core.Browsers.contains(user.app.bundle_id), is_steady: true } for user in users]
+}
+
+fn CallMac.offered(mut m: CallMac) -> Vec<str> {
+    let watch = awaaz.meetings.CallWatch.new(AWAAZ_ID, NEVER_CALL_IDS)
+    let users = m.mic_users()
+    let _ = watch.mic_users(users, Map.new())
+    [CallApp.of_call(call).record_title() for call in watch.calls]
+}
+
+// ADR 0013 D457
+test "a helper is offered as the app it runs from" {
+    let mac = CallMac {}
+    mac.open_app("Google Chrome", CHROME, .Regular)
+    mac.on_microphone("com.google.Chrome.helper", CHROME, "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/142.0/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper")
+    assert mac.offered() == ["Record Google Chrome Call"]
+}
+
+test "an app in the menu bar only and an app whose audio runs outside it are offered" {
+    let accessory = CallMac {}
+    accessory.app_on_microphone("Softphone", "com.example.softphone", .Accessory)
+    assert accessory.offered() == ["Record Softphone Call"]
+    let outside = CallMac {}
+    outside.open_app("Softphone", "com.acme.softphone", .Regular)
+    outside.on_microphone("com.acme.softphone", "", "/Library/Application Support/Acme/SoftphoneAudio")
+    assert outside.offered() == ["Record Softphone Call"]
+}
+
+test "a tool with no open app and an app that never shows are not offered" {
+    let tool = CallMac {}
+    tool.on_microphone("recorder", "", "/usr/local/bin/recorder")
+    assert tool.offered().is_empty()
+    let background = CallMac {}
+    background.app_on_microphone("Sync Agent", "com.example.syncagent", .Prohibited)
+    assert background.offered().is_empty()
+}
+
+test "the system's own listeners are not offered" {
+    let speech = CallMac {}
+    speech.on_microphone("com.apple.CoreSpeech", "", "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd")
+    assert speech.offered().is_empty()
+    let conference = CallMac {}
+    conference.open_app("FaceTime", "com.apple.FaceTime", .Regular)
+    conference.on_microphone("com.apple.avconferenced", "", "/usr/libexec/avconferenced")
+    assert conference.offered().is_empty()
+}
+
+test "recorders assistants music apps and awaaz itself are never offered" {
+    let apps: Vec<(str, str, CallApp.Policy)> = [
+        ("Awaaz Dev", "com.razah.awaaz.dev", .Regular), ("Voice Memos", "com.apple.VoiceMemos", .Regular), ("MacWhisper", "com.goodsnooze.macwhisper", .Regular), ("Siri", "com.apple.Siri", .Accessory),
+        ("DictationIM", "com.apple.inputmethod.ironwood", .Accessory), ("SpeechRecognitionServer", "com.apple.speech.SpeechRecognitionServer", .Accessory), ("MainStage", "com.apple.mainstage3", .Regular),
+    ]
+    for (name, id, policy) in apps {
+        let mac = CallMac {}
+        mac.app_on_microphone(name, id, policy)
+        assert mac.offered().is_empty()
+    }
+    let screens = CallMac {}
+    screens.app_on_microphone("OBS", "com.obsproject.obs-studio", .Regular)
+    screens.app_on_microphone("CleanShot X", "pl.maketheweb.cleanshotx", .Regular)
+    screens.app_on_microphone("Screen Studio", "com.timpler.screenstudio", .Regular)
+    assert screens.offered().is_empty()
+    let music = CallMac {}
+    music.app_on_microphone("GarageBand", "com.apple.garageband10", .Regular)
+    music.app_on_microphone("Logic Pro", "com.apple.logic10", .Regular)
+    assert music.offered().is_empty()
+}
+
+test "Granola taking notes is not offered beside an open browser" {
+    let mac = CallMac {}
+    mac.open_app("Granola", "com.granola.app", .Regular)
+    mac.open_app("Google Chrome", CHROME, .Regular)
+    mac.on_microphone("com.granola.app", "com.granola.app", "/Applications/Granola.app/Contents/MacOS/Granola")
+    assert mac.offered().is_empty()
+}
+
+test "Krisp beside a Slack call leaves only the huddle" {
+    let mac = CallMac {}
+    mac.open_app("Slack", "com.tinyspeck.slackmacgap", .Regular)
+    mac.on_microphone("com.tinyspeck.slackmacgap.helper", "com.tinyspeck.slackmacgap", "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper")
+    mac.app_on_microphone("Krisp", "ai.krisp.krispMac", .Accessory)
+    assert mac.offered() == ["Record Slack Huddle"]
+}
+
+test "a Setapp build is told as the app it is" {
+    let mac = CallMac {}
+    mac.app_on_microphone("CleanShot X", "pl.maketheweb.cleanshotx-setapp", .Regular)
+    mac.app_on_microphone("Softphone", "com.example.softphone-setapp", .Regular)
+    assert mac.offered() == ["Record Softphone Call"]
+}
+
+test "only the apps on the microphone are named" {
+    let mac = CallMac {}
+    mac.open_app("Finder", "com.apple.finder", .Regular)
+    mac.open_app("Music", "com.apple.Music", .Regular)
+    mac.open_app("Google Chrome", CHROME, .Regular)
+    mac.open_app("Softphone", "com.example.softphone", .Accessory)
+    mac.on_microphone("com.google.Chrome.helper", CHROME, "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper")
+    mac.on_microphone("com.apple.CoreSpeech", "", "/usr/libexec/corespeechd")
+    assert mac.offered() == ["Record Google Chrome Call"]
+    assert mac.named == [CHROME.clone()]
+}
+
+// ADR 0017 D34
+test "a call app with many helpers on the microphone is asked about once" {
+    let mac = CallMac {}
+    mac.open_app("zoom.us", ZOOM, .Regular)
+    for helper in ["caphost", "aomhost", "ZoomAudioDevice"] { mac.on_microphone("us.zoom.$helper", ZOOM, "/Applications/zoom.us.app/Contents/Frameworks/$helper.app/Contents/MacOS/$helper") }
+    let watch = awaaz.meetings.CallWatch.new(AWAAZ_ID, NEVER_CALL_IDS)
+    let users = mac.mic_users()
+    assert watch.mic_users(users, Map.new()) == [awaaz.meetings.CallWatch.Decision.Ask { call: zoom_call() }]
+}

@@ -1,0 +1,87 @@
+namespace awaaz.models
+
+// ADR 0011 D252
+/// A notice on the preview card: what the dictionary did, and what can be done about it.
+@derive(Eq, Show)
+pub struct PreviewNotice {
+    changes: Vec<PreviewNotice.Change> = []
+    question: Option<str> = .None
+    caption: str
+    symbol: PreviewNotice.Symbol
+    action: Option<str> = .None
+    shows_keys: bool = false
+    shows_first_time_lines: bool = false
+    hold_ms: i64
+    announcement: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum PreviewNotice.Symbol { Dictionary, Done }
+
+@derive(Eq, Show)
+pub struct PreviewNotice.Change { old: str, new: str }
+
+// ADR 0009 D66
+pub const PreviewNotice.FIRST_TIME_LINES: [str; 2] = [
+    "After a paste, awaaz reads that text in that field until you send it.",
+    "That is how it learns from your fixes. Turn it off in Settings."
+]
+pub const PreviewNotice.ADDED_HOLD: i64 = 4500
+pub const PreviewNotice.PUT_BACK_HOLD: i64 = 3000
+pub const PreviewNotice.REMOVED_HOLD: i64 = 1500
+// ADR 0011 D253
+pub const PreviewNotice.VOICE_OVER_HOLD: i64 = 10_000
+
+// ADR 0009 D67
+pub fn PreviewNotice.added(move changes: Vec<PreviewNotice.Change>, owns_keys: bool, first_ever: bool) -> PreviewNotice {
+    let written = ""
+    for i in 0..changes.len() {
+        if i > 0 { written.push(if i + 1 == changes.len() { " and " } else { ", " }) }
+        written.push(changes[i].new)
+    }
+    PreviewNotice {
+        caption: if changes.len() == 1 { "Added to your dictionary" } else { "${changes.len()} words added to your dictionary" }
+        changes, symbol: .Dictionary, action: .Some("Undo"), shows_keys: owns_keys, shows_first_time_lines: first_ever
+        hold_ms: PreviewNotice.ADDED_HOLD
+        announcement: "$written added to your dictionary.${if owns_keys { " Undo with Control Option Z." } else { "" }}"
+    }
+}
+
+pub fn PreviewNotice.removed_putting_back(old: str) -> PreviewNotice {
+    PreviewNotice {
+        caption: "Removed from your dictionary", symbol: .Done, action: .Some("Put back \"$old\"")
+        hold_ms: PreviewNotice.PUT_BACK_HOLD, announcement: "Removed from your dictionary"
+    }
+}
+
+pub fn PreviewNotice.removed() -> PreviewNotice {
+    PreviewNotice {
+        caption: "Removed from your dictionary", symbol: .Done, hold_ms: PreviewNotice.REMOVED_HOLD
+        announcement: "Removed from your dictionary"
+    }
+}
+
+pub fn PreviewNotice.rule_back(heard: str, written: str) -> PreviewNotice {
+    let caption = "Removed. $heard is written as $written again."
+    PreviewNotice { caption: caption.clone(), symbol: .Done, hold_ms: PreviewNotice.PUT_BACK_HOLD, announcement: caption }
+}
+
+pub fn PreviewNotice.undone_twice() -> PreviewNotice {
+    let caption = "Removed. Undone twice, so it will not be learned again."
+    PreviewNotice { caption: caption.clone(), symbol: .Done, hold_ms: PreviewNotice.PUT_BACK_HOLD, announcement: caption }
+}
+
+// ADR 0009 D68
+pub fn PreviewNotice.misfire(written: str, rule: str) -> PreviewNotice {
+    let question = "Your dictionary wrote $written. Remove that rule?"
+    PreviewNotice {
+        announcement: "$question $rule.", question: .Some(question), caption: rule.clone(), symbol: .Dictionary
+        action: .Some("Remove"), hold_ms: PreviewNotice.ADDED_HOLD
+    }
+}
+
+/// The notice, held longer when VoiceOver runs and there is something to do.
+pub fn PreviewNotice.for_voice_over(move n: PreviewNotice, is_running: bool) -> PreviewNotice {
+    if is_running && n.action.is_some() { n.hold_ms = std.num.max(n.hold_ms, PreviewNotice.VOICE_OVER_HOLD) }
+    n
+}

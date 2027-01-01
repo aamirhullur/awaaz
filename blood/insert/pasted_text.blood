@@ -1,0 +1,45 @@
+namespace awaaz.insert
+
+// ADR 0005 D243
+/// What a paste writes for a take's text: the text with one space after it, fitted to the caret surroundings; none for a rewrite or text ending in whitespace. A text that opens a line starts a new one unless the caret is at the start of one.
+pub fn pasted_text(text: str, mode: awaaz.core.TakeMode, around: Option<CaretSurroundings>, opens_line: bool) -> str {
+    if mode is .Rewrite(_) || text.is_empty() { return text.clone() }
+    let before: Option<u32> = .None
+    let after: Option<u32> = .None
+    if around is .Some(a) {
+        if a.before is .Some(c) { before = first_scalar(c) }
+        if a.after is .Some(c) { after = first_scalar(c) }
+    }
+    let first = text.decode_char(0).c
+    let last = text.decode_char(std.text.prev_grapheme(text, text.len())).c
+    let out = std.text.with_capacity(text.len() + 2)
+    if opens_line && before is .Some(b) && !is_newline(b) {
+        // ADR 0008 D154
+        out.push_byte('\n')
+    } else if before is .Some(b) && ends_a_word(b) && !is_white(first) && !is_closing(first) {
+        out.push_byte(' ')
+    }
+    out.push(text)
+    if !is_white(last) && !already_separated(after) { out.push_byte(' ') }
+    out
+}
+
+priv fn first_scalar(s: str) -> Option<u32> { if s.is_empty() { .None } else { .Some(s.decode_char(0).c) } }
+
+@inline
+priv fn is_white(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+/// `Character.isNewline`.
+@inline
+priv fn is_newline(c: u32) -> bool { c >= 10 && c <= 13 || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+priv fn is_closing(c: u32) -> bool {
+    c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == ')' || c == ']' || c == '}'
+}
+
+priv fn ends_a_word(c: u32) -> bool { std.text.is_alphanumeric(std.text.Char(c)) || is_closing(c) }
+
+// ADR 0005 D142
+priv fn already_separated(after: Option<u32>) -> bool {
+    after is .Some(c) && (is_white(c) && !is_newline(c) || is_closing(c))
+}

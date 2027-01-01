@@ -1,0 +1,244 @@
+// ADR 0007 D122
+namespace awaaz.store
+
+const ANCIENT: i64 = START - 8000 * DAY_MS
+
+fn audio_for(id: std.Uuid) -> Vec<u8> {
+    let text = ""
+    let key = key_of(id)
+    for _ in 0..20u64 { text.push(key) }
+    bytes_of(text)
+}
+
+/// What came of an access, false when another connection was writing.
+fn unless_busy(done: Result<(), TakeStoreError>) -> bool fails { TakeStoreError } {
+    match done {
+        .Ok(_) => true
+        .Err(e) => if e.is_busy() { false } else { fail e.clone() }
+    }
+}
+
+fn save_one(s: TakeStore, id: std.Uuid, days_ago: i64) -> bool needs { StoreHost } fails { TakeStoreError } {
+    unless_busy(try s.save(a_take(id, START - days_ago * DAY_MS), .Some(audio_for(id))))?
+}
+
+fn lose_one(s: TakeStore, id: std.Uuid) -> bool needs { StoreHost } fails { TakeStoreError } { unless_busy(try lose_row(s, id))? }
+
+/// One thread's saves, deletes and undos, as its dice fall; the takes it left.
+fn work(s: TakeStore, seed: u64, steps: u64, taken: std.sync.Atomic<u64>) -> Vec<std.Uuid> needs { StoreHost } fails { TakeStoreError } {
+    let dice = Dice { state: seed }
+    let (kept, gone): (Vec<std.Uuid>, Vec<std.Uuid>) = ([], [])
+    for _ in 0..steps {
+        let face = dice.below(10)
+        if face < 3 {
+            let id = fresh_uuid()?
+            if save_one(s, id, 1)? { kept.push(id) }
+        } else if face < 5 && kept.len() > 0 {
+            let at = dice.below(kept.len())
+            if unless_busy(try s.delete(kept[at]))? { gone.push(kept.remove(at) ?? kept[0]) }
+        } else if face == 5 && kept.len() > 0 {
+            let at = dice.below(kept.len())
+            if lose_one(s, kept[at])? { gone.push(kept.remove(at) ?? kept[0]) }
+        } else if (face == 6 || face == 7) && gone.len() > 0 {
+            let at = gone.len() - 1 - dice.below(std.num.min(gone.len(), 2))
+            if save_one(s, gone[at], 1)? { kept.push(gone.remove(at) ?? gone[0]) }
+        } else if face == 8 {
+            let _ = save_one(s, fresh_uuid()?, 9000)?
+        } else {
+            let done: Result<(), TakeStoreError> = try { let _ = s.delete_takes(ANCIENT, .None)? }
+            let _ = unless_busy(done)?
+        }
+        if kept.len() > 0 {
+            let id = kept[dice.below(kept.len())]
+            let done: Result<(), TakeStoreError> = try { if s.audio(id)? != audio_for(id) { fail TakeStoreError.NoAudio { id } } }
+            let _ = unless_busy(done)?
+        }
+        let _ = taken.fetch_add(1, .AcqRel)
+    }
+    kept
+}
+
+/// Sweeps the unclaimed audio, waiting before each removal until the workers took some more steps.
+fn sweep_once(s: TakeStore, taken: std.sync.Atomic<u64>, over: std.sync.Atomic<bool>) needs { StoreHost } fails { TakeStoreError } {
+    let done: Result<(), TakeStoreError> = try {
+        let _ = s.sweep_unclaimed_audio(s.sealed_audio_files()?, .None, false, { reached =>
+            if reached is .Removing {
+                let wanted = taken.load(.Acquire) + 12
+                while !over.load(.Acquire) && taken.load(.Acquire) < wanted { std.sys.Clock.sleep(std.time.nanos(50_000)) }
+            }
+        })?
+    }
+    let _ = unless_busy(done)?
+}
+
+/// What six threads on two stores of one folder, two of them sweeping, end with.
+fn stress(h: House, seed: u64) -> Vec<std.Uuid> needs { Hands, std.tasks.Tasks } fails { TakeStoreError } {
+    let other = h.beside(false)?
+    defer other.release()
+    let taken = std.sync.Atomic.new<u64>(0)
+    let left = std.sync.Atomic.new<i64>(4)
+    let over = std.sync.Atomic.new(false)
+    let kept = std.sync.Mutex.new<Vec<std.Uuid>>([])
+    let failure = std.sync.Mutex.new<Option<TakeStoreError>>(.None)
+    std.tasks.par_for([0u64, 1, 2, 3, 4, 5], { thread =>
+        let done: Result<(), TakeStoreError> = if thread < 4 {
+            try {
+                let mine = if thread == 3 { work(other, seed * 1000 + thread, 60, taken)? } else { work(h.desk.store, seed * 1000 + thread, 60, taken)? }
+                kept.with { mut all => for id in mine { all.push(id) } }
+            }
+        } else {
+            try {
+                while true {
+                    if thread == 4 { let _ = h.desk.store.keep_house({ _ => () }) } else { sweep_once(h.desk.store, taken, over)? }
+                    if over.load(.Acquire) { break }
+                }
+            }
+        }
+        if thread < 4 && left.fetch_sub(1, .AcqRel) == 1 { over.store(true, .Release) }
+        if done is .Err(e) { failure.with { mut first => first = .Some(e.clone()) } }
+    })
+    let first = std.sync.Mutex.into_inner(move failure)
+    let all = std.sync.Mutex.into_inner(move kept)
+    if first is .Some(e) { fail e.clone() }
+    all
+}
+
+test "free threads never lose a take's audio" {
+    provide { Machine, std.tasks.PoolTasks } {
+        for seed in [1u64, 2, 3, 4] {
+            let house = House.new()?
+            defer house.release()
+            let ids = stress(house, seed)?
+            let store: view TakeStore = house.desk.store
+            let _ = store.delete_takes(ANCIENT, .None)?
+            assert ids.len() > 0
+            let names = sealed_names(house.audio)
+            for id in ids {
+                assert store.audio(id)? == audio_for(id)
+                names.push("${key_of(id)}.m4a.enc")
+            }
+            for one in house.audio { assert store.audio(one.id)? == one.data }
+            names.sort()
+            assert store.takes(1000, .None)?.len() == names.len()
+            assert audio_names(house.desk.path("store"))? == names
+        }
+    }
+}
+
+test "an end anywhere loses nothing and the next run finishes" {
+    provide { Machine, Kin } {
+        for (point, hit) in [(HousekeepingPoint.Walking, 1u64), (.Walking, 13), (.Listed, 1), (.ReadingClaims, 1), (.ReadingClaims, 2), (.Removing, 1), (.Removed, 1), (.Removed, 7), (.Removed, 21)] {
+            let house = House.new()?
+            defer house.release()
+            house.desk.store.close()?
+            let folder = house.desk.path("store")
+            for name in audio_names(folder)? { give_mode(std.path.join(std.path.join(folder, "takes"), name), 0o644)? }
+            let end = in_child(.None, { =>
+                let done = try {
+                    let store = TakeStore.open_with(folder, house.desk.key, true)?
+                    defer store.release()
+                    let hits: u64 = 0
+                    let _ = store.keep_house({ reached =>
+                        if reached == point { hits += 1 }
+                        if reached == point && hits == hit { end_now() }
+                    })
+                }
+                done is .Ok(_)
+            })?
+            assert end is .Killed
+            let store = TakeStore.open_with(folder, house.desk.key, true)?
+            defer store.release()
+            assert is_sound(store)?
+            for one in house.audio { assert store.audio(one.id)? == one.data }
+            let left = house.strays.len() + 1 - (if point is .Removed { hit } else { 0 })
+            assert audio_names(folder)?.len() == house.audio.len() + left
+            assert sweep_house(store) == left
+            assert audio_names(folder)? == sealed_names(house.audio)
+            for name in audio_names(folder)? { assert mode_bits(std.path.join(std.path.join(folder, "takes"), name))? == 0o600 }
+            for one in house.audio { assert store.audio(one.id)? == one.data }
+        }
+    }
+}
+
+fn note_down(mark: str, id: std.Uuid, log: std.os.Fd) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_all(log, bytes_of("$mark${key_of(id)}\n")) }
+
+/// Saves, deletes and sweeps on five threads until the process ends itself after `saves` takes.
+fn die_at_work(folder: str, log_path: str, key: DataKey, saves: u64) -> bool needs { Hands, Kin, std.tasks.Tasks } {
+    let worked = try {
+        let store = TakeStore.open_with(folder, key, true)?
+        defer store.release()
+        let log = try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log_path), .Append, 0o600)? } catch { e => fail file_error(e) }
+        defer std.sys.Fs.close_quiet(move log)
+        let total = std.sync.Atomic.new<u64>(0)
+        std.tasks.par_for([0u64, 1, 2, 3, 4], { thread =>
+            let last: Option<std.Uuid> = .None
+            while true {
+                if thread == 3 {
+                    if (try store.sealed_audio_files()) is .Ok(files) { let _ = try store.sweep_unclaimed_audio(files, .None, false, { _ => () }) }
+                    continue
+                }
+                if thread == 4 {
+                    let _ = store.keep_house({ _ => () })
+                    continue
+                }
+                let fresh = try fresh_uuid()
+                let id = if fresh is .Ok(id) { id } else { continue }
+                if !((try save_one(store, id, 1)) is .Ok(true)) { continue }
+                note_down("+", id, log)
+                let count = total.fetch_add(1, .AcqRel) + 1
+                if count == saves { end_now() }
+                if count % 3 == 0 && last is .Some(before) {
+                    note_down("-", before, log)
+                    if count % 2 == 0 { let _ = try store.delete(before) } else { let _ = try lose_one(store, before) }
+                }
+                last = .Some(id)
+            }
+        })
+    }
+    worked is .Ok(_)
+}
+
+test "an end while threads save and sweep keeps every saved take" {
+    provide { Machine, Kin } {
+        for saves in [3u64, 20, 75] {
+            let house = House.new()?
+            defer house.release()
+            house.desk.store.close()?
+            let folder = house.desk.path("store")
+            let log = house.desk.path("saved")
+            std.sys.Fs.write(log, [])?
+            let pid = Kin.fork()
+            if pid == 0 {
+                provide { std.tasks.PoolTasks } {
+                    let _ = Kin.quit(if die_at_work(folder, log, house.desk.key, saves) { FINISHED } else { FAILED })
+                }
+            }
+            assert ended(pid)? is .Killed
+            let text = std.text.from_utf8_lossy(std.sys.Fs.read(log)?)
+            let (saved, deleted): (Vec<str>, Vec<str>) = ([], [])
+            for line in text.split("\n") {
+                if line.starts_with("+") { saved.push(line[1..line.len()].clone()) }
+                if line.starts_with("-") { deleted.push(line[1..line.len()].clone()) }
+            }
+            assert saved.len() >= saves
+            let store = TakeStore.open_with(folder, house.desk.key, true)?
+            defer store.release()
+            assert is_sound(store)?
+            let _ = sweep_house(store)
+            let rows = ids_of(store.takes(1000, .None)?)
+            let keys: std.Set<str> = std.Set.new()
+            let names: Vec<str> = []
+            for id in rows {
+                keys.insert(key_of(id))
+                names.push("${key_of(id)}.m4a.enc")
+                let expected = audio_for(id)
+                for one in house.audio { if one.id == id { expected = one.data.clone() } }
+                assert store.audio(id)? == expected
+            }
+            for id in saved { assert keys.contains(id) || deleted.contains(id) }
+            for one in house.audio { assert keys.contains(key_of(one.id)) }
+            names.sort()
+            assert audio_names(folder)? == names
+        }
+    }
+}

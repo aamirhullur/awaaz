@@ -1,0 +1,254 @@
+namespace awaaz.models
+
+struct Spoken { track: awaaz.store.MeetingLineRecord.Track, speaker: Option<std.Uuid> = .None, start: f64, end: f64, text: str }
+
+fn by_call(start: f64, end: f64, text: str) -> Spoken { Spoken { track: .Call, start, end, text: text.clone() } }
+fn by_you(start: f64, end: f64, text: str) -> Spoken { Spoken { track: .You, start, end, text: text.clone() } }
+
+const REFERENCE_DATE: i64 = 978_307_200_000
+
+fn conversation_of(spoken: [Spoken], speakers: [awaaz.store.MeetingSpeakerRecord], keeping: Set<str>) -> MeetingConversation {
+    let latest = 0.0
+    let lines: Vec<awaaz.store.MeetingLineRecord> = []
+    let starts: Set<i64> = Set.new()
+    for i in 0..spoken.len() {
+        let one = spoken[i]
+        latest = std.f64.max(latest, one.end)
+        let id = i.to_i64() + 1
+        if keeping.contains(one.text) { starts.insert(id) }
+        lines.push(awaaz.store.MeetingLineRecord { id, track: one.track, speaker_id: one.speaker, start: one.start, end: one.end, heard: one.text.lower(), text: one.text.clone() })
+    }
+    let meeting = awaaz.store.MeetingRecord {
+        id: uuid_at(900), started_at_ms: REFERENCE_DATE, ended_at_ms: .Some(REFERENCE_DATE + ((latest + 1.0) * 1000.0).to_i64()),
+        app_name: .Some("Parley"), state: .Ready, locale: "en_US",
+    }
+    MeetingConversation.new(awaaz.store.MeetingTranscript { meeting, speakers: speakers.to_vec(), lines }, starts)
+}
+
+fn conversation(spoken: [Spoken]) -> MeetingConversation { conversation_of(spoken, [], Set.new()) }
+
+fn stretch(track: awaaz.store.MeetingLineRecord.Track, speaker: Option<std.Uuid>, start: f64, count: u64, length: f64, pause: f64) -> Vec<Spoken> {
+    let out: Vec<Spoken> = []
+    for i in 0..count {
+        let begins = start + i.to_f64() * (length + pause)
+        out.push(Spoken { track, speaker, start: begins, end: begins + length, text: "Line ${i + 1} of a long stretch." })
+    }
+    out
+}
+
+fn turn_starts(c: MeetingConversation) -> Vec<f64> { [turn.start for turn in c.turns] }
+fn turn_clocks(c: MeetingConversation) -> Vec<str> { [MeetingConversation.clock(turn.start) for turn in c.turns] }
+fn turn_speakers(c: MeetingConversation) -> Vec<str> { [turn.speaker.clone() for turn in c.turns] }
+fn turn_sizes(c: MeetingConversation) -> Vec<u64> { [turn.hi - turn.lo for turn in c.turns] }
+fn turn_texts(c: MeetingConversation) -> Vec<str> { [c.text(turn) for turn in c.turns] }
+fn people_names(c: MeetingConversation) -> Vec<str> { [one.name.clone() for one in c.people] }
+fn paragraphs(text: str) -> Vec<str> { [part.clone() for part in text.split("\n\n")] }
+
+/// Every line is in one turn, in order.
+fn holds_every_line(c: MeetingConversation) -> bool {
+    let next: u64 = 0
+    for turn in c.turns {
+        if turn.lo != next || turn.hi <= turn.lo { return false }
+        next = turn.hi
+    }
+    next == c.transcript.lines.len()
+}
+
+fn a_speaker(n: u64, label: i64, name: Option<str>, source: Option<awaaz.store.MeetingSpeakerRecord.NameSource>) -> awaaz.store.MeetingSpeakerRecord {
+    awaaz.store.MeetingSpeakerRecord { id: uuid_at(n), label, name: name.clone(), name_source: source }
+}
+
+// ADR 0017 D68
+test "a voice is unnamed until it has a name and the person's own never is" {
+    let you = a_speaker(1, 1, .None, .Some(.You))
+    let priya = a_speaker(2, 2, .Some("Priya"), .Some(.Meet))
+    let third = a_speaker(3, 3, .None, .None)
+    let yours = Spoken { track: .You, speaker: .Some(you.id), start: 0.0, end: 2.0, text: "Hi." }
+    let hers = Spoken { track: .Call, speaker: .Some(priya.id), start: 3.0, end: 5.0, text: "Hello." }
+    let theirs = Spoken { track: .Call, speaker: .Some(third.id), start: 6.0, end: 8.0, text: "Hey." }
+    let unsorted = by_call(9.0, 11.0, "Morning.")
+    assert !conversation_of([yours.clone(), hers.clone()], [you.clone(), priya.clone()], Set.new()).has_unnamed_voice()
+    assert conversation_of([yours.clone(), hers, theirs], [you.clone(), priya, third], Set.new()).has_unnamed_voice()
+    assert conversation_of([yours, unsorted], [you], Set.new()).has_unnamed_voice()
+}
+
+test "a turn under forty seconds stays one paragraph through its pauses" {
+    let c = conversation([
+        by_call(0.0, 5.0, "The build is green again."), by_call(6.4, 10.0, "I fixed the flaky test."),
+        by_call(13.0, 17.0, "Next, the release notes."), by_call(25.0, 30.0, "Those can wait until Monday."),
+    ])
+    assert turn_speakers(c) == ["Them"]
+    assert turn_starts(c) == [0.0f64]
+    assert turn_texts(c) == ["The build is green again. I fixed the flaky test. Next, the release notes. Those can wait until Monday."]
+}
+
+test "a long turn breaks at the first sentence end past forty seconds" {
+    let spoken = stretch(.Call, .None, 0.0, 7, 5.0, 0.5)
+    spoken.push(by_call(38.5, 43.0, "And the street is closed on Saturday"))
+    spoken.push(by_call(43.5, 47.0, "for the market, so park by the library,"))
+    spoken.push(by_call(47.5, 50.0, "it is a short walk from there."))
+    spoken.push(by_call(50.5, 54.0, "Bring a coat, too."))
+    let c = conversation(spoken)
+    assert turn_clocks(c) == ["0:00", "0:50"]
+    assert turn_sizes(c) == [10u64, 1]
+    let texts = turn_texts(c)
+    assert texts[1] == "Bring a coat, too."
+    for text in texts { assert MeetingConversation.ends_a_sentence(text) }
+    let parts = paragraphs(c.markdown(Calendar.utc()))
+    // Copy as Markdown breaks where the page does.
+    assert parts[parts.len() - 1] == "**Them** (0:50): Bring a coat, too.\n"
+}
+
+fn first_texts(c: MeetingConversation) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for turn in c.turns { out.insert(c.transcript.lines[turn.lo].text.clone()) }
+    out
+}
+
+test "a late line anywhere keeps every paragraph start already shown" {
+    let them = stretch(.Call, .None, 0.0, 7, 5.0, 0.5)
+    them.push(by_call(39.0, 40.5, "That is all for the build."))
+    them.push(by_call(41.0, 45.0, "Now the release notes."))
+    them.push(by_call(45.5, 50.0, "They go out on Monday."))
+    let shown = conversation(them)
+    assert turn_clocks(shown) == ["0:00", "0:41"]
+    let held = first_texts(shown)
+    let late: f64 = 0.25
+    while late <= 49.75 {
+        let spoken = them.clone()
+        let at: u64 = 0
+        while at < spoken.len() && spoken[at].start <= late { at += 1 }
+        spoken.insert(at, by_you(late, late + 0.2, "Right.")) ?? ()
+        let by_time = conversation(spoken)
+        let after = conversation_of(spoken, [], held.clone())
+        let begun = first_texts(after)
+        for text in held.items_view() { assert begun.contains(text) }
+        assert holds_every_line(after)
+        assert holds_every_line(by_time)
+        late += 0.5
+    }
+}
+
+test "a paragraph breaks on a line ending exactly at forty seconds" {
+    let c = conversation([by_call(0.0, 20.0, "First half of the plan."), by_call(20.5, 40.0, "Second half of the plan."), by_call(40.5, 44.0, "Questions?")])
+    assert turn_starts(c) == [0.0f64, 40.5]
+}
+
+test "a paragraph breaks after the first line to cross forty seconds when it ends a sentence" {
+    let c = conversation([by_call(0.0, 30.0, "Most of the plan."), by_call(30.5, 41.0, "The rest of it."), by_call(41.5, 44.0, "Questions?")])
+    assert turn_starts(c) == [0.0f64, 41.5]
+}
+
+test "a long turn with no sentence end runs on rather than break mid sentence" {
+    let spoken: Vec<Spoken> = []
+    for i in 0u64..12 { spoken.push(by_call(i.to_f64() * 5.0, i.to_f64() * 5.0 + 4.5, "and then part ${i + 1} of one long thought")) }
+    assert turn_sizes(conversation(spoken)) == [12u64]
+}
+
+test "a sentence ends" {
+    for text in [
+        "She said \"yes.\"", "Really? ", "(See the notes.)", "Wait!", "So...", "So\u{2026}", "Done.}", "\u{00AB}Oui.\u{00BB}", "\u{00BB}Ja.\u{00AB}",
+        "\u{2039}Non.\u{203A}", "Theek hai\u{0964}", "Bas\u{0965}", "Hao\u{3002}", "Shi ma\u{FF1F}", "Hao\u{FF01}", "?",
+        "We meet at 10.30 on Friday, as agreed.", "It costs 3.5 now.",
+    ] { assert MeetingConversation.ends_a_sentence(text) }
+}
+
+test "a sentence goes on" {
+    for text in [
+        "so park by the library,", "and then", "", "\")", "we meet at 10.30", "it grew 3.5", "I asked Dr.", "talk to Mr.", "and Mrs.",
+        "for example, e.g.", "that is, i.e.", "Main St.", "the home team vs.",
+    ] { assert !MeetingConversation.ends_a_sentence(text) }
+}
+
+test "numbers and abbreviations keep a paragraph open past forty seconds" {
+    let c = conversation([
+        by_call(0.0, 38.0, "The meeting moved to 10.30"), by_call(38.5, 42.0, "and the budget grew 3.5"), by_call(42.5, 45.0, "according to Dr."),
+        by_call(45.5, 48.0, "Okafor, who signed it."), by_call(48.5, 50.0, "Next item."),
+    ])
+    assert turn_starts(c) == [0.0f64, 48.5]
+}
+
+test "a long stretch of one voice breaks once a paragraph runs forty seconds" {
+    let c = conversation(stretch(.Call, .None, 0.0, 30, 5.0, 0.5))
+    assert turn_speakers(c) == ["Them", "Them", "Them", "Them"]
+    assert turn_clocks(c) == ["0:00", "0:44", "1:28", "2:12"]
+    assert turn_sizes(c) == [8u64, 8, 8, 6]
+    for t in 0u64..3 {
+        let turn = c.turns[t]
+        assert c.transcript.lines[turn.hi - 1].end - turn.start >= MeetingConversation.PARAGRAPH_LENGTH
+        assert c.transcript.lines[turn.hi - 2].end - turn.start < MeetingConversation.PARAGRAPH_LENGTH
+    }
+}
+
+test "a line longer than the limit stays whole" {
+    let long = "One line that runs for most of a minute without a pause."
+    let c = conversation([by_call(0.0, 55.0, long), by_call(55.5, 58.0, "And then a short one.")])
+    assert turn_texts(c) == [long, "And then a short one."]
+    assert turn_starts(c) == [0.0f64, 55.5]
+}
+
+test "a short back and forth keeps one turn per change of voice" {
+    let c = conversation([
+        by_you(0.0, 3.0, "Are we still on for Friday?"), by_you(3.8, 6.0, "I can move it."), by_call(6.5, 9.0, "Friday works."),
+        by_you(9.5, 12.0, "Great, ten o'clock then."), by_call(12.3, 15.0, "See you then."),
+    ])
+    assert turn_speakers(c) == ["You", "Them", "You", "Them"]
+    assert turn_starts(c) == [0.0f64, 6.5, 9.5, 12.3]
+    assert turn_texts(c)[0] == "Are we still on for Friday? I can move it."
+}
+
+test "sorted speakers and you break by the same rule" {
+    let sam = a_speaker(4, 2, .Some("Sam"), .Some(.Person))
+    let spoken: Vec<Spoken> = [by_you(0.0, 4.0, "First point."), by_you(6.0, 9.0, "Second point.")]
+    for one in stretch(.Call, .Some(sam.id), 10.0, 10, 5.0, 0.5) { spoken.push(one.clone()) }
+    spoken.push(Spoken { track: .Call, speaker: .Some(sam.id), start: 70.0, end: 72.0, text: "After a pause." })
+    let c = conversation_of(spoken, [sam.clone()], Set.new())
+    assert turn_speakers(c) == ["You", "Sam", "Sam"]
+    assert turn_starts(c) == [0.0f64, 10.0, 54.0]
+    let counts = c.line_counts()
+    assert counts.len() == 2
+    assert (counts.get(.You) ?? 0) == 2
+    assert (counts.get(.Speaker { id: sam.id }) ?? 0) == 11
+}
+
+test "every line keeps its place and its words" {
+    let spoken: Vec<Spoken> = []
+    let time = 0.0
+    let pauses = [0.2f64, 0.7, 1.4, 1.5, 2.5, 0.0, 9.0]
+    for i in 0u64..200 {
+        let length = (i % 9 + 1).to_f64()
+        spoken.push(Spoken { track: if i % 7 < 5 { .Call } else { .You }, start: time, end: time + length, text: "Line ${i + 1} says ${i % 5 + 1} things." })
+        time += length + pauses[i % 7]
+    }
+    let c = conversation(spoken)
+    assert holds_every_line(c)
+    let said: Vec<str> = [one.text.clone() for one in spoken]
+    assert std.text.join(turn_texts(c), " ") == std.text.join(said, " ")
+    let ids: Set<i64> = Set.new()
+    for turn in c.turns {
+        assert turn.start == c.transcript.lines[turn.lo].start
+        ids.insert(turn.id)
+    }
+    assert ids.len() == c.turns.len()
+}
+
+fn joined_run(spoken: [Spoken], lo: u64, hi: u64) -> str { std.text.join([one.text.clone() for one in spoken[lo..hi]], " ") }
+
+// ADR 0011 D363
+test "copy as Markdown gives each paragraph its own time" {
+    let spoken = stretch(.Call, .None, 0.0, 30, 5.0, 0.5)
+    let c = conversation(spoken)
+    let parts = paragraphs(c.markdown(Calendar.utc()))
+    assert parts.len() == 6
+    assert parts[2] == "**Them** (0:00): ${joined_run(spoken, 0, 8)}"
+    assert parts[3] == "**Them** (0:44): ${joined_run(spoken, 8, 16)}"
+    assert parts[4] == "**Them** (1:28): ${joined_run(spoken, 16, 24)}"
+    assert parts[5] == "**Them** (2:12): ${joined_run(spoken, 24, 30)}\n"
+}
+
+test "the names a meeting is with read as a sentence does" {
+    assert and_list(["You"], .American) == "You"
+    assert and_list(["You", "Priya"], .American) == "You and Priya"
+    assert and_list(["You", "Priya", "Bo"], .American) == "You, Priya, and Bo"
+    assert and_list(["You", "Priya", "Bo"], .British) == "You, Priya and Bo"
+}

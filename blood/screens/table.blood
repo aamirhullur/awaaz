@@ -1,0 +1,71 @@
+/// Every picture `snap` can draw. A screen is a function in a file of its own that sets the world up, and one line here; keep the lines in order.
+namespace awaaz.screens
+
+pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool needs { awaaz.store.StoreHost } {
+    match name {
+        "controls" => {}
+        name if name.starts_with("onboarding-") => { return screen_onboarding(name, mut w) }
+        "dictionary-all" => screen_dictionary(mut w, .All)
+        "dictionary-learned" => screen_dictionary(mut w, .Learned)
+        "dictionary-snippets" => screen_dictionary(mut w, .Snippets)
+        "dictionary-neverLearn" => screen_dictionary(mut w, .NeverLearn)
+        "addWord-empty" | "addWord-filled" | "addWord-taken" | "addSnippet" | "editWord" | "removeAllLearned" => screen_dictionary_sheet(mut w, name)
+        "meeting" => screen_meeting_offers_calendar(mut w, store)
+        "meetings" => w.page = .Meetings
+        "meetings-empty" => screen_meetings_empty(mut w)
+        "meetings-interrupted" => screen_meeting_open(mut w, store, Sample.INTERRUPTED_MEETING)
+        "meetings-open" => screen_meeting_open(mut w, store, Sample.NAMED_MEETING)
+        "meetings-paragraphs" => screen_meeting_open(mut w, store, Sample.UNSORTED_MEETING)
+        "meetings-recording" => screen_meetings_recording(mut w, store, false)
+        "meetings-recording-open" => screen_meetings_recording(mut w, store, true)
+        "meetings-renamed" => screen_meetings_renamed(mut w, store)
+        "meetings-renaming" => screen_meetings_renaming(mut w, store)
+        "meetings-searched" => screen_meetings_searched(mut w, store)
+        "meetings-titled" => screen_meetings_titled(mut w, store, false)
+        "meetings-titled-open" => screen_meetings_titled(mut w, store, true)
+        "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => {}
+        name if name.starts_with("meeting-") => { return has_meeting_picture(name) }
+        "takes" => screen_takes(mut w)
+        "takes-didNotLand" => screen_takes_did_not_land(mut w, store)
+        "takes-fixBar" => screen_takes_fix(mut w, false)
+        "takes-fixPopover" => screen_takes_fix(mut w, true)
+        "takes-selected" => screen_takes_selected(mut w)
+        "takes-severalSelected" => screen_takes_several_selected(mut w)
+        "today" => screen_today(mut w, "")
+        "today-dev" => screen_today(mut w, "DEV")
+        "today-prod" => screen_today(mut w, "")
+        "today-empty" => screen_today_empty(mut w)
+        "today-pasteAgain" => screen_today_paste_again(mut w, store)
+        _ => { return screen_settings(name, mut w, store) }
+    }
+    true
+}
+
+/// What the main window shows for `w.page`; a page that is written gets its line here.
+fn page_body(w: World, mut v: ui.View<SnapMsg>) {
+    match w.page {
+        .Today => v.scope("today", |move _: TodayMsg| -> SnapMsg { .Ignored }) { mut v => today_page(w.look, mut v, w.today, w.history, today_summary(w.history, w.vocabulary, w.now_ms), w.icons, page_width(w.width)) }
+        .Dictionary => v.scope("dictionary", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_page(w.look, mut v, w.dictionary, w.vocabulary, w.history.calendar, w.now_ms, page_width(w.width)) }
+        .Takes => v.scope("takes", |move _: TakesMsg| -> SnapMsg { .Ignored }) { mut v => takes_page(w.look, mut v, w.takes, w.history, w.icons, page_width(w.width)) }
+        .Meetings => v.scope("meetings", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => meetings_page(w.look, mut v, w.meetings, w.transcripts, w.start, w.icons, page_width(w.width), w.now_ms) }
+        .Privacy => v.scope("privacy", |move _: PrivacyMsg| -> SnapMsg { .Ignored }) { mut v => privacy_page(w.look, mut v, w.privacy, w.app) }
+        .Settings => v.scope("settings", |move _: SettingsMsg| -> SnapMsg { .Ignored }) { mut v => settings_page(w.look, mut v, w.settings, w.app, w.icons, w.now_ms, page_width(w.width)) }
+    }
+}
+
+/// Draws `name`: the main window, unless a line here says otherwise.
+pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
+    match name {
+        "controls" => draw_controls(w, mut v)
+        name if name.starts_with("onboarding-") => draw_onboarding(w, mut v)
+        "addWord-empty" | "addWord-filled" | "addWord-taken" | "addSnippet" | "editWord" | "removeAllLearned" => v.scope("sheet", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_sheet(w.look, mut v, w.dictionary, w.vocabulary) }
+        "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => v.scope("names", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => draw_names(name, w, mut v) }
+        "otherApps-empty" | "otherApps-requests" => draw_other_apps(w, mut v)
+        name if name.starts_with("meeting-") => draw_meeting_picture(name, w, mut v)
+        _ => main_window(w.look, mut v, 0.0, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
+    }
+}
+
+fn side(w: World, mut v: ui.View<SnapMsg>) {
+    v.scope("sidebar", |move _: FrameMsg| -> SnapMsg { .Ignored }) { mut v => sidebar(w.look, mut v, Sidebar { page: w.page, missed_today: w.history.missed_today_count(), status: w.status.clone(), taps_to_toggle: true, tag: w.tag.clone() }) }
+}

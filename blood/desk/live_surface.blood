@@ -1,0 +1,127 @@
+/// `Surface` over AppKit. Checked for macOS; it does not run on Linux.
+namespace awaaz.desk
+
+/// The menu bar item and what brings its events.
+pub linear struct Bar {
+    priv target: awaaz.appkit.EventTarget
+    priv item: std.sync.Mutex<awaaz.appkit.StatusItem>
+    /// Whether the menu is on the item, which a call takes off it.
+    priv has_menu: std.sync.Mutex<bool>
+    /// Whether a page's menu opens. A run nobody watches would wait in it for ever.
+    priv opens_menus: bool
+    priv taken: std.sync.Mutex<Taken>
+}
+
+/// The event taken last, and how many were seen to be another.
+@derive(Copy)
+priv struct Taken { last: awaaz.appkit.EventMark, count: u64 = 0 }
+
+pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.MenuSys, awaaz.appkit.TargetSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, std.Unsafe }
+
+/// Once the application is there.
+pub fn Bar.open(pipe: awaaz.appkit.EventPipe, opens_menus: bool) -> Bar needs { BarCalls } {
+    let target = awaaz.appkit.EventTarget.new(pipe)
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, sleeps: true, screens: true, calendar: true })
+    Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus, taken: std.sync.Mutex.new(Taken { last: awaaz.appkit.last_event() }) }
+}
+
+pub fn Bar.close(move b: Bar) needs { BarCalls } {
+    let Bar { target, item, has_menu, taken, .. } = move b
+    let _ = std.sync.Mutex.into_inner(move taken)
+    let _ = std.sync.Mutex.into_inner(move has_menu)
+    awaaz.appkit.unwatch_system(target)
+    awaaz.appkit.StatusItem.close(move std.sync.Mutex.into_inner(move item))
+}
+
+pub layer LiveSurface(b: view Bar): Surface needs { BarCalls } {
+    fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str) { b.item.with({ mut i => i.show(icon, title, label) }) }
+    fn set_menu(entries: [awaaz.appkit.MenuEntry]) { b.item.with({ mut i => i.set_menu(entries, b.has_menu.with({ on => on })) }) }
+    fn show_meeting(meeting: awaaz.appkit.MeetingLabel, title: str) { b.item.with({ mut i => i.show_meeting(meeting, title) }) }
+    fn attach_menu(attached: bool) {
+        b.has_menu.with({ mut on => on = attached })
+        b.item.with({ mut i => i.attach_menu(attached) })
+    }
+    fn click_menu() { b.item.with({ mut i => i.click_menu() }) }
+    fn item_frame() -> Option<awaaz.core.Rect> {
+        let spot = b.item.with({ mut i => i.spot() })
+        if spot is .Some(at) { .Some(awaaz.core.Rect { x: at.button.origin.x, y: at.button.origin.y, width: at.button.size.width, height: at.button.size.height }) } else { .None }
+    }
+    fn item_edge() -> Option<f64> { if b.item.with({ mut i => i.spot() }) is .Some(at) { .Some(at.window.origin.x + at.window.size.width) } else { .None } }
+    fn light_item(on: bool) { b.item.with({ mut i => i.highlight(on) }) }
+    fn choose(index: i64) { b.item.with({ mut i => i.choose(index) }) }
+    fn line_width(text: str) -> f64 { awaaz.appkit.menu_line_width(text) }
+    fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool {
+        if b.opens_menus { awaaz.appkit.pop_up_menu(b.target, entries, awaaz.appkit.mouse_location()) }
+        b.opens_menus
+    }
+    fn bring_forward() { awaaz.appkit.activate_app() }
+    fn has_key_window() -> bool { awaaz.appkit.has_key_window() }
+    fn main_top(title: str) -> f64 { awaaz.appkit.covered_top(title) ?? UNIFIED_BAR }
+    fn around() -> Around {
+        let at = awaaz.appkit.mouse_location()
+        let pointer = awaaz.core.Point { x: at.x, y: at.y }
+        if awaaz.appkit.active_screen() is .Some(screen) {
+            let visible = awaaz.core.Rect { x: screen.visible.origin.x, y: screen.visible.origin.y, width: screen.visible.size.width, height: screen.visible.size.height }
+            return Around { screen: awaaz.screens.PillScreen { name: "display ${screen.id}", visible }, pointer }
+        }
+        Around { screen: awaaz.screens.PillScreen { name: "", visible: PRETEND_SCREEN }, pointer }
+    }
+    fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool) { let _ = awaaz.appkit.set_pill_window(PILL_WINDOW, awaaz.appkit.Point { x: at.x, y: at.y }, opacity, clicks_pass) }
+    fn events_taken() -> u64 {
+        let last = awaaz.appkit.last_event()
+        b.taken.with({ mut t =>
+            if t.last != last {
+                t.last = last
+                t.count += 1
+            }
+            t.count
+        })
+    }
+    fn rest(most_ms: Option<i64>) { awaaz.appkit.rest_app(if most_ms is .Some(ms) { .Some(ms.to_f64() / 1000.0) } else { .None }) }
+}
+
+/// The players that are open, by their numbers. One plays at a time, so there are few.
+pub linear struct PlayerShelf { priv players: std.sync.Mutex<Vec<NumberedPlayer>> }
+
+@derive(Copy)
+struct NumberedPlayer { id: u64, player: awaaz.appkit.SystemPlayer }
+
+pub fn PlayerShelf.new() -> PlayerShelf { PlayerShelf { players: std.sync.Mutex.new([]) } }
+pub fn PlayerShelf.close(move p: PlayerShelf) {
+    let PlayerShelf { players } = move p
+    let _ = std.sync.Mutex.into_inner(move players)
+}
+
+priv fn PlayerShelf.find(p: PlayerShelf, id: u64) -> Option<awaaz.appkit.SystemPlayer> {
+    p.players.with({ all =>
+        let found: Option<awaaz.appkit.SystemPlayer> = .None
+        for one in all { if one.id == id { found = .Some(one.player) } }
+        found
+    })
+}
+
+/// `Players` over AVAudioPlayer. Main thread only; the end of one comes through the pipe with its number.
+pub layer LivePlayers(shelf: view PlayerShelf, pipe: awaaz.appkit.EventPipe): awaaz.audio.Players needs { awaaz.appkit.Objc, awaaz.appkit.PlayerSys, std.Unsafe } {
+    let last: std.sync.Mutex<i32> = std.sync.Mutex.new(0)
+
+    fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } {
+        let id = last.with({ mut n =>
+            n += 1
+            n
+        })
+        let player = try { awaaz.appkit.SystemPlayer.new(audio, id, pipe)? } catch { why => fail awaaz.audio.PlayerError { reason: why.message.clone() } }
+        shelf.players.with({ mut all => all.push(NumberedPlayer { id: id.to_u64(), player }) })
+        id.to_u64()
+    }
+    fn current_time(player: u64) -> f64 { if shelf.find(player) is .Some(p) { p.current_time() } else { 0.0 } }
+    fn set_current_time(player: u64, seconds: f64) { if shelf.find(player) is .Some(p) { p.set_current_time(seconds) } }
+    fn duration(player: u64) -> f64 { if shelf.find(player) is .Some(p) { p.duration() } else { 0.0 } }
+    fn is_playing(player: u64) -> bool { if shelf.find(player) is .Some(p) { p.is_playing() } else { false } }
+    fn play(player: u64) { if shelf.find(player) is .Some(p) { p.play() } }
+    fn pause(player: u64) { if shelf.find(player) is .Some(p) { p.pause() } }
+    fn stop(player: u64) { if shelf.find(player) is .Some(p) { p.stop() } }
+    fn release(player: u64) {
+        if shelf.find(player) is .Some(p) { p.release() }
+        shelf.players.with({ mut all => all.retain({ one => one.id != player }) })
+    }
+}

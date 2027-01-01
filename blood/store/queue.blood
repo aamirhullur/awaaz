@@ -1,0 +1,178 @@
+namespace awaaz.store
+
+/// The connection inside one access.
+pub struct Tx { pub conn: awaaz.db.Conn }
+
+priv fn refused(e: awaaz.db.DbError) -> TakeStoreError {
+    TakeStoreError.Database { code: e.code, message: e.message.clone() }
+}
+
+/// Runs one statement and returns how many rows it changed.
+pub fn Tx.run(mut tx: Tx, sql: str, params: [awaaz.db.Param]) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    try { awaaz.db.Db.exec(mut tx.conn, sql, params)? } catch { awaaz.db.DbError { code, message } => fail TakeStoreError.Database { code, message } }
+}
+
+pub fn Tx.script(mut tx: Tx, sql: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    try { awaaz.db.Db.script(mut tx.conn, sql)? } catch { awaaz.db.DbError { code, message } => fail TakeStoreError.Database { code, message } }
+}
+
+pub fn Tx.fetch(mut tx: Tx, sql: str, params: [awaaz.db.Param]) -> awaaz.db.Rows needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = awaaz.db.Rows.new()
+    tx.fetch_into(sql, params, mut rows)?
+    rows
+}
+
+pub fn Tx.fetch_into(mut tx: Tx, sql: str, params: [awaaz.db.Param], mut rows: awaaz.db.Rows) needs { awaaz.db.Db } fails { TakeStoreError } {
+    try { awaaz.db.Db.query(mut tx.conn, sql, params, mut rows)? } catch { awaaz.db.DbError { code, message } => fail TakeStoreError.Database { code, message } }
+}
+
+/// The first column of the first row, 0 without one.
+pub fn Tx.int(mut tx: Tx, sql: str, params: [awaaz.db.Param]) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch(sql, params)?
+    if rows.len() == 0 { 0 } else { rows.int(0, 0) }
+}
+
+/// The first column of the first row, `.None` without one or when it is NULL.
+pub fn Tx.text(mut tx: Tx, sql: str, params: [awaaz.db.Param]) -> Option<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch(sql, params)?
+    if rows.len() == 0 { .None } else { rows.opt_text(0, 0) }
+}
+
+/// Runs `body` in one IMMEDIATE transaction, rolled back when it or the commit fails.
+pub fn Tx.write_all<T>(mut tx: Tx, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
+    tx.in_transaction("BEGIN IMMEDIATE", body)?
+}
+
+pub fn Tx.in_transaction<T>(mut tx: Tx, begin: str, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
+    tx.run(begin, [])?
+    errdefer roll_back(mut tx)
+    let value = body(mut tx)?
+    tx.run("COMMIT", [])?
+    value
+}
+
+priv fn roll_back(mut tx: Tx) needs { awaaz.db.Db } {
+    let _ = try awaaz.db.Db.exec(mut tx.conn, "ROLLBACK", [])
+}
+
+// ADR 0012 D73
+/// One connection shared by every task: one access at a time, and none after it is closed.
+pub struct StoreQueue {
+    /// Held by the access that has the connection out of `slot`.
+    turn: std.sync.Semaphore
+    /// The connection between accesses; `.None` once it is closed.
+    slot: std.sync.Mutex<Option<Tx>>
+    wanted: std.sync.Atomic<i64>
+    closing: std.sync.Atomic<bool>
+    // ADR 0007 D122
+    /// The accesses running or waiting to.
+    accesses: std.sync.Atomic<i64>
+}
+
+pub fn StoreQueue.new(move conn: awaaz.db.Conn) -> StoreQueue {
+    StoreQueue {
+        turn: std.sync.Semaphore.new(1)
+        slot: std.sync.Mutex.new(Option.Some(Tx { conn }))
+        wanted: std.sync.Atomic.new(0)
+        closing: std.sync.Atomic.new(false)
+        accesses: std.sync.Atomic.new(0)
+    }
+}
+
+pub fn StoreQueue.is_closing(q: StoreQueue) -> bool { q.closing.load(.Relaxed) }
+
+// ADR 0007 D99
+pub fn StoreQueue.is_wanted(q: StoreQueue) -> bool { q.wanted.load(.Relaxed) > 0 }
+
+// ADR 0007 D122
+/// Waits until no other access runs or waits.
+pub fn StoreQueue.wait_for_others(q: StoreQueue) needs { std.sys.Clock } {
+    while q.accesses.load(.Acquire) > 0 { std.sys.Clock.sleep(std.time.nanos(100_000)) }
+}
+
+priv fn take(q: StoreQueue) -> Tx fails { TakeStoreError } {
+    let _ = q.accesses.fetch_add(1, .AcqRel)
+    q.turn.acquire(1)
+    let held = q.slot.with { mut slot => std.mem.take(mut slot) }
+    match move held {
+        .Some(tx) => tx
+        .None => {
+            leave(q)
+            fail .Closed
+        }
+    }
+}
+
+priv fn give(q: StoreQueue, move tx: Tx) {
+    q.slot.with { mut slot => slot = .Some(move tx) }
+    leave(q)
+}
+
+priv fn leave(q: StoreQueue) {
+    q.turn.release(1)
+    let _ = q.accesses.fetch_sub(1, .AcqRel)
+}
+
+priv fn queued<T>(q: StoreQueue, begin: str, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = q.wanted.fetch_add(1, .Relaxed)
+    defer drop_want(q)
+    let tx = take(q)?
+    let done = begin_and_run(mut tx, begin, body)
+    give(q, move tx)
+    done?
+}
+
+priv fn drop_want(q: StoreQueue) { let _ = q.wanted.fetch_sub(1, .Relaxed) }
+
+priv fn begin_and_run<T>(mut tx: Tx, begin: str, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> Result<T, TakeStoreError> needs { awaaz.db.Db } {
+    try tx.in_transaction(begin, body)
+}
+
+/// Runs `body` over one state of the database.
+pub fn StoreQueue.read<T>(q: StoreQueue, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
+    queued(q, "BEGIN", body)?
+}
+
+pub fn StoreQueue.write<T>(q: StoreQueue, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
+    queued(q, "BEGIN IMMEDIATE", body)?
+}
+
+// ADR 0007 D108
+/// Puts what `kept` builds from the database in its place, in one commit.
+pub fn StoreQueue.replace(q: StoreQueue, kept: |mut Tx| -> Result<Tx, TakeStoreError> from { kept }) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let tx = take(q)?
+    let built = kept(mut tx)
+    let done = match move built {
+        .Ok(from) => put_in_place(move from, mut tx)
+        .Err(e) => fail_with(move e)
+    }
+    give(q, move tx)
+    done?
+}
+
+priv fn put_in_place(move from: Tx, mut tx: Tx) -> Result<(), TakeStoreError> needs { awaaz.db.Db } {
+    let done = try awaaz.db.Db.backup(mut from.conn, mut tx.conn)
+    let _ = try awaaz.db.Db.close(mut from.conn)
+    match done { .Ok(_) => Result.Ok(()), .Err(e) => Result.Err(refused(e)) }
+}
+
+pub fn StoreQueue.close(q: StoreQueue) needs { awaaz.db.Db } fails { TakeStoreError } {
+    q.closing.store(true, .Relaxed)
+    q.turn.acquire(1)
+    let held = q.slot.with { mut slot => std.mem.take(mut slot) }
+    let done: Result<(), awaaz.db.DbError> = match move held {
+        .Some(tx) => try awaaz.db.Db.close(mut tx.conn)
+        .None => Result.Ok(())
+    }
+    q.turn.release(1)
+    if done is .Err(e) { fail refused(e) }
+}
+
+/// Closes what is still open and lets go of the locks.
+pub fn StoreQueue.release(move q: StoreQueue) needs { awaaz.db.Db } {
+    let _ = try q.close()
+    let StoreQueue { slot, .. } = move q
+    let _ = std.sync.Mutex.into_inner(move slot)
+}
+
+priv fn fail_with(move e: TakeStoreError) -> Result<(), TakeStoreError> { Result.Err(e) }

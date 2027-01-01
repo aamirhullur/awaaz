@@ -1,0 +1,18 @@
+awaaz.relaunch and awaaz.relaunch.mac: Sources/AwaazRelaunch in Blood
+
+awaaz.relaunch (runs anywhere)
+  How a process ended, whether to open the app again, what is kept of recent endings, and the watch
+  itself over the service Watched, so a test plays the app, the clock and the alert. The records are
+  kept through awaaz.core.Defaults.
+
+awaaz.relaunch.mac (macOS only)
+  The program awaaz.relaunch.mac.main: it waits on the app with kqueue, opens it again with
+  /usr/bin/open, and keeps its records in the app's preferences, through awaaz.defaults.mac.
+  It is compiled for macos-arm64 to LLVM IR. It has never been linked or run.
+
+Different from Swift
+  - It logs to standard error, not to the system log, and has no "fault" level.
+  - The alert is shown by /usr/bin/osascript.
+  - Signals have macOS's numbers wherever it runs.
+
+Tests: all 15 cases of the Swift suites, and 2 added. Nothing tests awaaz.relaunch.mac.

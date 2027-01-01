@@ -1,0 +1,99 @@
+/// An audio file of any kind Core Audio opens, read as Swift's `AVAudioFile` reads it: Float32 at the file's own rate.
+namespace awaaz.capture
+
+/// Its owner closes it, once.
+@derive(Copy)
+pub struct OpenAudioFile {
+    pub sample_rate: f64
+    /// How many frames it says it has.
+    pub frames: u64
+    priv file: u64
+    priv channels: u64
+    /// Room for `per_read` frames of every channel.
+    priv native: u64
+    priv per_read: u64
+    priv left: u64
+}
+
+const FILE_FORMAT: u32 = 0x66666D74
+const FILE_FRAMES: u32 = 0x2366726D
+/// `kAudioFormatFlagsNativeFloatPacked`: the channels of a frame lie side by side.
+const FLOAT_PACKED: u32 = 9
+const DESCRIPTOR: str = "/dev/fd/"
+
+pub fn OpenAudioFile.open(path: str) -> OpenAudioFile needs { AudioFiles, Memory, Objc } fails { awaaz.audio.TakeFileError } {
+    // On macOS it shares the position of the descriptor it names, which another program may have moved.
+    if path.starts_with(DESCRIPTOR) {
+        let fd: Option<u64> = try std.num.parse_u64(path[DESCRIPTOR.len()..path.len()])
+        if fd is .Some(n) { let _ = AudioFiles.seek(n.to_i32(), 0, 0) }
+    }
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let file: u64 = 0
+    let status = AudioFiles.open(Objc.file_url(Objc.ns_url(), ns(path)), mut file)
+    if status != 0 || file == 0 { fail awaaz.audio.TakeFileError { reason: "ExtAudioFileOpenURL $status" } }
+    match read_format(file) {
+        .Ok(f) => {
+            let per_read = (f.sample_rate / 10.0).to_u64()
+            let native = Memory.calloc(per_read * f.channels, 4)
+            if native == 0 {
+                let _ = AudioFiles.dispose(file)
+                fail awaaz.audio.TakeFileError { reason: "no memory for the decoder" }
+            }
+            OpenAudioFile { sample_rate: f.sample_rate, frames: f.frames, file, channels: f.channels, native, per_read, left: f.frames }
+        }
+        .Err(reason) => {
+            let _ = AudioFiles.dispose(file)
+            fail awaaz.audio.TakeFileError { reason: reason.clone() }
+        }
+    }
+}
+
+priv struct FileFormat { sample_rate: f64, channels: u64, frames: u64 }
+
+/// Reads what the file holds and asks for its samples as floats.
+priv fn read_format(file: u64) -> Result<FileFormat, str> needs { AudioFiles } {
+    let words = [0u32; 10]
+    let bytes: u32 = 40
+    let status = AudioFiles.get(file, FILE_FORMAT, mut bytes, mut words)
+    if status != 0 { return .Err("file format failed: $status") }
+    let sample_rate = f64.from_bits(wide(words))
+    let channels = words[7]
+    if !(sample_rate >= 10.0) || sample_rate > 1e7 || channels == 0 || channels > 1024 { return .Err("no decoder for $channels channels at $sample_rate Hz") }
+    let client = [words[0], words[1], LINEAR_PCM, FLOAT_PACKED, channels * 4, 1, channels * 4, channels, 32, 0]
+    status = AudioFiles.set(file, CLIENT_FORMAT, 40, client)
+    if status != 0 { return .Err("client format failed: $status") }
+    bytes = 8
+    let count = [0u32, 0u32]
+    status = AudioFiles.get(file, FILE_FRAMES, mut bytes, mut count)
+    if status != 0 { return .Err("file length failed: $status") }
+    .Ok(FileFormat { sample_rate, channels: channels.to_u64(), frames: if wide(count) >> 63 != 0 { 0 } else { wide(count) } })
+}
+
+/// The first channel of the next tenth of a second, none at the end: `AVAudioConverter` makes mono of that channel too.
+pub fn OpenAudioFile.next(mut f: OpenAudioFile) -> Option<awaaz.audio.PcmBuffer> needs { AudioFiles, Memory } fails { awaaz.audio.TakeFileError } {
+    if f.left == 0 { return .None }
+    let count = f.per_read.to_u32()
+    let buffers = OneBuffer { channels: f.channels.to_u32(), bytes: (f.per_read * f.channels * 4).to_u32(), data: f.native }
+    let status = AudioFiles.read(f.file, mut count, mut buffers)
+    if status != 0 { fail awaaz.audio.TakeFileError { reason: "ExtAudioFileRead $status" } }
+    if count == 0 { return .None }
+    let frames = count.to_u64()
+    f.left -= std.num.min(frames, f.left)
+    let all = Vec.filled(frames * f.channels, 0.0f32)
+    let _ = Memory.copy_out(mut all, f.native, frames * f.channels * 4)
+    .Some(awaaz.audio.PcmBuffer.mono(first_channel(move all, f.channels), f.sample_rate))
+}
+
+fn first_channel(move all: Vec<f32>, channels: u64) -> Vec<f32> {
+    if channels == 1 { return all }
+    let frames = all.len() / channels
+    for i in 0..frames { all[i] = all[i * channels] }
+    all.truncate(frames)
+    all
+}
+
+pub fn OpenAudioFile.close(f: OpenAudioFile) needs { AudioFiles, Memory } {
+    let _ = AudioFiles.dispose(f.file)
+    Memory.free(f.native)
+}

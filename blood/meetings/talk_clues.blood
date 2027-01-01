@@ -1,0 +1,413 @@
+namespace awaaz.meetings
+
+// ADR 0017 D58
+/// What a talk says of who its voices are.
+pub struct TalkClues {
+    names: InvitedNames
+    /// The voices of the call; the rest names one by its index here.
+    voices: Vec<std.Uuid>
+    points: Vec<Point> = []
+    /// How much each voice speaks as if it were not a person: by voice, then by person.
+    denials: Vec<Vec<u64>>
+    /// The people said to be away.
+    away: Vec<bool>
+    /// The words each voice said.
+    words: Vec<u64>
+    /// The names said that nobody invited has.
+    strangers: Vec<str> = []
+}
+
+/// One thing said that a voice may have a name by.
+pub struct Point {
+    /// Whom the name may be, invited people by index and strangers from `STRANGERS`, in order.
+    names: Vec<u64>
+    voice: u64
+    weight: u64
+    clue: NameClue
+}
+
+/// Where the reader is: a sentence of a turn, by their indices, and who says it.
+@derive(Copy)
+priv struct Place { turn: u64, said: u64, speaker: Speaker }
+
+/// The words of a sentence a clue quotes, and the name among them.
+@derive(Copy)
+priv struct Quoted { lo: u64, hi: u64, name_lo: u64, name_hi: u64 }
+
+/// The turn beside another, and whether nothing said between them puts it in doubt.
+@derive(Copy)
+priv struct Neighbour { turn: u64, voice: Speaker, is_sure: bool }
+
+priv const OPENING: u64 = 12
+priv const LONGEST_REMARK: u64 = 6
+priv const QUESTION_TAIL: u64 = 8
+priv const WEAK: u64 = 1
+priv const CLEAR: u64 = 2
+priv const CERTAIN: u64 = 4
+
+pub fn TalkClues.read(lines: [MeetingTalk.Line], move names: InvitedNames) -> TalkClues {
+    let talk = Talk.of(lines)
+    let people = names.people.len()
+    let voices = talk.voices.clone()
+    let clues = TalkClues {
+        names: move names, denials: Vec.filled(voices.len(), Vec.filled(people, 0)),
+        away: Vec.filled(people, false), words: Vec.filled(voices.len(), 0), voices: move voices
+    }
+    let form = ""
+    for number in 0..talk.turns.len() {
+        let turn = talk.turns[number]
+        if turn.voice is .Unknown { continue }
+        if turn.voice is .Call(voice) { clues.words[voice] += turn.words }
+        for said in turn.first..turn.stop {
+            let place = Place { turn: number, said, speaker: turn.voice }
+            let found = clues.names.found(talk.sentence(said), mut form)
+            let own = clues.introduce(talk, lines, place, found)
+            clues.address(talk, lines, place, found, own)
+        }
+    }
+    clues
+}
+
+// ADR 0017 D70
+/// Reads the voice saying its own name, and returns the word it begins at.
+priv fn TalkClues.introduce(
+    mut c: TalkClues, talk: Talk, lines: [MeetingTalk.Line], place: Place, found: [Found]
+) -> Option<u64> {
+    let s = talk.sentence(place.said)
+    let count = s.len()
+    let turn = talk.turns[place.turn]
+    let first = s.opening(0)
+    let is_greeted = s.any(0, first, GREETINGS)
+    if is_greeted {
+        for name in found {
+            if name.start == first {
+                if s.ends(name.stop - 1) { first = s.opening(name.stop) }
+                break
+            }
+        }
+    } else if place.said > turn.first {
+        let last = talk.sentence(place.said - 1)
+        is_greeted = last.any(0, last.len(), GREETINGS) && last.opening(0) == last.len()
+    }
+    let own = s.starts(first, count, OWN_NAME)
+    let shown = s.starts(first, count, SHOWN_NAME)
+    let start = first + (own ?? (shown ?? 0))
+    if start >= count { return .None }
+    let known_at = found.find_index { name => name.start == start }
+    let stop = start + 1
+    if known_at is .Some(i) {
+        stop = found[i].stop
+    } else {
+        while stop < count && s.words[stop].is_capital && !s.words[stop - 1].ends { stop += 1 }
+    }
+    let is_closed = s.ends(stop - 1)
+    let speaks_here = speaks(stop, s)
+    let goes_on = !is_closed && AFTER_OWN_NAME.holds(s.kinds(stop))
+        && !(s.is_word(stop, "and") && is_someone(stop + 1, found, s))
+    let end = if speaks_here { stop + 1 } else { stop }
+    let is_asked = s.is_question && (end == count || s.is_tagged(stop - 1))
+    let is_said = own is .Some(_) || shown is .Some(_)
+    if is_asked || !(speaks_here || (is_said && (is_closed || goes_on))) { return .None }
+    if speaks_here && !s.is_question && SPOKEN_OF.holds(s.kinds(end)) { return .None }
+    let is_clear = is_greeted || speaks_here
+    if own is .None && shown is .Some(_) {
+        if !is_clear || s.any(stop, count, OTHERS) || ARTICLES.holds(s.kinds(stop)) { return .None }
+        if place.said + 1 < turn.stop {
+            let next = talk.sentence(place.said + 1)
+            if OTHERS.holds(next.kinds(0)) || next.any(0, 4, HE_OR_SHE) { return .None }
+        }
+        if known_at is .Some(i) && c.calls(talk, found[i].form, place) { return .None }
+    }
+    let is_named = own is .Some(_) && s.is_word(first, "my")
+    let word = s.words[start]
+    if known_at is .Some(i) {
+        if found[i].is_word && !(word.is_capital && (is_clear || is_named)) { return .None }
+    } else if !(InvitedNames.is_stranger(word) && (is_named || (is_greeted && own is .None))) {
+        return .None
+    }
+    let form = if known_at is .Some(i) { found[i].form.clone() } else { word.key.clone() }
+    let quoted = Quoted { lo: first, hi: end, name_lo: start, name_hi: stop }
+    c.add(talk, lines, form, place.speaker, CERTAIN, .Introduced, place, quoted)
+    .Some(start)
+}
+
+/// Whether the voice turns to the one it named later in its turn or in a later one.
+priv fn TalkClues.calls(c: TalkClues, talk: Talk, name: str, place: Place) -> bool {
+    let form = ""
+    for number in place.turn..talk.turns.len() {
+        let turn = talk.turns[number]
+        if turn.voice != place.speaker { continue }
+        for said in std.num.max(turn.first, place.said + 1)..turn.stop {
+            let s = talk.sentence(said)
+            for later in c.names.found(s, mut form) {
+                if c.names.is_shared(later.form, name) && shape_of(later, s) is .Some(_) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn TalkClues.address(
+    mut c: TalkClues, talk: Talk, lines: [MeetingTalk.Line], place: Place, found: [Found], own: Option<u64>
+) {
+    let s = talk.sentence(place.said)
+    let count = s.len()
+    let is_alone = found.len() < 2
+    let spots: u64 = 0
+    let spot: u64 = 0
+    let spot_shape = Shape.Inside
+    let others: u64 = 0
+    for i in 0..found.len() {
+        let name = found[i]
+        if own is .Some(start) && start == name.start { continue }
+        others += 1
+        let shape: Option<Shape> = .None
+        if !is_listed_besides(name, found, own, s) {
+            shape = shape_of(name, s)
+            if shape is .None && is_handed(name, s) { shape = .Some(.Handed) }
+        }
+        let is_called = shape is .Some(_) && !(shape is .Some(.Handed))
+        if is_called { c.deny(name.form, place.speaker, CLEAR) }
+        let guess = if shape is .Some(way) { is_guess(name, way, s, is_alone) } else { false }
+        if !name.is_word && (!is_called || guess) {
+            c.speak_of(talk, name.form, place, name.stop, std.num.min(name.stop + 4, count), 0)
+        }
+        if shape is .Some(way) {
+            if place.speaker is .You || !c.names.is_yours(name.form) {
+                spots += 1
+                spot = i
+                spot_shape = way
+            }
+        }
+    }
+    for index in 0..count {
+        let key: view str = s.words[index].key
+        if key.ends_with("'s") {
+            let form: view str = key[..key.len() - 2]
+            if !ALSO_WORDS.holds(known(form).kinds) {
+                let ahead = known("is").id | (if index + 1 < count { s.words[index + 1].ahead << 16 } else { 0 })
+                c.speak_of(talk, form, place, index + 1, std.num.min(index + 4, count), ahead)
+            }
+        }
+    }
+    if others == 0 && own is .None { c.hear_stranger(talk, lines, place, is_alone) }
+    if spots == 1 { c.read_name(talk, lines, found[spot], spot_shape, place, is_alone) }
+}
+
+/// Whether the name is one of several in a row, without the voice's own.
+priv fn is_listed_besides(name: Found, found: [Found], own: Option<u64>, s: TalkSentence) -> bool {
+    let .Some(start) = own else { return is_listed(name, found, s) }
+    let at = found.find_index({ one => one.start == start }) ?? found.len()
+    if at == found.len() { return is_listed(name, found, s) }
+    is_listed(name, found[..at], s) || is_listed(name, found[at + 1..], s)
+}
+
+// ADR 0017 D70
+priv fn TalkClues.read_name(
+    mut c: TalkClues, talk: Talk, lines: [MeetingTalk.Line], name: Found, shape: Shape, place: Place,
+    is_alone: bool
+) {
+    let s = talk.sentence(place.said)
+    let count = s.len()
+    let is_thanks_after = s.starts(name.stop, count, THANKS) is .Some(_)
+    if s.is_question && s.holds(0, name.start, IDENTITY) { return }
+    let is_asked = shape == .Handed || s.holds(0, name.start, HANDOFFS)
+        || s.holds(name.stop, std.num.min(name.stop + 6, count), HANDOFFS)
+        || (s.is_question && (shape != .Inside || count - name.stop <= QUESTION_TAIL))
+    let quoted = Quoted { lo: 0, hi: name.stop, name_lo: name.start, name_hi: name.stop }
+    if is_asked {
+        if name.is_word && !s.any(0, count, YOU) { return }
+        let .Some(next) = answer(talk, place, is_alone) else { return }
+        let is_clear = next.is_sure && !is_guess(name, shape, s, is_alone)
+        if shape == .Leading { quoted = Quoted { lo: name.start, hi: count, ..quoted } }
+        c.add(talk, lines, name.form, next.voice, if is_clear { CLEAR } else { WEAK }, .Asked, place, quoted)
+        return
+    }
+    if s.any(0, name.start, GREETINGS) {
+        let .Some(next) = answer(talk, place, is_alone) else { return }
+        c.add(talk, lines, name.form, next.voice, WEAK, .Greeted, place, quoted)
+        return
+    }
+    let is_credit = credits(s, name.start, name.is_word)
+    if !is_credit && !is_thanks_after && !s.holds(name.stop, std.num.min(name.stop + 4, count), CREDIT) {
+        return
+    }
+    if talk.said[place.said].before > OPENING || parts_ways(talk, place) { return }
+    let .Some(last) = neighbour(talk, place.turn, false) else { return }
+    let before = talk.turns[last.turn]
+    for said in before.first..before.stop { if is_goodbye(talk.sentence(said)) { return } }
+    let is_thanks = is_thanks_after || s.holds(0, name.start, THANKS)
+    let is_clear = last.is_sure && s.ends(name.stop - 1) && !is_for_something_besides(s, name)
+        && !(is_thanks && is_remark(talk, last.turn, place.speaker))
+    if !is_credit { quoted = Quoted { hi: std.num.min(name.stop + 4, count), ..quoted } }
+    c.add(talk, lines, name.form, last.voice, if is_clear { CLEAR } else { WEAK }, .Thanked, place, quoted)
+}
+
+priv fn is_for_something_besides(s: TalkSentence, name: Found) -> bool {
+    if !s.words.any({ word => word.key == "for" }) { return false }
+    let words = s.words[..name.start].to_vec()
+    for word in s.words[name.stop..] { words.push(word.clone()) }
+    let ahead: u64 = 0
+    let at = words.len()
+    while at > 0 {
+        at -= 1
+        ahead = (ahead << 16) | (words[at].ahead & 0xffff)
+        words[at].ahead = ahead
+    }
+    is_for_something(TalkSentence { words: words.view_of(), is_question: s.is_question })
+}
+
+// ADR 0017 D71
+/// Reads a question or thanks to someone nobody invited.
+priv fn TalkClues.hear_stranger(
+    mut c: TalkClues, talk: Talk, lines: [MeetingTalk.Line], place: Place, is_alone: bool
+) {
+    let s = talk.sentence(place.said)
+    let count = s.len()
+    if count < 2 { return }
+    if s.is_question {
+        let index = if s.ends(count - 2) { count - 1 } else { s.opening(0) }
+        if index == 0 || index >= count || !s.ends(index) || !InvitedNames.is_stranger(s.words[index]) { return }
+        let .Some(next) = answer(talk, place, is_alone) else { return }
+        let quoted = Quoted { lo: 0, hi: index + 1, name_lo: index, name_hi: index + 1 }
+        c.add(talk, lines, s.words[index].key, next.voice, CLEAR, .Asked, place, quoted)
+        return
+    }
+    let .Some(index) = s.starts(0, count, THANKS) else { return }
+    if talk.said[place.said].before > OPENING || index >= count { return }
+    if !InvitedNames.is_stranger(s.words[index]) { return }
+    let .Some(last) = neighbour(talk, place.turn, false) else { return }
+    let quoted = Quoted { lo: 0, hi: index + 1, name_lo: index, name_hi: index + 1 }
+    c.add(talk, lines, s.words[index].key, last.voice, CLEAR, .Thanked, place, quoted)
+}
+
+priv fn TalkClues.add(
+    mut c: TalkClues, talk: Talk, lines: [MeetingTalk.Line], form: str, to: Speaker, weight: u64,
+    kind: NameClue.Kind, place: Place, q: Quoted
+) {
+    let .Call(voice) = to else { return }
+    let names = c.names.candidates(form, c.voices[voice])
+    if names.is_empty() {
+        let at = c.strangers.find_index({ name => name == form }) ?? c.strangers.len()
+        if at == c.strangers.len() { c.strangers.push(form.clone()) }
+        names.push(STRANGERS + at)
+    }
+    let line = lines[talk.said[place.said].line]
+    c.points.push(Point {
+        names: move names, voice, weight,
+        clue: NameClue {
+            kind, line: line.id, words: talk.quote(lines, place.said, q.lo, q.hi, q.name_lo, q.name_hi),
+            speaker: line.voice ?? .You
+        }
+    })
+}
+
+priv fn TalkClues.deny(mut c: TalkClues, form: str, by: Speaker, weight: u64) {
+    if by is .Call(voice) {
+        if c.names.only_person(form) is .Some(person) { c.denials[voice][person] += weight }
+    }
+}
+
+// ADR 0017 D71
+/// Notes that the voice speaks about someone, and whether the words from `lo` to `hi`, or `opening` when it stands before them, say they are away.
+priv fn TalkClues.speak_of(
+    mut c: TalkClues, talk: Talk, form: str, place: Place, lo: u64, hi: u64, opening: u64
+) {
+    let .Some(person) = c.names.only_person(form) else { return }
+    c.deny(form, place.speaker, WEAK)
+    if c.away[person] { return }
+    let s = talk.sentence(place.said)
+    let is_away = s.holds(lo, hi, AWAY) || (opening != 0 && AWAY.opening(opening, 1 + hi - lo) is .Some(_))
+    for at in lo..hi { is_away = is_away || s.words[at].key == "leave" }
+    if s.is_question && place.said + 1 == talk.turns[place.turn].stop && place.turn + 1 < talk.turns.len() {
+        let reply = talk.sentence(talk.turns[place.turn + 1].first)
+        is_away = is_away || DENYING.holds(reply.kinds(0))
+    }
+    c.away[person] = is_away
+}
+
+/// Who answers what is said at `place`, unless the answer is another's to give.
+priv fn answer(talk: Talk, place: Place, is_alone: bool) -> Option<Neighbour> {
+    let said = talk.said[place.said]
+    let after = talk.turns[place.turn].words - said.before - (said.stop - said.first)
+    if after > OPENING || moves_on(talk, place, is_alone) { return .None }
+    let .Some(next) = neighbour(talk, place.turn, true) else { return .None }
+    let reply = talk.sentence(talk.turns[next.turn].first)
+    let heard: u64 = 0
+    let ahead: u64 = 0
+    for at in 0..reply.len() {
+        let kinds = reply.words[at].kinds
+        if OPENERS.holds(kinds) { continue }
+        if HE_OR_SHE.holds(kinds) || (heard < 4 && THIRD_PERSONS.holds(kinds)) { return .None }
+        if heard < 4 { ahead |= (reply.words[at].ahead & 0xffff) << (heard * 16) }
+        heard += 1
+        if heard == 6 { break }
+    }
+    if AWAY.opening(ahead, heard) is .Some(_) || reply.holds(0, reply.len(), INTERRUPTS) { return .None }
+    .Some(next)
+}
+
+/// Whether the voice goes on to something else in its turn after what it said at `place`.
+priv fn moves_on(talk: Talk, place: Place, is_only: bool) -> bool {
+    for said in place.said + 1..talk.turns[place.turn].stop {
+        let s = talk.sentence(said)
+        if is_only && s.any(0, s.len(), HE_OR_SHE) { return true }
+        if s.holds(0, s.len(), MOVING_ON) { return true }
+        let start = s.opening(0)
+        if s.is_question && s.any(start, start + 3, ANYONE) { return true }
+    }
+    false
+}
+
+// ADR 0017 D70
+/// Whether the turn is a few words between two others, so thanks after it may be for the one before.
+priv fn is_remark(talk: Talk, turn: u64, speaker: Speaker) -> bool {
+    let one = talk.turns[turn]
+    if one.words > LONGEST_REMARK { return false }
+    let at = turn
+    while at > 0 {
+        at -= 1
+        let last = talk.turns[at]
+        if !talk.is_acknowledgement(last) {
+            return last.voice != speaker && last.voice != one.voice && one.start - last.end <= NEAR
+        }
+    }
+    false
+}
+
+/// The turn after `turn`, or before it, past any that only agree.
+priv fn neighbour(talk: Talk, turn: u64, is_after: bool) -> Option<Neighbour> {
+    let speaker = talk.turns[turn].voice
+    let count = talk.turns.len()
+    let last = turn
+    let is_sure = true
+    while if is_after { last + 1 < count } else { last > 0 } {
+        let at = if is_after { last + 1 } else { last - 1 }
+        let one = talk.turns[at]
+        let gap = if is_after { one.start - talk.turns[last].end } else { talk.turns[last].start - one.end }
+        if one.voice is .Unknown || gap > NEAR { return .None }
+        let has_beyond = if is_after { at + 1 < count } else { at > 0 }
+        let is_heard = true
+        if has_beyond {
+            let beyond = talk.turns[if is_after { at + 1 } else { at - 1 }].voice
+            is_heard = beyond == speaker || beyond == one.voice
+        }
+        if is_heard || !talk.is_acknowledgement(one) {
+            return if one.voice == speaker { .None } else { .Some(Neighbour { turn: at, voice: one.voice, is_sure }) }
+        }
+        is_sure = false
+        last = at
+    }
+    .None
+}
+
+/// Whether the sentence at `place`, or one beside it in its turn, says goodbye.
+priv fn parts_ways(talk: Talk, place: Place) -> bool {
+    let turn = talk.turns[place.turn]
+    let first = if place.said > turn.first { place.said - 1 } else { place.said }
+    for said in first..std.num.min(place.said + 2, turn.stop) {
+        let s = talk.sentence(said)
+        if s.any(0, s.len(), FAREWELLS) || is_goodbye(s) { return true }
+    }
+    false
+}

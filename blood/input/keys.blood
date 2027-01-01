@@ -1,0 +1,193 @@
+/// Posting key strokes, and which key types a letter in the person's layout.
+namespace awaaz.input
+
+pub shareable extern service Keys {
+    priv fn source(state: i32) -> u64 = "CGEventSourceCreate"
+    priv fn set_user_data(source: awaaz.appkit.Obj, data: i64) = "CGEventSourceSetUserData"
+    priv fn key_event(source: awaaz.appkit.Obj, code: u16, down: bool) -> u64 = "CGEventCreateKeyboardEvent"
+    priv fn set_flags(event: awaaz.appkit.Obj, flags: u64) = "CGEventSetFlags"
+    priv fn post(tap: u32, event: awaaz.appkit.Obj) = "CGEventPost"
+    priv fn seconds_since(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
+
+    priv fn translate(
+        @ptr layout: [u8], code: u16, action: u16, modifiers: u32, keyboard: u32, options: u32,
+        mut dead: u32, capacity: u64, mut length: u64, @ptr mut chars: [u16],
+    ) -> i32 = "UCKeyTranslate"
+    priv fn keyboard_type() -> u8 = "LMGetKbdType"
+    priv fn current_layout() -> u64 = "TISCopyCurrentKeyboardLayoutInputSource"
+    priv fn ascii_layout() -> u64 = "TISCopyCurrentASCIICapableKeyboardLayoutInputSource"
+    priv fn layouts(filter: awaaz.appkit.Obj, all: u8) -> u64 = "TISCreateInputSourceList"
+    priv fn property(source: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> = "TISGetInputSourceProperty"
+    @c_symbol("kTISPropertyUnicodeKeyLayoutData") priv fn layout_data_key() -> std.ffi.Ptr<awaaz.appkit.Obj>
+    @c_symbol("kTISPropertyInputSourceID") priv fn source_id_key() -> std.ffi.Ptr<awaaz.appkit.Obj>
+}
+
+pub const FLAG_COMMAND: u64 = 0x10_0000
+pub const FLAG_OPTION: u64 = 0x8_0000
+pub const FLAG_CONTROL: u64 = 0x4_0000
+pub const FLAG_SHIFT: u64 = 0x2_0000
+pub const FLAG_FN: u64 = 0x80_0000
+
+/// 9 is V on US, 47 on Dvorak.
+pub const KEY_V: u16 = 9
+/// Delete (backspace), which removes the selection.
+pub const KEY_DELETE: u16 = 51
+pub const KEY_ESCAPE: u16 = 53
+
+priv const HID_SYSTEM_STATE: i32 = 1
+priv const COMBINED_SESSION_STATE: i32 = 0
+priv const HID_TAP: u32 = 0
+
+/// One raw key event, for a self-test that plays the person.
+@derive(Copy)
+pub struct KeyPost {
+    code: u16
+    flags: u64
+    is_down: bool
+    /// What the hotkey tap tells Awaaz's own keys by; 0 for a person's.
+    user_data: i64
+}
+
+/// Posts at the HID tap as the hardware would; a modifier's code makes a flags changed event.
+pub fn KeyPost.post(k: KeyPost) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(event) = key_event(k) else { return false }
+    Keys.post(HID_TAP, event)
+    true
+}
+
+/// The left modifier keys: the key's code, its flag, and the bit that says it is the left one.
+priv const MODIFIER_KEYS: [(u16, u64, u64); 4] = [(59, FLAG_CONTROL, 0x1), (58, FLAG_OPTION, 0x20), (56, FLAG_SHIFT, 0x2), (55, FLAG_COMMAND, 0x8)]
+
+/// Puts the modifier keys of `flags` down one after another, or lifts them, as a hand does. The flags the keyboard has while they are down.
+pub fn hold_modifiers(flags: u64, is_down: bool) -> u64 needs { awaaz.appkit.Objc, Ax, Keys } {
+    let all: u64 = 0
+    for (_, flag, side) in MODIFIER_KEYS { if flags & flag != 0 { all |= flag | side } }
+    let held: u64 = if is_down { 0 } else { all }
+    for (code, flag, side) in MODIFIER_KEYS {
+        if flags & flag == 0 { continue }
+        held ^= flag | side
+        let _ = KeyPost { code, flags: held, is_down, user_data: 0 }.post()
+    }
+    all
+}
+
+/// Presses a key with modifiers and lets go of all of them, through the whole system.
+pub fn press_combo(code: u16, flags: u64) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
+    let held = hold_modifiers(flags, true)
+    let down = KeyPost { code, flags: held, is_down: true, user_data: 0 }.post()
+    let up = KeyPost { code, flags: held, is_down: false, user_data: 0 }.post()
+    let _ = hold_modifiers(flags, false)
+    down && up
+}
+
+priv fn key_event(k: KeyPost) -> Option<awaaz.appkit.Obj> needs { Ax, Keys } {
+    let .Some(source) = Ax.adopt(Keys.source(HID_SYSTEM_STATE)) else { return .None }
+    // ADR 0004 D87
+    Keys.set_user_data(source, k.user_data)
+    let .Some(event) = Ax.adopt(Keys.key_event(source, k.code, k.is_down)) else { return .None }
+    Keys.set_flags(event, k.flags)
+    .Some(event)
+}
+
+// ADR 0005 D248
+/// Posts a key down and a key up as HID system state events, tagged as Awaaz's own; false when the system makes no event.
+pub fn post_key(code: u16, flags: u64) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let own = awaaz.core.PersonKeys.AWAAZ_TAG
+    let .Some(down) = key_event(KeyPost { code, flags, is_down: true, user_data: own }) else { return false }
+    let .Some(up) = key_event(KeyPost { code, flags, is_down: false, user_data: own }) else { return false }
+    Keys.post(HID_TAP, down)
+    Keys.post(HID_TAP, up)
+    true
+}
+
+// ADR 0005 D118
+/// The bytes of a `UCKeyboardLayout`.
+pub struct KeyLayout { data: Vec<u8>, keyboard_type: u32 }
+
+priv const CMD_KEY: u32 = 256
+priv const KEY_ACTION_DOWN: u16 = 0
+
+// ADR 0005 D119
+/// The key that types a character with Command held, else with nothing held.
+pub fn KeyLayout.key_code(l: KeyLayout, typing: str, preferring: Option<u16>) -> Option<u16> needs { Keys } {
+    for modifiers in [CMD_KEY, 0] {
+        if preferring is .Some(code) && l.types(code, modifiers, typing) { return .Some(code) }
+        for code in 0u16..128u16 { if l.types(code, modifiers, typing) { return .Some(code) } }
+    }
+    .None
+}
+
+priv fn KeyLayout.types(l: KeyLayout, code: u16, modifiers: u32, typing: str) -> bool needs { Keys } {
+    let .Some(s) = l.character(code, modifiers) else { return false }
+    s == typing
+}
+
+// ADR 0005 D120
+pub fn KeyLayout.character(l: KeyLayout, code: u16, modifiers: u32) -> Option<str> needs { Keys } {
+    if l.data.is_empty() { return .None }
+    let dead: u32 = 0
+    let length: u64 = 0
+    let chars: [u16; 4] = [0; 4]
+    let status = Keys.translate(
+        l.data, code, KEY_ACTION_DOWN, modifiers >> 8 & 0xFF, l.keyboard_type, 0, mut dead, 4, mut length, mut chars,
+    )
+    if status != 0 || length == 0 { return .None }
+    .Some(std.utf16.utf16_to_utf8_lossy(chars[0..std.num.min(length, 4)]))
+}
+
+/// The key for a stroke: where the layout types `typing`, else `code` itself.
+pub fn stroke_key(code: u16, typing: Option<str>, layout: Option<KeyLayout>) -> u16 needs { Keys } {
+    let .Some(character) = typing else { return code }
+    let .Some(l) = layout else { return code }
+    l.key_code(character, .Some(code)) ?? code
+}
+
+// ADR 0005 D121
+/// The layout in use, or the Latin one behind an input method. Main thread only.
+pub fn KeyLayout.current() -> Option<KeyLayout> needs { awaaz.appkit.Objc, Ax, Keys, std.Unsafe } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    if layout_of(Ax.adopt(Keys.current_layout())) is .Some(l) { return .Some(l) }
+    layout_of(Ax.adopt(Keys.ascii_layout()))
+}
+
+// ADR 0005 D122
+/// A layout by its input source id, such as com.apple.keylayout.Dvorak, installed or not. Main thread only.
+pub fn KeyLayout.named(id: str) -> Option<KeyLayout> needs { awaaz.appkit.Objc, Ax, Keys, std.Unsafe } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let filter = awaaz.appkit.ns_dictionary()
+    awaaz.appkit.Objc.put(filter, awaaz.appkit.ns(id), Keys.source_id_key().read())
+    let .Some(found) = Ax.adopt(Keys.layouts(filter, 1)) else { return .None }
+    if awaaz.appkit.Objc.count(found) == 0 { return .None }
+    layout_of(.Some(awaaz.appkit.Objc.at(found, 0)))
+}
+
+priv fn layout_of(source: Option<awaaz.appkit.Obj>) -> Option<KeyLayout> needs { awaaz.appkit.Objc, Keys, std.Unsafe } {
+    let .Some(s) = source else { return .None }
+    let .Some(data) = Keys.property(s, Keys.layout_data_key().read()) else { return .None }
+    let bytes = awaaz.appkit.bytes_of(data)
+    if bytes.is_empty() { return .None }
+    .Some(KeyLayout { data: bytes, keyboard_type: Keys.keyboard_type().to_u32() })
+}
+
+/// The key that pastes, for the stroke and for telling the person's own paste.
+pub fn paste_key(layout: Option<KeyLayout>) -> u16 needs { Keys } { stroke_key(KEY_V, .Some("v"), layout) }
+
+/// Seconds since the person last pressed a mouse button (`SystemInputClock`); its other half is
+/// `PersonKeys.last_down`.
+pub fn seconds_since_click() -> f64 needs { Keys } {
+    let left = Keys.seconds_since(COMBINED_SESSION_STATE, 1)
+    let right = Keys.seconds_since(COMBINED_SESSION_STATE, 3)
+    left.min(right)
+}
+
+/// `InputClock.lastInput`: when the person last pressed a key or a button, seconds of uptime.
+pub fn last_input(keys: awaaz.core.PersonKeys) -> f64 needs { Keys, awaaz.appkit.PipeSys } {
+    let now = awaaz.appkit.uptime_ns().to_f64() / 1e9
+    keys.last_down().max(now - seconds_since_click())
+}

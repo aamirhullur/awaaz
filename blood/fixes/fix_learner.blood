@@ -1,0 +1,582 @@
+namespace awaaz.fixes
+
+/// One edit the person made to the text a take pasted, as the field watcher saw it.
+pub struct ObservedFix {
+    /// The pasted region's text before the edit.
+    pub before: str
+    /// The region's text once the person was done.
+    pub after: str
+    /// What the take pasted and where each part of it came from.
+    pub shaped: awaaz.core.ShapedText
+    pub take_id: std.Uuid
+    /// The language the take was heard in, an identifier such as `en_US`.
+    pub locale: str
+    /// Whether the take's text came from the live recognizer's fallback engine.
+    pub from_fallback: bool = false
+    /// Whether a writing mode or a rewrite wrote the take's text.
+    pub from_writing_mode: bool = false
+    /// When the edit was judged done.
+    pub at_ms: i64
+}
+
+/// What learning weighs a fix against: the dictionary as it is, and the evidence so far.
+pub struct FixKnowledge {
+    /// The replacements the person typed, which learning never overwrites.
+    pub typed: Vec<awaaz.core.Replacement> = []
+    /// The replacements learned from fixes.
+    pub learned: Vec<awaaz.core.Replacement> = []
+    /// The dictionary words.
+    pub words: Vec<str> = []
+    pub snippets: Vec<awaaz.core.Snippet> = []
+    pub never_learn: Vec<awaaz.core.NeverLearnPair> = []
+    /// The fixes kept for later, of any heard words.
+    pub pending: Vec<awaaz.core.PendingFix> = []
+}
+
+/// Decides whether an edit to pasted text corrected a mishearing, and so teaches a replacement from
+/// the heard words to what was typed.
+// ADR 0009 D200
+pub struct FixLearner {}
+
+/// The most words either side of one change may have.
+// ADR 0009 D199
+pub const MOST_WORDS: u64 = 3
+/// The most separate changes one edit may make: past that the person was rewriting.
+pub const MOST_CHANGES: u64 = 3
+/// The most of the region's words that may change, as a share of its words before the edit.
+// ADR 0009 D198
+pub const MOST_CHANGED: f64 = 0.4
+/// How far apart two spellings may be and still sound alike when their phonetic keys differ: letter
+/// edits per letter of the longer one.
+// ADR 0009 D197
+pub const CLOSE_SPELLING: f64 = 0.34
+/// How long a fix counts as evidence, and how far back untouched exposures are counted.
+pub const EVIDENCE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000
+/// The share of exposures, fixed and untouched, that must have been fixed before fixes in two or
+/// more takes teach a rule.
+// ADR 0009 D196
+pub const FIX_SHARE: f64 = 0.8
+/// The most past takes outside the evidence a new rule may change.
+// ADR 0009 D195
+pub const BLAST_RADIUS_LIMIT: u64 = 10
+/// The takes a fix of common heard words must be made in before it teaches.
+// ADR 0009 D194
+pub const REPEATED_FIXES: u64 = 3
+/// The most past takes outside the evidence a rule from common heard words may change.
+pub const REPEATED_BLAST_RADIUS_LIMIT: u64 = 2
+
+priv struct Change {
+    before: Vec<str>
+    after: Vec<str>
+    typed: str
+    shaped: Option<awaaz.core.Range>
+    neighbours: Vec<Neighbour>
+}
+
+/// The unchanged word beside a change together with the words of the change, on both sides.
+// ADR 0009 D82
+priv struct Neighbour {
+    shaped: awaaz.core.Range
+    written: str
+}
+
+/// What to make of each change in `fix`: one candidate per change, or one rejection for the whole
+/// edit when it is not a fix at all. `transcripts` gives the stored takes a candidate rule is
+/// replayed over, as heard: at least every one that holds all of the pieces it is given, in either
+/// case of their ASCII letters.
+// ADR 0009 D203
+pub fn FixLearner.decide<E>(
+    fix: ObservedFix, knowledge: FixKnowledge,
+    transcripts: Vec<str> -> Vec<awaaz.core.HeardTranscript> fails E,
+) -> Vec<FixCandidate> needs { awaaz.words.SpellChecking } fails E {
+    if !awaaz.words.DictionaryMatcher.applies(fix.locale) { return rejected(fix, .NotEnglish) }
+    if fix.from_fallback { return rejected(fix, .FallbackEngine) }
+    if fix.from_writing_mode { return rejected(fix, .WritingMode) }
+    let before = normalized(fix.before)
+    let after = normalized(fix.after)
+    let before_words = FixAlignment.words(before)
+    let after_words = FixAlignment.words(after)
+    let shaped_words = words_pasted(fix.shaped.text)
+    let before_texts = texts_of(before_words)
+    if before_texts != texts_of(shaped_words) { return rejected(fix, .ProvenanceMismatch) }
+    let .Some(hunks) = FixAlignment.hunks(before_texts, texts_of(after_words)) else {
+        return rejected(fix, .TooMuchChanged { percent: 100 })
+    }
+    if hunks.is_empty() { return rejected(fix, .Unchanged) }
+    if hunks.len() > MOST_CHANGES { return rejected(fix, .TooManyChanges(hunks.len())) }
+    let changed: u64 = 0
+    for hunk in hunks { changed += std.num.max(hunk.before.len(), hunk.after.len()) }
+    let share = changed.to_f64() / std.num.max(before_words.len(), 1).to_f64()
+    if share > MOST_CHANGED {
+        let percent = std.num.min(100, (share * 100.0 + 0.5).to_u64())
+        return rejected(fix, .TooMuchChanged { percent })
+    }
+    let out: Vec<FixCandidate> = []
+    for hunk in hunks {
+        let old = before_words[hunk.before.lo..hunk.before.hi]
+        let new = after_words[hunk.after.lo..hunk.after.hi]
+        let typed = text_across(new, after)
+        let change = Change {
+            before: texts_of(old), after: texts_of(new), typed: typed.clone()
+            shaped: range_across(shaped_words[hunk.before.lo..hunk.before.hi])
+            neighbours: neighbours_of(hunk, hunks, shaped_words, after_words, fix.shaped.text, after)
+        }
+        let heard: Option<str> = .None
+        if change.shaped is .Some(range) {
+            if fix.shaped.heard_range(range) is .Some(at) { heard = .Some(stripped(fix.shaped.heard_text(at))) }
+        }
+        let decision = decide_change<E>(change, fix, knowledge, transcripts)?
+        out.push(FixCandidate { pasted: text_across(old, before), typed, decision, range: change.shaped, heard })
+    }
+    out
+}
+
+priv fn rejected(fix: ObservedFix, move why: FixRejection) -> Vec<FixCandidate> {
+    [FixCandidate { pasted: fix.before.clone(), typed: fix.after.clone(), decision: .Reject(why) }]
+}
+
+/// The words of what a take pasted, compared as [[normalized]] writes them, and where they sit in
+/// the text as pasted.
+priv fn words_pasted(text: str) -> Vec<FixWord> {
+    let words = FixAlignment.words(normalized(text))
+    if text.is_ascii() { return words }
+    let at = Both { text: 0, plain: 0 }
+    for i in 0..words.len() {
+        at = at.moved_to(text, words[i].range.lo)
+        let lo = at.text
+        at = at.moved_to(text, words[i].range.hi)
+        words[i].range = awaaz.core.Range { lo, hi: at.text }
+    }
+    words
+}
+
+/// One place in a text and in its normalized form, by bytes.
+@derive(Copy)
+priv struct Both { text: u64, plain: u64 }
+
+/// The place at `target` of the normalized form, which is at `at` or after.
+priv fn Both.moved_to(at: Both, text: str, target: u64) -> Both {
+    let b: [u8] = text
+    let out = at
+    while out.plain < target && out.text < b.len() {
+        let s = awaaz.unicode.scalar_at(b, out.text)
+        out.plain += if plain_mark(s.c) == s.c { s.len } else { 1 }
+        out.text += s.len
+    }
+    out
+}
+
+priv fn neighbours_of(
+    hunk: FixHunk, hunks: [FixHunk], before: [FixWord], after: [FixWord], shaped: str, final_text: str,
+) -> Vec<Neighbour> {
+    let out: Vec<Neighbour> = []
+    if hunk.before.is_empty() || hunk.after.is_empty() { return out }
+    for side in 0..2 {
+        let is_left = side == 0
+        if is_left && (hunk.before.lo == 0 || hunk.after.lo == 0) { continue }
+        let word = if is_left { hunk.before.lo - 1 } else { hunk.before.hi }
+        let typed = if is_left { hunk.after.lo - 1 } else { hunk.after.hi }
+        if word >= before.len() || typed >= after.len() { continue }
+        let is_changed = false
+        for other in hunks { is_changed = is_changed || other.before.contains(word) }
+        if is_changed { continue }
+        // ADR 0009 D83
+        let between = if is_left {
+            awaaz.core.Range { lo: before[word].range.hi, hi: before[hunk.before.lo].range.lo }
+        } else {
+            awaaz.core.Range { lo: before[hunk.before.hi - 1].range.hi, hi: before[word].range.lo }
+        }
+        if !awaaz.core.is_blank(shaped[between.lo..between.hi]) { continue }
+        let (first, last) = if is_left { (word, hunk.before.hi - 1) } else { (hunk.before.lo, word) }
+        let (first_typed, last_typed) = if is_left { (typed, hunk.after.hi - 1) } else { (hunk.after.lo, typed) }
+        out.push(Neighbour {
+            shaped: awaaz.core.Range { lo: before[first].range.lo, hi: before[last].range.hi }
+            written: final_text[after[first_typed].range.lo..after[last_typed].range.hi].clone()
+        })
+    }
+    out
+}
+
+priv fn decide_change<E>(
+    change: Change, fix: ObservedFix, knowledge: FixKnowledge,
+    transcripts: Vec<str> -> Vec<awaaz.core.HeardTranscript> fails E,
+) -> FixDecision needs { awaaz.words.SpellChecking } fails E {
+    let .Some(shaped_range) = change.shaped else { return .Reject(.NotASubstitution) }
+    if change.after.is_empty() { return .Reject(.NotASubstitution) }
+    if change.before.len() > MOST_WORDS || change.after.len() > MOST_WORDS { return .Reject(.TooManyWords) }
+    if FixAlignment.same_words(change.before, change.after) { return .Reject(.FormattingOnly) }
+    let case_only = FixAlignment.case_only(change.before, change.after)
+
+    // ADR 0009 D84
+    let spans = fix.shaped.spans_overlapping(shaped_range)
+    for span in spans {
+        if span.origin is .Snippet(_) { return .Reject(.Snippet) }
+    }
+    for span in spans {
+        // ADR 0008 D146
+        if case_only && span.origin is .Cleanup { return .Reject(.RuleCaseOnly) }
+        let misfire: Option<FixMisfire> = match span.origin {
+            .Replacement(rule) => .Some(.Replacement(rule.clone()))
+            .Matcher { term } => .Some(.Matcher(term.clone()))
+            _ => .None
+        }
+        if move misfire is .Some(by) {
+            return if case_only { .Reject(.RuleCaseOnly) } else { .Misfire { by, typed: change.typed.clone() } }
+        }
+    }
+    let .Some(heard_range) = fix.shaped.heard_range(shaped_range) else { return .Reject(.NotHeardTogether) }
+    let heard = stripped(fix.shaped.heard_text(heard_range))
+    let written = stripped(change.typed)
+    let heard_words = texts_of(FixAlignment.words(heard))
+    let written_words = texts_of(FixAlignment.words(written))
+
+    if !is_latin(heard) || !is_latin(written) { return .Reject(.OtherScript) }
+    if has_number(heard) || has_number(written) {
+        // ADR 0009 D85
+        if !worth_a_word(written_words) { return .Reject(.Digits) }
+        if is_never_learned(heard, written, knowledge) { return .Reject(.NeverLearn) }
+        if is_typo(written_words, heard_words, knowledge) { return .Reject(.Typo) }
+        return .Reject(.AddWrittenAsWord { word: written, because: .Digits })
+    }
+    let heard_is_common = heard_words.all { w => awaaz.words.CommonWords.contains(awaaz.unicode.lowered(w)) }
+    let one_fix_enough = !heard_is_common
+    if case_only {
+        // ADR 0009 D86
+        if !worth_a_word(written_words) { return .Reject(.CaseOnlyCommon) }
+    } else {
+        // ADR 0009 D87
+        let sound = FixLearner.sound_alike(heard, written)
+        let one_sound_apart = FixLearner.one_sound_apart(heard, written)
+        if heard_is_common && worth_a_word(written_words) && !is_dictionary_word(written, knowledge)
+            && (sound == .Some(true) || one_sound_apart) && !is_typo(written_words, heard_words, knowledge)
+            && !is_never_learned(heard, written, knowledge) {
+            return .Reject(.AddWrittenAsWord { word: written, because: .CommonHeard })
+        }
+        // ADR 0009 D88
+        let resplits = resplits_everyday_words(written_words, heard_words, change.before)
+        let repeated = heard_is_common || resplits
+        match sound {
+            .None => return .Reject(.NoSound)
+            // ADR 0009 D89
+            .Some(alike) => { if !alike && !(repeated && one_sound_apart) { return .Reject(.SoundsDifferent) } }
+        }
+        if is_typo(written_words, heard_words, knowledge) { return .Reject(.Typo) }
+        // ADR 0009 D90
+        if knows_all(heard_words) { one_fix_enough = false }
+        if repeated {
+            // ADR 0009 D91
+            let .Some(phrase) = phrase_of(change, fix.shaped) else {
+                return .Reject(if resplits { .EverydayWritten } else { .CommonHeard })
+            }
+            let alone = awaaz.core.Replacement { spoken: awaaz.core.Replacement.key(heard), written }
+            return weigh<E>(
+                awaaz.core.Replacement.key(phrase.0), phrase.1, false, .Some(alone), fix, knowledge, transcripts)?
+        }
+    }
+    weigh<E>(awaaz.core.Replacement.key(heard), written, one_fix_enough, .None, fix, knowledge, transcripts)?
+}
+
+priv fn knows_all(words: [str]) -> bool needs { awaaz.words.SpellChecking } {
+    for word in words {
+        if !awaaz.words.SpellChecking.knows(word) { return false }
+    }
+    true
+}
+
+/// The change with the heard word beside it, as heard and as written.
+// ADR 0009 D92
+priv fn phrase_of(change: Change, shaped: awaaz.core.ShapedText) -> Option<(str, str)> {
+    for neighbour in change.neighbours {
+        let .Some(range) = shaped.heard_range(neighbour.shaped) else { continue }
+        let heard = stripped(shaped.heard_text(range))
+        let written = stripped(neighbour.written)
+        if starts_upper(heard) && starts_upper(written) {
+            let end = awaaz.words.glyph_at(written, 0).end
+            let low = awaaz.unicode.lowered(written[0..end])
+            low.push(written[end..])
+            written = low
+        }
+        return .Some((heard, written))
+    }
+    .None
+}
+
+// ADR 0009 D93
+priv fn weigh<E>(
+    heard: str, written: str, one_fix_enough: bool, repeated: Option<awaaz.core.Replacement>,
+    fix: ObservedFix, knowledge: FixKnowledge,
+    transcripts: Vec<str> -> Vec<awaaz.core.HeardTranscript> fails E,
+) -> FixDecision fails E {
+    if is_never_learned(heard, written, knowledge) { return .Reject(.NeverLearn) }
+    for rule in knowledge.typed {
+        if awaaz.core.Replacement.key(rule.spoken) == heard { return .Reject(.TypedRule(rule.clone())) }
+    }
+    let written_key = awaaz.core.Replacement.key(written)
+    let has_learned = false
+    let chains = knowledge.typed.any { r => awaaz.core.Replacement.key(r.spoken) == written_key }
+    for rule in knowledge.learned {
+        let spoken = awaaz.core.Replacement.key(rule.spoken)
+        if spoken == heard {
+            if rule.written == written { return .Reject(.AlreadyLearned) }
+            has_learned = true
+        }
+        chains = chains || spoken == written_key
+    }
+    if chains { return .Reject(.WrittenIsHeardSide) }
+    if knowledge.snippets.any({ s => awaaz.core.Replacement.key(s.trigger) == heard }) {
+        return .Reject(.SnippetTrigger)
+    }
+
+    let since = fix.at_ms - EVIDENCE_WINDOW_MS
+    let conflicting = has_learned
+    let fix_takes: Set<std.Uuid> = Set.new()
+    let _ = fix_takes.insert(fix.take_id)
+    for earlier in knowledge.pending {
+        if earlier.heard != heard || earlier.at_ms < since || earlier.take_id == fix.take_id { continue }
+        if earlier.written == written { let _ = fix_takes.insert(earlier.take_id) } else { conflicting = true }
+    }
+    let rule = awaaz.core.Replacement { spoken: heard.clone(), written: written.clone() }
+    let changes = changed_by<E>(rule, fix_takes, since, transcripts)?
+    let is_repeated = repeated is .Some(_)
+    if changes.all > (if is_repeated { REPEATED_BLAST_RADIUS_LIMIT } else { BLAST_RADIUS_LIMIT }) {
+        return .Reject(.BlastRadius(changes.all))
+    }
+    if one_fix_enough && !conflicting {
+        return .Learn { heard: heard.clone(), written: written.clone(), kind: .OneFix }
+    }
+    if fix_takes.len() < (if is_repeated { REPEATED_FIXES } else { 2 }) {
+        let reason: FixPendingReason = if conflicting { .ConflictingSpelling }
+            else if is_repeated { .NeedsRepeatedFix } else { .NeedsSecondFix }
+        return .Pending { heard: heard.clone(), written: written.clone(), reason }
+    }
+    let untouched = changes.recent
+    if repeated is .Some(alone) { untouched = changed_by<E>(alone, fix_takes, since, transcripts)?.recent }
+    let fixes = fix_takes.len().to_f64()
+    if fixes / (fixes + untouched.to_f64()) < FIX_SHARE {
+        return .Pending { heard: heard.clone(), written: written.clone(), reason: .FixRatio }
+    }
+    .Learn { heard: heard.clone(), written: written.clone(), kind: if is_repeated { .RepeatedFix } else { .SecondFix } }
+}
+
+/// How many past takes a rule would change, and how many of them are recent enough to count.
+@derive(Copy)
+priv struct Reach { all: u64, recent: u64 }
+
+// ADR 0009 D203
+priv fn changed_by<E>(
+    rule: awaaz.core.Replacement, takes: Set<std.Uuid>, since: i64,
+    transcripts: Vec<str> -> Vec<awaaz.core.HeardTranscript> fails E,
+) -> Reach fails E {
+    let shaper = awaaz.writing.Shaper.new([rule.clone()], [])
+    let out = Reach { all: 0, recent: 0 }
+    for t in transcripts(awaaz.writing.Shaper.pieces_heard_by(rule.spoken))? {
+        if takes.contains(t.take_id) || shaper.expand(t.text) == t.text { continue }
+        out.all += 1
+        if t.started_at_ms >= since { out.recent += 1 }
+    }
+    out
+}
+
+/// Whether a written word is a misspelling: of a word the dictionary or the heard side has, or of a
+/// common one a letter away.
+// ADR 0009 D94
+priv fn is_typo(written: [str], heard: [str], knowledge: FixKnowledge) -> bool needs { awaaz.words.SpellChecking } {
+    for word in written {
+        if !has_letter(word) { continue }
+        let .Some(guesses) = awaaz.words.SpellChecking.guesses(word) else { continue }
+        let lowered = awaaz.unicode.lowered(word)
+        let is_capital = starts_upper(word)
+        for each in guesses {
+            let guess = awaaz.unicode.lowered(each)
+            if guess == lowered { continue }
+            if is_known(guess, knowledge) || is_transposition(lowered, guess) { return true }
+            if is_capital { continue }
+            if heard.any({ h => awaaz.unicode.lowered(h) == guess }) { return true }
+            if awaaz.words.CommonWords.contains(guess) && awaaz.words.edit_distance(lowered, guess) == 1 { return true }
+        }
+    }
+    false
+}
+
+priv fn is_known(guess: str, knowledge: FixKnowledge) -> bool {
+    knowledge.words.any { w => awaaz.unicode.lowered(w) == guess }
+        || knowledge.typed.any { r => awaaz.unicode.lowered(r.written) == guess }
+        || knowledge.learned.any { r => awaaz.unicode.lowered(r.written) == guess }
+}
+
+/// The lowercase letters of `s`.
+priv fn letters_only(s: str) -> str {
+    let low = awaaz.unicode.lowered(s)
+    let out = std.text.with_capacity(low.len())
+    let at: u64 = 0
+    while at < low.len() {
+        let g = awaaz.words.glyph_at(low, at)
+        if awaaz.unicode.is_letter(g.c) { out.push(low[at..g.end]) }
+        at = g.end
+    }
+    out
+}
+
+/// Whether two spellings sound alike, or `.None` when a side has no sound to compare.
+// ADR 0009 D95
+pub fn FixLearner.sound_alike(a: str, b: str) -> Option<bool> {
+    let letters_a = letters_only(a)
+    let letters_b = letters_only(b)
+    let key_a = awaaz.words.PhoneticKey.of(letters_a)
+    let key_b = awaaz.words.PhoneticKey.of(letters_b)
+    if key_a.is_empty() || key_b.is_empty() { return .None }
+    if awaaz.words.PhoneticKey.accent_folded(key_a) == awaaz.words.PhoneticKey.accent_folded(key_b) {
+        return .Some(true)
+    }
+    let edits = awaaz.words.edit_distance(letters_a, letters_b)
+    let longer = std.num.max(awaaz.words.character_count(letters_a), awaaz.words.character_count(letters_b))
+    .Some(edits.to_f64() / longer.to_f64() <= CLOSE_SPELLING)
+}
+
+// ADR 0009 D96
+pub fn FixLearner.one_sound_apart(a: str, b: str) -> bool {
+    let key_a = awaaz.words.PhoneticKey.accent_folded(awaaz.words.PhoneticKey.of(letters_only(a)))
+    let key_b = awaaz.words.PhoneticKey.accent_folded(awaaz.words.PhoneticKey.of(letters_only(b)))
+    std.num.max(key_a.len(), key_b.len()) >= 3 && awaaz.words.edit_distance(key_a, key_b) <= 1
+}
+
+/// Whether one of the words is worth a place in the dictionary: an uncommon one, or one with a
+/// capital inside.
+// ADR 0009 D97
+priv fn worth_a_word(words: [str]) -> bool {
+    words.any { word =>
+        has_letter(word)
+            && (!awaaz.words.CommonWords.contains(awaaz.unicode.lowered(word)) || has_inner_capital(word))
+    }
+}
+
+priv fn is_never_learned(heard: str, written: str, knowledge: FixKnowledge) -> bool {
+    knowledge.never_learn.any { pair => pair.matches(heard, written) }
+}
+
+priv fn is_dictionary_word(written: str, knowledge: FixKnowledge) -> bool {
+    let key = awaaz.unicode.lowered(written)
+    knowledge.words.any { w => awaaz.unicode.lowered(w) == key }
+}
+
+/// Whether the written side splits off an everyday word that was not heard.
+// ADR 0009 D98
+priv fn resplits_everyday_words(written: [str], heard: [str], pasted: [str]) -> bool {
+    if written.len() <= 1 { return false }
+    let pasted_capital = pasted.len() > 0 && starts_upper(pasted[0])
+    for i in 0..written.len() {
+        let word = written[i]
+        let lowered = awaaz.unicode.lowered(word)
+        if !awaaz.words.CommonWords.contains(lowered) || heard.any({ h => awaaz.unicode.lowered(h) == lowered }) { continue }
+        if !starts_upper(word) { return true }
+        if i == 0 && pasted_capital && without_first(word) == without_first(lowered) { return true }
+    }
+    false
+}
+
+priv fn without_first(s: view str) -> view str { s[awaaz.words.glyph_at(s, 0).end..] }
+
+/// Whether two words differ only in two letters next to each other, swapped.
+priv fn is_transposition(a: str, b: str) -> bool {
+    if a == b { return false }
+    let one = glyphs_of(a)
+    let other = glyphs_of(b)
+    if one.len() != other.len() { return false }
+    let i: u64 = 0
+    while i < one.len() && one[i] == other[i] { i += 1 }
+    if i + 1 >= one.len() || one[i] != other[i + 1] || one[i + 1] != other[i] { return false }
+    for k in i + 2..one.len() {
+        if one[k] != other[k] { return false }
+    }
+    true
+}
+
+priv fn glyphs_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let end = awaaz.words.glyph_at(s, at).end
+        out.push(s[at..end].clone())
+        at = end
+    }
+    out
+}
+
+/// Whether every letter of `s` is a Latin one.
+priv fn is_latin(s: str) -> bool {
+    let b: [u8] = s
+    let at: u64 = 0
+    while at < b.len() {
+        let g = awaaz.words.glyph_at(s, at)
+        if awaaz.unicode.is_letter(g.c) {
+            while at < g.end {
+                let scalar = awaaz.unicode.scalar_at(b, at)
+                let c = scalar.c
+                if c >= 0x250 && !(c >= 0x1E00 && c <= 0x1EFF) && awaaz.unicode.is_letter(c) { return false }
+                at += scalar.len
+            }
+        }
+        at = g.end
+    }
+    true
+}
+
+priv fn has_glyph(s: str, from: u64, holds: u32 -> bool) -> bool {
+    let at = from
+    while at < s.len() {
+        let g = awaaz.words.glyph_at(s, at)
+        if holds(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+priv fn has_number(s: str) -> bool { has_glyph(s, 0) { c => awaaz.unicode.is_number(c) } }
+priv fn has_letter(s: str) -> bool { has_glyph(s, 0) { c => awaaz.unicode.is_letter(c) } }
+priv fn has_inner_capital(s: str) -> bool {
+    if s.is_empty() { return false }
+    has_glyph(s, awaaz.words.glyph_at(s, 0).end) { c => awaaz.unicode.is_upper(c) }
+}
+
+/// What a field writes otherwise than the take did: its own apostrophes and spaces.
+priv fn plain_mark(c: u32) -> u32 {
+    match c {
+        0x2018 | 0x2019 | 0x02BC | 0x2032 => 39
+        0x00A0 | 0x2007 | 0x202F | 0xFFFC => 32
+        _ => c
+    }
+}
+
+// ADR 0009 D99
+pub fn normalized(text: str) -> str {
+    if text.is_ascii() { return text.clone() }
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let at: u64 = 0
+    while at < b.len() {
+        let s = awaaz.unicode.scalar_at(b, at)
+        awaaz.unicode.push_scalar(mut out, plain_mark(s.c))
+        at += s.len
+    }
+    awaaz.unicode.text_of(out)
+}
+
+/// `text` without white space around it or a possessive at its end.
+// ADR 0009 D100
+priv fn stripped(text: view str) -> str {
+    let whole = awaaz.core.trimmed(text).to_owned()
+    if awaaz.words.character_count(whole) > 3 && awaaz.unicode.lowered(whole).ends_with("'s") {
+        return whole[0..whole.len() - 2].clone()
+    }
+    whole
+}
+
+/// `text` from the first of `words` to the last.
+priv fn text_across(words: [FixWord], text: str) -> str {
+    match range_across(words) { .Some(r) => text[r.lo..r.hi].clone(), .None => "" }
+}
+
+priv fn range_across(words: [FixWord]) -> Option<awaaz.core.Range> {
+    if words.len() == 0 { return .None }
+    .Some(awaaz.core.Range { lo: words[0].range.lo, hi: words[words.len() - 1].range.hi })
+}

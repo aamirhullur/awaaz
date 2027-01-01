@@ -1,0 +1,77 @@
+/// The English models through CoreML: loaded on the thread that loads, used on the one that hears.
+namespace awaaz.desk
+
+/// What the loading thread has ready. The arrays of a set belong to whoever predicts with it: the loading thread until the set is on the shelf, then only the hearing thread.
+pub struct Shelf {
+    whole: Option<awaaz.coreml.LoadedModels> = .None
+    live: Option<awaaz.coreml.LoadedModels> = .None
+    /// Replaced ones, which a pass may still be in.
+    old: Vec<awaaz.coreml.LoadedModels> = []
+}
+
+/// Once both threads have ended.
+pub fn Shelf.release(mut s: Shelf) needs { awaaz.coreml.CoreMl } {
+    if s.whole is .Some(m) { m.release() }
+    if s.live is .Some(m) { m.release() }
+    for m in s.old { m.release() }
+    s = Shelf {}
+}
+
+priv fn Shelf.put_whole(mut s: Shelf, m: awaaz.coreml.LoadedModels) {
+    if s.whole is .Some(before) { s.old.push(before) }
+    s.whole = .Some(m)
+}
+
+priv fn Shelf.put_live(mut s: Shelf, m: awaaz.coreml.LoadedModels) {
+    if s.live is .Some(before) { s.old.push(before) }
+    s.live = .Some(m)
+}
+
+priv fn vocabulary(directory: str) -> awaaz.parakeet.Tokenizer needs { std.sys.Fs } fails { awaaz.parakeet.AsrError } {
+    let path = "$directory/${awaaz.parakeet.VOCAB_FILE}"
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = text else { fail .ModelLoadFailed { file: path, reason: "not read" } }
+    match move try awaaz.parakeet.Tokenizer.from_json(text) { .Ok(read) => read, .Err(why) => fail .ModelLoadFailed { file: path, reason: "$why" } }
+}
+
+/// The first run of a CoreML model pays what loading put off.
+const WARM_SAMPLES: u64 = 16_000
+
+pub layer CoreMlLoading(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>): awaaz.hear.EngineLoading needs { awaaz.coreml.CoreMl, std.sys.Fs } {
+    fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError } {
+        let config = latency.config()
+        let engine = awaaz.parakeet.LiveUnifiedEngine.new(config, vocabulary(directory)?)
+        let .Some(file) = awaaz.parakeet.EncoderFile.streaming(directory, config.context_suffix()) else { fail .ModelLoadFailed { file: directory.clone(), reason: "no streaming encoder for ${config.context_suffix()}" } }
+        let models = awaaz.coreml.LoadedModels.load(directory, file, engine.mel_frames())?
+        std.sync.Shared.with_mutex(shelf, { mut s => s.put_live(models) })
+        engine
+    }
+    fn load_whole(directory: str) -> awaaz.parakeet.WholeUnifiedEngine fails { awaaz.parakeet.AsrError } {
+        let engine = awaaz.parakeet.WholeUnifiedEngine.new(vocabulary(directory)?)
+        let models = awaaz.coreml.LoadedModels.load(directory, awaaz.parakeet.EncoderFile.whole(directory), engine.mel_frames())?
+        let warmed = provide { awaaz.coreml.LiveModels(models) } { try { let _ = engine.transcribe_with_timings(Vec.filled(WARM_SAMPLES, 0.0f32))? } }
+        if warmed is .Err(why) {
+            models.release()
+            fail why.clone()
+        }
+        std.sync.Shared.with_mutex(shelf, { mut s => s.put_whole(models) })
+        engine
+    }
+}
+
+/// The models on the shelf. The decoder and the joint are the same files in both sets.
+pub layer ShelfModels(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>): awaaz.parakeet.Models needs { awaaz.coreml.CoreMl } {
+    fn encode(input: awaaz.parakeet.EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { awaaz.parakeet.AsrError } {
+        let found = std.sync.Shared.with_mutex(shelf, { mut s => match input.encoder { .Whole => s.whole, .Live => s.live } })
+        let .Some(models) = found else { fail .NotInitialized }
+        provide { awaaz.coreml.LiveModels(models) } { awaaz.parakeet.Models.encode(input, mel, mut out)? }
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { awaaz.parakeet.AsrError } {
+        let .Some(models) = std.sync.Shared.with_mutex(shelf, { mut s => if s.whole is .Some(_) { s.whole } else { s.live } }) else { fail .NotInitialized }
+        provide { awaaz.coreml.LiveModels(models) } { awaaz.parakeet.Models.predict(token, h, c, mut output, mut next_h, mut next_c)? }
+    }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> awaaz.parakeet.JointDecision fails { awaaz.parakeet.AsrError } {
+        let .Some(models) = std.sync.Shared.with_mutex(shelf, { mut s => if s.whole is .Some(_) { s.whole } else { s.live } }) else { fail .NotInitialized }
+        provide { awaaz.coreml.LiveModels(models) } { awaaz.parakeet.Models.decide(encoder_step, decoder_step)? }
+    }
+}

@@ -1,0 +1,76 @@
+namespace awaaz.core
+
+/// A kind of request other apps can make, each behind its own switch in Settings, General.
+@derive(Copy, Eq, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Access {
+    /// Hear an audio file the caller sends.
+    HearFiles
+    /// List and read takes and meetings.
+    ReadTakes
+    /// Add dictionary words and replacements.
+    ChangeDictionary
+    /// Start, stop, pause and mark a recording.
+    ControlRecording
+    /// Hand the app who is on a Google Meet call and who speaks, from the Meet extension.
+    MeetNames
+}
+
+pub const ALL_ACCESS: [Access; 5] = [.HearFiles, .ReadTakes, .ChangeDictionary, .ControlRecording, .MeetNames]
+
+/// The switch's name as Settings shows it.
+pub fn Access.name(a: Access) -> str {
+    match a {
+        .HearFiles => "Hear audio files"
+        .ReadTakes => "Read takes and meetings"
+        .ChangeDictionary => "Change dictionary"
+        .ControlRecording => "Control recording"
+        .MeetNames => "Names from Meet"
+    }
+}
+
+pub fn Access.raw_value(a: Access) -> str {
+    match a {
+        .HearFiles => "hearFiles"
+        .ReadTakes => "readTakes"
+        .ChangeDictionary => "changeDictionary"
+        .ControlRecording => "controlRecording"
+        .MeetNames => "meetNames"
+    }
+}
+
+pub fn Access.from_raw(raw: str) -> Option<Access> {
+    for a in ALL_ACCESS {
+        if a.raw_value() == raw { return .Some(a) }
+    }
+    .None
+}
+
+priv fn Access.bit(a: Access) -> u32 {
+    match a {
+        .HearFiles => 1
+        .ReadTakes => 2
+        .ChangeDictionary => 4
+        .ControlRecording => 8
+        .MeetNames => 16
+    }
+}
+
+/// The kinds of request that are switched on, one bit each. Its JSON is an array of names.
+@derive(Copy, Eq, Hash, Show)
+pub struct Access.Set { priv bits: u32 = 0 }
+
+pub fn Access.Set.of(kinds: [Access]) -> Access.Set {
+    let s = Access.Set {}
+    for a in kinds { s.insert(a) }
+    s
+}
+
+pub fn Access.Set.contains(s: Access.Set, a: Access) -> bool { s.bits & a.bit() != 0 }
+pub fn Access.Set.insert(mut s: Access.Set, a: Access) { s.bits |= a.bit() }
+pub fn Access.Set.remove(mut s: Access.Set, a: Access) { s.bits &= ~a.bit() }
+pub fn Access.Set.is_empty(s: Access.Set) -> bool { s.bits == 0 }
+
+pub fn Access.Set.items(s: Access.Set) -> Vec<Access> {
+    [a for a in ALL_ACCESS if s.contains(a)]
+}

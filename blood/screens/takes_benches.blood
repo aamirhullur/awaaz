@@ -1,0 +1,50 @@
+/// A frame of the Takes page with many takes loaded, from the model to the engine's list of what to draw; the GPU is not in it.
+namespace awaaz.screens
+
+struct TakesShown { page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons }
+
+struct TakesBench { shown: TakesShown, scene: ui.Scene<TakesMsg>, shell: ui.FakeShell }
+
+fn many_takes(count: u64) -> awaaz.models.HistoryModel {
+    let m = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
+    for i in 0..count {
+        let text = if i % 3 == 0 { "Thanks for the notes. I will send the draft over by Friday afternoon, once the design team has gone through the last two pages of it and said which pictures stay." } else { "Take number $i, short and sweet." }
+        let one = take(1, Sample.NOW_MS - i.to_i64() * 30 * 60_000, 5, Sample.notes(), true, text)
+        one.id = std.Uuid.v7_from(1, 0, i)
+        m.rows.push(awaaz.models.HistoryRow.new(move one))
+    }
+    m.set_filter(.Missed)
+    m.set_filter(.All)
+    m
+}
+
+fn TakesBench.new(count: u64) -> TakesBench {
+    let b = TakesBench { shown: TakesShown { page: TakesPage {}, m: many_takes(count), icons: AppIcons.drawn() }, scene: ui.Scene.open<TakesMsg>(1024, 773.0, 640.0), shell: ui.FakeShell {} }
+    for _ in 0..5 { b.frame() }
+    b
+}
+
+fn TakesBench.frame(mut b: TakesBench) {
+    b.scene.invalidate()
+    let _ = b.scene.step_with(b.shown, mut b.shell, ui.OutlineText {}, draw_takes)
+}
+
+priv fn draw_takes(s: TakesShown, mut v: ui.View<TakesMsg>) { takes_page(awaaz.look.Look.LIGHT, mut v, s.page, s.m, s.icons, 773.0) }
+
+priv fn frames(mut b: std.perf.Bencher, count: u64, is_seen: bool) -> u64 {
+    let s = TakesBench.new(count)
+    let i: u64 = 0
+    while b.step() {
+        i += 1
+        if is_seen { let _ = takes_list_seen(mut s.shown.page, mut s.shown.m, s.scene) }
+        s.frame()
+    }
+    i
+}
+
+/// Every row drawn, which is only the first frame.
+pub fn bench_takes_300_all(mut b: std.perf.Bencher) -> u64 { frames(mut b, 300, false) }
+pub fn bench_takes_2000_all(mut b: std.perf.Bencher) -> u64 { frames(mut b, 2000, false) }
+/// As the loop does it, with the look at the list after each frame.
+pub fn bench_takes_300(mut b: std.perf.Bencher) -> u64 { frames(mut b, 300, true) }
+pub fn bench_takes_2000(mut b: std.perf.Bencher) -> u64 { frames(mut b, 2000, true) }

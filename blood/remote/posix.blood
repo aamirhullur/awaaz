@@ -1,0 +1,146 @@
+/// The checks around the socket's place on disk, and who is at its other end.
+namespace awaaz.remote
+
+priv fn system(call: str, e: std.os.Errno) -> RemoteError { .System { call: call.clone(), errno: e.code } }
+
+pub fn check_path(path: str) fails { RemoteError } {
+    if path.is_empty() || path.len() > std.os.UNIX_PATH_MAX { fail .PathTooLong }
+}
+
+// ADR 0015 D6
+pub fn connect(path: str) -> std.os.Fd needs { Sockets } fails { RemoteError } {
+    check_path(path)?
+    match try std.os.unix_connect(path) {
+        .Ok(fd) => fd
+        .Err(e) => if e.code == std.os.ENOENT || e.code == std.os.ECONNREFUSED { fail .NotRunning } else { fail system("connect", e) }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Entry { Nothing, Socket, Other }
+
+priv const S_IFMT: u32 = 0o170000
+priv const S_IFSOCK: u32 = 0o140000
+priv const S_IFDIR: u32 = 0o040000
+priv const S_IFREG: u32 = 0o100000
+
+pub fn entry_at(path: str) -> Entry needs { std.os.Libc } fails { RemoteError } {
+    match try std.os.lstat(path) {
+        .Ok(info) => if std.sys.stat_mode(info).to_u32() & S_IFMT == S_IFSOCK { .Socket } else { .Other }
+        .Err(e) => if e.code == std.os.ENOENT { .Nothing } else { fail system("lstat", e) }
+    }
+}
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "." }
+
+pub fn require_own_folder(folder: str, owner: u32) needs { std.os.Libc } fails { RemoteError } {
+    match try std.os.lstat(folder) {
+        .Ok(info) => {
+            let mode = std.sys.stat_mode(info).to_u32()
+            if mode & S_IFMT != S_IFDIR || std.sys.stat_uid(info) != owner || mode & 0o077 != 0 { fail .UnsafeFolder(folder.clone()) }
+        }
+        .Err(_) => fail .UnsafeFolder(folder.clone())
+    }
+}
+
+// ADR 0015 D4
+/// Opens the lock file, and only a plain file: a link or anything else in its place is somebody's own.
+pub fn open_lock(path: str) -> std.os.Fd needs { std.os.Libc } fails { RemoteError } {
+    let fd = match try std.os.open(path, std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0o600) {
+        .Ok(fd) => fd
+        .Err(e) => if e.code == std.os.ELOOP { fail .Occupied(path.clone()) } else { fail system("open", e) }
+    }
+    let plain = match try fd.fstat() { .Ok(info) => std.sys.stat_mode(info).to_u32() & S_IFMT == S_IFREG, .Err(_) => false }
+    if !plain {
+        std.os.close_quiet(move fd)
+        fail .Occupied(path.clone())
+    }
+    fd
+}
+
+/// Binds the socket beside its place, closes it to everyone else, and moves it in once it listens, so nobody meets it half made.
+// ADR 0015 D2
+pub fn listen_at(path: str) -> std.os.Fd needs { Sockets } fails { RemoteError } {
+    let staging = "$path.new"
+    check_path(staging)?
+    for place in [staging.clone(), path.clone()] { if entry_at(place)? is .Other { fail .Occupied(place.clone()) } }
+    std.os.unlink_quiet(staging)
+    let fd = match try std.os.unix_listen(staging, 16) { .Ok(fd) => fd, .Err(e) => fail system("bind", e) }
+    let made: Result<(), RemoteError> = try {
+        match try change_mode(staging, 0o600) { .Ok(_) => (), .Err(e) => fail system("chmod", e) }
+        match try std.os.rename(staging, path) { .Ok(_) => (), .Err(e) => fail system("rename", e) }
+    }
+    if made is .Err(e) {
+        std.os.close_quiet(move fd)
+        std.os.unlink_quiet(staging)
+        fail e.clone()
+    }
+    let _ = try std.os.set_nonblocking(fd)
+    fd
+}
+
+pub struct ProcessName { pub name: str, pub parent: i32 }
+
+pub const COMMAND_NAME: str = "awaaz"
+/// The programs that only run others: the one that ran them is who asks.
+priv const PASSED: [str; 8] = ["awaaz", "sh", "bash", "zsh", "fish", "dash", "login", "env"]
+priv const PASSED_LIMIT: u64 = 8
+
+// ADR 0015 D19
+/// The name of the program at the other end, or of the one that ran it when it only runs others.
+pub fn caller_of(fd: std.os.Fd) -> Option<str> needs { Sockets, std.sys.Fs } {
+    let caller = process(peer_pid(fd)?)?
+    for _ in 0..PASSED_LIMIT {
+        if !PASSED.any({ name => name == caller.name }) { break }
+        match process(caller.parent) { .Some(parent) => caller = parent, .None => break }
+    }
+    .Some(awaaz.core.Printable.cleaned(caller.name, false))
+}
+
+priv const SOL_LOCAL: i32 = 0
+priv const LOCAL_PEERPID: i32 = 2
+
+priv fn peer_pid(fd: std.os.Fd) -> Option<i32> needs { std.os.Libc } {
+    if LINUX {
+        match try std.os.unix_peer(fd) { .Ok(peer) => peer.pid(), .Err(_) => .None }
+    } else {
+        (try std.os.get_option(fd, SOL_LOCAL, LOCAL_PEERPID)).ok()
+    }
+}
+
+/// `PROC_PIDTBSDINFO`, and where its struct has the parent, the short name and the long one.
+priv const BSD_INFO: i32 = 3
+priv const BSD_INFO_SIZE: u64 = 136
+priv const PARENT_AT: u64 = 16
+priv const SHORT_AT: u64 = 48
+priv const NAME_AT: u64 = 64
+
+pub fn process(pid: i32) -> Option<ProcessName> needs { Messages, std.sys.Fs } {
+    if pid <= 0 { return .None }
+    if std.os.target() is .Linux { linux_process(pid) } else { darwin_process(pid) }
+}
+
+priv fn linux_process(pid: i32) -> Option<ProcessName> needs { std.sys.Fs } {
+    let stat = (try std.sys.Fs.read("/proc/$pid/stat")).ok()?
+    // `pid (name) state parent ...`, and the name may hold anything.
+    let text = std.text.from_utf8_lossy(stat)
+    let open = std.bytes.find_byte(text, 0, text.len(), '(')
+    let close = text.len()
+    while close > open && text.byte(close - 1) != ')' { close -= 1 }
+    if close <= open + 2 { return .None }
+    let after = text[close..].clone()
+    let words = after.trim().split(" ")
+    if words.len() < 2 { return .None }
+    let parent = (try std.num.parse_i32(words[1])).ok()?
+    .Some(ProcessName { name: text[open + 1..close - 1].clone(), parent })
+}
+
+priv fn darwin_process(pid: i32) -> Option<ProcessName> needs { Messages } {
+    let info: [u8; 136] = [0; 136]
+    if Messages.process_info(pid, BSD_INFO, 0, mut info, BSD_INFO_SIZE.to_i32()) != BSD_INFO_SIZE.to_i32() { return .None }
+    let name = c_text(info[NAME_AT..NAME_AT + 32])
+    if name.is_empty() { name = c_text(info[SHORT_AT..SHORT_AT + 16]) }
+    if name.is_empty() { .None } else { .Some(ProcessName { name, parent: std.bytes.load_u32_le(info, PARENT_AT).to_i32() }) }
+}
+
+priv fn c_text(field: [u8]) -> str { std.text.from_utf8_lossy(field[0..std.bytes.find_byte(field, 0, field.len(), 0)]) }

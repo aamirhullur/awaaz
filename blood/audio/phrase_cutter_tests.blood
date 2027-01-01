@@ -1,0 +1,550 @@
+namespace awaaz.audio
+
+const TRACK_RATE: f64 = PhraseCutter.SAMPLE_RATE
+const ORIGIN: f64 = 100.0
+
+struct TrackBuffer {
+    at: f64
+    buffer: CapturedBuffer
+}
+
+struct TestTrack {
+    buffers: Vec<TrackBuffer> = []
+    at: f64 = 0.0
+    sample: u64 = 0
+    seed: u32 = 7
+}
+
+@derive(Copy)
+struct Tone {
+    amplitude: f32 = 0.1
+    noise: f32 = 0.0
+}
+
+priv fn track_time(seconds: f64) -> u64 { host_time(ORIGIN + seconds) }
+
+priv fn track_seconds(at: u64) -> f64 { host_seconds(at) - ORIGIN }
+
+priv fn TestTrack.tone(mut t: TestTrack, seconds: f64) { t.add(seconds, Tone { }) }
+
+priv fn TestTrack.silence(mut t: TestTrack, seconds: f64) { t.add(seconds, Tone { amplitude: 0.0 }) }
+
+@overflow(wrap)
+priv fn next_seed(seed: u32) -> u32 { seed * 1_664_525 + 1_013_904_223 }
+
+priv fn TestTrack.add(mut t: TestTrack, seconds: f64, tone: Tone) {
+    let frames = rounded(seconds * TRACK_RATE).to_u64()
+    let written: u64 = 0
+    while written < frames {
+        let count = std.num.min(320u64, frames - written)
+        let samples: Vec<f32> = Vec.with_capacity(count)
+        for frame in 0..count {
+            let x: f32 = 0.0
+            if tone.amplitude > 0.0 {
+                let angle = 2.0 * std.f64.PI * 220.0 * (t.sample + frame).to_f64() / TRACK_RATE
+                x = tone.amplitude * std.f64.sin(angle).to_f32()
+            }
+            if tone.noise > 0.0 {
+                t.seed = next_seed(t.seed)
+                x += tone.noise * (t.seed.to_f32() / std.u32.MAX.to_f32() * 2.0 - 1.0) * 1.7320508
+            }
+            samples.push(x)
+        }
+        let buffer = CapturedBuffer.new(PcmBuffer.mono(move samples, TRACK_RATE), .Some(track_time(t.at)))
+        t.buffers.push(TrackBuffer { at: t.at, buffer })
+        t.sample += count
+        written += count
+        t.at += count.to_f64() / TRACK_RATE
+    }
+}
+
+struct Phrase {
+    at: f64
+    start_time: u64
+    end_time: u64
+    samples: Vec<f32>
+    level: f32
+}
+
+fn Phrase.start(p: Phrase) -> f64 { track_seconds(p.start_time) }
+fn Phrase.end(p: Phrase) -> f64 { track_seconds(p.end_time) }
+fn Phrase.seconds(p: Phrase) -> f64 { p.samples.len().to_f64() / TRACK_RATE }
+fn Phrase.peak(p: Phrase) -> f32 { AudioLevel.measuring_samples(p.samples, 1).peak }
+
+struct Phrases {
+    starts: Vec<f64> = []
+    chunks: Vec<Vec<f32>> = []
+    open: Option<u64> = .None
+    made: Vec<Phrase> = []
+    opened: u64 = 0
+    passed: Vec<f32> = []
+    ended_unopened: u64 = 0
+}
+
+fn Phrases.take(mut p: Phrases, events: [PhraseEvent], at: f64) {
+    for event in events {
+        match event {
+            .Audio { start, samples } => {
+                p.starts.push(host_seconds(start))
+                p.chunks.push(samples.clone())
+                p.passed.append_copy(samples)
+            }
+            .Opened { at: start } => {
+                p.open = .Some(start)
+                p.opened += 1
+            }
+            .Ended { at: end, level } => {
+                match p.open {
+                    .None => { p.ended_unopened += 1 }
+                    .Some(start) => {
+                        p.open = .None
+                        let samples = p.samples_between(start, end)
+                        p.made.push(Phrase { at, start_time: start, end_time: end, samples, level })
+                    }
+                }
+            }
+            .Cut { at: start } => {
+                let from = host_seconds(start)
+                for i in 0..p.chunks.len() {
+                    let keep = std.num.min(count_between(p.starts[i], from), p.chunks[i].len())
+                    p.chunks[i].truncate(keep)
+                }
+            }
+        }
+    }
+}
+
+priv fn Phrases.samples_between(p: Phrases, start: u64, end: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..p.chunks.len() {
+        let n = p.chunks[i].len()
+        let from = std.num.min(count_between(p.starts[i], host_seconds(start)), n)
+        let to = std.num.min(count_between(p.starts[i], host_seconds(end)), n)
+        append_slice(mut out, p.chunks[i][from..to])
+    }
+    out
+}
+
+priv fn count_between(start: f64, time: f64) -> u64 {
+    std.f64.max(std.f64.ceil((time - start) * TRACK_RATE - 1e-3), 0.0).to_u64()
+}
+
+fn PhraseCutter.added(mut c: PhraseCutter, buffer: CapturedBuffer) -> Vec<PhraseEvent> {
+    let events: Vec<PhraseEvent> = []
+    c.add(buffer, mut events)
+    events
+}
+
+fn PhraseCutter.skipped(mut c: PhraseCutter, start: u64) -> Vec<PhraseEvent> {
+    let events: Vec<PhraseEvent> = []
+    c.skip(start, mut events)
+    events
+}
+
+fn PhraseCutter.finished(mut c: PhraseCutter) -> Vec<PhraseEvent> {
+    let events: Vec<PhraseEvent> = []
+    c.finish(mut events)
+    events
+}
+
+priv fn feed(track: TestTrack, from: f64, to: f64, mut c: PhraseCutter, mut p: Phrases) {
+    for b in track.buffers {
+        if b.at < from || b.at >= to { continue }
+        p.take(c.added(b.buffer), b.at + b.buffer.buffer.seconds())
+    }
+}
+
+priv fn feed_all(track: TestTrack, mut c: PhraseCutter, mut p: Phrases) { feed(track, -1.0, 1e9, mut c, mut p) }
+
+priv fn cut_track(track: TestTrack) -> Phrases {
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.finished(), track.at)
+    p
+}
+
+/// Within a bucket.
+priv fn about(a: f64, b: f64) -> bool { (a - b).abs() < 0.0201 }
+
+priv fn all_quiet(samples: [f32]) -> bool { AudioLevel.measuring_samples(samples, 1).peak < 0.1001 }
+
+// ADR 0003 D195
+test "a pause after a second of speech ends the phrase there" {
+    let track = TestTrack { }
+    track.silence(1.0)
+    track.tone(1.5)
+    track.silence(2.0)
+    let p = cut_track(track)
+    assert p.made.len() == 1
+    assert about(p.made[0].at, 3.1)
+    assert about(p.made[0].start(), 0.8)
+    assert about(p.made[0].end(), 2.7)
+}
+
+test "a shorter pause keeps the phrase open" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(1.5)
+    track.silence(0.5)
+    track.tone(1.0)
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert p.made.len() == 1
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 3.7)
+}
+
+test "under a second of speech a pause does not end the phrase" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(0.5)
+    track.silence(1.0)
+    track.tone(0.7)
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert p.made.len() == 1
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 2.9)
+}
+
+test "silence between short words does not count toward speech" {
+    let track = TestTrack { }
+    track.tone(0.2)
+    track.silence(0.5)
+    track.tone(0.3)
+    track.silence(0.7)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    assert p.made.is_empty()
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 1
+}
+
+test "finishing keeps voice in the last partial bucket" {
+    let track = TestTrack { }
+    track.tone(1.015)
+    assert cut_track(track).made[0].samples.len() == 16_240
+}
+
+test "a skip keeps the partial voice before its start" {
+    let track = TestTrack { }
+    track.tone(1.02)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.skipped(track_time(1.015)), track.at)
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 1
+    assert p.made[0].samples.len() == 16_240
+}
+
+// ADR 0003 D193
+test "a long stretch of speech stays one phrase and loses nothing" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(25.0)
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert p.made.len() == 1
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 25.7)
+    assert about(p.made[0].seconds(), 25.4)
+}
+
+// ADR 0003 D210
+test "a lone word ends after the quiet and comes out trimmed" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(0.4)
+    track.silence(12.0)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    assert p.made.len() == 1
+    assert about(p.made[0].at, 2.1)
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 1.1)
+}
+
+// ADR 0003 D206
+test "no phrase opens before the settled time" {
+    let c = PhraseCutter.new()
+    assert c.settled() == .None
+    let track = TestTrack { }
+    track.silence(2.0)
+    track.tone(3.0)
+    track.silence(0.7)
+    track.tone(0.3)
+    track.silence(1.5)
+    track.tone(2.0)
+    track.silence(2.0)
+    let settled = std.f64.NEG_INFINITY
+    let opened: u64 = 0
+    for b in track.buffers {
+        for event in c.added(b.buffer) {
+            if event is .Opened { at } {
+                opened += 1
+                assert track_seconds(at) >= settled - 1e-6
+            }
+        }
+        let now = track_seconds(c.settled().get()?)
+        assert now >= settled - 1e-6
+        settled = now
+    }
+    assert opened == 3
+    assert about(settled, track.at - 0.2)
+}
+
+// ADR 0017 D10
+test "the last speech is where the voice stopped" {
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    let track = TestTrack { }
+    track.add(2.0, Tone { amplitude: 0.0, noise: 0.00018 })
+    track.add(1.0, Tone { amplitude: 0.0025, noise: 0.00018 })
+    feed_all(track, mut c, mut p)
+    assert c.last_speech == .None
+    let heard = track.buffers.len()
+    assert heard == 150
+    track.tone(1.5)
+    track.silence(3.0)
+    for i in heard..track.buffers.len() { p.take(c.added(track.buffers[i].buffer), 0.0) }
+    assert about(track_seconds(c.last_speech.get()?), 4.5)
+}
+
+test "silence and steady room noise never make a phrase" {
+    let track = TestTrack { }
+    track.silence(5.0)
+    track.add(20.0, Tone { amplitude: 0.0, noise: 0.0056 })
+    track.silence(3.0)
+    assert cut_track(track).made.is_empty()
+}
+
+// ADR 0003 D199
+test "a murmur under the speech floor is no phrase" {
+    let cases: Vec<(f32, u64)> = [(0.0025, 0), (0.01, 1)]
+    for (amplitude, phrases) in cases {
+        let track = TestTrack { }
+        track.add(3.0, Tone { amplitude: 0.0, noise: 0.00018 })
+        track.add(2.0, Tone { amplitude, noise: 0.00018 })
+        track.add(2.0, Tone { amplitude: 0.0, noise: 0.00018 })
+        assert cut_track(track).made.len() == phrases
+    }
+}
+
+test "a voice over room noise ends at its pause" {
+    let track = TestTrack { }
+    track.add(2.0, Tone { amplitude: 0.0, noise: 0.0056 })
+    track.add(1.5, Tone { amplitude: 0.05, noise: 0.0056 })
+    track.add(2.0, Tone { amplitude: 0.0, noise: 0.0056 })
+    let p = cut_track(track)
+    assert p.made.len() == 1
+    assert about(p.made[0].start(), 1.8)
+    assert about(p.made[0].end(), 3.7)
+}
+
+// ADR 0003 D194
+test "a phrase carries its voice's level" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.add(1.5, Tone { amplitude: 0.2 })
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert (p.made[0].level - 0.2 * 0.70710677).abs() < 0.005
+    assert (p.made[0].peak() - 0.2).abs() < 0.005
+}
+
+// ADR 0003 D197
+test "dictation mid call never reaches a phrase" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(1.0)
+    track.add(2.0, Tone { amplitude: 0.5 })
+    track.tone(2.0)
+    track.silence(1.0)
+    let c = PhraseCutter.new()
+    assert c.skipped(track_time(1.5)).is_empty()
+    c.keep(track_time(3.5))
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 2
+    assert all_quiet(p.passed)
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 1.5)
+    assert about(p.made[1].start(), 3.5)
+    assert about(p.made[1].end(), 5.7)
+}
+
+// ADR 0003 D211
+test "a skip ahead of the audio ends the phrase only when the audio gets there" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(3.0)
+    track.add(2.0, Tone { amplitude: 0.5 })
+    track.tone(2.0)
+    track.silence(1.0)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed(track, -1.0, 2.5, mut c, mut p)
+    p.take(c.skipped(track_time(3.5)), 2.5)
+    c.keep(track_time(5.5))
+    feed(track, 2.5, 1e9, mut c, mut p)
+    p.take(c.finished(), track.at)
+    assert p.opened == 2
+    assert p.made.len() == 2
+    assert all_quiet(p.passed)
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 3.5)
+    assert about(p.made[1].start(), 5.5)
+    assert about(p.made[1].end(), 7.7)
+}
+
+test "a skip that reaches back ends the phrase and cuts what was passed on" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(1.5)
+    track.add(1.0, Tone { amplitude: 0.5 })
+    track.silence(2.0)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed(track, -1.0, 2.5, mut c, mut p)
+    assert p.made.is_empty()
+    let skipped = c.skipped(track_time(2.0))
+    assert skipped[skipped.len() - 1] == .Cut { at: track_time(2.0) }
+    p.take(skipped, 2.5)
+    c.keep(track_time(3.0))
+    feed(track, 2.5, 1e9, mut c, mut p)
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 1
+    assert p.made[0].peak() < 0.1001
+    assert about(p.made[0].start(), 0.3)
+    assert about(p.made[0].end(), 2.0)
+    assert about(p.made[0].at, 2.5)
+}
+
+test "a late skip uses the buffer time after short gaps" {
+    for gaps in [1u64, 3] {
+        let track = TestTrack { }
+        track.silence(0.5)
+        for _ in 0..gaps {
+            track.tone(1.5 / gaps.to_f64())
+            track.at += 0.08
+        }
+        let skip = track.at
+        track.add(0.3, Tone { amplitude: 0.5 })
+        let c = PhraseCutter.new()
+        let p = Phrases { }
+        feed_all(track, mut c, mut p)
+        assert p.made.is_empty()
+        p.take(c.skipped(track_time(skip)), track.at)
+        p.take(c.finished(), track.at)
+        assert p.made.len() == 1
+        assert p.made[0].peak() < 0.1001
+        assert about(p.made[0].start(), 0.3)
+        assert about(p.made[0].seconds(), 1.7)
+    }
+}
+
+test "a closed skip in a gap separates the phrases" {
+    let track = TestTrack { }
+    track.tone(1.5)
+    let gap_start = track.at
+    track.at += 0.08
+    track.tone(1.5)
+    let c = PhraseCutter.new()
+    let _ = c.skipped(track_time(gap_start + 0.02))
+    c.keep(track_time(gap_start + 0.06))
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 2
+    assert about(p.made[0].end(), 1.5)
+    assert about(p.made[1].start(), 1.58)
+}
+
+test "an overlapping buffer cannot replay a closed skip" {
+    let track = TestTrack { }
+    track.tone(1.5)
+    let skip = track.at
+    track.silence(0.02)
+    track.at -= 0.02
+    track.add(0.02, Tone { amplitude: 0.5 })
+    track.tone(1.5)
+    let c = PhraseCutter.new()
+    let _ = c.skipped(track_time(skip))
+    c.keep(track_time(skip + 0.019))
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 2
+    assert all_quiet(p.passed)
+}
+
+priv fn unstamped(b: CapturedBuffer) -> CapturedBuffer {
+    CapturedBuffer { buffer: b.buffer.clone(), time: AudioTime { }, level: b.level }
+}
+
+test "an unstamped tail follows the track into an open skip" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(1.5)
+    track.silence(1.0)
+    let c = PhraseCutter.new()
+    let p = Phrases { }
+    feed_all(track, mut c, mut p)
+    p.take(c.skipped(track_time(2.8)), track.at)
+    let tail = TestTrack { }
+    tail.add(0.3, Tone { amplitude: 0.5 })
+    for b in tail.buffers { p.take(c.added(unstamped(b.buffer)), track.at) }
+    p.take(c.finished(), track.at)
+    assert p.made.len() == 1
+    assert all_quiet(p.passed)
+}
+
+test "an unstamped beginning cannot bypass a skip" {
+    let track = TestTrack { }
+    track.add(0.3, Tone { amplitude: 0.5 })
+    let c = PhraseCutter.new()
+    assert c.skipped(track_time(0.0)).is_empty()
+    for b in track.buffers { assert c.added(unstamped(b.buffer)).is_empty() }
+    assert c.finished().is_empty()
+}
+
+// ADR 0003 D196
+test "a gap in the track ends the phrase" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(0.5)
+    track.at += 1.0
+    track.tone(1.5)
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert p.made.len() == 2
+    assert about(p.made[0].end(), 1.0)
+    assert about(p.made[1].start(), 2.0)
+    assert about(p.made[1].end(), 3.7)
+}
+
+test "finishing ends the open phrase" {
+    let speaking = TestTrack { }
+    speaking.silence(0.5)
+    speaking.tone(0.8)
+    assert cut_track(speaking).made.len() == 1
+}
+
+test "every sample is passed on once in order and a phrase keeps its own" {
+    let track = TestTrack { }
+    track.silence(0.5)
+    track.tone(1.2)
+    track.silence(1.0)
+    let p = cut_track(track)
+    assert p.ended_unopened == 0
+    let expected: Vec<f32> = []
+    for b in track.buffers { expected.append_copy(b.buffer.buffer.floats) }
+    assert p.passed == expected
+    let offset: u64 = 4800
+    assert expected[offset..offset + p.made[0].samples.len()].to_vec() == p.made[0].samples
+}

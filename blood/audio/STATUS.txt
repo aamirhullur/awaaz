@@ -1,0 +1,39 @@
+awaaz.audio: the parts of Sources/AwaazAudio that need no framework. The Core Audio half is awaaz.capture.
+
+Ported:
+AudioCapturing, AudioDevice, AudioLevel, BridgeHandover, CaptureError, CaptureRetry, CaptureStream, CaptureSummary,
+CapturedBuffer, ChunkAssembler, ConversionError, LevelBucketer, PhraseCutter, PhraseRule, RecordingError, ReleaseTail,
+SourceSwitch, TrackCapture, TrackCapturing, ZeroRun
+FormatConverter: with its own 96-tap polyphase resampler, since AVAudioConverter does not exist here. Its samples are not
+  the ones Apple's converter makes; the Swift tests' tolerances hold, and the stop band is below -80 dB.
+
+Partly, with the rest in awaaz.capture unless named:
+AudioDevices (choosing), InputUse (the watch), MicrophoneCapture, TrackMicrophone, CallTap, OtherAudioMuter (the
+decision), TakeRecorder (everything but the encoder)
+SystemAudioGrant: the check's rules. The tone, the tap on awaaz's own process and the live GrantParts are not ported.
+
+Not ported: Clock+Stopwatch, Deadline, Log, SystemAudioProbe
+
+From Sources/Awaaz/History: AudioPlayback and Player, player.blood, with all of AudioPlaybackTests. The release cases
+check that the player is given back, since nothing here counts references.
+
+Added: wav.blood reads a WAV file for awaaz.transcribe.
+
+Shape: Swift's actors and streams became values one task owns. That task hands them events and the time, and they fill
+the buffers it passes. No timer or thread lives here.
+
+Tests of Tests/AwaazAudioTests left out:
+- AudioDevicesTests: halInputsAreWellFormed, theInitialSnapshotRunsOnTheListenerQueue (they need a Mac)
+- AudioLevelTests: tapBufferMeasuresTheSame (AVAudioPCMBuffer)
+- CallTapTests: theTapOpensFromTheFirstWatchedProcessList, releasingTheTapClosesCaptureAndFinishesTheStream,
+  aCancelledStartDoesNotOpenATap, startingCanBeInterruptedBeforeTheFirstReport,
+  cancellingWhileTheTapOpensLeavesNoRunningCapture, aStartIsRefusedUntilThePreviousTapFinishesStopping (races between
+  tasks, which one owner cannot have), aTapHearsItsAppAndTakesInANewProcessWithNoGap,
+  anAppPlayingSilenceReadsAsExactZerosAndTheGrantCheckStillHearsAwaaz (live)
+- InputUseTests: aHelperIsReadAsTheAppAroundItsExecutable (only the path is tested),
+  aReadOfThisMacsAudioTakesFarLessThanTheSecondBetweenReads (live), aFakeTracksBuffersCutLikeARealOne (tests a Swift fake)
+- MicrophoneCaptureTests: cancellingTheConsumerMidDeliveryNeverHangs, aStopRacingACancelNeverHangs,
+  aHeldMicrophoneStartHoldsNoPoolThreadAndAStopWaitsForIt (thread races), theDefaultInputCapturesInTheTakesFormat (live)
+- TakeRecorderTests: longTakeOutgrowsTheHeaderReservation, and in twoSecondsLandUnderTwentyKilobytes the file's size
+  (Apple's AAC encoder)
+- TrackMicrophoneTests: aStartIsRefusedUntilThePreviousMicrophoneFinishesStopping (a race)

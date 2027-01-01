@@ -1,0 +1,52 @@
+namespace awaaz.meetings
+
+// ADR 0017 D57
+/// The people a meeting's calendar event invited besides the person: the closed list its voices can be named from; it lives in memory only.
+@derive(Eq, Show)
+pub struct InviteList {
+    /// The name of the person whose calendar it is; none when it gives none.
+    you: Option<str> = .None
+    people: Vec<InviteList.Person> = []
+    /// Whether `people` is everyone invited; false when the event invites a group, also one listed as a person, anyone with no name or of no known kind, or one name at two addresses.
+    is_whole: bool = true
+}
+
+/// Someone invited, under the name the calendar gives them.
+@derive(Eq, Show)
+pub struct InviteList.Person { name: str, declined: bool = false }
+
+// ADR 0017 D59
+/// Whether two names are one person's, however the calendar, the call or the person writes each: Tom, Tom B, Tom A. Becker and Becker, Tom are, Tom Becker and Tom Okafor are not.
+pub fn InviteList.is_same_person(one: str, other: str) -> bool {
+    one == other || InvitedNames.is_same(name_parts(one), name_parts(other))
+}
+
+/// Reads the list from `event`, leaving out rooms and the person's own addresses, with one person for each name.
+pub fn InviteList.from_event(event: CalendarEvent) -> InviteList {
+    let guests = event.guests()
+    let you: Option<str> = .None
+    for one in event.attendees {
+        if one.is_you {
+            you = MeetingEventContext.name(one)
+            break
+        }
+    }
+    let people: Vec<InviteList.Person> = []
+    let seen: Set<str> = Set.new()
+    let names: Set<str> = Set.new()
+    if you is .Some(name) { names.insert(whole(name)) }
+    let is_whole = true
+    for declined in [false, true] {
+        for one in guests {
+            if (one.response == .Declined) != declined { continue }
+            let given = MeetingEventContext.name(one)
+            if one.kind != .Person || given is .None { is_whole = false }
+            if one.kind == .Group { continue }
+            let .Some(name) = given else { continue }
+            if !seen.insert(if one.email is .Some(email) { email.lower() } else { name.lower() }) { continue }
+            if names.insert(whole(name)) { people.push(InviteList.Person { name: move name, declined }) }
+        }
+    }
+    let every = people.len() == seen.len()
+    InviteList { you: move you, people: move people, is_whole: is_whole && every }
+}

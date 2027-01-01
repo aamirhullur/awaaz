@@ -1,0 +1,145 @@
+namespace awaaz.fixes
+
+// ADR 0009 D203
+// The Swift suite reads the transcripts from a store on disk. Here [[holding]] stands in for the
+// store's query, by the rule the query must keep. Left out of the variants: canonical decomposition,
+// diacritic folding and the full width transform, which std has no function for.
+
+priv const SPOKEN: [str; 30] = [
+    "keldrin", "Kubectl", "kk", "k", "back it up", "etme", "etme's portal", "post grass",
+    "don't", "claud coad", "caf\u{E9}", "the caf\u{E9}", "cafe\u{301} noor", "na\u{EF}ve",
+    "\u{130}zmir", "stra\u{DF}e", "\u{FB01}le", "R.V.A.", "c++", "node.js", "gpt-4",
+    "foo_bar", "100%", "a\\b", "8 now", "the", "to read", "read", "...", "squash march",
+]
+
+priv fn variants(words: str) -> Vec<str> {
+    let up = awaaz.unicode.uppered(words)
+    let low = awaaz.unicode.lowered(words)
+    let composed = std.bytes.Bytes.new()
+    awaaz.unicode.push_nfc(mut composed, words)
+    let titled: Vec<str> = []
+    let reversed: Vec<str> = []
+    for part in words.split(" ") {
+        titled.push(awaaz.words.capitalized_first(awaaz.unicode.lowered(part)))
+        reversed.push(part.clone())
+    }
+    reversed.reverse()
+    let out: Vec<str> = [
+        words.clone(), up.clone(), std.text.join(titled, " "), low.clone(), awaaz.unicode.text_of(composed)
+        "${words}'s", "${up}'S", "${words}s", "un${words}", "${words}\u{0}", "note\u{0} ${words}", "$words $words"
+        std.text.join(reversed, " "),
+    ]
+    for space in ["  ", "\n", "\r\n", "\t", "\u{A0}", "\u{2003}", ", ", "-", "\u{0}", ""] {
+        out.push(words.replace(" ", space))
+    }
+    for swap in [
+        ("k", "\u{212A}"), ("s", "\u{17F}"), ("i", "\u{131}"), ("e", "_"), ("a", "%"), ("'", "\u{2019}")
+        ("e", "e\u{301}"), ("fi", "\u{FB01}"), ("t", "t\u{200D}"),
+    ] {
+        out.push(low.replace(swap.0, swap.1))
+    }
+    out
+}
+
+/// The transcripts that hold every piece, in either case of their ASCII letters.
+priv fn holding(all: Vec<awaaz.core.HeardTranscript>, pieces: Vec<str>) -> Vec<awaaz.core.HeardTranscript> {
+    let out: Vec<awaaz.core.HeardTranscript> = []
+    for t in all {
+        let low = std.text.ascii_lower_str(t.text)
+        let holds = true
+        for piece in pieces { holds = holds && low.contains(std.text.ascii_lower_str(piece)) }
+        if holds { out.push(t.clone()) }
+    }
+    out
+}
+
+priv fn stored(mut all: Vec<awaaz.core.HeardTranscript>, move text: str, days_ago: i64) {
+    let n = all.len()
+    all.push(awaaz.core.HeardTranscript {
+        take_id: std.Uuid { hi: 9, lo: n }, started_at_ms: FIX_AT_MS - days_ago * 86_400_000 - n.to_i64() * 1000, text
+    })
+}
+
+priv fn changed_places(shaper: awaaz.writing.Shaper, from: Vec<awaaz.core.HeardTranscript>) -> Vec<u64> {
+    [t.take_id.lo for t in from if shaper.expand(t.text) != t.text]
+}
+
+test "noTranscriptARuleChangesIsLeftOut" {
+    let every: Vec<awaaz.core.HeardTranscript> = []
+    for words in SPOKEN {
+        let i: u64 = 0
+        for text in variants(words) {
+            stored(mut every, if i % 3 == 0 { text.clone() } else { "so $text, then we move on" }, 3)
+            i += 1
+        }
+    }
+    let narrowed: u64 = 0
+    for words in SPOKEN {
+        let heard = awaaz.core.Replacement.key(words)
+        let rule = awaaz.writing.Shaper.new(
+            [awaaz.core.Replacement { spoken: heard.clone(), written: "Zzyzx" }], [])
+        let read = holding(every, awaaz.writing.Shaper.pieces_heard_by(heard))
+        std.test.assert_eq(heard, changed_places(rule, read), changed_places(rule, every))
+        if read.len() < every.len() { narrowed += 1 }
+    }
+    assert narrowed > SPOKEN.len() / 2
+}
+
+/// A fix's two sides, and how many recent and old takes hold the heard one.
+priv const FIXES: [(str, str, u64, u64); 9] = [
+    ("keldrin", "Keldrun", 0, 0), ("etme", "Aetme", 4, 1), ("post grass", "Postgres", 8, 3),
+    ("claud coad", "Claude Code", 16, 0), ("squash march", "squash merge", 2, 0),
+    ("to read", "to reed", 16, 0), ("caf\u{E9}noor", "Caf\u{E9}nour", 3, 0),
+    ("my evan", "my ayvon", 1, 0), ("back", "bake", 12, 2),
+]
+
+priv fn asked_about(one: str, two: str) -> str {
+    "please look at what $one does before we all go over there and ask them about $two again next week"
+}
+
+test "everyDecisionIsTheOneAllTranscriptsGive" {
+    let every: Vec<awaaz.core.HeardTranscript> = []
+    for fix in FIXES {
+        let texts = variants(fix.0)
+        for i in 0..fix.2 { stored(mut every, "so ${texts[i]} then", 2) }
+        for i in 0..fix.3 { stored(mut every, "so ${texts[i]} then", 50) }
+    }
+    let seen: Set<str> = Set.new()
+    provide { KnowingSpelling } {
+        for first in FIXES {
+            for second in FIXES {
+                let fix = fix_from(asked_about(first.0, second.0), asked_about(first.1, second.1))
+                let alone = FixLearner.decide<std.Malformed>(fix, FixKnowledge {}, { _ => [] })
+                for earlier in [0u64, 1, 2, 8] {
+                    let pending: Vec<awaaz.core.PendingFix> = []
+                    for candidate in alone {
+                        let .Some(written) = candidate.decision.written() else { continue }
+                        let heard = candidate.decision.heard() ?? ""
+                        for _ in 0..earlier {
+                            pending.push(awaaz.core.PendingFix {
+                                heard: heard.clone(), written: written.clone()
+                                take_id: std.Uuid { hi: 10, lo: pending.len() }, at_ms: FIX_AT_MS - 86_400_000
+                            })
+                        }
+                    }
+                    let knowledge = FixKnowledge { pending }
+                    let before = FixLearner.decide<std.Malformed>(fix, knowledge, { _ => every.clone() })
+                    let after = FixLearner.decide<std.Malformed>(fix, knowledge, { pieces => holding(every, pieces) })
+                    std.test.assert_eq("${first.0}, ${second.0}, $earlier", after, before)
+                    assert before.len() == 2
+                    for candidate in before {
+                        let name = match candidate.decision {
+                            .Learn { heard: _, written: _, kind: _ } => "learned"
+                            .Reject(.BlastRadius(_)) => "too many takes"
+                            .Pending { heard: _, written: _, reason: .FixRatio } => "too few fixed"
+                            .Pending { heard: _, written: _, reason: _ } => "kept for later"
+                            _ => continue
+                        }
+                        let _ = seen.insert(name.clone())
+                    }
+                }
+            }
+        }
+    }
+    assert seen.len() == 4
+}

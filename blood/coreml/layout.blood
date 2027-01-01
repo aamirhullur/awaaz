@@ -1,0 +1,90 @@
+/// How CoreML lays a multi array out: rows may be padded, and the numbers may not be f32, whatever the model was fed with.
+namespace awaaz.coreml
+
+/// `MLMultiArrayDataType`'s raw values for what an output may hold.
+const FLOAT16: i64 = 65_552
+const FLOAT32: i64 = 65_568
+const FLOAT64: i64 = 65_600
+const INT32: i64 = 131_104
+
+/// An array's type, its lengths, and how many elements apart neighbors are along each of them.
+@derive(Eq, Show)
+struct Layout { data_type: i64, shape: Vec<u64>, strides: Vec<u64> }
+
+fn Layout.count(l: Layout) -> u64 {
+    let count: u64 = 1
+    for n in l.shape { count *= n }
+    count
+}
+
+/// Whether the elements lie one after the other, the last dimension fastest.
+fn Layout.is_dense(l: Layout) -> bool {
+    let expected: u64 = 1
+    let at = l.shape.len()
+    while at > 0 {
+        at -= 1
+        if l.shape[at] > 1 && l.strides[at] != expected { return false }
+        expected *= l.shape[at]
+    }
+    true
+}
+
+/// How many elements lie from the first to the last, the padding between them counted.
+fn Layout.span(l: Layout) -> u64 {
+    if l.count() == 0 { return 0 }
+    let last: u64 = 0
+    for i in 0..l.shape.len() { last += (l.shape[i] - 1) * l.strides[i] }
+    last + 1
+}
+
+fn Layout.element_bytes(l: Layout) -> Option<u64> {
+    match l.data_type { FLOAT16 => .Some(2), FLOAT32 | INT32 => .Some(4), FLOAT64 => .Some(8), _ => .None }
+}
+
+/// For an error, so that a run on a Mac nobody watches says what came.
+fn Layout.told(l: Layout) -> str {
+    let kind = match l.data_type { FLOAT16 => "f16", FLOAT32 => "f32", FLOAT64 => "f64", INT32 => "i32", _ => "type ${l.data_type}" }
+    "$kind of shape ${l.shape}, strides ${l.strides}"
+}
+
+/// Element `at` of memory taken as words of 32 bits, the lower one first.
+fn element(words: [f32], data_type: i64, at: u64) -> f32 {
+    match data_type {
+        FLOAT16 => {
+            let word = words[at / 2].to_bits()
+            std.f16.to_f32(std.f16.from_bits((if at % 2 == 0 { word & 0xFFFF } else { word >> 16 }).to_u16()))
+        }
+        FLOAT64 => std.f64.from_bits(words[2 * at].to_bits().to_u64() | (words[2 * at + 1].to_bits().to_u64() << 32)).to_f32()
+        INT32 => words[at].to_bits().to_i32().to_f32()
+        _ => words[at]
+    }
+}
+
+/// The first elements of an array in the order of its indexes, the last fastest, as many as `out` holds. `words` is its memory.
+fn gather(words: [f32], l: Layout, mut out: [f32]) requires out.len() <= l.count() {
+    let rank = l.shape.len()
+    let inner = if rank == 0 { 1u64 } else { l.shape[rank - 1] }
+    let step = if rank == 0 { 1u64 } else { l.strides[rank - 1] }
+    let index: Vec<u64> = Vec.filled(rank, 0u64)
+    let start: u64 = 0
+    let done: u64 = 0
+    while done < out.len() {
+        let n = std.num.min(inner, out.len() - done)
+        if l.data_type == FLOAT32 && step == 1 {
+            for i in 0..n { out[done + i] = words[start + i] }
+        } else {
+            for i in 0..n { out[done + i] = element(words, l.data_type, start + i * step) }
+        }
+        done += n
+        // On to the next row: the dimension before the last counts up, and carries.
+        let at = if rank == 0 { 0u64 } else { rank - 1 }
+        while at > 0 {
+            at -= 1
+            index[at] += 1
+            start += l.strides[at]
+            if index[at] < l.shape[at] { break }
+            start -= index[at] * l.strides[at]
+            index[at] = 0
+        }
+    }
+}

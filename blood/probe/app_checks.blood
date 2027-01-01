@@ -1,0 +1,275 @@
+/// The small pieces of the app: presence, windows, playback, the export panel, icons, the carry's
+/// ring. None needs a permission.
+namespace awaaz.probe
+
+priv extern service TestWindows {
+    @objc_class("NSWindow") priv fn ns_window() -> awaaz.appkit.Class
+    @objc_class("NSWorkspace") priv fn ns_workspace() -> awaaz.appkit.Class
+    @objc("sharedWorkspace") priv fn shared_workspace(c: awaaz.appkit.Class) -> awaaz.appkit.Obj
+    @objc("notificationCenter") priv fn center(w: awaaz.appkit.Obj) -> awaaz.appkit.Obj
+    @objc("postNotificationName:object:") priv fn post(center: awaaz.appkit.Obj, name: awaaz.appkit.Obj, object: Option<awaaz.appkit.Obj>)
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(o: awaaz.appkit.Obj, move r: awaaz.appkit.Rect, style: u64, backing: u64, defers: bool) -> awaaz.appkit.Obj
+    @objc("setReleasedWhenClosed:") priv fn set_released(w: awaaz.appkit.Obj, v: bool)
+    @objc("setTitle:") priv fn set_title(w: awaaz.appkit.Obj, title: awaaz.appkit.Obj)
+    @objc("orderFrontRegardless") priv fn order_front(w: awaaz.appkit.Obj)
+    @objc("close") priv fn close(w: awaaz.appkit.Obj)
+}
+
+/// Runs the loop for `seconds`, handing each drained event to `heard`.
+priv fn listen(pipe: awaaz.appkit.EventPipe, seconds: f64, heard: |awaaz.appkit.Event| -> ()) needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys } {
+    let end = awaaz.appkit.uptime_ns() + (seconds * 1e9).to_u64()
+    let events = Vec.new<awaaz.appkit.Event>()
+    while awaaz.appkit.uptime_ns() < end {
+        awaaz.appkit.pump_app(0.02)
+        events.clear()
+        let _ = pipe.drain(mut events)
+        for e in events { heard(e) }
+    }
+}
+
+/// Shows and closes a real window, and follows the policy, the count of open windows and the keys.
+priv fn check_presence() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.WindowSys, TestWindows, std.Unsafe,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let target = awaaz.appkit.EventTarget.new(pipe)
+    awaaz.appkit.watch_windows(target)
+    let result = provide {
+        awaaz.appkit.LivePresence, std.Log.Null, awaaz.core.Defaults.Memory(move awaaz.core.DefaultsStore {}),
+    } { follow_a_window(pipe) }
+    awaaz.appkit.unwatch_system(target)
+    result
+}
+
+priv fn follow_a_window(pipe: awaaz.appkit.EventPipe) -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.WindowSys, awaaz.appkit.PresenceHost, awaaz.core.Defaults, TestWindows, std.Log,
+} {
+    let wrong = Vec.new<str>()
+    let p = awaaz.appkit.Presence.load(awaaz.appkit.PresenceMode {})
+    p.start(awaaz.appkit.uptime_ns())
+    listen(pipe, 0.3, { _ => {} })
+    p.tick(awaaz.appkit.uptime_ns())
+    if p.has_open_window { wrong.push("a window is open at the start") }
+    if !(awaaz.appkit.activation_policy() is .Regular) { wrong.push("no Dock icon") }
+
+    p.open_window("awaaz probe")
+    let window = test_window("awaaz probe")
+    p.tick(awaaz.appkit.uptime_ns())
+    listen(pipe, 0.5, { e => { let _ = p.event(e) } })
+    if !p.has_open_window { wrong.push("the open window is not counted") }
+    let at = awaaz.appkit.primary_height()
+    let inside = awaaz.appkit.Point { x: 260.0, y: at - 260.0 }
+    if !awaaz.appkit.own_windows_cover(inside) { wrong.push("the window does not cover its middle") }
+    if awaaz.appkit.own_windows_cover(awaaz.appkit.Point { x: 100.0, y: at - 100.0 }) { wrong.push("the window covers a point outside it") }
+    let key = awaaz.appkit.key_window("Meeting")
+    if key is .MeetingPanel || awaaz.appkit.press_gives_way_now("Meeting") { wrong.push("a plain window reads as the meeting panel") }
+
+    p.set_shows_in_dock(false, awaaz.appkit.uptime_ns())
+    listen(pipe, 0.3, { e => { let _ = p.event(e) } })
+    if !(awaaz.appkit.activation_policy() is .Accessory) { wrong.push("the Dock icon stayed") }
+    if !p.has_open_window { wrong.push("the window went with the Dock icon") }
+
+    TestWindows.close(window)
+    listen(pipe, 0.5, { e => { let _ = p.event(e) } })
+    awaaz.appkit.Objc.release(window)
+    if p.has_open_window { wrong.push("the closed window still counts") }
+    if wrong.is_empty() { passed("window counted, covered and closed, Dock icon on and off, key window $key") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+/// Titled, closable and miniaturizable, with its low corner at (160, 160).
+priv fn test_window(title: str) -> awaaz.appkit.Obj needs { awaaz.appkit.Objc, TestWindows } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let w = TestWindows.init_window(awaaz.appkit.Objc.alloc(TestWindows.ns_window()), move awaaz.appkit.Rect.new(160.0, 160.0, 320.0, 240.0), 7, 2, false)
+    TestWindows.set_released(w, false)
+    TestWindows.set_title(w, awaaz.appkit.ns(title))
+    TestWindows.order_front(w)
+    w
+}
+
+/// Posts the notification itself, so no other app has to come to the front.
+priv fn check_front_changes() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, TestWindows, std.Unsafe,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(changes) = try awaaz.appkit.FrontChanges.new() else { return failed("no pipe") }
+    post_activation()
+    let early = changes.wait(0)
+    changes.start()
+    post_activation()
+    post_activation()
+    let heard = changes.wait(1000)
+    let again = changes.wait(0)
+    changes.stop()
+    post_activation()
+    let late = changes.wait(0)
+    outcome(!early && heard && !again && !late, "before $early, two at once $heard then $again, after $late")
+}
+
+priv fn post_activation() needs { awaaz.appkit.Objc, TestWindows } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    TestWindows.post(TestWindows.center(TestWindows.shared_workspace(TestWindows.ns_workspace())), awaaz.appkit.ns("NSWorkspaceDidActivateApplicationNotification"), .None)
+}
+
+/// Taking away what is not registered changes nothing, and shows how a refusal reads.
+priv fn check_login_item() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, std.Unsafe } {
+    let before = awaaz.appkit.login_item()
+    if before is .Enabled { return passed("$before, left alone") }
+    let answer = match try awaaz.appkit.set_launch_at_login(false) { .Ok(_) => "accepted", .Err(e) => e.message.clone() }
+    outcome(!answer.is_empty() && !awaaz.appkit.launches_at_login(), "$before, taking it away: $answer")
+}
+
+/// The clipboard copy, on the private clipboard.
+priv fn check_copy() -> Outcome {
+    provide { awaaz.insert.Pasteboard.Private, std.Log.Null } {
+        awaaz.insert.copy_text("caf\u{E9}")
+        let held = awaaz.insert.Pasteboard.contents() == awaaz.insert.PasteboardContents.plain("caf\u{E9}")
+        outcome(held && awaaz.insert.Pasteboard.change_count() == 1, "one plain text item")
+    }
+}
+
+priv const TAKE: std.Uuid = std.Uuid { hi: 1, lo: 1 }
+
+/// Plays 0.4 s of silence to its end.
+priv fn check_playback() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.PlayerSys, std.Unsafe,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let shelf = awaaz.live.PlayerShelf.new(pipe)
+    let result = provide { awaaz.live.LivePlayers(shelf) } { play_silence(pipe) }
+    awaaz.live.PlayerShelf.close(move shelf)
+    result
+}
+
+priv fn play_silence(pipe: awaaz.appkit.EventPipe) -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.audio.Players } {
+    let wrong = Vec.new<str>()
+    let p = awaaz.audio.AudioPlayback.new()
+    let refused = try p.toggle<awaaz.audio.PlayerError>(TAKE, { => std.bytes.of_str("not audio") })
+    let why = match refused { .Ok(_) => "", .Err(e) => e.reason.clone() }
+    if why.is_empty() || p.take_id.is_some() { wrong.push("text played as audio") }
+    if (try p.toggle<awaaz.audio.PlayerError>(TAKE, { => silent_wav(6_400) })) is .Err(e) { wrong.push("the WAV was refused: ${e.reason}") }
+    if (p.duration - 0.4).abs() > 0.01 { wrong.push("${p.duration} s long, not 0.4") }
+    let started = p.is_playing
+    if !started { wrong.push("play refused; is there an audio output?") }
+    if started {
+        let ended: Option<u64> = .None
+        listen(pipe, 2.0, { e => if awaaz.live.ended_player(e) is .Some(id) { ended = .Some(id) } })
+        if ended is .Some(id) { p.finished(id) } else { wrong.push("no news of the end") }
+        if p.is_playing || p.elapsed() != 0.0 { wrong.push("not rewound at its end") }
+    }
+    p.seek(0.5)
+    if (p.elapsed() - 0.2).abs() > 0.02 { wrong.push("sought the middle, at ${p.elapsed()} s") }
+    awaaz.audio.AudioPlayback.close(move p)
+    if wrong.is_empty() { passed("played to its end; text refused: $why") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+/// Silence as 16-bit mono WAV at 16 kHz.
+priv fn silent_wav(frames: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(36 + frames * 2)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(16_000)
+    b.push_u32_le(32_000)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(frames * 2)
+    for _ in 0..frames { b.push_u16_le(0) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Opens the export panel and cancels it half a second later.
+priv fn check_export_panel() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PanelSys } {
+    awaaz.appkit.launch_app(.Accessory)
+    let folder = awaaz.appkit.choose_folder(awaaz.appkit.EXPORT_TAKES_MESSAGE, .Some(0.5))
+    outcome(folder.is_none(), "opened, then cancelled by itself")
+}
+
+priv fn check_app_icons() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.IconSys } {
+    let icons = awaaz.appkit.AppIcons.new(32)
+    let wrong = Vec.new<str>()
+    provide { awaaz.appkit.WorkspaceIcons } {
+        for _ in 0..2 {
+            if icons.icon(.Some("com.apple.finder")) is .Some(i) {
+                if opaque_pixels(i.rgba) < 300 { wrong.push("Finder's icon is nearly empty") }
+            } else { wrong.push("no icon for Finder") }
+            if icons.icon(.Some("com.example.none")).is_some() { wrong.push("an icon for no app") }
+        }
+    }
+    let own = if awaaz.appkit.own_icon(88, true) is .Some(i) { opaque_pixels(i.rgba) } else { 0 }
+    // The plate is 70.4 points square with rounded corners.
+    if own < 4_000 || own > 7_744 { wrong.push("awaaz's own icon has $own solid pixels") }
+    if wrong.is_empty() { passed("Finder and awaaz drawn, $own solid pixels of 7744") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+priv fn opaque_pixels(rgba: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..rgba.len() / 4 { if rgba[i * 4 + 3] > 250 { n += 1 } }
+    n
+}
+
+/// The ring over a made-up box: shown three points outside it, hidden when the carry ends.
+priv fn check_carry_outline() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.WindowSys, awaaz.appkit.RingSys, objc.BlockRuntime,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let ring = awaaz.appkit.CarryOutline.new(pipe)
+    let asked = ring.start()
+    let again = ring.found(.Some(awaaz.appkit.Rect.new(200.0, 200.0, 180.0, 40.0)))
+    awaaz.appkit.pump_app(0.2)
+    let shown = ring.ring() == .Some(awaaz.appkit.Rect.new(197.0, 197.0, 186.0, 46.0))
+    ring.stop()
+    let hidden = ring.ring().is_none()
+    awaaz.appkit.CarryOutline.close(move ring)
+    outcome(asked.is_some() && again.is_none() && shown && hidden, "pointer at $asked, ring shown $shown, hidden $hidden")
+}
+
+/// The spell checker as the fixes ask it.
+priv fn check_live_spelling() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.SpellSys } {
+    provide { awaaz.live.LiveSpelling } {
+        let guesses = awaaz.words.SpellChecking.guesses("recieve") ?? []
+        outcome(awaaz.words.SpellChecking.knows("hello") && !awaaz.words.SpellChecking.knows("recieve") && guesses.contains("receive"), "recieve: ${std.text.join(guesses, ", ")}")
+    }
+}
+
+/// Every question of a landing, asked of an app that is not there: without the grant, and with it,
+/// each answers nothing. `window_text` finds a real box where Accessibility is granted.
+priv fn check_live_landing() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Ok(fields) = try awaaz.live.Fields.new(pipe, false) else { return failed("no pipe") }
+    let .Ok(watch) = try awaaz.live.FocusWatch.new() else {
+        awaaz.live.Fields.close(move fields)
+        return failed("no pipe")
+    }
+    let answers = provide { awaaz.live.LiveLanding(fields, watch) } { ask_nobody() }
+    awaaz.live.FocusWatch.close(move watch)
+    awaaz.live.Fields.close(move fields)
+    outcome(answers.is_empty(), if answers.is_empty() { "nothing found in an app that is not there" } else { answers })
+}
+
+priv const NOBODY: i32 = 99_999_999
+
+priv fn ask_nobody() -> str needs { awaaz.insert.LandingFinding } {
+    let found = Vec.new<str>()
+    let print = awaaz.core.BoxPrint { role: "AXTextArea" }
+    if awaaz.insert.LandingFinding.field_at(awaaz.core.Point { x: 5.0, y: 5.0 }, NOBODY).is_some() { found.push("a field at a point") }
+    let prints: Vec<awaaz.core.BoxPrint> = [print.clone()]
+    if awaaz.insert.LandingFinding.field_matching(prints, NOBODY).is_some() { found.push("a field by its print") }
+    if awaaz.insert.LandingFinding.site(NOBODY).is_some() { found.push("a site") }
+    if awaaz.insert.LandingFinding.focus(awaaz.insert.LandingField { pid: NOBODY, print }) { found.push("a focus") }
+    if awaaz.insert.LandingFinding.watch_focus(NOBODY) { found.push("a watch") }
+    if awaaz.insert.LandingFinding.wait_focus_change(1_000_000) { found.push("a change") }
+    awaaz.insert.LandingFinding.unwatch_focus()
+    let _ = awaaz.insert.LandingFinding.focused_print()
+    let _ = awaaz.insert.LandingFinding.click_focused_field(awaaz.core.Point { x: 5.0, y: 5.0 })
+    std.text.join(found, ", ")
+}

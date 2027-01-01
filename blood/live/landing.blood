@@ -1,0 +1,65 @@
+/// `AccessibilityLandingFinder`, over the table of elements `LiveFields` uses.
+namespace awaaz.live
+
+/// The watch of one app's focused element.
+pub struct FocusWatch { priv pipe: awaaz.appkit.EventPipe, priv changes: std.sync.Mutex<Option<awaaz.input.ElementChanges>> }
+
+pub fn FocusWatch.new() -> FocusWatch needs { awaaz.appkit.PipeSys } fails { awaaz.appkit.NoPipe } {
+    FocusWatch { pipe: awaaz.appkit.EventPipe.open()?, changes: std.sync.Mutex.new(Option<awaaz.input.ElementChanges>.None) }
+}
+
+pub fn FocusWatch.close(move w: FocusWatch) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    w.end()
+    let FocusWatch { pipe, changes } = w
+    let _ = std.sync.Mutex.into_inner(move changes)
+    pipe.close()
+}
+
+priv fn FocusWatch.end(w: FocusWatch) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    let old = w.changes.with({ mut c => std.mem.take(mut c) })
+    if move old is .Some(c) { awaaz.input.ElementChanges.stop(move c) }
+    let _ = w.drain()
+}
+
+priv fn FocusWatch.drain(w: FocusWatch) -> bool needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax } {
+    let events = Vec.new<awaaz.appkit.Event>()
+    let _ = w.pipe.drain(mut events)
+    for e in events { awaaz.input.release_event_element(e) }
+    !events.is_empty()
+}
+
+/// Hands the field over to the table, which gives its element an id.
+priv fn Fields.landed(f: Fields, move found: Option<awaaz.input.LandingField>) -> Option<awaaz.insert.LandingField> needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    let .Some(field) = move found else { return .None }
+    let awaaz.input.LandingField { pid, print, is_secure, frame, element } = move field
+    .Some(awaaz.insert.LandingField { pid, print, is_secure, frame, element: f.name(move element, false) })
+}
+
+/// `LandingFinding`. Off the main thread, as every request to another app; `wait_focus_change`
+/// needs the main thread to run its loop meanwhile. A field found long ago may have left the
+/// table, and `focus` is then false.
+pub layer LiveLanding(f: view Fields, w: view FocusWatch): awaaz.insert.LandingFinding needs {
+    awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls,
+} {
+    fn field_at(point: awaaz.core.Point, pid: i32) -> Option<awaaz.insert.LandingField> { f.landed(move awaaz.input.landing_at(point, pid)) }
+    fn field_matching(prints: [awaaz.core.BoxPrint], pid: i32) -> Option<awaaz.insert.LandingField> { f.landed(move awaaz.input.landing_matching(prints, pid)) }
+    fn focused_print() -> Option<awaaz.core.BoxPrint> { awaaz.input.focused_print(f.focused_pid()) }
+    fn site(pid: i32) -> Option<str> { awaaz.input.site_in(pid) }
+    fn focus(field: awaaz.insert.LandingField) -> bool {
+        let .Some(r) = field.element else { return false }
+        f.ask(r, false, { e => e.take_focus() })
+    }
+    fn watch_focus(pid: i32) -> bool {
+        w.end()
+        let changes = awaaz.input.focus_changes(pid, awaaz.input.EVENT_CHANGES_FIRST, w.pipe)
+        let heard = changes.is_some()
+        w.changes.with({ mut c => c = move changes })
+        heard
+    }
+    fn wait_focus_change(timeout_ns: u64) -> bool { w.pipe.wait(wait_ms(timeout_ns)) && w.drain() }
+    fn unwatch_focus() { w.end() }
+    fn click_focused_field(point: awaaz.core.Point) -> bool { awaaz.input.click_focused_field(point) }
+}
+
+/// Rounded up, so a wait of less than a millisecond still waits.
+fn wait_ms(timeout_ns: u64) -> u32 { std.num.min(timeout_ns.saturating_add(999_999) / 1_000_000, 0x7FFF_FFFF).to_u32() }

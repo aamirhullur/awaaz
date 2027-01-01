@@ -1,0 +1,145 @@
+/// The helper that the browser runs for the Meet extension: it hands the call's signals from its input to the app.
+namespace awaaz.command
+
+pub const HOST_NAME: str = "com.razah.awaaz.meet"
+// ADR 0015 D22
+pub const EXTENSION_ID: str = "blcliebjnpmobfcgbkaaoobiebhcjmoa"
+pub const ORIGIN: str = "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/"
+pub const DRAIN_LIMIT_NS: u64 = 2_000_000_000
+
+/// The file that tells a browser where the helper is and that only the extension may start it.
+pub fn manifest(path: str) -> str {
+    let quoted = std.bytes.Bytes.new()
+    std.json.push_str_with(mut quoted, path, .{})
+    """
+{
+  "allowed_origins" : [
+    "$ORIGIN"
+  ],
+  "description" : "Awaaz: names from Google Meet",
+  "name" : "$HOST_NAME",
+  "path" : ${std.text.from_utf8_lossy(quoted)},
+  "type" : "stdio"
+}
+
+"""
+}
+
+// ADR 0015 D26
+/// The call as it stands, to say again to an app that comes up in its middle, and the connection to the app while there is one.
+pub struct MeetHost {
+    socket: str
+    output: i32
+    drain_limit_ns: u64 = DRAIN_LIMIT_NS
+    link: awaaz.remote.RemoteClient
+    linked: bool = false
+    roster: Option<awaaz.remote.MeetSignal> = .None
+    muted: Option<awaaz.remote.MeetSignal> = .None
+    left: bool = false
+    /// The app closed a connection and nothing was said since, so the helper does not try it again by itself.
+    quiet: bool = false
+    frames: NativeFrames = NativeFrames {}
+}
+
+pub fn MeetHost.new(socket: str, output: i32) -> MeetHost needs { awaaz.remote.Sockets } {
+    MeetHost { socket: socket.clone(), output, link: awaaz.remote.RemoteClient.none() }
+}
+
+/// Hands over signals from `input` until it ends or the call is left.
+pub fn MeetHost.run(mut h: MeetHost, input: i32) -> Outcome needs { awaaz.remote.Sockets, std.sys.Clock, std.Log } {
+    let chunk: Vec<u8> = Vec.filled(awaaz.remote.CHUNK, 0u8)
+    while !h.left {
+        if !h.tend(input, .None) { continue }
+        match try std.os.Libc.read(input, mut chunk) {
+            .Ok(count) => {
+                if count == 0 { break }
+                h.take(chunk[0..count.to_u64()])
+            }
+            .Err(e) => if e.code != std.os.EINTR && e.code != std.os.EAGAIN { break }
+        }
+    }
+    h.end()
+    .Done
+}
+
+/// Acts on what the browser sent.
+pub fn MeetHost.take(mut h: MeetHost, bytes: [u8]) needs { awaaz.remote.Sockets, std.Log } {
+    let frames: Vec<Frame> = []
+    h.frames.append(bytes, mut frames)
+    for frame in frames {
+        if h.left { return }
+        if frame is .Message(message) && awaaz.remote.MeetSignal.from_message(message) is .Some(signal) { h.say(signal) }
+    }
+}
+
+/// Waits for the input or the app and does the app's part; true when the input can be read.
+pub fn MeetHost.tend(mut h: MeetHost, input: i32, timeout_ns: Option<u64>) -> bool needs { awaaz.remote.Sockets, std.Log } {
+    let ready = h.link.wait(input, timeout_ns)
+    pass_on(mut h.link, h.output)
+    if h.linked && h.link.is_over() {
+        h.drop_link()
+        if !h.quiet {
+            h.quiet = true
+            let kept = h.kept()
+            if !kept.is_empty() { h.connect(kept) }
+        }
+    }
+    ready
+}
+
+/// Hands the browser what the app answered.
+priv fn pass_on(mut client: awaaz.remote.RemoteClient, output: i32) needs { std.os.Libc } {
+    while client.has_line() {
+        let event = client.take() ?? return ()
+        let line = awaaz.remote.event_line(event)
+        if !write_all(output, native_frame(line.view_of()[0..line.len() - 1])) { return }
+    }
+}
+
+priv fn MeetHost.drop_link(mut h: MeetHost) needs { awaaz.remote.Sockets } {
+    h.link.close()
+    h.linked = false
+}
+
+priv fn MeetHost.kept(h: MeetHost) -> Vec<awaaz.remote.MeetSignal> {
+    let out: Vec<awaaz.remote.MeetSignal> = []
+    if h.roster is .Some(roster) { out.push(roster.clone()) }
+    if h.muted is .Some(muted) { out.push(muted.clone()) }
+    out
+}
+
+priv fn MeetHost.offer(mut h: MeetHost, signal: awaaz.remote.MeetSignal) -> bool needs { awaaz.remote.Sockets, std.Log } { h.linked && h.link.offer(.Meet(signal.clone())) }
+
+priv fn MeetHost.say(mut h: MeetHost, signal: awaaz.remote.MeetSignal) needs { awaaz.remote.Sockets, std.Log } {
+    h.quiet = false
+    match signal {
+        .Roster { .. } => h.roster = .Some(signal.clone())
+        .Muted(_) => h.muted = .Some(signal.clone())
+        .Speaking { .. } | .Stopped { .. } | .Left => ()
+    }
+    if !h.offer(signal) {
+        h.drop_link()
+        let sending = h.kept()
+        if !sending.contains(signal) { sending.push(signal.clone()) }
+        h.connect(sending)
+    }
+    if signal is .Left { h.left = true }
+}
+
+priv fn MeetHost.connect(mut h: MeetHost, signals: [awaaz.remote.MeetSignal]) needs { awaaz.remote.Sockets, std.Log } {
+    let connected = (try awaaz.remote.RemoteClient.connect(h.socket)).ok()
+    h.linked = connected is .Some(_)
+    h.link = connected ?? awaaz.remote.RemoteClient.none()
+    for signal in signals { let _ = h.offer(signal) }
+}
+
+/// Says the call was left if the browser did not, and lets what was said go out.
+// ADR 0015 D28
+pub fn MeetHost.end(mut h: MeetHost) needs { awaaz.remote.Sockets, std.sys.Clock, std.Log } {
+    if !h.left { let _ = h.offer(.Left) }
+    if h.linked {
+        h.link.finish(h.drain_limit_ns)
+        pass_on(mut h.link, h.output)
+    }
+    h.drop_link()
+}

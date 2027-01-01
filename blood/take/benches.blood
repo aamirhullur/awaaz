@@ -1,0 +1,35 @@
+namespace awaaz.take
+
+/// What each tick of the live transcript asks when nothing changed.
+pub fn bench_line_dictionary_reused(mut b: std.perf.Bencher) -> u64 {
+    let rules = bench_rules()
+    let screen = awaaz.words.ScreenWords.from_text("Notes from Orvanta and Quorvel planning")
+    let held = rules.line_dictionary("en_US", screen, .None)
+    let sum: u64 = 0
+    while b.step() {
+        held = rules.line_dictionary("en_US", screen, .Some(held))
+        sum += held.replacements.len()
+    }
+    sum
+}
+
+fn bench_rules() -> TextRules {
+    let v = awaaz.store.Vocabulary { words: ["Quorvel", "Taliqa"] }
+    for i in 0..60 {
+        v.words.push("Zarn${i}vel")
+        v.replacements.push(awaaz.core.Replacement { spoken: "zed bar $i", written: "Zedbar$i" })
+    }
+    TextRules.new(v, Set.new())
+}
+
+pub fn bench_text_rules_line(mut b: std.perf.Bencher) -> u64 {
+    let rules = bench_rules()
+    let dictionary = rules.line_dictionary("en_US", awaaz.words.ScreenWords.new(), .None)
+    let heard = "the orvanta notes go to quorvell today and then we ask taliqa about the plan for next week"
+    let sum: u64 = 0
+    while b.step() {
+        let text = provide { std.Log.Null } { rules.line(heard, dictionary, std.Uuid.nil()) }
+        sum += text.len()
+    }
+    sum
+}

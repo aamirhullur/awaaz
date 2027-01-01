@@ -1,0 +1,47 @@
+awaaz.appkit: the macOS app layer
+
+STATE: checked, and built to macOS arm64 IR through awaaz.probe. NOT RUN ON macOS YET. The pure
+parts are tested on Linux (blood test appkit/, 40 tests, the event pipe among them).
+
+PORTED
+  AwaazStatusItem, MenuBarIcon   StatusItem, StatusIcon. The images are the PNGs of Resources as
+                                 constants in icons.blood. The menu is NSMenu; MenuContent's words
+                                 and order belong to the caller (see blood/shell for the pattern).
+  MeetingStatusLabel             StatusItem.show_meeting draws it into an image; the paddings and
+                                 colors follow the SwiftUI view, the pixels are not compared. Draw
+                                 it again when the menu bar turns light or dark.
+  PresencePolicy, Presence       whole, with PresencePolicyTests' policy cases and PresenceTests. Presence
+                                 decides over the service PresenceHost; LivePresence answers it. The
+                                 200 ms hop over the Dock is due by next_due and done by tick.
+  WindowFront                    Presence.open_window, then tick once the loop has shown the window.
+                                 openMain's "no window opener yet" has no counterpart.
+  OwnWindows                     windows.blood, with PressGivesWayTests and CrashSafetyTests' cover case.
+                                 The meeting panel is a panel with the title the caller names.
+  AVAudioPlayer (SystemPlayer)   SystemPlayer. AudioPlayback is in awaaz.audio, the layer in awaaz.live.
+  ExportPanel, ModalLoop.choose  export_panel.blood. The panel runs from the main loop's turn after
+                                 EVENT_FOLDER_ASKED, in place of a run loop block. The export is the caller's.
+  FrontChanges                   front_changes.blood
+  CarryOutline                   carry_outline.blood. The caller asks awaaz.input.ring_frame on a worker
+                                 and hands the answer to found. The ring is a CALayer border.
+  AppIcon, AppIconLookup         app_icons.blood: RGBA pixels at one size, for ui's images. The drawn
+                                 fallback takes light or dark from the caller.
+  LaunchAtLogin                  login_item, launches_at_login, set_launch_at_login.
+  UserDefaults                   Defaults; GlobeKeyUsage reads and sets AppleFnUsageType.
+  PermissionStatus and its asks  microphone, Accessibility, calendar. Answers come as events.
+  SystemCalendar                 event_store.blood: calendar_sources, calendars, calendar_events; hold_calendar
+                                 and SystemWatch's calendar stand for StoreWatch. IR only. desk maps the values.
+  NSWorkspace, NSScreen, NSSound front_app, apps_with_bundle, watch_system, screens, play_sound, ...
+  spell checker                  spelling_guesses, spelling_knows.
+  pasteboard                     Pasteboard (awaaz.live answers the insert service with it).
+NOT PORTED
+  PresencePolicyTests' case on SettingsGeneralSection's notes: it needs the page.
+  E2EMode's answers for launch at login, the export folder and the icons: the caller's.
+  DrawnAppIconTests: they need the drawn pages.
+  MenuBar's cards, panels and MeetingMenu: views and logic for the UI agents.
+THREADS
+  MenuSys, TargetSys, AppSys, SpellSys, WindowSys, PlayerSys, PanelSys, IconSys and RingSys are main thread only and are not `shareable`, so a
+  worker cannot be given them. FrontSys, PasteboardSys, DefaultsSys, PermissionSys and EventSys may cross.
+KEPT ON PURPOSE
+  An EventTarget and ask_calendar's EKEventStore are never released: AppKit may still call them.
+SPEED
+  One event written and drained costs 254 ns on this Linux machine, two system calls in it.

@@ -1,0 +1,10 @@
+namespace awaaz.core
+
+/// A spoken trigger phrase, such as "my email", that expands verbatim to saved text.
+@derive(Eq, Hash, Show, std.Json)
+pub struct Snippet {
+    /// The words that trigger the expansion, matched whole and case-insensitively.
+    pub trigger: str
+    /// The text inserted in their place, exactly as saved.
+    pub text: str
+}

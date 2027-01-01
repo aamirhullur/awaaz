@@ -1,0 +1,487 @@
+/// One recorded call and what is stored with it.
+namespace awaaz.store
+
+/// How far along a meeting is.
+@derive(Copy, Eq, Show)
+pub enum MeetingRecord.State {
+    /// Its tracks are being heard into lines.
+    Recording
+    /// The call ended and its voices are being sorted into speakers.
+    Sorting
+    /// Every line is stored and its speakers are settled.
+    Ready
+    /// The app stopped while it was recording or sorting; the lines it had are kept.
+    Interrupted
+}
+
+/// Whether it is over: no line or speaker is still being written to it.
+pub fn MeetingRecord.State.is_settled(s: MeetingRecord.State) -> bool { !(s is .Recording || s is .Sorting) }
+
+pub fn MeetingRecord.State.raw_value(s: MeetingRecord.State) -> str {
+    match s {
+        .Recording => "recording"
+        .Sorting => "sorting"
+        .Ready => "ready"
+        .Interrupted => "interrupted"
+    }
+}
+
+pub fn MeetingRecord.State.from_raw(raw: str) -> Option<MeetingRecord.State> {
+    match raw {
+        "recording" => .Some(.Recording)
+        "sorting" => .Some(.Sorting)
+        "ready" => .Some(.Ready)
+        "interrupted" => .Some(.Interrupted)
+        _ => .None
+    }
+}
+
+// ADR 0007 D115
+/// Why recording stopped on its own, when it did.
+@derive(Copy, Eq, Show)
+pub enum MeetingRecord.Ending {
+    /// No one spoke on either track for 15 minutes.
+    Quiet
+}
+
+pub fn MeetingRecord.Ending.raw_value(e: MeetingRecord.Ending) -> str { match e { .Quiet => "quiet" } }
+
+pub fn MeetingRecord.Ending.from_raw(raw: str) -> Option<MeetingRecord.Ending> { if raw == "quiet" { .Some(.Quiet) } else { .None } }
+
+/// One recorded call: when and where it was and how far along it is; its speakers and lines are read with it, and no audio is ever kept.
+@derive(Eq, Show)
+pub struct MeetingRecord {
+    pub id: std.Uuid
+    /// When recording started; every time inside the meeting is seconds from here.
+    pub started_at_ms: i64
+    /// When recording stopped; `.None` while it records, or when the app stopped first.
+    pub ended_at_ms: Option<i64> = .None
+    pub title: Option<str> = .None
+    /// The call app.
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    pub state: MeetingRecord.State = .Recording
+    /// The locale its lines were heard in, such as en-US.
+    pub locale: str
+    /// Why recording stopped on its own; `.None` when the person or the call ended it.
+    pub ending: Option<MeetingRecord.Ending> = .None
+}
+
+/// Where a speaker's name came from.
+@derive(Copy, Eq, Show)
+pub enum MeetingSpeakerRecord.NameSource {
+    /// The person's own microphone, the You track.
+    You
+    /// Google Meet showed that name speaking.
+    Meet
+    // ADR 0017 D55
+    /// The call's calendar event invited one other person.
+    Calendar
+    /// A saved voiceprint matched the voice.
+    Voiceprint
+    /// The person typed it.
+    Person
+}
+
+pub fn MeetingSpeakerRecord.NameSource.raw_value(s: MeetingSpeakerRecord.NameSource) -> str {
+    match s {
+        .You => "you"
+        .Meet => "meet"
+        .Calendar => "calendar"
+        .Voiceprint => "voiceprint"
+        .Person => "person"
+    }
+}
+
+pub fn MeetingSpeakerRecord.NameSource.from_raw(raw: str) -> Option<MeetingSpeakerRecord.NameSource> {
+    match raw {
+        "you" => .Some(.You)
+        "meet" => .Some(.Meet)
+        "calendar" => .Some(.Calendar)
+        "voiceprint" => .Some(.Voiceprint)
+        "person" => .Some(.Person)
+        _ => .None
+    }
+}
+
+/// How the talk points at the name.
+@derive(Copy, Eq, Show)
+pub enum SpeakerClue.Kind {
+    /// The voice said its own name.
+    Introduced
+    /// Someone asked for the person by name and the voice answered.
+    Asked
+    /// Someone greeted the person by name right before the voice spoke.
+    Greeted
+    /// Someone thanked the person by name right after the voice spoke.
+    Thanked
+    /// Everyone else invited had a named voice when the call ended, and only this one is left.
+    Last
+}
+
+pub fn SpeakerClue.Kind.raw_value(k: SpeakerClue.Kind) -> str {
+    match k {
+        .Introduced => "introduced"
+        .Asked => "asked"
+        .Greeted => "greeted"
+        .Thanked => "thanked"
+        .Last => "last"
+    }
+}
+
+pub fn SpeakerClue.Kind.from_raw(raw: str) -> Option<SpeakerClue.Kind> {
+    match raw {
+        "introduced" => .Some(.Introduced)
+        "asked" => .Some(.Asked)
+        "greeted" => .Some(.Greeted)
+        "thanked" => .Some(.Thanked)
+        "last" => .Some(.Last)
+        _ => .None
+    }
+}
+
+// ADR 0007 D120
+/// A name the talk of a meeting points at for a voice that has none, kept as a question for the person until the voice has a name.
+@derive(Eq, Show)
+pub struct SpeakerClue {
+    pub name: str
+    pub kind: SpeakerClue.Kind
+    /// The meeting's line the words are in, whose speaker said them.
+    pub line: i64
+    /// The words as that line has them, with "..." where a long sentence was cut.
+    pub words: str
+}
+
+/// One voice in a meeting; its lines point at it, so a new name reaches every one of them.
+@derive(Eq, Show)
+pub struct MeetingSpeakerRecord {
+    pub id: std.Uuid
+    /// 1, 2, 3 in the order the voices first spoke, which Speaker 1 shows until it has a name.
+    pub label: i64
+    pub name: Option<str> = .None
+    /// Where the name came from; `.None` without a name.
+    pub name_source: Option<MeetingSpeakerRecord.NameSource> = .None
+    /// The saved voiceprint this voice matched or taught; `.None` without one.
+    pub voiceprint_id: Option<std.Uuid> = .None
+    // ADR 0007 D114
+    /// What the voice sounds like, the speaker pass's embedding of it; `.None` for a speaker no pass heard. Never exported.
+    pub voice: Option<Vec<f32>> = .None
+    /// Seconds of speech the pass heard from the voice; `.None` with no voice.
+    pub speech: Option<f64> = .None
+    // ADR 0007 D120
+    /// The name the talk points at while the voice has none; stored only for a speaker with no name. Never exported.
+    pub clue: Option<SpeakerClue> = .None
+}
+
+/// Which recording a line was heard on.
+@derive(Copy, Eq, Show)
+pub enum MeetingLineRecord.Track {
+    /// The person's microphone.
+    You
+    /// The call app's audio.
+    Call
+}
+
+pub fn MeetingLineRecord.Track.raw_value(t: MeetingLineRecord.Track) -> str { match t { .You => "you", .Call => "call" } }
+
+pub fn MeetingLineRecord.Track.from_raw(raw: str) -> Option<MeetingLineRecord.Track> {
+    match raw {
+        "you" => .Some(.You)
+        "call" => .Some(.Call)
+        _ => .None
+    }
+}
+
+/// One heard word and when it was said, in seconds from the meeting's start, kept to the millisecond.
+@derive(Eq, Show)
+pub struct MeetingWord { pub text: str, pub start: f64, pub end: f64 }
+
+/// One piece of a meeting's speech as text, heard on one track.
+@derive(Eq, Show)
+pub struct MeetingLineRecord {
+    /// The store gives a line its id when it is appended.
+    pub id: i64
+    pub track: MeetingLineRecord.Track
+    /// The voice that said it; `.None` until the speaker pass sorts it, or after its speaker went.
+    pub speaker_id: Option<std.Uuid> = .None
+    /// Seconds from the meeting's start.
+    pub start: f64
+    pub end: f64
+    /// What the recognizer heard, before shaping.
+    pub heard: str
+    /// The shaped text, or the person's fix of it.
+    pub text: str
+    /// Each heard word with its time.
+    pub words: Vec<MeetingWord> = []
+    /// Whether the person changed the text.
+    pub edited: bool = false
+}
+
+/// Where a meeting's name came from.
+@derive(Copy, Eq, Show)
+pub enum MeetingName.Source {
+    /// Google Meet's list of people in the call.
+    Meet
+    /// The calendar invite.
+    Invite
+}
+
+pub fn MeetingName.Source.raw_value(s: MeetingName.Source) -> str { match s { .Meet => "meet", .Invite => "invite" } }
+
+pub fn MeetingName.Source.from_raw(raw: str) -> Option<MeetingName.Source> {
+    match raw {
+        "meet" => .Some(.Meet)
+        "invite" => .Some(.Invite)
+        _ => .None
+    }
+}
+
+/// A name a meeting's call showed, which that meeting's dictionary uses.
+@derive(Eq, Show)
+pub struct MeetingName { pub name: str, pub source: MeetingName.Source }
+
+/// A span when Google Meet showed one person speaking, which names a voice by vote after the call, in seconds from the meeting's start.
+@derive(Eq, Show)
+pub struct SpeakingMark { pub name: str, pub start: f64, pub end: f64 }
+
+/// A meeting as the list of meetings shows it.
+@derive(Eq, Show)
+pub struct MeetingSummary {
+    pub meeting: MeetingRecord
+    /// Seconds from its start to its end, or to its last line's end while it has no end.
+    pub duration: f64
+    pub line_count: i64
+    /// Its speakers in label order, their voices left unread.
+    pub speakers: Vec<MeetingSpeakerRecord>
+    /// The text of its first line in time order; `.None` without lines.
+    pub first_line: Option<str> = .None
+    /// The text of its latest line in time order; `.None` without lines.
+    pub last_line: Option<str> = .None
+    /// The speaker its You track's lines point at; `.None` when they point at none.
+    pub you: Option<std.Uuid> = .None
+}
+
+/// One meeting with its speakers in label order and its lines in time order.
+@derive(Eq, Show)
+pub struct MeetingTranscript {
+    pub meeting: MeetingRecord
+    pub speakers: Vec<MeetingSpeakerRecord>
+    /// Every line, or from a search only the lines that matched.
+    pub lines: Vec<MeetingLineRecord>
+}
+
+/// Everything stored for one meeting: its record, speakers, lines, the names its call showed, its speaking marks and the person's own marks.
+@derive(Eq, Show)
+pub struct StoredMeeting {
+    pub meeting: MeetingRecord
+    /// Its speakers in label order.
+    pub speakers: Vec<MeetingSpeakerRecord>
+    /// Its lines in time order.
+    pub lines: Vec<MeetingLineRecord>
+    pub names: Vec<MeetingName>
+    pub marks: Vec<SpeakingMark>
+    /// The moments the person marked, in seconds since the meeting began, in time order.
+    pub bookmarks: Vec<f64>
+}
+
+/// A meeting as an export has it. Voices and clues are left out.
+pub fn write_stored_meeting(mut w: JsonWriter, m: StoredMeeting) {
+    w.open(123)
+    w.key("bookmarks")
+    w.open(91)
+    for offset in m.bookmarks {
+        w.item()
+        w.real(offset)
+    }
+    w.close(93)
+    w.key("lines")
+    w.open(91)
+    for line in m.lines {
+        w.item()
+        write_line(mut w, line)
+    }
+    w.close(93)
+    w.key("marks")
+    w.open(91)
+    for mark in m.marks {
+        w.item()
+        w.open(123)
+        w.key("end")
+        w.real(mark.end)
+        w.key("name")
+        w.text(mark.name)
+        w.key("start")
+        w.real(mark.start)
+        w.close(125)
+    }
+    w.close(93)
+    w.key("meeting")
+    write_meeting(mut w, m.meeting)
+    w.key("names")
+    w.open(91)
+    for name in m.names {
+        w.item()
+        w.open(123)
+        w.key("name")
+        w.text(name.name)
+        w.key("source")
+        w.text(name.source.raw_value())
+        w.close(125)
+    }
+    w.close(93)
+    w.key("speakers")
+    w.open(91)
+    for speaker in m.speakers {
+        w.item()
+        write_speaker(mut w, speaker)
+    }
+    w.close(93)
+    w.close(125)
+}
+
+pub fn write_meeting(mut w: JsonWriter, m: MeetingRecord) {
+    w.open(123)
+    w.opt_text("appBundleID", m.app_bundle_id)
+    w.opt_text("appName", m.app_name)
+    w.opt_date("endedAt", m.ended_at_ms)
+    if m.ending is .Some(ending) {
+        w.key("ending")
+        w.text(ending.raw_value())
+    }
+    w.key("id")
+    w.uuid(m.id)
+    w.key("locale")
+    w.text(m.locale)
+    w.key("startedAt")
+    w.date(m.started_at_ms)
+    w.key("state")
+    w.text(m.state.raw_value())
+    w.opt_text("title", m.title)
+    w.close(125)
+}
+
+pub fn write_speaker(mut w: JsonWriter, s: MeetingSpeakerRecord) {
+    w.open(123)
+    w.key("id")
+    w.uuid(s.id)
+    w.key("label")
+    w.int(s.label)
+    w.opt_text("name", s.name)
+    if s.name_source is .Some(source) {
+        w.key("nameSource")
+        w.text(source.raw_value())
+    }
+    w.opt_uuid("voiceprintID", s.voiceprint_id)
+    w.close(125)
+}
+
+pub fn write_line(mut w: JsonWriter, l: MeetingLineRecord) {
+    w.open(123)
+    w.key("edited")
+    w.bool(l.edited)
+    w.key("end")
+    w.real(l.end)
+    w.key("heard")
+    w.text(l.heard)
+    w.key("id")
+    w.int(l.id)
+    w.opt_uuid("speakerID", l.speaker_id)
+    w.key("start")
+    w.real(l.start)
+    w.key("text")
+    w.text(l.text)
+    w.key("track")
+    w.text(l.track.raw_value())
+    w.key("words")
+    w.open(91)
+    for word in l.words {
+        w.item()
+        w.open(123)
+        w.key("end")
+        w.real(word.end)
+        w.key("start")
+        w.real(word.start)
+        w.key("text")
+        w.text(word.text)
+        w.close(125)
+    }
+    w.close(93)
+    w.close(125)
+}
+
+/// The elements of an array of objects, each read by `one`.
+pub fn elements<T>(c: std.json.Cursor, one: |std.json.Cursor| -> Result<T, std.json.Bad> from { one }) -> Vec<T> fails { std.json.Bad } {
+    let out: Vec<T> = []
+    let p = c.to_pull()?
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(_) { out.push(one(std.json.Cursor.new(p.read_raw()?))?) }
+    out
+}
+
+priv fn raw_of<T>(c: std.json.Cursor, known: |str| -> Option<T> from { known }) -> T fails { std.json.Bad } {
+    match known(c.as_str()?) {
+        .Some(value) => value
+        .None => fail std.json.Bad { at: c.offset(), expected: "a known name", found: .Str }
+    }
+}
+
+pub fn StoredMeeting.from_json(c: std.json.Cursor) -> StoredMeeting fails { std.json.Bad } {
+    StoredMeeting {
+        meeting: MeetingRecord.from_json(c.field("meeting")?)?
+        speakers: elements(c.field("speakers")?, { item => try MeetingSpeakerRecord.from_json(item) })?
+        lines: elements(c.field("lines")?, { item => try MeetingLineRecord.from_json(item) })?
+        names: elements(c.field("names")?, { item => try MeetingName.from_json(item) })?
+        marks: elements(c.field("marks")?, { item => try SpeakingMark.from_json(item) })?
+        bookmarks: elements(c.field("bookmarks")?, { item => try item.as_f64() })?
+    }
+}
+
+pub fn MeetingRecord.from_json(c: std.json.Cursor) -> MeetingRecord fails { std.json.Bad } {
+    MeetingRecord {
+        id: uuid_of(c.field("id")?)?
+        started_at_ms: date_of(c.field("startedAt")?)?
+        ended_at_ms: opt_date_of(c, "endedAt")?
+        title: c.opt_str("title")?
+        app_bundle_id: c.opt_str("appBundleID")?
+        app_name: c.opt_str("appName")?
+        state: raw_of(c.field("state")?, { raw => MeetingRecord.State.from_raw(raw) })?
+        locale: c.field("locale")?.as_str()?
+        ending: match c.opt_field("ending")? { .Some(field) => .Some(raw_of(field, { raw => MeetingRecord.Ending.from_raw(raw) })?), .None => .None }
+    }
+}
+
+pub fn MeetingSpeakerRecord.from_json(c: std.json.Cursor) -> MeetingSpeakerRecord fails { std.json.Bad } {
+    MeetingSpeakerRecord {
+        id: uuid_of(c.field("id")?)?
+        label: c.field("label")?.as_i64()?
+        name: c.opt_str("name")?
+        name_source: match c.opt_field("nameSource")? { .Some(field) => .Some(raw_of(field, { raw => MeetingSpeakerRecord.NameSource.from_raw(raw) })?), .None => .None }
+        voiceprint_id: opt_uuid_of(c, "voiceprintID")?
+    }
+}
+
+pub fn MeetingWord.from_json(c: std.json.Cursor) -> MeetingWord fails { std.json.Bad } {
+    MeetingWord { text: c.field("text")?.as_str()?, start: c.field("start")?.as_f64()?, end: c.field("end")?.as_f64()? }
+}
+
+pub fn MeetingLineRecord.from_json(c: std.json.Cursor) -> MeetingLineRecord fails { std.json.Bad } {
+    MeetingLineRecord {
+        id: c.field("id")?.as_i64()?
+        track: raw_of(c.field("track")?, { raw => MeetingLineRecord.Track.from_raw(raw) })?
+        speaker_id: opt_uuid_of(c, "speakerID")?
+        start: c.field("start")?.as_f64()?
+        end: c.field("end")?.as_f64()?
+        heard: c.field("heard")?.as_str()?
+        text: c.field("text")?.as_str()?
+        words: elements(c.field("words")?, { item => try MeetingWord.from_json(item) })?
+        edited: c.field("edited")?.as_bool()?
+    }
+}
+
+pub fn MeetingName.from_json(c: std.json.Cursor) -> MeetingName fails { std.json.Bad } {
+    MeetingName { name: c.field("name")?.as_str()?, source: raw_of(c.field("source")?, { raw => MeetingName.Source.from_raw(raw) })? }
+}
+
+pub fn SpeakingMark.from_json(c: std.json.Cursor) -> SpeakingMark fails { std.json.Bad } {
+    SpeakingMark { name: c.field("name")?.as_str()?, start: c.field("start")?.as_f64()?, end: c.field("end")?.as_f64()? }
+}

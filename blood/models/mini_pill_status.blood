@@ -1,0 +1,91 @@
+namespace awaaz.models
+
+/// What the take machinery is doing.
+@derive(Eq, Show)
+pub enum TakeActivity { Idle, Listening, Writing, Error { message: str } }
+
+/// A meeting being recorded.
+@derive(Eq, Show)
+pub struct Recording {
+    pub id: std.Uuid
+    // ADR 0017 D50
+    /// None when every app is recorded.
+    pub app_bundle_id: Option<str>
+    pub app_name: Option<str>
+    pub started_at_ms: i64
+}
+
+pub fn Recording.call_name(r: Recording) -> str { if r.app_name is .Some(name) { "$name call" } else { "meeting" } }
+
+pub fn Recording.call_title(r: Recording) -> str { if r.app_name is .Some(name) { "$name call" } else { "Meeting" } }
+
+// ADR 0011 D225
+/// What the mini pill says.
+@derive(Eq, Show)
+pub enum MiniPillStatus {
+    Ready
+    Listening
+    Writing
+    Paused
+    NeedsPermissions
+    // ADR 0011 D357
+    Recording { call: str }
+}
+
+/// What a click on the pill does.
+@derive(Copy, Eq, Show)
+pub enum MiniPillStatus.Click { Pause, Resume, GrantPermissions, None }
+
+/// A take wins over a recording, and a recording over everything else.
+pub fn MiniPillStatus.of(
+    is_paused: bool, permissions_missing: bool, activity: TakeActivity, recording: Option<Recording>
+) -> MiniPillStatus {
+    match activity {
+        .Listening => .Listening
+        .Writing => .Writing
+        .Idle | .Error(_) => {
+            if recording is .Some(one) {
+                .Recording(one.call_title())
+            } else if permissions_missing { .NeedsPermissions } else if is_paused { .Paused } else { .Ready }
+        }
+    }
+}
+
+pub fn MiniPillStatus.title(s: MiniPillStatus) -> str {
+    match s {
+        .Ready => "Ready"
+        .Listening => "Listening"
+        .Writing => "Writing"
+        .Paused => "Paused"
+        .NeedsPermissions => "Not ready"
+        .Recording(_) => "Recording"
+    }
+}
+
+pub fn MiniPillStatus.hint(s: MiniPillStatus, key_name: str, toggles: bool) -> str {
+    match s {
+        .Ready => if toggles { "Tap $key_name" } else { "Hold $key_name" }
+        .Listening => if toggles { "Tap $key_name to finish" } else { "Let go to finish" }
+        .Writing => "Almost there"
+        .Paused => "Click to listen again"
+        .NeedsPermissions => "Click to grant access"
+        .Recording(call) => call.clone()
+    }
+}
+
+pub fn MiniPillStatus.click(s: MiniPillStatus) -> MiniPillStatus.Click {
+    match s {
+        .Ready => .Pause
+        .Paused => .Resume
+        .NeedsPermissions => .GrantPermissions
+        .Listening | .Writing | .Recording(_) => .None
+    }
+}
+
+pub fn MiniPillStatus.trace_style(s: MiniPillStatus) -> TraceStyle {
+    match s {
+        .Ready | .Listening | .Recording(_) => .Live
+        .Writing => .Draining
+        .Paused | .NeedsPermissions => .Resting
+    }
+}

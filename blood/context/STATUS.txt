@@ -1,0 +1,8 @@
+awaaz.context: port of Sources/AwaazContext
+
+AccessibilityReading, PasteboardReading, FocusedText, FrontmostApp, ClipboardWatcher, ContextCapture
+    ported: context_capture.blood. The protocols are services. ContextCapture took a closure that reads the focus; capture_context takes the focus the caller just read.
+GeneralPasteboardReader, SystemAccessibility    not here: the Mac layer's (its input package walks the window)
+Log    not ported: std.Log
+
+Tests: ClipboardWatcherTests and ContextCaptureTests all ported (the two clipboard-is-nil tests are one). FakeAccessibility and FakePasteboardReader are one layer.

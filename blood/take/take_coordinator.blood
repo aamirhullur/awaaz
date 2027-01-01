@@ -1,0 +1,761 @@
+/// The state of dictation: every take from its key going down to its text being saved, with no thread, clock or system call. The host tells it what happened and when, and carries out the effects each call gives back. Times are milliseconds since 1970.
+namespace awaaz.take
+
+@derive(Eq, Show)
+pub enum TakeCoordinator.Activity { Idle, Listening, Writing, Error(str) }
+
+@derive(Copy, Eq, Show)
+pub enum TakeCoordinator.LockStart {
+    // ADR 0001 D23
+    Start
+    // ADR 0001 D24
+    ReplaceTapTake
+    Ignore
+}
+
+// ADR 0002 D21
+pub const TakeCoordinator.QUIET_LIVE_BUDGET_MS: i64 = 1500
+// ADR 0002 D22
+pub const TakeCoordinator.LIVE_BUDGET_MS: i64 = 8000
+// ADR 0002 D23
+pub const TakeCoordinator.LIVE_LIMIT_MS: i64 = 20_000
+// ADR 0001 D22
+pub const TakeCoordinator.STUCK_AFTER_MS: i64 = 50_000
+pub const TakeCoordinator.LOCK_LIMIT_MS: i64 = 600_000
+// ADR 0019 D12
+pub const TakeCoordinator.CUT_BUDGET_MS: i64 = 150
+// ADR 0003 D8
+pub const TakeCoordinator.MICROPHONE_READY_FOR_MS: i64 = 300_000
+pub const TakeCoordinator.LANDING_CHECKS: i64 = 4
+// ADR 0006 D46
+pub const TakeCoordinator.KEYS_BACK_LIMIT_MS: i64 = 2000
+
+/// How long the coordinator waits for things, which tests change.
+@derive(Copy)
+pub struct TakeCoordinator.Waits {
+    pub quiet_ms: i64 = TakeCoordinator.QUIET_LIVE_BUDGET_MS
+    pub words_ms: i64 = TakeCoordinator.LIVE_BUDGET_MS
+    pub limit_ms: i64 = TakeCoordinator.LIVE_LIMIT_MS
+    pub release_deadline_ms: i64 = TakeCoordinator.STUCK_AFTER_MS
+    pub landing_settle_ms: i64 = 80
+    pub carry_ms: i64 = awaaz.models.PreviewPhase.CARRY_DURATION
+}
+
+// ADR 0001 D12
+pub struct TakeCoordinator {
+    /// The card. The host calls its `take_events` after each event.
+    pub preview: awaaz.models.PreviewModel = awaaz.models.PreviewModel.new()
+    pub activity: TakeCoordinator.Activity = .Idle
+    /// Changed with `set_settings`.
+    pub settings: awaaz.core.Settings
+    // ADR 0008 D141
+    /// The dictionary now; the host replaces it when a word or a rule changes.
+    pub rules: TextRules
+    pub boxes: BoxesModel = BoxesModel.new()
+    // ADR 0001 D80
+    pub line: RecognizerLine
+    pub last_receipt: Option<awaaz.core.Receipt> = .None
+    // ADR 0009 D72
+    pub latest_paste: Option<std.Uuid> = .None
+    // ADR 0001 D26
+    pub pastes: bool = true
+    pub store_is_open: bool = false
+    pub cutter_is_installed: bool = false
+    /// Whether the released app runs on this development app's key.
+    pub yields_hotkey: bool = false
+    // ADR 0003 D223
+    pub meeting_app: Option<str> = .None
+    /// The language takes are heard in when the settings name none.
+    pub system_locale: str = "en_US"
+    waits: TakeCoordinator.Waits = TakeCoordinator.Waits {}
+    is_paused: bool = false
+    // ADR 0001 D27
+    takes: Vec<Take> = []
+    current: Option<std.Uuid> = .None
+    press: Option<Press> = .None
+    capture_line: TurnLine = TurnLine {}
+    insert_line: TurnLine = TurnLine {}
+    // ADR 0004 D18
+    decoder: awaaz.hotkey.HotkeyDecoder = awaaz.hotkey.HotkeyDecoder.new(false)
+    press_seen_ms: Option<i64> = .None
+    // ADR 0004 D19
+    edges_read: u64 = 0
+    tap_take: Option<std.Uuid> = .None
+    keeps_microphones: bool = false
+    microphone_wanted: bool = false
+    microphone_due_ms: Option<i64> = .None
+    carrier: awaaz.insert.Carrier
+    carried: Option<Carried> = .None
+    drop_target: Option<DropTarget> = .None
+    error_due_ms: Option<i64> = .None
+    undoing: Option<u64> = .None
+    undos: u64 = 0
+    savings: Vec<Saving> = []
+    pasting_again: Vec<PastingAgain> = []
+    effects: Vec<TakeCoordinator.Effect> = []
+}
+
+/// A key that went down and waits for what it found.
+@derive(Copy)
+struct Press { id: std.Uuid, is_locked: bool, pressed_ms: i64 }
+struct Carried { text: str, mode: awaaz.core.TakeMode, takes: Vec<std.Uuid> }
+/// A take on its way into the store, which it may outlast.
+struct Saving { id: std.Uuid, shaped: Option<awaaz.core.ShapedText>, has_receipt: bool }
+struct PastingAgain { id: std.Uuid, text: str, mode: awaaz.core.TakeMode, focus_returned: bool = true }
+
+@derive(Copy, Eq, Show)
+enum CaptureStep { Waiting, Starting, Running, Stopping, Closed }
+
+// ADR 0001 D79
+struct CaptureRun {
+    turn: u64
+    step: CaptureStep = .Waiting
+    fell_back: bool = false
+    // ADR 0001 D20
+    stop_wanted: bool = false
+    is_released: bool = false
+    is_heard: bool = false
+    audio: Option<CapturedAudio> = .None
+    microphone: Option<awaaz.audio.CaptureSummary> = .None
+}
+
+@derive(Copy, Eq, Show)
+enum RecognitionStep { Waiting, Starting, Running, Finishing, Finished, Cancelling, Failed }
+
+// ADR 0001 D79
+struct RecognitionRun {
+    turn: Turn
+    step: RecognitionStep = .Waiting
+    words: Vec<str> = []
+    is_free: bool = false
+    finish_wanted: bool = false
+    // ADR 0002 D24
+    wait: Option<LiveWait> = .None
+    // ADR 0002 D15
+    live_so_far: str = ""
+    from_fallback: bool = false
+    // ADR 0002 D192
+    heard_words: Option<Vec<awaaz.core.HeardWord>> = .None
+}
+
+@derive(Copy)
+struct LiveWait { since_ms: i64, is_quiet: bool }
+
+/// One dictation. It stays here after it is over until the microphone and the engine it used are free.
+struct Take {
+    id: std.Uuid
+    mode: awaaz.core.TakeMode
+    locale: str
+    // ADR 0008 D10
+    dictionary: Option<awaaz.words.DictionaryMatcher>
+    // ADR 0006 D5
+    screen: awaaz.words.ScreenWords = awaaz.words.ScreenWords.new()
+    is_locked: bool
+    pressed_ms: i64
+    raw_shortcut_held: bool
+    // ADR 0003 D6
+    muted: Option<awaaz.audio.OutputRoute>
+    released_ms: Option<i64> = .None
+    capture: CaptureRun
+    recognition: RecognitionRun
+    lock_due_ms: Option<i64> = .None
+    deadline_ms: Option<i64> = .None
+    reads_press: bool = false
+    reads_screen: bool = false
+    /// What was heard, while it waits for the press's read.
+    settled: Option<Result<str, awaaz.speech.RecognitionError>> = .None
+    shaping: Option<Shaping> = .None
+    insert_turn: u64
+    inserting: Option<Inserting> = .None
+    shaped: Option<awaaz.core.ShapedText> = .None
+    delivery: awaaz.models.Delivery = .Pasted
+    // ADR 0001 D18
+    late_paste: Option<LatePaste> = .None
+    // ADR 0001 D19
+    levels: Vec<u8> = []
+    machine: awaaz.core.TakeMachine
+    is_over: bool = false
+    is_cancelled: bool = false
+}
+
+struct LatePaste { receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing> }
+struct Shaping { transcript: str, mode: awaaz.core.TakeMode, is_cutting: bool = false }
+
+pub fn TakeCoordinator.new(move settings: awaaz.core.Settings, move rules: TextRules, waits: TakeCoordinator.Waits) -> TakeCoordinator {
+    TakeCoordinator {
+        settings, rules, waits, line: RecognizerLine.new(ns_of(waits.release_deadline_ms))
+        carrier: awaaz.insert.Carrier.new(ns_of(waits.carry_ms))
+    }
+}
+
+/// The line and the carrier count in nanoseconds.
+fn ns_of(ms: i64) -> u64 { std.num.max(ms, 0).to_u64() * NS_PER_MS }
+fn ms_of(ns: u64) -> i64 { ((ns + NS_PER_MS - 1) / NS_PER_MS).to_i64() }
+
+pub fn TakeCoordinator.lock_start(in_flight: bool, is_tap_take: bool, is_paused: bool) -> TakeCoordinator.LockStart {
+    if is_paused { return .Ignore }
+    if in_flight && is_tap_take { .ReplaceTapTake } else { .Start }
+}
+
+pub fn TakeCoordinator.is_stuck(released_ms: Option<i64>, now_ms: i64) -> bool {
+    if released_ms is .Some(released) { now_ms - released > TakeCoordinator.STUCK_AFTER_MS } else { false }
+}
+
+// ADR 0001 D37
+pub fn TakeCoordinator.mode_for(context: awaaz.core.TakeContext, raw_shortcut_held: bool) -> awaaz.core.TakeMode {
+    if raw_shortcut_held { return .Raw }
+    if is_secure(context) { return .Dictate }
+    if context.selection is .Some(selection) && !selection.is_empty() { return .Rewrite { selection: selection.clone() } }
+    .Dictate
+}
+
+fn is_secure(context: awaaz.core.TakeContext) -> bool { if context.focus is .Some(focus) { focus.is_secure } else { false } }
+
+// ADR 0001 D54
+/// The live words, when the text kept is another.
+pub fn TakeCoordinator.live_text(live: str, raw: str) -> Option<str> {
+    let said = awaaz.core.trimmed(live)
+    if said.is_empty() || said == awaaz.core.trimmed(raw) { .None } else { .Some(said.to_owned()) }
+}
+
+pub fn TakeCoordinator.has_take_in_flight(t: TakeCoordinator) -> bool { t.takes.any { take => !take.is_over } }
+
+// ADR 0017 D51
+/// Takes whose microphone is still open.
+pub fn TakeCoordinator.takes_heard(t: TakeCoordinator) -> u64 {
+    let count: u64 = 0
+    for take in t.takes { if !take.is_over && !take.capture.stop_wanted { count += 1 } }
+    count
+}
+
+// ADR 0013 D390
+pub fn TakeCoordinator.take_phases(t: TakeCoordinator) -> Vec<str> {
+    [phase_name(take.machine.phase) for take in t.takes if !take.is_over]
+}
+
+pub fn TakeCoordinator.can_undo(t: TakeCoordinator) -> bool { t.last_receipt is .Some(_) }
+
+/// The phase of the take on the card.
+pub fn TakeCoordinator.phase(t: TakeCoordinator) -> awaaz.core.TakePhase {
+    if t.current is .Some(id) && t.live(id) is .Some(i) { t.takes[i].machine.phase.clone() } else { .Idle }
+}
+
+fn TakeCoordinator.live(t: TakeCoordinator, id: std.Uuid) -> Option<u64> {
+    for i in 0..t.takes.len() { if t.takes[i].id == id && !t.takes[i].is_over { return .Some(i) } }
+    .None
+}
+
+fn TakeCoordinator.known(t: TakeCoordinator, id: std.Uuid) -> Option<u64> {
+    for i in 0..t.takes.len() { if t.takes[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn TakeCoordinator.is_current(t: TakeCoordinator, id: std.Uuid) -> bool { t.current == .Some(id) }
+
+fn TakeCoordinator.want(mut t: TakeCoordinator, move effect: TakeCoordinator.Effect) { t.effects.push(move effect) }
+
+// The system's side of the settings.
+
+pub fn TakeCoordinator.set_settings(mut t: TakeCoordinator, move settings: awaaz.core.Settings, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let old = std.mem.replace(mut t.settings, move settings)
+    if old.hotkey != t.settings.hotkey { t.want(.RestartHotkey) }
+    if !t.settings.carries_to_click { t.end_carry(now_ms) }
+    if old.keeps_microphone_ready_after_takes != t.settings.keeps_microphone_ready_after_takes || old.microphone_priority != t.settings.microphone_priority {
+        t.keep_microphone_ready()
+    }
+    if t.settings.mutes_other_audio && !old.mutes_other_audio { t.want(.PrepareMuting) }
+    t.settle(now_ms)
+}
+
+// ADR 0001 D25
+pub fn TakeCoordinator.set_paused(mut t: TakeCoordinator, is_paused: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.is_paused != is_paused {
+        t.is_paused = is_paused
+        t.keep_microphone_ready()
+    }
+    t.settle(now_ms)
+}
+
+// ADR 0004 D17
+pub fn TakeCoordinator.set_tap_toggles(mut t: TakeCoordinator, toggles: bool) {
+    t.decoder.toggles = toggles
+    t.tap_take = .None
+}
+
+/// The app starts to hold the microphone ready, and again after each change of the microphones.
+pub fn TakeCoordinator.microphones_changed(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.keeps_microphones { t.keep_microphone_ready() }
+    t.keeps_microphones = true
+    t.settle(now_ms)
+}
+
+/// The Mac or its screens sleep, or its screen locks.
+pub fn TakeCoordinator.close_microphone_window(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.close_window()
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.open_window(mut t: TakeCoordinator, now_ms: i64) {
+    t.microphone_wanted = true
+    t.microphone_due_ms = .Some(now_ms + TakeCoordinator.MICROPHONE_READY_FOR_MS)
+    t.keep_microphone_ready()
+}
+
+fn TakeCoordinator.close_window(mut t: TakeCoordinator) {
+    t.microphone_due_ms = .None
+    if !t.microphone_wanted { return }
+    t.microphone_wanted = false
+    t.keep_microphone_ready()
+}
+
+// ADR 0003 D9
+fn TakeCoordinator.keep_microphone_ready(mut t: TakeCoordinator) {
+    if !t.keeps_microphones { return }
+    let is_on = t.settings.keeps_microphone_ready_after_takes && t.microphone_wanted && !t.is_paused
+    t.want(.KeepMicrophoneReady { is_on })
+}
+
+// The hotkey.
+
+/// The key tap starts over.
+pub fn TakeCoordinator.hotkey_started(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.edges_read = 0
+    // ADR 0004 D20
+    t.watch_keys()
+    t.settle(now_ms)
+}
+
+/// The key tap ended, maybe while the key was down.
+pub fn TakeCoordinator.hotkey_stopped(mut t: TakeCoordinator, fresh: std.Uuid, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.decoder.forget_press() is .Some(event) { t.key_did(event, fresh, now_ms) }
+    t.settle(now_ms)
+}
+
+/// An edge of the key, read at `now_ns` on the clock its `seen` is on. `fresh` names the take that begins, if one does.
+pub fn TakeCoordinator.key_edge(mut t: TakeCoordinator, edge: awaaz.hotkey.KeyEdge, fresh: std.Uuid, now_ns: u64, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let seen: Option<i64> = if edge.seen() is .Some(at) {
+        let age_ms = (if now_ns > at { (now_ns - at) / NS_PER_MS } else { 0 }).to_i64()
+        t.edges_read += 1
+        .Some(now_ms - age_ms)
+    } else { .None }
+    if t.decoder.decode(edge) is .Some(event) {
+        if event is .Down | .Lock { t.press_seen_ms = seen }
+        t.key_did(event, fresh, now_ms)
+    }
+    t.watch_keys()
+    t.settle(now_ms)
+}
+
+// ADR 0013 D82
+/// What the key meant. `fresh` names the take that begins, if one does.
+pub fn TakeCoordinator.hotkey_event(mut t: TakeCoordinator, event: awaaz.hotkey.HotkeyEvent, fresh: std.Uuid, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.key_did(event, fresh, now_ms)
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.key_did(mut t: TakeCoordinator, event: awaaz.hotkey.HotkeyEvent, fresh: std.Uuid, now_ms: i64) needs { std.Log } {
+    std.Log.info("hotkey $event with the current take ${phase_name(t.phase())}${if t.is_paused { ", paused" } else { "" }}")
+    match event {
+        .Down => {
+            if t.is_paused { return }
+            if t.yields_hotkey {
+                std.Log.info("hotkey down ignored: Awaaz is running on the same key")
+                return
+            }
+            // ADR 0001 D32
+            t.carrier.pause()
+            t.tap_take = if t.key_down(fresh, false, now_ms) { .Some(fresh) } else { .None }
+        }
+        .Lock => {
+            if t.yields_hotkey {
+                std.Log.info("hotkey lock ignored: Awaaz is running on the same key")
+                t.end_lock()
+                return
+            }
+            t.lock_down(fresh, now_ms)
+        }
+        .Up => t.handle_current(.HotkeyUp, now_ms)
+        // ADR 0004 D22
+        .Escape | .Abandon => t.handle_current(.Escape, now_ms)
+    }
+}
+
+fn TakeCoordinator.watch_keys(mut t: TakeCoordinator) {
+    let watched = t.decoder.watches_escape()
+    let read = t.edges_read
+    t.want(.WatchKeys { watched, read })
+}
+
+fn TakeCoordinator.end_lock(mut t: TakeCoordinator) {
+    t.decoder.unlock()
+    t.watch_keys()
+}
+
+// ADR 0001 D33
+fn TakeCoordinator.lock_down(mut t: TakeCoordinator, fresh: std.Uuid, now_ms: i64) needs { std.Log } {
+    let in_flight = !(t.phase() is .Idle | .Failed(_))
+    let start = TakeCoordinator.lock_start(in_flight, t.tap_take is .Some(_) && t.tap_take == t.current, t.is_paused)
+    t.tap_take = .None
+    if start == .Ignore {
+        std.Log.info("lock ignored while paused")
+        t.end_lock()
+        return
+    }
+    if start == .ReplaceTapTake {
+        std.Log.info("the first tap of a lock started a take, cancelling it")
+        t.handle_current(.Escape, now_ms)
+    }
+    if !t.key_down(fresh, true, now_ms) { t.end_lock() }
+    // ADR 0001 D34
+    t.carrier.pause()
+}
+
+/// Begins a take, unless one is being said; `press_read` arms it.
+fn TakeCoordinator.key_down(mut t: TakeCoordinator, id: std.Uuid, is_locked: bool, now_ms: i64) -> bool needs { std.Log } {
+    // ADR 0004 D23
+    let seen = t.press_seen_ms.take() ?? now_ms
+    let pressed_ms = if now_ms - seen < 1000 { seen } else { now_ms }
+    // ADR 0001 D35
+    let stuck: Vec<std.Uuid> = [take.id for take in t.takes if !take.is_over && TakeCoordinator.is_stuck(take.released_ms, now_ms)]
+    for old in stuck {
+        std.Log.error("take $old did not end after its release, dropping it")
+        if t.is_current(old) { t.handle(.Escape, old, now_ms) } else { t.end(old, true, now_ms) }
+    }
+    match t.phase() {
+        .Armed(_, _) | .Recording { .. } => {
+            std.Log.info("hotkey down ignored while a take is recording")
+            return false
+        }
+        .Idle | .Failed(_) => if t.current is .Some(old) { t.end(old, true, now_ms) }
+        _ => std.Log.info("the current take finishes in the background")
+    }
+    if t.line.hand_over_remote(ns_of(now_ms)) is .Some(request) {
+        std.Log.info("hotkey down cancels remote request $request")
+        t.want(.CancelRemote { request })
+    }
+    // ADR 0009 D73
+    t.want(.TakeWillStart)
+    t.undoing = .None
+    t.preview.auto_hides = true
+    t.want(.DictationBegan { at_ms: pressed_ms })
+    // ADR 0003 D10
+    let mute: Option<MuteOthers> = if t.settings.mutes_other_audio {
+        let calls: Vec<str> = [app.0.clone() for app in awaaz.meetings.CallApps.CALLS]
+        if t.meeting_app is .Some(app) { calls.push(app.clone()) }
+        .Some(MuteOthers { sparing: [app.bundle_id.clone() for app in t.settings.never_mute], calls })
+    } else { .None }
+    t.press = .Some(Press { id, is_locked, pressed_ms })
+    t.want(.ReadPress { take: id, mute })
+    true
+}
+
+/// What the key found: the take is armed.
+pub fn TakeCoordinator.press_read(mut t: TakeCoordinator, id: std.Uuid, move read: PressRead, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(press) = t.press.take() else { return t.settle(now_ms) }
+    if press.id != id { return t.settle(now_ms) }
+    let PressRead { context, gives_way, raw_shortcut_held, muted } = move read
+    let mode = TakeCoordinator.mode_for(context, raw_shortcut_held)
+    let locale = if t.settings.locale is .Some(chosen) { chosen.identifier.clone() } else { t.system_locale.clone() }
+    if muted is .Some(_) { std.Log.info("take $id muted other audio") }
+    let dictionary = t.rules.dictionary(locale, awaaz.words.ScreenWords.new(), true)
+    // ADR 0006 D7
+    let reads_screen = !gives_way && t.settings.uses_screen_words && dictionary is .Some(_) && !is_secure(context)
+    let take = Take {
+        id, mode: mode.clone(), locale: locale.clone(), dictionary, is_locked: press.is_locked, pressed_ms: press.pressed_ms
+        raw_shortcut_held, muted, reads_screen, reads_press: gives_way
+        capture: CaptureRun { turn: t.capture_line.join() }, recognition: RecognitionRun { turn: t.line.join() }, insert_turn: t.insert_line.join()
+        lock_due_ms: if press.is_locked { .Some(now_ms + TakeCoordinator.LOCK_LIMIT_MS) } else { .None }
+        // ADR 0001 D36
+        machine: awaaz.core.TakeMachine.new(t.rules.vocabulary.words.clone())
+    }
+    t.takes.push(move take)
+    t.current = .Some(id)
+    t.line.takes_hold = true
+    // ADR 0019 D13
+    if t.cutter_is_installed && awaaz.writing.Shaper.cleans(mode, locale) { t.want(.PrepareCutter) }
+    if reads_screen { t.want(.ReadScreen { take: id }) }
+    t.preview.is_raw_mode = mode is .Raw
+    t.preview.is_locked = press.is_locked
+    t.preview.lock_hint = "Tap ${t.settings.hotkey.name()} to stop"
+    std.Log.info("take $id armed in ${context.app_name ?? "unknown app"} as ${mode_name(mode)}${if press.is_locked { ", locked" } else { "" }}")
+    t.handle(.HotkeyDown(context, mode), id, now_ms)
+    if gives_way { t.want(.ReadPressLater { take: id }) }
+    t.settle(now_ms)
+}
+
+// ADR 0006 D46
+/// The press's context, read once the panel gave way.
+pub fn TakeCoordinator.context_read(mut t: TakeCoordinator, id: std.Uuid, move context: awaaz.core.TakeContext, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.live(id) else { return t.settle(now_ms) }
+    if !t.takes[i].reads_press { return t.settle(now_ms) }
+    let mode = TakeCoordinator.mode_for(context, t.takes[i].raw_shortcut_held)
+    t.takes[i].reads_press = false
+    t.takes[i].mode = mode.clone()
+    // ADR 0006 D7
+    let reads = t.settings.uses_screen_words && t.takes[i].dictionary is .Some(_) && !is_secure(context)
+    t.handle(.ContextRead(context, mode), id, now_ms)
+    if reads && t.live(id) is .Some(at) {
+        t.takes[at].reads_screen = true
+        t.want(.ReadScreen { take: id })
+    }
+    if t.live(id) is .Some(at) && t.takes[at].settled.take() is .Some(heard) { t.deliver_heard(id, move heard, now_ms) }
+    t.settle(now_ms)
+}
+
+/// The microphone a take opens, for the card.
+pub fn TakeCoordinator.microphone_picked(mut t: TakeCoordinator, name: str) { t.preview.device_name = name.clone() }
+
+// The machine.
+
+fn TakeCoordinator.handle_current(mut t: TakeCoordinator, move event: awaaz.core.TakeEvent, now_ms: i64) needs { std.Log } {
+    if t.current is .Some(id) { t.handle(move event, id, now_ms) }
+}
+
+/// What the card follows of an event once the machine has it.
+@derive(Copy, Eq)
+priv enum EventKind { Escape, TranscriptFinished, LaidOut, Streams, Other }
+
+fn TakeCoordinator.handle(mut t: TakeCoordinator, move event: awaaz.core.TakeEvent, id: std.Uuid, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else {
+        std.Log.info("take $id is over, ${event_name(event)} dropped")
+        return
+    }
+    let kind: EventKind = match event {
+        .Escape => .Escape
+        .TranscriptFinished(_) => .TranscriptFinished
+        .LaidOut(_) => .LaidOut
+        .Transcript { .. } => .Streams
+        _ => .Other
+    }
+    let recorded = records(t.takes[i].machine.phase)
+    let was_recording = t.takes[i].machine.phase is .Recording { .. }
+    let is_quiet = kind == .Streams && was_recording
+    let before = if is_quiet { "" } else { "${event_name(event)}: ${phase_name(t.takes[i].machine.phase)}" }
+    let effects = t.takes[i].machine.handle(move event)
+    if !is_quiet {
+        std.Log.info("take $id $before to ${phase_name(t.takes[i].machine.phase)}${if t.is_current(id) { "" } else { ", in the background" }}")
+    }
+    if t.is_current(id) {
+        // ADR 0004 D24
+        if t.takes[i].is_locked && recorded && !records(t.takes[i].machine.phase) { t.end_lock() }
+        t.reflect(i, kind, now_ms)
+    }
+    for effect in move effects {
+        // ADR 0001 D42
+        if t.live(id) is .None { return }
+        t.perform(move effect, id, now_ms)
+    }
+}
+
+fn records(phase: awaaz.core.TakePhase) -> bool { phase is .Armed(_, _) | .Recording { .. } }
+
+// ADR 0001 D78
+fn TakeCoordinator.has_take_on_its_way(t: TakeCoordinator) -> bool {
+    t.takes.any { take => !take.is_over && !(take.machine.phase is .Storing { .. } | .Idle | .Failed(_)) }
+}
+
+// ADR 0001 D38
+priv fn TakeCoordinator.reflect(mut t: TakeCoordinator, i: u64, kind: EventKind, now_ms: i64) {
+    // ADR 0008 D154
+    if kind == .LaidOut { return }
+    match t.takes[i].machine.phase {
+        .Idle => {
+            // ADR 0001 D39
+            if kind == .Escape { t.preview.set_phase(.Idle, now_ms) }
+            if kind == .TranscriptFinished { t.preview.set_phase(.NothingHeard, now_ms) }
+            t.activity = .Idle
+        }
+        .Armed(_, _) => {
+            t.preview.set_phase(.Armed, now_ms)
+            t.activity = .Listening
+        }
+        .Recording { committed, volatile, .. } => {
+            // ADR 0008 D11
+            let said = corrected(t.takes[i].dictionary, committed)
+            let tail = corrected(t.takes[i].dictionary, volatile)
+            t.preview.set_transcript(said, tail, now_ms)
+            t.preview.set_phase(.Listening, now_ms)
+            t.activity = .Listening
+        }
+        .Finalizing { .. } => {
+            // ADR 0001 D40
+            t.preview.set_phase(.Finalizing, now_ms)
+            t.activity = .Writing
+        }
+        .Shaping { transcript, .. } => {
+            let said = corrected(t.takes[i].dictionary, transcript)
+            t.preview.set_transcript(said, "", now_ms)
+            t.preview.set_phase(.Finalizing, now_ms)
+            t.activity = .Writing
+        }
+        .Inserting { mode, text, .. } => {
+            let written = text.clone()
+            if mode is .Raw { t.preview.set_transcript(written, "", now_ms) } else { t.preview.write(written, true, now_ms) }
+            t.preview.set_phase(.Writing, now_ms)
+            t.activity = .Writing
+        }
+        .Storing { .. } => {
+            let shown = awaaz.models.PreviewPhase.delivered(t.takes[i].delivery.clone())
+            t.preview.set_phase(move shown, now_ms)
+            t.activity = .Writing
+        }
+        .Failed(_) => ()
+    }
+}
+
+fn corrected(dictionary: Option<awaaz.words.DictionaryMatcher>, text: str) -> str {
+    if dictionary is .Some(words) { words.correct(text) } else { text.clone() }
+}
+
+fn TakeCoordinator.perform(mut t: TakeCoordinator, move effect: awaaz.core.TakeEffect, id: std.Uuid, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    match move effect {
+        // ADR 0001 D43
+        .ShowPreview => ()
+        .HidePreview => {
+            // ADR 0001 D44
+            if t.is_current(id) && t.preview.phase.hold_ms() is .None { t.preview.set_phase(.Idle, now_ms) }
+            // ADR 0001 D45
+            if t.takes[i].machine.phase is .Idle { t.end(id, false, now_ms) }
+        }
+        .StartCapture => t.start_captures(now_ms)
+        .StartRecognition(words) => {
+            t.takes[i].recognition.words = words
+            t.start_recognitions(now_ms)
+        }
+        .StopCapture => t.stop_capture(i, now_ms)
+        .FinishRecognition => {
+            t.takes[i].recognition.finish_wanted = true
+            t.finish_recognition(id, now_ms)
+        }
+        .Shape(transcript, mode) => {
+            t.takes[i].shaping = .Some(Shaping { transcript, mode })
+            t.shape(id, now_ms)
+        }
+        .Insert(text, context) => {
+            t.takes[i].inserting = .Some(Inserting { text, context })
+            t.start_inserts(now_ms)
+        }
+        .Store { text, raw, context, receipt } => t.store(id, move text, move raw, move context, move receipt, now_ms)
+        .CancelAll => {
+            let shown = t.is_current(id)
+            let failure: Option<awaaz.core.TakeFailure> = if t.takes[i].machine.phase is .Failed(why) { .Some(why.clone()) } else { .None }
+            t.end(id, true, now_ms)
+            let .Some(why) = failure else { return }
+            if !shown { std.Log.error("take $id failed in the background: ${why.description()}") }
+            t.activity = .Error(why.description())
+            if shown {
+                t.preview.set_phase(.Error(failure_caption(why)), now_ms)
+                t.error_due_ms = .Some(now_ms + awaaz.models.Timing.ERROR_HOLD)
+            }
+        }
+    }
+}
+
+pub fn failure_caption(failure: awaaz.core.TakeFailure) -> str {
+    match failure {
+        .CaptureFailed(_) => "Microphone unavailable. Check the microphone in Settings."
+        .RecognitionFailed(_) => "Recognition failed. Try again."
+        .NoEditableTarget => "No text field was focused."
+        .StoreFailed(_) => "Could not save the take."
+        .EnginePreparing => "Preparing the English model. Try again in a moment."
+        .Stuck => "The take did not finish. Try again."
+        .RecognizerStuck => "The speech engine is stuck. Quit and reopen Awaaz."
+    }
+}
+
+fn mode_name(mode: awaaz.core.TakeMode) -> str { match mode { .Dictate => "dictate", .Raw => "raw", .Rewrite(_) => "rewrite" } }
+
+// ADR 0012 D27
+fn phase_name(p: awaaz.core.TakePhase) -> str {
+    match p {
+        .Idle => "idle"
+        .Armed(_, _) => "armed"
+        .Recording { .. } => "recording"
+        .Finalizing { .. } => "finalizing"
+        .Shaping { .. } => "shaping"
+        .Inserting { .. } => "inserting"
+        .Storing { .. } => "storing"
+        .Failed(failure) => "failed (${failure.description()})"
+    }
+}
+
+// ADR 0012 D28
+/// An event for the log, which never holds what was said.
+fn event_name(e: awaaz.core.TakeEvent) -> str {
+    match e {
+        .HotkeyDown(_, mode) => "key down as ${mode_name(mode)}"
+        .ContextRead(_, mode) => "press read as ${mode_name(mode)}"
+        .HotkeyUp => "key up"
+        .Escape => "escape"
+        .Transcript { .. } => "transcript"
+        .TranscriptFinished(text) => "transcript finished, ${text.len()} bytes"
+        .Shaped(text) => "shaped, ${text.len()} bytes"
+        .LaidOut(text) => "list laid out, ${text.len()} bytes"
+        .Inserted(receipt) => if receipt is .None { "inserted" } else { "inserted with a receipt" }
+        .Stored => "stored"
+        .Failed(failure) => "failed (${failure.description()})"
+    }
+}
+
+// Time.
+
+/// When `tick` next has something to do.
+pub fn TakeCoordinator.next_due(t: TakeCoordinator) -> Option<i64> {
+    let due: Option<i64> = t.preview.next_ms()
+    due = sooner(due, t.microphone_due_ms)
+    due = sooner(due, t.error_due_ms)
+    if t.line.next_due() is .Some(at) { due = sooner(due, .Some(ms_of(at))) }
+    if t.carrier.next_due() is .Some(at) { due = sooner(due, .Some(ms_of(at))) }
+    for take in t.takes {
+        if take.is_over { continue }
+        due = sooner(sooner(due, take.lock_due_ms), take.deadline_ms)
+        if take.recognition.wait is .Some(wait) { due = sooner(due, t.waits.next(wait, !take.recognition.live_so_far.is_empty())) }
+    }
+    due
+}
+
+fn sooner(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    let .Some(one) = a else { return b }
+    let .Some(other) = b else { return a }
+    .Some(std.num.min(one, other))
+}
+
+/// Does what was due by `now_ms`.
+pub fn TakeCoordinator.tick(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.preview.tick(now_ms)
+    if t.microphone_due_ms is .Some(at) && at <= now_ms { t.close_window() }
+    if t.error_due_ms is .Some(at) && at <= now_ms {
+        t.error_due_ms = .None
+        if t.activity is .Error(_) { t.activity = .Idle }
+    }
+    // ADR 0001 D77
+    if t.line.tick(ns_of(now_ms)) is .Some(request) { t.want(.CancelRemote { request }) }
+    t.poll_carry(now_ms)
+    let running: Vec<std.Uuid> = [take.id for take in t.takes if !take.is_over]
+    for id in running {
+        t.settle_live(id, now_ms)
+        if t.live(id) is .Some(i) && t.takes[i].lock_due_ms is .Some(at) && at <= now_ms {
+            t.takes[i].lock_due_ms = .None
+            if t.is_current(id) {
+                std.Log.info("take $id was locked for ten minutes, stopping it")
+                t.handle(.HotkeyUp, id, now_ms)
+            }
+        }
+        // ADR 0001 D57
+        if t.live(id) is .Some(i) && t.takes[i].deadline_ms is .Some(at) && at <= now_ms {
+            std.Log.error("take $id did not end in time after its release while ${phase_name(t.takes[i].machine.phase)}, dropping it")
+            t.handle(.Failed(.Stuck), id, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+/// Starts what waited for a turn that is now free, forgets the takes with nothing left to give back, and hands over the effects.
+fn TakeCoordinator.settle(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.start_captures(now_ms)
+    t.start_recognitions(now_ms)
+    t.finish_over()
+    t.start_inserts(now_ms)
+    std.mem.take(mut t.effects)
+}

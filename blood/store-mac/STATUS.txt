@@ -1,0 +1,15 @@
+awaaz.store.mac: the keychain and the Secure Enclave behind the store's key custody
+
+SystemKeychain is a layer of awaaz.store.KeychainItems (SecItemCopyMatching, SecItemAdd).
+SecureEnclave is a layer of awaaz.store.Enclave (SecKey). What is decided over them (which item, what
+an error means, the sealed key file) is in awaaz.store and tested there with fakes.
+
+It is compiled for macos-arm64 to LLVM IR through awaaz.store.mac.main. It has never been linked or run.
+
+To check on a Mac before anyone relies on it
+  - Swift seals the enclave key as CryptoKit's dataRepresentation. This reads and writes the key's
+    "toid" attribute through Security, which is believed to be the same bytes and is not a public
+    name. If it is not, a store that the Swift app made cannot be opened here. awaaz.store.mac.main
+    checks only that a key made here opens again here.
+  - The program must be signed with the app's keychain access group for either layer to work.
+  - is_available makes a key and forgets it, where CryptoKit asks the system.

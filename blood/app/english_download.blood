@@ -1,0 +1,76 @@
+namespace awaaz.app
+
+// ADR 0002 D7
+/// The English model's download as the windows show it. The host runs `awaaz.parakeet.ModelDownloader` and hands on each state.
+@derive(Eq, Show)
+pub struct EnglishDownload {
+    pub phase: awaaz.models.EnglishPhase = .NotNeeded
+    // ADR 0002 D8
+    /// The unpacked model, when it only has to be loaded again.
+    unpacked: Option<str> = .None
+}
+
+/// What the host does after a change.
+@derive(Eq, Show)
+pub enum EnglishDownload.Next { Nothing, Download, Load { path: str } }
+
+/// `downloads` says whether this build downloads models at all.
+pub fn EnglishDownload.new(location: awaaz.parakeet.ModelLocation, downloads: bool) -> EnglishDownload {
+    let phase: awaaz.models.EnglishPhase = match location {
+        .Bundled { .. } => .NotNeeded
+        .Downloaded { .. } => if downloads { .Ready } else { .NotNeeded }
+        .Missing => if downloads { .Waiting } else { .NotNeeded }
+    }
+    EnglishDownload { phase }
+}
+
+pub fn EnglishDownload.downloads(d: EnglishDownload) -> bool { !(d.phase is .NotNeeded) }
+
+/// Starts it, or tries again after a failure.
+pub fn EnglishDownload.start(mut d: EnglishDownload) -> EnglishDownload.Next {
+    if !(d.phase is .Waiting) && !(d.phase is .Failed { .. }) { return .Nothing }
+    if d.unpacked is .Some(path) {
+        let path = path.clone()
+        d.phase = .Preparing
+        return .Load { path }
+    }
+    .Download
+}
+
+pub fn EnglishDownload.moved(mut d: EnglishDownload, state: awaaz.parakeet.DownloadState) -> EnglishDownload.Next {
+    match state {
+        .Idle => ()
+        .Downloading { fraction } => d.phase = .Downloading { fraction }
+        .Verifying | .Unpacking => d.phase = .Preparing
+        .Ready { path } => {
+            d.unpacked = .Some(path.clone())
+            d.phase = .Preparing
+            return .Load { path: path.clone() }
+        }
+        .Failed { failure } => d.phase = .Failed { reason: EnglishDownload.message(failure) }
+    }
+    .Nothing
+}
+
+pub fn EnglishDownload.loaded(mut d: EnglishDownload) { d.phase = .Ready }
+pub fn EnglishDownload.load_failed(mut d: EnglishDownload) { d.phase = .Failed { reason: "The model did not load." } }
+
+pub fn EnglishDownload.message(failure: awaaz.parakeet.DownloadFailure) -> str {
+    match failure {
+        .Offline => "No connection. Try again when you are online."
+        .Interrupted => "The connection dropped."
+        .Damaged => "The download was damaged."
+        .Server { status } => "The server answered $status."
+        .Disk { reason } => reason.clone()
+    }
+}
+
+/// Whether the English model hears this locale: English only.
+pub fn is_english(locale: str) -> bool {
+    let end: u64 = 0
+    while end < locale.len() && locale.byte(end) != '-' && locale.byte(end) != '_' && locale.byte(end) != '@' { end += 1 }
+    locale[0..end] == "en"
+}
+
+/// Whether Apple's recognizer hears takes: for every language but English, and until the English model is here.
+pub fn hears_with_apple(locale: str, has_unified: bool) -> bool { !(has_unified && is_english(locale)) }

@@ -1,0 +1,303 @@
+namespace awaaz.models
+
+/// One meeting as its page reads: what each voice said, in paragraphs.
+@derive(Eq, Show)
+pub struct MeetingConversation {
+    pub transcript: awaaz.store.MeetingTranscript
+    /// Who was on the call: the person first, then the other voices, then Them for lines no voice was sorted for.
+    pub people: Vec<MeetingConversation.Person>
+    /// The speaker who is the person, when the meeting has one for them.
+    pub you: Option<std.Uuid>
+    pub turns: Vec<MeetingConversation.Turn>
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MeetingConversation.Voice {
+    You
+    Speaker { id: std.Uuid }
+    /// The call's lines that no voice was sorted for.
+    Them
+}
+
+/// One paragraph: a run of the transcript's lines in one voice.
+@derive(Eq, Show)
+pub struct MeetingConversation.Turn {
+    pub voice: MeetingConversation.Voice
+    pub speaker: str
+    /// Its lines are `lo` up to `hi` of the transcript's.
+    pub lo: u64
+    pub hi: u64
+    /// Seconds from the meeting's start, the time it shows.
+    pub start: f64
+    /// Its first line's id.
+    pub id: i64
+}
+
+@derive(Eq, Show)
+pub struct MeetingConversation.Person { pub voice: MeetingConversation.Voice, pub name: str }
+
+pub const MeetingConversation.YOU: str = "You"
+pub const MeetingConversation.THEM: str = "Them"
+// ADR 0011 D361
+/// Seconds a paragraph runs before the next sentence end breaks it.
+pub const MeetingConversation.PARAGRAPH_LENGTH: f64 = 40.0
+
+// ADR 0011 D361
+/// Reads `transcript` into paragraphs. The lines `starts` names begin one whatever their time, so a late line moves none that is already shown.
+pub fn MeetingConversation.new(move transcript: awaaz.store.MeetingTranscript, starts: Set<i64>) -> MeetingConversation {
+    let yours: Option<std.Uuid> = .None
+    for line in transcript.lines {
+        if line.track == .You && line.speaker_id is .Some(_) {
+            yours = line.speaker_id
+            break
+        }
+    }
+    let you: Option<std.Uuid> = .None
+    let you_name = MeetingConversation.YOU
+    let people: Vec<MeetingConversation.Person> = []
+    for one in transcript.speakers {
+        if !is_you(one, yours) {
+            people.push(MeetingConversation.Person { voice: .Speaker { id: one.id }, name: speaker_name(one) })
+            continue
+        }
+        if you is .Some(_) { continue }
+        you = .Some(one.id)
+        if one.name_source != .Some(.You) { if one.name is .Some(name) { you_name = name.clone() } }
+    }
+    people.insert(0, MeetingConversation.Person { voice: .You, name: you_name }) ?? ()
+    let turns: Vec<MeetingConversation.Turn> = []
+    let is_unsorted = false
+    for i in 0..transcript.lines.len() {
+        let line = transcript.lines[i]
+        let voice = voice_of(line, people, transcript.speakers)
+        is_unsorted = is_unsorted || voice == .Them
+        if !starts.contains(line.id) && continues(turns, transcript.lines, voice) {
+            turns[turns.len() - 1].hi = i + 1
+        } else {
+            turns.push(MeetingConversation.Turn { voice, speaker: name_among(people, voice), lo: i, hi: i + 1, start: line.start, id: line.id })
+        }
+    }
+    if is_unsorted { people.push(MeetingConversation.Person { voice: .Them, name: MeetingConversation.THEM }) }
+    MeetingConversation { transcript: move transcript, people, you, turns }
+}
+
+priv fn is_you(one: awaaz.store.MeetingSpeakerRecord, yours: Option<std.Uuid>) -> bool {
+    one.name_source == .Some(.You) || yours == .Some(one.id)
+}
+
+/// `people` leaves out every speaker who is the person, so a speaker not in it is them.
+priv fn voice_of(line: awaaz.store.MeetingLineRecord, people: [MeetingConversation.Person], speakers: [awaaz.store.MeetingSpeakerRecord]) -> MeetingConversation.Voice {
+    if line.track == .You { return .You }
+    let .Some(id) = line.speaker_id else { return .Them }
+    let voice: MeetingConversation.Voice = .Speaker { id }
+    for one in people { if one.voice == voice { return voice } }
+    for one in speakers { if one.id == id { return .You } }
+    .Them
+}
+
+priv fn name_among(people: [MeetingConversation.Person], voice: MeetingConversation.Voice) -> str {
+    for one in people { if one.voice == voice { return one.name.clone() } }
+    MeetingConversation.THEM
+}
+
+// ADR 0011 D361
+/// Whether a line of `voice` goes on in the last paragraph: it does until the paragraph has run its length and ended a sentence.
+priv fn continues(turns: [MeetingConversation.Turn], lines: [awaaz.store.MeetingLineRecord], voice: MeetingConversation.Voice) -> bool {
+    if turns.is_empty() { return false }
+    let turn: view MeetingConversation.Turn = turns[turns.len() - 1]
+    if turn.voice != voice { return false }
+    let last: view awaaz.store.MeetingLineRecord = lines[turn.hi - 1]
+    last.end - turn.start < MeetingConversation.PARAGRAPH_LENGTH || !MeetingConversation.ends_a_sentence(last.text)
+}
+
+/// The name it has, or "Speaker 2".
+pub fn speaker_name(one: awaaz.store.MeetingSpeakerRecord) -> str { if one.name is .Some(name) { name.clone() } else { "Speaker ${one.label}" } }
+
+pub fn MeetingConversation.lines(c: MeetingConversation, turn: MeetingConversation.Turn) -> [awaaz.store.MeetingLineRecord] from { c } { c.transcript.lines[turn.lo..turn.hi] }
+
+pub fn MeetingConversation.text(c: MeetingConversation, turn: MeetingConversation.Turn) -> str {
+    let out = ""
+    c.write_text(mut out, turn)
+    out
+}
+
+priv fn MeetingConversation.write_text(c: MeetingConversation, mut out: str, turn: MeetingConversation.Turn) {
+    for i in turn.lo..turn.hi {
+        if i > turn.lo { out.push(" ") }
+        out.push(c.transcript.lines[i].text)
+    }
+}
+
+// ADR 0011 D361
+/// The line each paragraph begins with.
+pub fn MeetingConversation.starts(c: MeetingConversation) -> Set<i64> {
+    let out: Set<i64> = Set.new()
+    for turn in c.turns { out.insert(turn.id) }
+    out
+}
+
+/// How many lines each voice said.
+pub fn MeetingConversation.line_counts(c: MeetingConversation) -> Map<MeetingConversation.Voice, u64> {
+    let out: Map<MeetingConversation.Voice, u64> = Map.new()
+    for turn in c.turns { out.insert(turn.voice, (out.get(turn.voice) ?? 0) + turn.hi - turn.lo) }
+    out
+}
+
+pub fn MeetingConversation.name(c: MeetingConversation, voice: MeetingConversation.Voice) -> Option<str> {
+    for one in c.people { if one.voice == voice { return .Some(one.name.clone()) } }
+    .None
+}
+
+// ADR 0017 D68
+/// Whether a voice besides the person's has no name yet.
+pub fn MeetingConversation.has_unnamed_voice(c: MeetingConversation) -> bool {
+    for one in c.people {
+        match one.voice {
+            .You => ()
+            .Them => { return true }
+            .Speaker { id } => { for held in c.transcript.speakers { if held.id == id && held.name is .None { return true } } }
+        }
+    }
+    false
+}
+
+// ADR 0011 D361
+priv fn is_closer(c: u32) -> bool {
+    match c { 0x22 | 0x27 | 0x29 | 0x5D | 0x7D | 0x2019 | 0x201D | 0xAB | 0xBB | 0x2039 | 0x203A => true, _ => false }
+}
+
+priv fn is_stop(c: u32) -> bool {
+    match c { 0x2E | 0x3F | 0x21 | 0x2026 | 0x964 | 0x965 | 0x3002 | 0xFF01 | 0xFF1F => true, _ => false }
+}
+
+priv const ABBREVIATIONS: [str; 11] = ["mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "e.g.", "i.e."]
+
+priv fn scalar_before(bytes: [u8], end: u64) -> u64 {
+    let at = end - 1
+    while at > 0 && bytes[at] & 0xC0 == 0x80 { at -= 1 }
+    at
+}
+
+// ADR 0011 D361
+/// Whether `text` ends at a full stop or its like, whatever quotes or brackets close it, and not in an abbreviation.
+pub fn MeetingConversation.ends_a_sentence(text: str) -> bool {
+    let rest = awaaz.core.trimmed(text)
+    let bytes: [u8] = rest
+    let end = bytes.len()
+    while end > 0 {
+        let at = scalar_before(bytes, end)
+        if !is_closer(awaaz.meetings.scalar(bytes, at)) { break }
+        end = at
+    }
+    if end == 0 { return false }
+    let last = awaaz.meetings.scalar(bytes, scalar_before(bytes, end))
+    if last != 0x2E { return is_stop(last) }
+    let lo = end
+    while lo > 0 && bytes[lo - 1] != 32 { lo -= 1 }
+    for word in ABBREVIATIONS { if word.len() == end - lo && std.text.eq_ignore_ascii_case(rest[lo..end], word) { return false } }
+    true
+}
+
+pub fn MeetingConversation.title(c: MeetingConversation) -> str { meeting_title(c.transcript.meeting) }
+
+/// Seconds from its start to its end, or to its last line's end while it has none.
+pub fn MeetingConversation.duration(c: MeetingConversation) -> f64 {
+    if c.transcript.meeting.ended_at_ms is .Some(ended) { return (ended - c.transcript.meeting.started_at_ms).to_f64() / 1000.0 }
+    let latest = 0.0
+    for line in c.transcript.lines { latest = std.f64.max(latest, line.end) }
+    latest
+}
+
+pub fn MeetingConversation.note(c: MeetingConversation) -> Option<str> {
+    meeting_note(c.transcript.meeting.state, c.transcript.meeting.ending, c.duration())
+}
+
+// ADR 0011 D362
+/// Every line with `query` in it, each as a turn of its own at the time of the paragraph that holds it.
+pub fn MeetingConversation.found(c: MeetingConversation, query: str) -> Vec<MeetingConversation.Turn> {
+    let needle = Needle.loose(awaaz.core.trimmed(query))
+    let out: Vec<MeetingConversation.Turn> = []
+    if needle.is_empty() { return out }
+    for turn in c.turns {
+        for i in turn.lo..turn.hi {
+            let line = c.transcript.lines[i]
+            if needle.is_in(line.text) { out.push(MeetingConversation.Turn { voice: turn.voice, speaker: turn.speaker.clone(), lo: i, hi: i + 1, start: turn.start, id: line.id }) }
+        }
+    }
+    out
+}
+
+/// The place in `turns` of the paragraph that holds the line.
+pub fn MeetingConversation.turn_holding(c: MeetingConversation, line: i64) -> Option<u64> {
+    for t in 0..c.turns.len() {
+        for i in c.turns[t].lo..c.turns[t].hi { if c.transcript.lines[i].id == line { return .Some(t) } }
+    }
+    .None
+}
+
+// ADR 0011 D363
+/// The meeting as Copy as Markdown gives it: a heading, when and with whom, and one paragraph per turn.
+pub fn MeetingConversation.markdown(c: MeetingConversation, calendar: Calendar) -> str {
+    let started = c.transcript.meeting.started_at_ms
+    let names: Vec<str> = []
+    for one in c.people { names.push(MeetingConversation.escaped(one.name)) }
+    let size: u64 = 256
+    for line in c.transcript.lines { size += line.text.len() + 8 }
+    let out = std.text.with_capacity(size)
+    out.push("# ${c.title()}\n\n${calendar.full(started)}, ${duration_label(c.duration())}. With ${and_list(names, calendar.style)}.")
+    if c.note() is .Some(note) { out.push("\n\n_${note}_") }
+    for turn in c.turns {
+        out.push("\n\n**")
+        out.push(MeetingConversation.escaped(turn.speaker))
+        out.push("** (")
+        out.push(MeetingConversation.clock(turn.start))
+        out.push("): ")
+        c.write_text(mut out, turn)
+    }
+    out.push("\n")
+    out
+}
+
+/// "You", "You and Priya", "You, Priya, and Bo"; British English leaves out the last comma.
+pub fn and_list(names: [str], style: DateStyle) -> str {
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 {
+            let is_last = i + 1 == names.len()
+            if !is_last || names.len() > 2 && style == .American { out.push(",") }
+            out.push(if is_last { " and " } else { " " })
+        }
+        out.push(names[i])
+    }
+    out
+}
+
+// ADR 0011 D363
+/// The name with the marks Markdown reads escaped.
+pub fn MeetingConversation.escaped(name: str) -> str {
+    let bytes: [u8] = name
+    let out = std.text.with_capacity(name.len() + 8)
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            0x5C | 0x2A | 0x5F | 0x60 | 0x5B => {
+                out.push(name[from..i])
+                out.push("\\")
+                from = i
+            }
+            _ => ()
+        }
+    }
+    out.push(name[from..name.len()])
+    out
+}
+
+/// "1:12", "1:02:05".
+pub fn MeetingConversation.clock(seconds: f64) -> str {
+    let whole = whole_seconds(std.f64.floor(seconds))
+    if whole < 3600 { return "${whole / 60}:${two_digits(whole % 60)}" }
+    "${whole / 3600}:${two_digits(whole % 3600 / 60)}:${two_digits(whole % 60)}"
+}
+
+/// A span as a count, none below zero.
+fn whole_seconds(seconds: f64) -> i64 { if seconds > 0.0 { seconds.to_i64() } else { 0 } }

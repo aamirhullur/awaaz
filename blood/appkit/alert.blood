@@ -1,0 +1,95 @@
+/// The app's own main menu as a recorder of shortcuts reads it, and an alert over the window in front. Main thread only.
+namespace awaaz.appkit
+
+pub extern service AlertSys {
+    @objc_class("NSAlert") priv fn ns_alert() -> Class
+    @objc("setMessageText:") priv fn set_message(a: Obj, s: Obj)
+    @objc("setInformativeText:") priv fn set_informative(a: Obj, s: Obj)
+    @objc("setAlertStyle:") priv fn set_style(a: Obj, style: u64)
+    @objc("addButtonWithTitle:") priv fn add_button(a: Obj, title: Obj) -> Obj
+    @objc("window") priv fn window(a: Obj) -> Obj
+    @objc("setLevel:") priv fn set_level(window: Obj, level: i64)
+    @objc("setTitle:") priv fn set_title(item: Obj, title: Obj)
+    @objc("runModal") priv fn run_modal(a: Obj) -> i64
+    @objc("beginSheetModalForWindow:completionHandler:") priv fn begin_sheet(a: Obj, window: Obj, done: objc.OnceBlock<fn(i64) -> ()>)
+    @objc_block("once") priv fn sheet_block(f: i64 -> ()) -> objc.OnceBlock<fn(i64) -> ()>
+    @objc("runModalForWindow:") priv fn run_modal_for(app: Obj, window: Obj) -> i64
+    @objc("stopModalWithCode:") priv fn stop_modal(app: Obj, code: i64)
+
+    @objc("mainMenu") priv fn main_menu(app: Obj) -> Option<Obj>
+    @objc("numberOfItems") priv fn item_count(menu: Obj) -> i64
+    @objc("itemAtIndex:") priv fn item_at(menu: Obj, i: i64) -> Option<Obj>
+    @objc("title") priv fn title(item: Obj) -> Option<Obj>
+    @objc("keyEquivalent") priv fn key_equivalent(item: Obj) -> Option<Obj>
+    @objc("keyEquivalentModifierMask") priv fn key_mask(item: Obj) -> u64
+    @objc("submenu") priv fn submenu(item: Obj) -> Option<Obj>
+}
+
+/// An item of the main menu that a key chooses. `flags` are `NSEvent.ModifierFlags`.
+@derive(Eq, Show)
+pub struct MenuKey { title: str, key: str, flags: u64 }
+
+/// The items with a key, in the order a search through the submenus meets them.
+pub fn main_menu_keys() -> Vec<MenuKey> needs { Objc, AppSys, AlertSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let out: Vec<MenuKey> = []
+    if AlertSys.main_menu(app()) is .Some(menu) { add_menu_keys(menu, mut out) }
+    out
+}
+
+priv fn add_menu_keys(menu: Obj, mut out: Vec<MenuKey>) needs { Objc, AlertSys } {
+    for i in 0..AlertSys.item_count(menu) {
+        let .Some(item) = AlertSys.item_at(menu, i) else { continue }
+        let key = text_or_none(AlertSys.key_equivalent(item)) ?? ""
+        if !key.is_empty() { out.push(MenuKey { title: text_or_none(AlertSys.title(item)) ?? "", key, flags: AlertSys.key_mask(item) }) }
+        if AlertSys.submenu(item) is .Some(inner) { add_menu_keys(inner, mut out) }
+    }
+}
+
+/// Has the app's own menu say the app's name; Blood names it after the first window opened.
+pub fn name_app_menu(name: str) needs { Objc, AppSys, AlertSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(menu) = AlertSys.main_menu(app()) else { return }
+    let .Some(first) = AlertSys.item_at(menu, 0) else { return }
+    let .Some(inner) = AlertSys.submenu(first) else { return }
+    for i in 0..AlertSys.item_count(inner) {
+        let .Some(item) = AlertSys.item_at(inner, i) else { continue }
+        match text_or_none(AlertSys.key_equivalent(item)) ?? "" {
+            "h" => if (text_or_none(AlertSys.title(item)) ?? "") != "Hide Others" { AlertSys.set_title(item, ns("Hide $name")) }
+            "q" => AlertSys.set_title(item, ns("Quit $name"))
+            _ => {}
+        }
+    }
+}
+
+/// `NSModalPanelWindowLevel`.
+priv const MODAL_PANEL_LEVEL: i64 = 8
+
+/// `NSAlertFirstButtonReturn`; the next button is one more.
+priv const FIRST_BUTTON: i64 = 1000
+
+/// Shows a warning as a sheet on the key window, or by itself when there is none, and waits: the place of the button pressed.
+pub fn alert(title: str, message: Option<str>, buttons: [str]) -> i64 needs { Objc, AppSys, AlertSys, objc.BlockRuntime } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let a = Objc.new(AlertSys.ns_alert())
+    defer Objc.release(a)
+    AlertSys.set_message(a, ns(title))
+    AlertSys.set_style(a, 0)
+    for b in buttons { let _ = AlertSys.add_button(a, ns(b)) }
+    if message is .Some(more) { AlertSys.set_informative(a, ns(more)) }
+    let shown = app()
+    let code = if AppSys.key_window(shown) is .Some(window) {
+        let done = AlertSys.sheet_block({ code => AlertSys.stop_modal(shown, code) })
+        AlertSys.begin_sheet(a, window, done)
+        objc.once_block_release(move done)
+        AlertSys.run_modal_for(shown, window)
+    } else {
+        // The app may not be in front yet, and another app's window would hide it.
+        AlertSys.set_level(AlertSys.window(a), MODAL_PANEL_LEVEL)
+        AlertSys.run_modal(a)
+    }
+    code - FIRST_BUTTON
+}

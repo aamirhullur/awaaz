@@ -1,0 +1,21 @@
+namespace awaaz.parakeet
+
+// ADR 0002 D31
+/// How often a load that failed is tried again, and how long each try waits. The owner of the load asks after each failure.
+@derive(Eq, Show)
+pub struct LoadRetry {
+    /// Seconds before each further try.
+    pub waits: Vec<f64>
+    /// How many tries have failed.
+    pub attempt: u64 = 0
+}
+
+pub fn LoadRetry.standard() -> LoadRetry { LoadRetry { waits: [10.0, 30.0] } }
+
+// ADR 0002 D32
+/// The seconds to wait before the next try, or none when `error` ends the load: the waits ran out, or it was cancelled.
+pub fn LoadRetry.next_wait(mut r: LoadRetry, error: AsrError) -> Option<f64> {
+    if error == .Cancelled || r.attempt >= r.waits.len() { return .None }
+    r.attempt += 1
+    .Some(r.waits[r.attempt - 1])
+}

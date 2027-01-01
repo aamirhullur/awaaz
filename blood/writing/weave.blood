@@ -1,0 +1,151 @@
+namespace awaaz.writing
+
+/// A pass's output as it is built, left to right, with its spans. What a pass makes with it is what
+/// `awaaz.words.passed` makes of the same pieces, without keeping the pieces.
+// ADR 0008 D75
+pub struct Weave {
+    out: std.bytes.Bytes
+    spans: Vec<awaaz.core.ShapedSpan>
+    /// Bytes `lo..hi` of the input, copied to the end of `out` but without a span yet.
+    lo: u64 = 0
+    hi: u64 = 0
+    /// The input's span the last lookup ended in.
+    near: u64 = 0
+}
+
+pub fn Weave.new(text: awaaz.core.ShapedText) -> Weave {
+    Weave {
+        out: std.bytes.Bytes.with_capacity(text.text.len() + 32)
+        spans: Vec.with_capacity<awaaz.core.ShapedSpan>(text.spans.len() + 4)
+    }
+}
+
+/// One that holds nothing yet, for a pass that may not need it.
+pub fn Weave.empty() -> Weave { Weave { out: std.bytes.Bytes.new(), spans: [] } }
+
+pub fn Weave.ends_in_space(w: Weave) -> bool {
+    let b: [u8] = w.out
+    b.len() > 0 && awaaz.unicode.is_space(first_at(b, awaaz.unicode.char_start(b, b.len())))
+}
+
+/// Copies bytes `lo..hi` of the input.
+// ADR 0008 D122
+@inline
+pub fn Weave.take(mut w: Weave, text: awaaz.core.ShapedText, lo: u64, hi: u64) {
+    if hi <= lo { return }
+    if w.hi != lo || w.hi == w.lo {
+        w.settle(text)
+        w.lo = lo
+    }
+    w.hi = hi
+    let b: [u8] = text.text
+    w.out.push_bytes(b[lo..hi])
+}
+
+/// Writes `written` over bytes `lo..hi` of the input.
+pub fn Weave.write(
+    mut w: Weave, text: awaaz.core.ShapedText, written: [u8], lo: u64, hi: u64, move origin: awaaz.core.ShapedSpan.Origin,
+) {
+    if written.len() == 0 { return }
+    w.settle(text)
+    let from = w.out.len()
+    w.out.push_bytes(written)
+    let heard_range = heard_under(text, lo, hi, mut w.near)
+    w.spans.push(awaaz.core.ShapedSpan {
+        range: awaaz.core.Range { lo: from, hi: w.out.len() }, origin, heard_range
+    })
+}
+
+/// Takes back the last character.
+pub fn Weave.remove_last(mut w: Weave) {
+    if w.out.is_empty() { return }
+    let from = awaaz.unicode.char_start(w.out, w.out.len())
+    let size = w.out.len() - from
+    w.out.truncate(from)
+    let pending = w.hi - w.lo
+    if pending >= size { w.hi -= size; return }
+    w.hi = w.lo
+    size -= pending
+    while size > 0 && w.spans.len() > 0 {
+        let at = w.spans.len() - 1
+        let part = std.num.min(size, w.spans[at].range.len())
+        size -= part
+        if part == w.spans[at].range.len() { w.spans.truncate(at); continue }
+        w.spans[at].range.hi -= part
+        if w.spans[at].origin.keeps_heard_places() { w.spans[at].heard_range.hi -= part }
+    }
+}
+
+/// Gives the copied bytes their spans.
+pub fn Weave.settle(mut w: Weave, text: awaaz.core.ShapedText) {
+    if w.hi <= w.lo { return }
+    let start = w.out.len() - (w.hi - w.lo)
+    let i = span_past(text.spans, w.lo, w.near)
+    while i < text.spans.len() && text.spans[i].range.lo < w.hi {
+        let span: view awaaz.core.ShapedSpan = text.spans[i]
+        w.near = i
+        i += 1
+        let part = awaaz.core.Range {
+            lo: std.num.max(w.lo, span.range.lo), hi: std.num.min(w.hi, span.range.hi)
+        }
+        if part.is_empty() { continue }
+        let range = awaaz.core.Range { lo: start + part.lo - w.lo, hi: start + part.hi - w.lo }
+        let heard = awaaz.words.span_heard_range(span, part)
+        let last = w.spans.len()
+        // ADR 0008 D77
+        if last > 0 && span.origin is .Heard && w.spans[last - 1].origin is .Heard
+            && w.spans[last - 1].range.hi == range.lo && w.spans[last - 1].heard_range.hi == heard.lo {
+            w.spans[last - 1].range.hi = range.hi
+            w.spans[last - 1].heard_range.hi = heard.hi
+            continue
+        }
+        w.spans.push(awaaz.core.ShapedSpan { range, origin: span.origin.clone(), heard_range: heard })
+    }
+    w.lo = w.hi
+}
+
+/// Where the first span that reaches past `at` is, looked for from `near`.
+@inline
+priv fn span_past(spans: Vec<awaaz.core.ShapedSpan>, at: u64, near: u64) -> u64 {
+    let i = if near < spans.len() { near } else { 0 }
+    while i > 0 && spans[i].range.lo > at { i -= 1 }
+    while i < spans.len() && spans[i].range.hi <= at { i += 1 }
+    i
+}
+
+/// The transcript part under bytes `lo..hi` of the text, whatever wrote it; empty at 0 when there is none.
+// ADR 0008 D78
+priv fn heard_under(text: awaaz.core.ShapedText, lo: u64, hi: u64, mut near: u64) -> awaaz.core.Range {
+    let out = awaaz.core.Range { lo: 0, hi: 0 }
+    let found = false
+    let i = span_past(text.spans, lo, near)
+    while i < text.spans.len() && text.spans[i].range.lo < hi {
+        let span: view awaaz.core.ShapedSpan = text.spans[i]
+        near = i
+        i += 1
+        let part = awaaz.core.Range { lo: std.num.max(lo, span.range.lo), hi: std.num.min(hi, span.range.hi) }
+        if part.is_empty() || span.heard_range.is_empty() { continue }
+        let heard = awaaz.words.span_heard_range(span, part)
+        if found {
+            out = awaaz.core.Range { lo: std.num.min(out.lo, heard.lo), hi: std.num.max(out.hi, heard.hi) }
+        } else {
+            out = heard
+            found = true
+        }
+    }
+    out
+}
+
+/// Makes `text` what the pass made of it, less the ranges of `text` in `cut`.
+// ADR 0008 D76
+pub fn Weave.finish(move w: Weave, mut text: awaaz.core.ShapedText, cut: [awaaz.core.Range]) {
+    w.settle(text)
+    // ADR 0008 D146
+    let near: u64 = 0
+    for range in cut {
+        let heard = heard_under(text, range.lo, range.hi, mut near)
+        if !heard.is_empty() { text.removed.push(heard) }
+    }
+    text.spans = w.spans
+    text.text = awaaz.unicode.text_of(w.out)
+}

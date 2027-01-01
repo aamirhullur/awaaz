@@ -1,0 +1,121 @@
+namespace awaaz.take
+
+// ADR 0008 D141
+/// The dictionary's rules as a take, a remote request and a meeting line each use them. Both shapers are built once here, not for every text.
+pub struct TextRules {
+    pub vocabulary: awaaz.store.Vocabulary
+    /// The rules the dictionary matcher learns spellings from: every typed one and the learned ones in reach.
+    pub replacements: Vec<awaaz.core.Replacement>
+    // ADR 0008 D123
+    expanding: awaaz.writing.Shaper
+    plain: awaaz.writing.Shaper
+}
+
+// ADR 0017 D25
+/// The matchers one meeting's lines are corrected with, and what they were built from.
+pub struct LineDictionary {
+    pub locale: str
+    pub screen: awaaz.words.ScreenWords
+    pub vocabulary: awaaz.store.Vocabulary
+    pub replacements: Vec<awaaz.core.Replacement>
+    pub given: Set<str>
+    pub plain: Option<awaaz.words.DictionaryMatcher>
+    pub with_screen: Option<awaaz.words.DictionaryMatcher>
+}
+
+pub fn TextRules.new(move vocabulary: awaaz.store.Vocabulary, reach: Set<str>) -> TextRules {
+    let replacements = vocabulary.typed_replacements()
+    for rule in vocabulary.learned_replacements() { if reach.contains(rule.spoken) { replacements.push(rule.clone()) } }
+    let expanding = awaaz.writing.Shaper.new(vocabulary.replacements, vocabulary.snippets)
+    let plain = awaaz.writing.Shaper.new(vocabulary.replacements, [])
+    TextRules { vocabulary, replacements, expanding, plain }
+}
+
+// ADR 0009 D38
+pub fn TextRules.reach(records: [awaaz.store.ReplacementRecord]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for r in records { if r.origin == .Learned && r.feeds_matcher() { out.insert(r.replacement.spoken.clone()) } }
+    out
+}
+
+/// What keeps its letters as heard: every rule's spoken side, and the snippets' triggers where they expand.
+// ADR 0008 D132
+fn TextRules.holding(r: TextRules, expands_snippets: bool) -> Vec<str> {
+    let out = [rule.spoken.clone() for rule in r.vocabulary.replacements]
+    if expands_snippets { for snippet in r.vocabulary.snippets { out.push(snippet.trigger.clone()) } }
+    out
+}
+
+fn TextRules.matcher(r: TextRules, screen: awaaz.words.ScreenWords, expands_snippets: bool) -> awaaz.words.DictionaryMatcher {
+    awaaz.words.DictionaryMatcher.with_replacements(r.vocabulary.words, r.replacements, r.holding(expands_snippets), screen)
+}
+
+// ADR 0008 D132
+pub fn TextRules.dictionary(r: TextRules, locale: str, screen: awaaz.words.ScreenWords, expands_snippets: bool) -> Option<awaaz.words.DictionaryMatcher> {
+    if awaaz.words.DictionaryMatcher.applies(locale) { .Some(r.matcher(screen, expands_snippets)) } else { .None }
+}
+
+// ADR 0008 D123
+pub fn TextRules.shaper(r: TextRules, expands_snippets: bool) -> view awaaz.writing.Shaper { if expands_snippets { r.expanding } else { r.plain } }
+
+// ADR 0008 D12
+pub fn TextRules.take(
+    r: TextRules, transcript: str, mode: awaaz.core.TakeMode, locale: str, dictionary: Option<awaaz.words.DictionaryMatcher>
+) -> awaaz.core.ShapedText { r.expanding.shaped_with_provenance(transcript, mode, locale, dictionary) }
+
+// ADR 0019 D12
+pub fn TextRules.take_cleaned(
+    r: TextRules, move cleaned: awaaz.core.ShapedText, mode: awaaz.core.TakeMode, dictionary: Option<awaaz.words.DictionaryMatcher>
+) -> awaaz.core.ShapedText { r.expanding.shaped_from_cleaned(cleaned, mode, dictionary) }
+
+// ADR 0008 D123
+pub fn TextRules.remote(r: TextRules, transcript: str, locale: str) -> str {
+    r.plain.shaped_with_provenance(transcript, .Dictate, locale, r.dictionary(locale, awaaz.words.ScreenWords.new(), false)).text
+}
+
+fn same_screen(a: awaaz.words.ScreenWords, b: awaaz.words.ScreenWords) -> bool {
+    a.names == b.names && a.known == b.known && a.everyday_names == b.everyday_names && a.standing == b.standing && a.seen == b.seen
+}
+
+// ADR 0017 D25
+/// The matchers for a meeting's lines: `built` again when nothing it was made from changed.
+pub fn TextRules.line_dictionary(
+    r: TextRules, locale: str, screen: awaaz.words.ScreenWords, move reusing: Option<LineDictionary>
+) -> LineDictionary {
+    if reusing is .Some(built) && built.locale == locale && built.replacements == r.replacements && built.vocabulary == r.vocabulary && same_screen(built.screen, screen) {
+        return built
+    }
+    let applies = awaaz.words.DictionaryMatcher.applies(locale)
+    let given: Set<str> = Set.new()
+    for name in screen.known { given.insert(awaaz.core.lowercased(name)) }
+    LineDictionary {
+        locale: locale.clone(), screen: screen.clone(), vocabulary: r.vocabulary.clone(), replacements: r.replacements.clone(), given
+        plain: if applies { .Some(r.matcher(awaaz.words.ScreenWords.new(), false)) } else { .None }
+        with_screen: if applies && !screen.is_empty() { .Some(r.matcher(screen, false)) } else { .None }
+    }
+}
+
+// ADR 0017 D8
+pub fn TextRules.line(r: TextRules, heard: str, dictionary: LineDictionary, meeting: std.Uuid) -> str needs { std.Log } {
+    let corrected = if dictionary.plain is .Some(plain) { plain.correct(heard) } else { heard.clone() }
+    if dictionary.with_screen is .Some(with_screen) {
+        // ADR 0017 D25
+        let screened = with_screen.correct_keeping(heard, { said, written =>
+            awaaz.words.EverydayWords.make_up(said) && !dictionary.given.contains(awaaz.core.lowercased(written))
+        })
+        let changed = TextRules.changed_words(corrected, screened)
+        if changed > 0 { std.Log.info("meeting $meeting screen words changed $changed words") }
+        corrected = screened
+    }
+    r.plain.shaped_line(corrected, .None).text
+}
+
+pub fn TextRules.changed_words(before: str, after: str) -> u64 {
+    if before == after { return 0 }
+    let old = awaaz.core.words(before)
+    let new = awaaz.core.words(after)
+    if old.len() != new.len() { return std.num.max(old.len(), new.len()) }
+    let changed: u64 = 0
+    for i in 0..old.len() { if old[i] != new[i] { changed += 1 } }
+    changed
+}

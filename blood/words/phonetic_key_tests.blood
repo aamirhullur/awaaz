@@ -1,0 +1,63 @@
+namespace awaaz.words
+
+test "phoneticKeysMatch" {
+    for pair in [
+        ("Etme", "Aetme"), ("Claud", "Claude"), ("seevix", "SEE VIX"), ("phone", "fone"),
+        ("knight", "night"), ("science", "sience"),
+    ] {
+        assert PhoneticKey.of(pair.0) == PhoneticKey.of(pair.1)
+    }
+}
+
+test "phoneticKeysDiffer" {
+    for pair in [("Kelvin", "kevin"), ("Parazeet", "parade"), ("cvix", "seevix"), ("bat", "pat")] {
+        assert PhoneticKey.of(pair.0) != PhoneticKey.of(pair.1)
+    }
+}
+
+test "keys by hand" {
+    for pair in [
+        ("", ""), ("a", "A"), ("whale", "WL"), ("Xavier", "SFR"), ("school", "SKL"), ("social", "SXL"),
+        ("judge", "JJ"), ("night", "NT"), ("signed", "SNT"), ("sign", "SN"), ("signal", "SKNL"), ("ghost", "KST"), ("lamb", "LM"),
+        ("nation", "NXN"), ("thing", "0NK"), ("match", "MX"), ("box", "BKS"), ("back", "BK"), ("accept", "AKSPT"),
+        ("yellow", "YL"), ("caf\u{E9}7", "KF"), ("\u{212A}elvin", "KLFN"), ("wrap", "RP"), ("bigger", "BKR"),
+    ] {
+        std.test.assert_eq(pair.0, PhoneticKey.of(pair.0), pair.1)
+    }
+    assert PhoneticKey.accent_folded("AWS") == "AFS"
+}
+
+test "aKeysHashIsTheHashOfTheKey" {
+    let words = list_words(COMMON_LIST)
+    let last = ""
+    for word in words {
+        let low = std.bytes.Bytes.new()
+        push_ascii_letters(mut low, word)
+        for _ in 0..2 {
+            let key = std.bytes.Bytes.new()
+            PhoneticKey.push(mut key, low)
+            std.test.assert_eq(word, hash_of_sound(low).hash, hash_of_key(key))
+            low.push_str(last)
+        }
+        last = word.replace("'", "")
+    }
+}
+
+test "theHashHoldsForLettersInAnyOrder" {
+    let r = BenchRandom { state: 3 }
+    let alphabet: [u8] = b"ttsscchhggddnkpwiaeyxbmzl"
+    for _ in 0..40_000 {
+        let low = std.bytes.Bytes.new()
+        for _ in 0..1 + r.below(7) { low.push_byte(alphabet[r.below(25)]) }
+        let key = std.bytes.Bytes.new()
+        PhoneticKey.push(mut key, low)
+        std.test.assert_eq(low.to_str() ?? "", hash_of_sound(low).hash, hash_of_key(key))
+        let soft = false
+        for c in key.view_of() { soft = soft || c == 'W' || c == 'H' || c == 'Y' }
+        assert hash_of_sound(low).has_soft == soft
+    }
+}
+
+test "a capital dotted I lowercases to a letter with a mark, which has no sound" {
+    std.test.assert_eq("dotted I", PhoneticKey.of("\u{130}stanbul"), PhoneticKey.of("stanbul"))
+}

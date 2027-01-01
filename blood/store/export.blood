@@ -1,0 +1,280 @@
+/// Decrypts takes into a plain folder, the sanctioned way history leaves the app.
+namespace awaaz.store
+
+/// The folder in the store's directory for files that never outlive a launch.
+pub const TakeStore.SCRATCH_DIRECTORY_NAME: str = "tmp"
+
+// ADR 0007 D123
+priv const TAKES_AT_ONCE: u64 = 100
+
+// ADR 0007 D123
+/// The store as it is now, to read from while the app goes on writing. It has no name on disk, so nothing is left of it once it is released.
+pub fn TakeStore.moment(s: TakeStore, key: DataKey) -> TakeStore needs { StoreHost } fails { TakeStoreError } {
+    let scratch = s.path(TakeStore.SCRATCH_DIRECTORY_NAME)
+    make_folder(scratch)?
+    let copy = std.path.join(scratch, "export-${awaaz.core.uuid_text(fresh_uuid()?)}.sqlite")
+    let database = s.path(TakeStore.DATABASE_NAME)
+    s.queue.read<()> { mut tx => try {
+        // The first read takes the lock that keeps every writer out until the copy is made.
+        let _ = tx.int("SELECT COUNT(*) FROM sqlite_master", [])?
+        // A clone of the file where the file system can make one, so a large history costs no space or time.
+        let _ = try { std.sys.Fs.copy_file(database, copy)? } catch { e => fail file_error(e) }
+    } }?
+    let opened = try awaaz.db.Db.open(copy, database_key(key), .ReadOnly)
+    // Only a test's or a benchmark's engine keeps the name, until the next launch sweeps the folder.
+    if opened is .Err(_) || awaaz.db.Db.reads_unnamed() { let _ = try remove_if_present(copy) }
+    let conn = match move opened {
+        .Ok(conn) => conn
+        .Err(e) => fail .Database { code: e.code, message: e.message.clone() }
+    }
+    TakeStore {
+        directory: s.directory.clone()
+        queue: StoreQueue.new(move conn)
+        sweeps_audio: false
+        opened_at_ns: s.opened_at_ns
+        file_key: s.file_key.clone()
+        saved_meanwhile: std.sync.Mutex.new(Option.None)
+        live_readings: std.sync.Mutex.new(Map.new())
+        listed: std.sync.Mutex.new(ListedMeetings.new())
+    }
+}
+
+pub fn TakeStore.take_ids(s: TakeStore) -> Vec<std.Uuid> needs { awaaz.db.Db } fails { TakeStoreError } { s.ids("SELECT id FROM takes ORDER BY startedAt DESC, createdAt DESC")? }
+
+pub fn TakeStore.meeting_ids(s: TakeStore) -> Vec<std.Uuid> needs { awaaz.db.Db } fails { TakeStoreError } { s.ids("SELECT id FROM meetings ORDER BY startedAt DESC, id DESC")? }
+
+priv fn TakeStore.ids(s: TakeStore, sql: str) -> Vec<std.Uuid> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch(sql, [])? } }?
+    let out: Vec<std.Uuid> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        let id = rows.text(row, 0)
+        match parse_uuid(id) {
+            .Some(uuid) => out.push(uuid)
+            .None => fail .CorruptRow { id, reason: "id is not a UUID" }
+        }
+    }
+    out
+}
+
+/// Those of `ids` no take has, in that order.
+pub fn TakeStore.missing_takes(s: TakeStore, ids: [std.Uuid]) -> Vec<std.Uuid> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let list = id_list(ids)
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT id FROM takes WHERE id IN (SELECT value FROM json_each(?))", [.Text(list)])? } }?
+    let there: std.Set<str> = std.Set.new()
+    for row in 0..rows.len() { there.insert(rows.text(row, 0)) }
+    let out: Vec<std.Uuid> = []
+    for id in ids { if !there.contains(awaaz.core.uuid_text(id)) { out.push(id) } }
+    out
+}
+
+/// The takes `ids` with their words, in that order; an unknown id fails with `NotFound`.
+pub fn TakeStore.takes_by_id(s: TakeStore, ids: [std.Uuid]) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<TakeRecord>> { mut tx => try {
+        let out: Vec<TakeRecord> = Vec.with_capacity(ids.len())
+        for id in ids {
+            let found = read_take(mut tx, id)?
+            match move found {
+                .Some(take) => out.push(take)
+                .None => fail TakeStoreError.NotFound { id }
+            }
+        }
+        out
+    } }?
+}
+
+/// What an export takes with it.
+pub struct ExportParts {
+    pub dictionary: bool = false
+    pub meetings: bool = false
+    /// Every take of the moment, so one deleted while the export runs is left out and not an error.
+    pub everything: bool = false
+}
+
+// ADR 0007 D123
+/// Exports every take, the dictionary and fixes, and all meeting transcripts, as they are when it starts, and returns the folder it wrote.
+pub fn TakeStore.export_all(s: TakeStore, key: DataKey, folder: str) -> str needs { StoreHost } fails { TakeStoreError } {
+    let moment = s.moment(key)?
+    defer moment.release()
+    s.export_all_from(moment, folder)?
+}
+
+pub fn TakeStore.export_all_from(s: TakeStore, moment: TakeStore, folder: str) -> str needs { StoreHost } fails { TakeStoreError } {
+    let ids = moment.take_ids()?
+    s.export_from(moment, ids, folder, ExportParts { dictionary: true, meetings: true, everything: true }, std.sys.Clock.wall().ns / 1_000_000)?
+}
+
+// ADR 0007 D82
+/// Writes a fresh dated export folder of the takes `ids` under `folder` and returns it.
+pub fn TakeStore.export(s: TakeStore, ids: [std.Uuid], folder: str, parts: ExportParts, date_ms: i64) -> str needs { StoreHost } fails { TakeStoreError } {
+    let missing = s.missing_takes(ids)?
+    if missing.len() > 0 { fail .NotFound { id: missing[0] } }
+    s.export_from(s, ids, folder, parts, date_ms)?
+}
+
+priv fn TakeStore.export_from(s: TakeStore, source: TakeStore, ids: [std.Uuid], folder: str, parts: ExportParts, date_ms: i64) -> str needs { StoreHost } fails { TakeStoreError } {
+    make_folder(folder)?
+    let staging = std.path.join(folder, ".awaaz-export-${awaaz.core.uuid_text(fresh_uuid()?)}")
+    try { std.sys.Fs.create_dir_mode(staging, FolderLock.DIRECTORY_MODE)? } catch { e => fail file_error(e) }
+    let done = try {
+        s.write_export(source, ids, staging, parts)?
+        publish(staging, folder, date_ms)?
+    }
+    if done is .Err(_) { let _ = try std.sys.Fs.remove_tree(staging) }
+    done?
+}
+
+priv fn TakeStore.write_export(s: TakeStore, source: TakeStore, ids: [std.Uuid], staging: str, parts: ExportParts) needs { StoreHost } fails { TakeStoreError } {
+    let written = s.write_takes(source, ids, staging, parts.everything)?
+    if parts.dictionary {
+        let w = JsonWriter.exporting()
+        write_vocabulary(mut w, source.vocabulary()?)
+        write_owner_only(w.out.view_of(), std.path.join(staging, "dictionary.json"))?
+        w = JsonWriter.exporting()
+        write_fixes(mut w, source, written, parts.everything)?
+        write_owner_only(w.out.view_of(), std.path.join(staging, "fixes.json"))?
+    }
+    if parts.meetings { write_meetings(source, staging)? }
+}
+
+priv fn write_fixes(mut w: JsonWriter, source: TakeStore, written: [std.Uuid], everything: bool) needs { StoreHost } fails { TakeStoreError } {
+    let exported: std.Set<std.Uuid> = std.Set.new()
+    for id in written { exported.insert(id) }
+    w.open(123)
+    w.key("outcomes")
+    w.open(91)
+    for outcome in source.fix_outcomes(written)? {
+        w.item()
+        write_outcome(mut w, outcome)
+    }
+    w.close(93)
+    w.key("pending")
+    w.open(91)
+    for fix in source.pending_fixes(.None)? {
+        if !everything && !exported.contains(fix.take_id) { continue }
+        w.item()
+        write_pending(mut w, fix)
+    }
+    w.close(93)
+    w.key("replacements")
+    w.open(91)
+    for rule in source.replacement_records()? {
+        w.item()
+        write_replacement_record(mut w, rule)
+    }
+    w.close(93)
+    w.close(125)
+}
+
+pub fn write_pending(mut w: JsonWriter, fix: awaaz.core.PendingFix) {
+    w.open(123)
+    w.opt_text("appBundleID", fix.app_bundle_id)
+    w.opt_text("appName", fix.app_name)
+    w.key("at")
+    w.date(fix.at_ms)
+    w.key("heard")
+    w.text(fix.heard)
+    w.key("takeID")
+    w.uuid(fix.take_id)
+    w.key("written")
+    w.text(fix.written)
+    w.close(125)
+}
+
+// ADR 0007 D123
+/// A JSON array written a piece at a time, so an export holds no more than one piece of it.
+pub linear struct JsonArrayFile { path: str, file: std.os.Fd, pub writer: JsonWriter }
+
+pub fn JsonArrayFile.create(path: str) -> JsonArrayFile needs { std.sys.Fs } fails { TakeStoreError } {
+    let file = try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, FolderLock.FILE_MODE)? } catch { e => fail file_error(e) }
+    let writer = JsonWriter.exporting()
+    writer.open(91)
+    JsonArrayFile { path: path.clone(), file, writer }
+}
+
+/// Writes out what the writer holds.
+pub fn JsonArrayFile.flush(mut f: JsonArrayFile) needs { std.sys.Fs } fails { TakeStoreError } {
+    try { std.sys.Fs.write_all(f.file, f.writer.out.view_of())? } catch { e => fail .File { path: f.path.clone(), code: io_code(e.kind) } }
+    f.writer.out.clear()
+}
+
+pub fn JsonArrayFile.finish(mut f: JsonArrayFile) needs { std.sys.Fs } fails { TakeStoreError } {
+    f.writer.close(93)
+    f.flush()?
+}
+
+pub fn JsonArrayFile.release(move f: JsonArrayFile) needs { std.sys.Fs } {
+    let JsonArrayFile { file, .. } = move f
+    std.sys.Fs.close_quiet(move file)
+}
+
+priv fn TakeStore.write_takes(s: TakeStore, source: TakeStore, ids: [std.Uuid], staging: str, leaving_out_gone: bool) -> Vec<std.Uuid> needs { StoreHost } fails { TakeStoreError } {
+    let takes = JsonArrayFile.create(std.path.join(staging, "takes.json"))?
+    defer takes.release()
+    let written: Vec<std.Uuid> = Vec.with_capacity(ids.len())
+    let start: u64 = 0
+    while start < ids.len() {
+        let end = std.num.min(start + TAKES_AT_ONCE, ids.len())
+        let some = ids[start..end].to_vec()
+        start = end
+        if leaving_out_gone {
+            let gone = s.missing_takes(some)?
+            if gone.len() > 0 { some.retain { id => !gone.contains(id) } }
+        }
+        for take in source.takes_by_id(some)? {
+            if !s.write_audio(source, take, staging, leaving_out_gone)? { continue }
+            takes.writer.item()
+            write_take(mut takes.writer, take)
+            written.push(take.id)
+        }
+        takes.flush()?
+    }
+    takes.finish()?
+    written
+}
+
+/// Writes a take's audio beside takes.json; false for a take deleted since the export began, which is left out.
+priv fn TakeStore.write_audio(s: TakeStore, source: TakeStore, take: TakeRecord, staging: str, leaving_out_gone: bool) -> bool needs { StoreHost } fails { TakeStoreError } {
+    match try source.audio_of(take) {
+        .Ok(.None) => {}
+        .Ok(.Some(audio)) => write_owner_only(audio, std.path.join(staging, "${awaaz.core.uuid_text(take.id)}.m4a"))?
+        .Err(e) => {
+            let gone = leaving_out_gone && (try s.missing_takes([take.id])).unwrap_or([]).len() == 1
+            if !gone { fail e.clone() }
+            return false
+        }
+    }
+    true
+}
+
+priv fn write_meetings(source: TakeStore, staging: str) needs { StoreHost } fails { TakeStoreError } {
+    let meetings = JsonArrayFile.create(std.path.join(staging, "meetings.json"))?
+    defer meetings.release()
+    for id in source.meeting_ids()? {
+        match source.stored_meeting(id)? {
+            .Some(meeting) => {
+                meetings.writer.item()
+                write_stored_meeting(mut meetings.writer, meeting)
+            }
+            .None => fail .MeetingNotFound { id }
+        }
+        meetings.flush()?
+    }
+    meetings.finish()?
+}
+
+priv fn publish(staging: str, folder: str, date_ms: i64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { TakeStoreError } {
+    let name = export_folder_name(date_ms)
+    let target = std.path.join(folder, name)
+    // A rename would take the place of an empty folder.
+    if std.sys.Fs.exists(target) ?? true { target = std.path.join(folder, "$name-${awaaz.core.uuid_text(fresh_uuid()?)}") }
+    try { std.sys.Fs.rename(staging, target)? } catch { e => fail file_error(e) }
+    target
+}
+
+pub fn export_folder_name(date_ms: i64) -> str needs { std.sys.Clock } {
+    let day = match try std.time.local(std.time.Timestamp { ns: date_ms * 1_000_000 }) {
+        .Ok(time) => time.date
+        .Err(_) => std.time.civil_from_days(std.num.clamp(date_ms / 86_400_000, 0, 2_932_896))
+    }
+    "${std.time.format_date(day)}-awaaz-export"
+}

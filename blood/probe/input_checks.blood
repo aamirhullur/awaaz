@@ -1,0 +1,302 @@
+namespace awaaz.probe
+
+priv const NO_ACCESS: str = "permission: accessibility is not granted"
+
+priv fn pastes_on(id: str) -> i64 needs { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Keys, std.Unsafe } {
+    let l = awaaz.input.KeyLayout.named("com.apple.keylayout.$id")
+    if l.is_none() { return -1 }
+    awaaz.input.paste_key(l).to_i64()
+}
+
+/// Every case of KeyLayoutTests.swift and the layout cases of CarryKeysTests.swift.
+priv fn check_key_layouts() -> Outcome needs { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Keys, std.Unsafe } {
+    let wrong = Vec.new<str>()
+    let keys: Vec<(str, i64)> = [
+        ("US", 9), ("ABC", 9), ("French", 9), ("French-PC", 9), ("Belgian", 9), ("German", 9), ("Colemak", 9),
+        ("Dvorak", 47), ("DVORAK-QWERTYCMD", 9), ("Russian", 9), ("Greek", 9), ("Hebrew", 9),
+    ]
+    for k in keys {
+        let got = pastes_on(k.0)
+        if got != k.1 { wrong.push("${k.0} pastes on $got") }
+    }
+    if awaaz.input.KeyLayout.named("com.apple.keylayout.Dvorak") is .Some(dvorak) {
+        if dvorak.character(9, 0) != .Some("k") { wrong.push("Dvorak 9 types no k") }
+        if awaaz.input.stroke_key(51, .None, .Some(dvorak.clone())) != 51 { wrong.push("delete moved") }
+        if awaaz.input.stroke_key(9, .Some("\u{263A}"), .Some(dvorak.clone())) != 9 { wrong.push("an unknown letter moved") }
+    } else { wrong.push("no Dvorak") }
+    if awaaz.input.KeyLayout.named("com.apple.keylayout.DVORAK-QWERTYCMD") is .Some(l) {
+        if l.character(47, 0) != .Some("v") { wrong.push("DVORAK-QWERTYCMD 47 types no v") }
+    }
+    for id in ["Russian", "Greek", "Hebrew"] {
+        if awaaz.input.KeyLayout.named("com.apple.keylayout.$id") is .Some(l) && l.character(9, 0) == .Some("v") { wrong.push("$id types v") }
+    }
+    if awaaz.input.KeyLayout.named("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese").is_some() { wrong.push("an input method has a layout") }
+    if awaaz.input.KeyLayout.named("com.example.no.such.layout").is_some() { wrong.push("a made up layout exists") }
+    let start = awaaz.input.KeyLayout.current()
+    let current = if start is .Some(l) { l.key_code("v", .None) } else { Option<u16>.None }
+    if current.is_none() { wrong.push("the current layout types no v") }
+    if wrong.is_empty() { passed("12 layouts, v on ${current ?? 0} now") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+/// AccessibilityStartOffMainTests.swift: off the main thread Awaaz's own element is never made.
+priv fn check_off_main_rules() -> Outcome needs { Program, awaaz.appkit.Objc, awaaz.input.Ax, std.sys.Threads } {
+    let own = Program.getpid()
+    let on_main = awaaz.input.may_ask(own)
+    let spawned = std.sys.Thread.spawn(own, { move pid => (awaaz.input.may_ask(pid), awaaz.input.may_ask(1)) })
+    match move spawned {
+        .Ok(thread) => {
+            let (mine, other) = std.sys.Thread.join(move thread)
+            outcome(on_main && !mine && other, "main: own $on_main; worker: own $mine, other $other")
+        }
+        .Err(_) => failed("no thread")
+    }
+}
+
+/// F15, which nothing uses.
+priv const KEY_F15: u16 = 113
+priv const RIGHT_OPTION: u16 = 61
+priv const RIGHT_OPTION_FLAGS: u64 = 0x8_0040
+
+/// The C key, which the app's own shortcut is on.
+priv const KEY_C: u16 = 8
+
+/// Whether the press and the release of a combination come, the modifiers played as keys or only told in the flags.
+priv fn combo_comes(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64, plays_modifiers: bool) -> (bool, bool) needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys,
+} {
+    let held = if plays_modifiers { awaaz.input.hold_modifiers(flags, true) | flags & awaaz.input.FLAG_FN } else { flags }
+    let _ = awaaz.input.KeyPost { code, flags: held, is_down: true, user_data: 0 }.post()
+    let down = wait_for(pipe, awaaz.input.EVENT_COMBO_DOWN, 1.5)
+    let _ = awaaz.input.KeyPost { code, flags: held, is_down: false, user_data: 0 }.post()
+    let up = wait_for(pipe, awaaz.input.EVENT_COMBO_UP, 1.5)
+    if plays_modifiers { let _ = awaaz.input.hold_modifiers(flags, false) }
+    (down.is_some(), up.is_some())
+}
+
+/// How long after its press a combination comes to an app that rests as the desk's loop does: it waits for an event, leaves it, then takes it. About 3 s means that only the end of a wait brought it.
+priv fn combo_wakes_rest(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64) -> Option<u64> needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys,
+} {
+    let events = Vec.new<awaaz.appkit.Event>()
+    let _ = pipe.drain(mut events)
+    let start = awaaz.appkit.uptime_ns()
+    if !awaaz.input.press_combo(code, flags) { return .None }
+    while awaaz.appkit.uptime_ns() < start + 2_000_000_000 {
+        awaaz.appkit.rest_app(.Some(3.0))
+        awaaz.appkit.pump_app(0.0)
+        events.clear()
+        let _ = pipe.drain(mut events)
+        for e in events { if e.kind == awaaz.input.EVENT_COMBO_DOWN { return .Some((awaaz.appkit.uptime_ns() - start) / 1000) } }
+    }
+    .None
+}
+
+/// The modifiers are keys to a hand. Those told only in the flags are tried too, to know what macOS makes of them.
+priv fn check_combo() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys, awaaz.input.Carbon,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Some(combos) = awaaz.input.Combos.open(pipe) else { return failed("no event handler") }
+    let flags = awaaz.input.FLAG_CONTROL | awaaz.input.FLAG_OPTION | awaaz.input.FLAG_SHIFT
+    let registered = combos.register(5, KEY_F15.to_i64(), flags) && combos.register(6, KEY_C.to_i64(), flags)
+    let result = if !registered {
+        failed("the system refused the combo")
+    } else if !awaaz.input.is_trusted() {
+        failed("$NO_ACCESS; registered, but no key can be posted")
+    } else {
+        let told: Vec<str> = []
+        let is_heard = true
+        for (name, code, plays) in [("C as a hand", KEY_C, true), ("C by flags", KEY_C, false), ("F15 as a hand", KEY_F15, true), ("F15 by flags", KEY_F15, false)] {
+            // A keyboard sends F15 with the fn flag. Whether a posted one is heard is worth knowing and no fault of the app's.
+            let extra = if code == KEY_F15 { awaaz.input.FLAG_FN } else { 0 }
+            let (down, up) = combo_comes(pipe, code, flags | extra, plays)
+            told.push("$name: down $down, up $up")
+            if plays && code == KEY_C && !(down && up) { is_heard = false }
+        }
+        let rested = combo_wakes_rest(pipe, KEY_C, flags)
+        told.push("C while the app rests: ${if rested is .Some(us) { "down after $us us" } else { "never" }}")
+        outcome(is_heard && rested is .Some(_), std.text.join(told, "; "))
+    }
+    awaaz.input.Combos.close(move combos)
+    result
+}
+
+/// Plays Right Option down, a person's key, one of Awaaz's own, and Right Option up.
+priv fn check_hotkey_tap() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys, awaaz.input.Tap, std.sys.Threads, std.sys.Clock,
+} {
+    let keys = std.sync.Shared.new(awaaz.core.PersonKeys.new())
+    let monitor = awaaz.input.HotkeyMonitor.new(awaaz.core.Hotkey.right_option(), keys)
+    let edges = std.sync.Channel.unbounded<awaaz.hotkey.KeyEdge>()
+    let started = monitor.start(edges.sink())
+    let result = if !started {
+        failed(if awaaz.input.is_trusted() { "the system refused the tap" } else { NO_ACCESS })
+    } else {
+        let posted = std.sys.Clock.now()
+        let _ = awaaz.input.KeyPost { code: RIGHT_OPTION, flags: RIGHT_OPTION_FLAGS, is_down: true, user_data: 0 }.post()
+        let down = next_edge(edges)
+        // The key tap goes up once the key is held.
+        std.sys.Clock.sleep(std.time.millis(100))
+        let _ = awaaz.input.post_key(KEY_F15, 0)
+        let _ = awaaz.input.KeyPost { code: KEY_F15, flags: RIGHT_OPTION_FLAGS, is_down: true, user_data: 0 }.post()
+        let other = next_edge(edges)
+        let _ = awaaz.input.KeyPost { code: KEY_F15, flags: RIGHT_OPTION_FLAGS, is_down: false, user_data: 0 }.post()
+        let _ = awaaz.input.KeyPost { code: RIGHT_OPTION, flags: 0, is_down: false, user_data: 0 }.post()
+        let up = next_edge(edges)
+        let downs = keys.with({ k => k.downs() })
+        let is_down = if down is .Some(e) { e is .Down { .. } } else { false }
+        let is_other = if other is .Some(e) { e is .OtherKey } else { false }
+        let is_up = if up is .Some(e) { e is .Up { .. } } else { false }
+        let took = if down is .Some(e) && e.seen() is .Some(seen) { (seen - posted) / 1000 } else { 0 }
+        outcome(is_down && is_other && is_up && downs == 1, "down $is_down after $took us, other key $is_other, up $is_up, the person's keys $downs")
+    }
+    awaaz.input.HotkeyMonitor.close(move monitor)
+    std.sync.Channel.release(move edges)
+    std.sync.Shared.release(move keys)
+    result
+}
+
+priv fn next_edge(edges: std.sync.Channel<awaaz.hotkey.KeyEdge>) -> Option<awaaz.hotkey.KeyEdge> {
+    match edges.recv_timeout(3_000_000_000) { .Ok(e) => .Some(e), .Err(_) => .None }
+}
+
+priv fn check_focus() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax } {
+    if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
+    let seen = awaaz.input.SeenProcesses.new()
+    let pid = awaaz.input.look_up_focused_pid()
+    let snapshot = awaaz.input.focus_snapshot(mut seen, pid, true)
+    let role = if snapshot is .Some(s) { s.role.clone() } else { "nothing focused" }
+    passed("focused pid ${pid ?? 0}, role $role, may hide focus ${awaaz.input.may_hide_focus()}")
+}
+
+priv const SAMPLE: str = "The quick brown fox.\nSecond line \u{1F600} end."
+
+/// Opens TextEdit on a new file and waits until it is in front and its text has the focus, 10 s at most, for a Mac that starts it for the first time takes seconds. Gives its pid though that never came, so that the check says what it saw; none when TextEdit is open already or did not start.
+priv fn open_editor(name: str) -> Option<i32> needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let id = "com.apple.TextEdit"
+    if awaaz.appkit.apps_with_bundle(id).len() > 0 { return .None }
+    let path = "/tmp/$name.txt"
+    let made = try { std.sys.write_text(path, SAMPLE)?; true } catch { std.sys.IoError { .. } => false }
+    if !made || !run_program("/usr/bin/open", ["-F", "-b", id.clone(), path]) { return .None }
+    let pid: Option<i32> = .None
+    let end = std.sys.Clock.now() + 10_000_000_000
+    let asked: u64 = 0
+    while std.sys.Clock.now() < end {
+        awaaz.appkit.pump_app(0.1)
+        if pid is .None {
+            for app in awaaz.appkit.apps_with_bundle(id) { pid = .Some(app.pid) }
+            continue
+        }
+        let editor = pid ?? 0
+        let is_front = if awaaz.appkit.front_app() is .Some(a) { a.pid == editor } else { false }
+        if !is_front {
+            // Once a second: an app that is still starting takes no notice.
+            if std.sys.Clock.now() >= asked + 1_000_000_000 {
+                let _ = awaaz.appkit.activate_other(editor)
+                asked = std.sys.Clock.now()
+            }
+            continue
+        }
+        if has_sample(editor) { return pid }
+    }
+    pid
+}
+
+/// Whether the text box with the sample has the focus.
+priv fn has_sample(pid: i32) -> bool needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    let .Some(field) = awaaz.input.focused_field_element(.Some(pid)) else { return false }
+    let text = (try field.value()).ok() ?? ""
+    awaaz.input.Element.release(move field)
+    text == SAMPLE
+}
+
+/// For a check that found no field: who was in front, and what the app shows.
+priv fn seen_of(pid: i32) -> str needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax } {
+    let front = if awaaz.appkit.front_app() is .Some(a) { a.bundle_id ?? "an app without a name" } else { "nothing" }
+    "$front in front, TextEdit's window ${awaaz.input.window_title(pid) ?? "none"}"
+}
+
+priv fn check_field() -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Process, std.sys.Fs, std.sys.Clock,
+} {
+    if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
+    let .Some(pid) = open_editor("awaaz-probe-field") else { return failed("TextEdit did not start, or was open") }
+    let result = edit_field(pid)
+    let _ = Program.kill(pid, 9)
+    result
+}
+
+priv fn edit_field(pid: i32) -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Clock } {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Some(field) = awaaz.input.focused_field(.Some(pid)) else { return failed("no focused field: ${seen_of(pid)}") }
+    let awaaz.input.EditableField { is_editable, value, element, .. } = field
+    let wrong = Vec.new<str>()
+    if !is_editable { wrong.push("not editable") }
+    if value != .Some(SAMPLE) { wrong.push("value ${(value ?? "").len()} bytes") }
+    let count = element.character_count() ?? -1
+    if count != std.utf16.utf8_to_utf16(SAMPLE).len().to_i64() { wrong.push("$count characters") }
+    let word = element.string(awaaz.input.Units { lo: 4, hi: 9 }) ?? ""
+    if word != "quick" { wrong.push("read '$word' for quick") }
+    let watch = awaaz.input.FieldWatch.new(pipe)
+    if !watch.observe(element) { wrong.push("not watched") }
+    if !element.select(awaaz.input.Units { lo: 4, hi: 9 }) { wrong.push("select refused") }
+    let start = std.sys.Clock.now()
+    let heard = wait_for(pipe, awaaz.input.EVENT_SELECTION_CHANGED, 3.0)
+    let took = (std.sys.Clock.now() - start) / 1000
+    if heard is .Some(e) {
+        if watch.event(e) is .Some(event) { drop_event(move event) } else { wrong.push("the event names no field") }
+    } else { wrong.push("no selection event") }
+    if element.selection() != .Some(awaaz.input.Units { lo: 4, hi: 9 }) { wrong.push("selection is ${element.selection()}") }
+    if !element.replace_selection("slow") { wrong.push("replace refused") }
+    let after = element.value() ?? ""
+    if !after.starts_with("The slow brown fox.") { wrong.push("after the edit: ${after.len()} bytes") }
+    if !element.is_focused() { wrong.push("not focused") }
+    if element.is_secure() || element.is_composing() { wrong.push("secure or composing") }
+    let seen = awaaz.input.SeenProcesses.new()
+    let caret = if awaaz.input.focus_snapshot(mut seen, .Some(pid), true) is .Some(s) { s.insertion_point() } else { Option<awaaz.core.Point>.None }
+    if caret.is_none() { wrong.push("no caret on screen") }
+    watch.unobserve(element)
+    awaaz.input.Element.release(move element)
+    if wrong.is_empty() { passed("read, selected (heard after $took us), replaced, caret at $caret") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+priv fn drop_event(move e: awaaz.input.FieldEvent) needs { awaaz.appkit.Objc } {
+    match e {
+        .ValueChanged(f) => awaaz.input.Element.release(move f)
+        .SelectionChanged(f) => awaaz.input.Element.release(move f)
+        .Destroyed(f) => awaaz.input.Element.release(move f)
+        _ => {}
+    }
+}
+
+priv fn check_window_text() -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Urls, std.sys.Process, std.sys.Fs, std.sys.Clock,
+} {
+    if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
+    let .Some(pid) = open_editor("awaaz-probe-window") else { return failed("TextEdit did not start, or was open") }
+    let title = awaaz.input.window_title(pid) ?? ""
+    let start = std.sys.Clock.now()
+    let text = awaaz.input.window_text(pid)
+    let took = (std.sys.Clock.now() - start) / 1000
+    // TextEdit gives its text no name, and a box without one is never found again by its print, in Swift neither. By the pointer it is.
+    let print = awaaz.input.focused_print(.Some(pid))
+    let is_named = if print is .Some(p) { p.is_distinctive() } else { false }
+    let landed = if print is .Some(p) {
+        let prints: Vec<awaaz.core.BoxPrint> = [p.clone()]
+        awaaz.input.landing_matching(prints, pid)
+    } else { Option<awaaz.input.LandingField>.None }
+    let found = landed.is_some()
+    if move landed is .Some(f) { awaaz.input.LandingField.release(move f) }
+    let seen = awaaz.input.SeenProcesses.new()
+    let caret = if awaaz.input.focus_snapshot(mut seen, .Some(pid), true) is .Some(s) { s.insertion_point() } else { Option<awaaz.core.Point>.None }
+    // TextEdit gives a caret on its first line a few points above its text box, so the pointer rests lower.
+    let pointed = if caret is .Some(at) { awaaz.input.landing_at(awaaz.core.Point { x: at.x, y: awaaz.appkit.primary_height() - at.y + 40.0 }, pid) } else { Option<awaaz.input.LandingField>.None }
+    let is_pointed = pointed.is_some()
+    let took_focus = if pointed is .Some(f) { f.focus() } else { false }
+    if move pointed is .Some(f) { awaaz.input.LandingField.release(move f) }
+    let site = awaaz.input.site_in(pid)
+    let _ = Program.kill(pid, 9)
+    outcome(title.contains("awaaz-probe-window") && text.contains("quick brown fox") && print.is_some() && found == is_named && is_pointed && took_focus && site.is_none(),
+        "title $title, ${text.len()} bytes in $took us, named $is_named, found by its print $found, by the pointer $is_pointed, focused $took_focus")
+}

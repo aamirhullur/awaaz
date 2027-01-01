@@ -1,0 +1,17 @@
+namespace awaaz.take
+
+const LineBreaks.TERMINAL_CLASSES: [str; 2] = ["xterm", "xterm-helper-textarea"]
+
+// ADR 0005 D258
+/// Whether a list's line breaks stay in a field of this role and these DOM classes, in this app.
+pub fn LineBreaks.stay(role: Option<str>, class_names: Option<[str]>, bundle_id: Option<str>) -> bool {
+    let .Some(kind) = role else { return false }
+    let .Some(names) = class_names else { return false }
+    let .Some(app) = bundle_id else { return false }
+    if kind != "AXTextArea" && kind != "AXWebArea" { return false }
+    if app.is_empty() || is_terminal(app) { return false }
+    for name in names {
+        for class in LineBreaks.TERMINAL_CLASSES { if name == class { return false } }
+    }
+    !names.is_empty() || !(is_code_editor(app) || app.starts_with("com.jetbrains."))
+}

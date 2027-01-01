@@ -1,0 +1,92 @@
+namespace awaaz.download
+
+// ADR 0002 D7
+/// What the windows show of the English model's download.
+@derive(Eq, Show)
+pub enum DownloadPhase {
+    NotNeeded
+    Waiting
+    // ADR 0010 D29
+    Downloading { fraction: f64 }
+    Preparing
+    Ready
+    Failed { message: str }
+}
+
+/// What the owner does next: start the thread that downloads, or load the model in a folder.
+@derive(Eq, Show)
+pub enum DownloadStep {
+    Nothing
+    Download
+    Load { path: str }
+}
+
+/// The English model's download as the app's state holds it. The bytes come on another thread (`ModelDownload`), whose states go through `apply`.
+@derive(Eq, Show)
+pub struct EnglishDownload {
+    pub phase: DownloadPhase
+    pub byte_count: u64
+    priv has_downloader: bool
+    // ADR 0002 D8
+    priv unpacked: Option<str> = .None
+}
+
+pub fn EnglishDownload.new(location: awaaz.parakeet.ModelLocation, downloads: bool) -> EnglishDownload {
+    let (phase, has_downloader): (DownloadPhase, bool) = match location {
+        .Bundled { .. } => (DownloadPhase.NotNeeded, false)
+        .Downloaded { .. } => (if downloads { DownloadPhase.Ready } else { DownloadPhase.NotNeeded }, false)
+        .Missing => (if downloads { DownloadPhase.Waiting } else { DownloadPhase.NotNeeded }, downloads)
+    }
+    EnglishDownload { phase, byte_count: awaaz.parakeet.ModelArchive.english().byte_count, has_downloader }
+}
+
+/// One that only shows `phase`, for screens without a download.
+pub fn EnglishDownload.showing(move phase: DownloadPhase) -> EnglishDownload {
+    EnglishDownload { phase, byte_count: awaaz.parakeet.ModelArchive.english().byte_count, has_downloader: false }
+}
+
+pub fn EnglishDownload.downloads(d: EnglishDownload) -> bool { d.phase != .NotNeeded }
+
+/// Starts the download, or the load of a model that is unpacked already.
+pub fn EnglishDownload.start(mut d: EnglishDownload) -> DownloadStep {
+    match d.phase {
+        .Waiting | .Failed { .. } => ()
+        _ => return .Nothing
+    }
+    if d.unpacked is .Some(path) {
+        let step = DownloadStep.Load { path: path.clone() }
+        d.phase = .Preparing
+        return step
+    }
+    if d.has_downloader { .Download } else { .Nothing }
+}
+
+pub fn EnglishDownload.loaded(mut d: EnglishDownload) { d.phase = .Ready }
+
+pub fn EnglishDownload.load_failed(mut d: EnglishDownload) { d.phase = .Failed { message: "The model did not load." } }
+
+/// Takes one state of the downloader; the model is loaded once it is unpacked.
+pub fn EnglishDownload.apply(mut d: EnglishDownload, state: awaaz.parakeet.DownloadState) -> DownloadStep {
+    match state {
+        .Idle => ()
+        .Downloading { fraction } => { d.phase = .Downloading { fraction } }
+        .Verifying | .Unpacking => { d.phase = .Preparing }
+        .Ready { path } => {
+            d.unpacked = .Some(path.clone())
+            d.phase = .Preparing
+            return .Load { path: path.clone() }
+        }
+        .Failed { failure } => { d.phase = .Failed { message: failure_message(failure) } }
+    }
+    .Nothing
+}
+
+pub fn failure_message(failure: awaaz.parakeet.DownloadFailure) -> str {
+    match failure {
+        .Offline => "No connection. Try again when you are online."
+        .Interrupted => "The connection dropped."
+        .Damaged => "The download was damaged."
+        .Server { status } => "The server answered $status."
+        .Disk { reason } => reason.clone()
+    }
+}

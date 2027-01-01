@@ -1,0 +1,200 @@
+namespace awaaz.db.cipher
+
+priv const OK: i32 = 0
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+priv const OPEN_READONLY: i32 = 0x1
+priv const OPEN_READWRITE_CREATE: i32 = 0x6
+priv const OPEN_NOMUTEX: i32 = 0x8000
+priv const PREPARE_PERSISTENT: u32 = 1
+/// How many compiled statements one connection keeps; past it they all go, which only a caller with SQL built per call reaches.
+priv const KEPT_STATEMENTS: u64 = 96
+
+priv fn failure(db: u64, code: i32) -> awaaz.db.DbError needs { Sqlite } {
+    let message = if db == 0 { "no connection" } else { Sqlite.errmsg(db).to_str() ?? "" }
+    awaaz.db.DbError { code: code & 0xff, message }
+}
+
+priv fn statement(mut conn: awaaz.db.Conn, sql: str) -> u64 needs { Sqlite } fails { awaaz.db.DbError } {
+    if conn.statements.get_view(sql) is .Some(kept) { return kept }
+    if conn.statements.len() >= KEPT_STATEMENTS { forget(mut conn) }
+    let stmt: u64 = 0
+    let tail: u64 = 0
+    let code = Sqlite.prepare_v3(conn.raw, sql, sql.len().to_i32(), PREPARE_PERSISTENT, mut stmt, mut tail)
+    if code != OK { fail failure(conn.raw, code) }
+    if stmt == 0 { fail awaaz.db.DbError { code: awaaz.db.MISUSE, message: "an empty statement" } }
+    conn.statements.insert(sql.clone(), stmt)
+    stmt
+}
+
+priv fn forget(mut conn: awaaz.db.Conn) needs { Sqlite } {
+    for stmt in conn.statements.values_view() { let _ = Sqlite.finalize(stmt) }
+    conn.statements.clear()
+}
+
+priv fn bind(db: u64, stmt: u64, params: [awaaz.db.Param]) needs { Sqlite } fails { awaaz.db.DbError } {
+    if Sqlite.bind_parameter_count(stmt) != params.len().to_i32() {
+        fail awaaz.db.DbError { code: awaaz.db.MISUSE, message: "wrong number of statement arguments" }
+    }
+    let at: i32 = 0
+    for param in params {
+        at += 1
+        let code: i32 = match param {
+            .Null => Sqlite.bind_null(stmt, at)
+            .Int(value) => Sqlite.bind_int64(stmt, at, value)
+            .Real(value) => Sqlite.bind_double(stmt, at, value)
+            .Text(whole) => {
+                let text = awaaz.db.until_nul(whole)
+                Sqlite.bind_text(stmt, at, text, text.len().to_i32(), 0)
+            }
+            .Blob(data) => if data.len() == 0 { Sqlite.bind_zeroblob(stmt, at, 0) } else { Sqlite.bind_blob(stmt, at, data, data.len().to_i32(), 0) }
+        }
+        if code != OK { fail failure(db, code) }
+    }
+}
+
+/// Lets go of the bound text, which SQLite only borrows, before the caller's buffers can go.
+priv fn rest(stmt: u64) needs { Sqlite } {
+    let _ = Sqlite.reset(stmt)
+    let _ = Sqlite.clear_bindings(stmt)
+}
+
+priv fn read_row(stmt: u64, mut rows: awaaz.db.Rows) needs { Sqlite } {
+    let width = rows.width.to_i32()
+    for i in 0..width {
+        let cell: awaaz.db.Cell = match Sqlite.column_type(stmt, i) {
+            1 => .Int(Sqlite.column_int64(stmt, i))
+            2 => .Real(Sqlite.column_double(stmt, i))
+            3 => {
+                let from = Sqlite.column_text(stmt, i)
+                let (at, len) = take(stmt, i, from, mut rows)
+                .Text { at, len }
+            }
+            4 => {
+                let from = Sqlite.column_blob(stmt, i)
+                let (at, len) = take(stmt, i, from, mut rows)
+                .Blob { at, len }
+            }
+            _ => .Null
+        }
+        rows.cells.push(cell)
+    }
+}
+
+priv fn take(stmt: u64, column: i32, from: u64, mut rows: awaaz.db.Rows) -> (u64, u64) needs { Sqlite } {
+    let len = Sqlite.column_bytes(stmt, column).to_u64()
+    let at = rows.room(len)
+    if len > 0 && from != 0 {
+        let _ = Sqlite.copy(mut rows.bytes.items.slice_mut(at, at + len), from, std.ffi.CSize.from_u64(len))
+    }
+    rows.used = at + len
+    (at, len)
+}
+
+priv fn run_all(db: u64, sql: str) needs { Sqlite } fails { awaaz.db.DbError } {
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(sql) catch { _ => fail awaaz.db.DbError { code: awaaz.db.MISUSE, message: "SQL with a zero byte" } }
+        let at = text.as_ptr()
+        let end = at + sql.len()
+        while at < end {
+            let stmt: u64 = 0
+            let next: u64 = 0
+            let code = Sqlite.prepare_at(db, at, -1, 0, mut stmt, mut next)
+            if code != OK { fail failure(db, code) }
+            at = next
+            if stmt == 0 { continue }
+            code = Sqlite.step(stmt)
+            while code == ROW { code = Sqlite.step(stmt) }
+            if code != DONE {
+                let error = failure(db, code)
+                let _ = Sqlite.finalize(stmt)
+                fail error
+            }
+            let _ = Sqlite.finalize(stmt)
+        }
+    }
+}
+
+priv fn key_pragma(key: [u8]) -> str {
+    let DIGITS = b"0123456789abcdef"
+    let text = std.bytes.Bytes.with_capacity(96)
+    text.push_str("PRAGMA key = \"x'")
+    for byte in key {
+        text.push_byte(DIGITS[(byte >> 4).to_u64()])
+        text.push_byte(DIGITS[(byte & 15).to_u64()])
+    }
+    text.push_str("'\"")
+    text.to_str() ?? ""
+}
+
+/// SQLCipher. It keeps each connection's compiled statements, as GRDB does, and answers busy at once.
+pub layer Live: awaaz.db.Db needs { Sqlite } {
+    fn open(path: str, key: [u8], mode: awaaz.db.OpenMode) -> awaaz.db.Conn fails { awaaz.db.DbError } {
+        let db: u64 = 0
+        let flags = OPEN_NOMUTEX | (if mode is .ReadOnly { OPEN_READONLY } else { OPEN_READWRITE_CREATE })
+        let name: view str = if path.len() == 0 { ":memory:" } else { path }
+        let code: i32 = 0
+        provide { std.mem.Arena } {
+            let c_name = std.ffi.CStr.from_str(name) catch { _ => fail awaaz.db.DbError { code: awaaz.db.MISUSE, message: "a path with a zero byte" } }
+            code = Sqlite.open_v2(c_name, mut db, flags, 0)
+        }
+        if code != OK {
+            let error = failure(db, code)
+            let _ = Sqlite.close_v2(db)
+            fail error
+        }
+        errdefer close_quietly(db)
+        if key.len() > 0 { run_all(db, key_pragma(key))? }
+        run_all(db, "PRAGMA foreign_keys = ON; SELECT COUNT(*) FROM sqlite_master")?
+        awaaz.db.Conn { raw: db, statements: Map.new() }
+    }
+
+    fn close(mut conn: awaaz.db.Conn) fails { awaaz.db.DbError } {
+        forget(mut conn)
+        let code = Sqlite.close_v2(conn.raw)
+        if code != OK { fail failure(conn.raw, code) }
+        conn.raw = 0
+    }
+
+    fn exec(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param]) -> i64 fails { awaaz.db.DbError } {
+        let stmt = statement(mut conn, sql)?
+        defer rest(stmt)
+        bind(conn.raw, stmt, params)?
+        let code = Sqlite.step(stmt)
+        while code == ROW { code = Sqlite.step(stmt) }
+        if code != DONE { fail failure(conn.raw, code) }
+        Sqlite.changes64(conn.raw)
+    }
+
+    fn script(mut conn: awaaz.db.Conn, sql: str) fails { awaaz.db.DbError } { run_all(conn.raw, sql)? }
+
+    fn query(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param], mut rows: awaaz.db.Rows) fails { awaaz.db.DbError } {
+        let stmt = statement(mut conn, sql)?
+        defer rest(stmt)
+        bind(conn.raw, stmt, params)?
+        rows.clear()
+        rows.width = Sqlite.column_count(stmt).to_u64()
+        loop {
+            let code = Sqlite.step(stmt)
+            if code == DONE { break }
+            if code != ROW { fail failure(conn.raw, code) }
+            read_row(stmt, mut rows)
+        }
+    }
+
+    fn last_insert_rowid(conn: awaaz.db.Conn) -> i64 { Sqlite.last_insert_rowid(conn.raw) }
+
+    fn backup(mut from: awaaz.db.Conn, mut to: awaaz.db.Conn) fails { awaaz.db.DbError } {
+        let work = Sqlite.backup_init(to.raw, c"main", from.raw, c"main")
+        if work == 0 { fail failure(to.raw, Sqlite.extended_errcode(to.raw)) }
+        let code = Sqlite.backup_step(work, -1)
+        let _ = Sqlite.backup_finish(work)
+        if code != DONE { fail failure(to.raw, code) }
+    }
+
+    fn encrypts() -> bool { true }
+    fn watches() -> bool { true }
+    fn reads_unnamed() -> bool { true }
+}
+
+priv fn close_quietly(db: u64) needs { Sqlite } { let _ = Sqlite.close_v2(db) }

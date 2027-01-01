@@ -1,0 +1,81 @@
+namespace awaaz.models
+
+@derive(Copy, Eq, Show)
+pub enum PermissionStatus { Unknown, NotDetermined, Denied, Granted }
+
+/// What the button of a permission row does.
+@derive(Copy, Eq, Show)
+pub enum PermissionAction {
+    RequestMicrophone
+    OpenMicrophoneSettings
+    RequestAccessibility
+    OpenAccessibilitySettings
+    OpenKeyboardSettings
+    DownloadSpeech
+    DownloadEnglish
+}
+
+/// What a permission row shows at its end.
+@derive(Eq, Show)
+pub enum PermissionRowState {
+    Checking
+    Granted { label: str }
+    Action { title: str, is_prominent: bool, action: PermissionAction }
+    Downloading
+    Progress { fraction: f64 }
+    Preparing
+    Unavailable { reason: str }
+}
+
+pub fn PermissionRowState.is_granted(s: PermissionRowState) -> bool { s is .Granted(_) }
+
+// ADR 0011 D223
+/// Whether it still waits for something, so that the check after it animates.
+pub fn PermissionRowState.is_pending(s: PermissionRowState) -> bool {
+    match s {
+        .Action { .. } | .Downloading | .Progress(_) | .Preparing | .Unavailable(_) => true
+        .Checking | .Granted(_) => false
+    }
+}
+
+pub fn GlobeKeyUsage.row_state(u: GlobeKeyUsage) -> PermissionRowState {
+    match u {
+        .DoNothing => .Granted("Set to Do Nothing")
+        .ChangeInputSource | .ShowEmojiAndSymbols | .StartDictation | .SystemDefault =>
+            .Action { title: "Open Keyboard Settings", is_prominent: false, action: .OpenKeyboardSettings }
+    }
+}
+
+/// What macOS allows Awaaz, as last read.
+@derive(Eq, Show)
+pub struct Permissions {
+    microphone: PermissionStatus = .Unknown
+    accessibility: PermissionStatus = .Unknown
+    speech: Option<SpeechAssetStatus> = .None
+    /// Whether Apple's recognizer can be asked at all: SpeechAnalyzer speaks Swift only, so the app written in Blood hears English alone.
+    has_apple_speech: bool = true
+    last_error: Option<str> = .None
+    // ADR 0010 D71
+    /// Whether the accessibility prompt was shown, which macOS shows once.
+    is_accessibility_prompted: bool = false
+    globe_key: Option<GlobeKeyUsage> = .None
+    // ADR 0002 D9
+    hears_with_apple: bool = true
+}
+
+pub const Permissions.ACCESSIBILITY_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+pub const Permissions.MICROPHONE_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+pub fn Permissions.is_speech_done(speech: Option<SpeechAssetStatus>, hears_with_apple: bool) -> bool {
+    !hears_with_apple || speech == Option.Some(SpeechAssetStatus.Installed)
+}
+
+// ADR 0004 D12
+pub fn Permissions.is_globe_key_done(hotkey: awaaz.core.Hotkey, globe_key: Option<GlobeKeyUsage>) -> bool {
+    !hotkey.uses_fn() || globe_key == Option.Some(GlobeKeyUsage.DoNothing)
+}
+
+pub fn Permissions.all_granted(p: Permissions, hotkey: awaaz.core.Hotkey) -> bool {
+    p.microphone == .Granted && p.accessibility == .Granted && Permissions.is_speech_done(p.speech, p.hears_with_apple)
+        && Permissions.is_globe_key_done(hotkey, p.globe_key)
+}

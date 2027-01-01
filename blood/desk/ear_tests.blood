@@ -1,0 +1,105 @@
+/// The microphone's thread when it falls behind.
+namespace awaaz.desk
+
+/// A microphone on a clock of its own, whose thread is held up for `HELD_NS` while the key is let go.
+priv struct LateMac {
+    mic: WavMicrophone
+    now_ns: u64 = 1_000_000_000
+    is_held: bool = false
+}
+
+const BEFORE_NS: u64 = 1_300_000_000
+const HELD_NS: u64 = 400_000_000
+
+priv layer LateInputs(mac: std.sync.Shared<std.sync.Mutex<LateMac>>, ear: view Ear): awaaz.audio.Inputs, EarRoom {
+    fn open(target: awaaz.audio.InputTarget) -> u64 fails { awaaz.audio.CaptureError } { std.sync.Shared.with_mutex(mac, { mut m => m.mic.open(m.now_ns) }) }
+    fn open_later(target: awaaz.audio.InputTarget) -> u64 { std.sync.Shared.with_mutex(mac, { mut m => m.mic.open(m.now_ns) }) }
+    fn close(input: u64, mut last: Vec<awaaz.audio.CapturedBuffer>) {
+        // The take ends with this: the app then finishes it, and closes its end.
+        let _ = ear.send(.Finish { take: std.Uuid.nil(), job: 1 })
+        ear.close()
+    }
+    fn devices() -> Vec<awaaz.audio.AudioDevice> { [awaaz.audio.AudioDevice { id: 1, uid: "wav", name: WAV_DEVICE, is_default: true, transport: .BuiltIn }] }
+    fn lid_closed() -> bool { false }
+    fn authorization() -> awaaz.audio.MicrophoneAuthorization { .Authorized }
+    fn host_now() -> u64 { std.sync.Shared.with_mutex(mac, { mut m => ticks_of(m.now_ns) }) }
+    fn next(timeout_ns: u64) -> Option<awaaz.audio.FromInput> {
+        let (said, lets_go) = std.sync.Shared.with_mutex(mac, { mut m =>
+            let lets_go = !m.is_held && m.now_ns >= BEFORE_NS
+            if lets_go {
+                m.is_held = true
+                m.now_ns += HELD_NS
+            }
+            let wait = m.mic.wait_ns(m.now_ns) ?? timeout_ns
+            if wait > timeout_ns {
+                m.now_ns += timeout_ns
+                return (Option<awaaz.audio.FromInput>.None, lets_go)
+            }
+            m.now_ns += wait
+            (Option<awaaz.audio.FromInput>.Some(awaaz.audio.FromInput { input: m.mic.input ?? 0, event: .Heard { captured: m.mic.chunk() } }), lets_go)
+        })
+        if lets_go {
+            let _ = ear.send(.Released { take: std.Uuid.nil(), job: 1 })
+            let _ = ear.send(.Stop { take: std.Uuid.nil() })
+        }
+        said
+    }
+}
+
+priv struct Counted {
+    fed: u64 = 0
+    fed_at_release: Option<u64> = .None
+}
+
+priv layer CountsFed(counted: std.sync.Shared<std.sync.Mutex<Counted>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, awaaz.hear.EngineTending {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {}
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
+        std.sync.Shared.with_mutex(counted, { mut c => { c.fed += buffer.buffer.frame_length } })
+        .None
+    }
+    fn released() { std.sync.Shared.with_mutex(counted, { mut c => { c.fed_at_release = .Some(c.fed) } }) }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } { awaaz.speech.Finished { text: "" } }
+    fn until_put_away() {}
+    fn cancel() {}
+    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } { awaaz.speech.HeardPiece { words: [] } }
+    fn pieces_ready() -> bool { true }
+    fn use_models() {}
+    fn has_models() -> bool { true }
+    fn next_load() -> Option<awaaz.parakeet.LoadWanted> { .None }
+    fn loaded(move done: awaaz.hear.Loaded) {}
+    fn step() -> bool { false }
+    fn readiness() -> awaaz.parakeet.Readiness { .Ready }
+    fn apply(setting: awaaz.hear.HearSetting) {}
+}
+
+priv layer WakesNobody: awaaz.speech.Waking { fn wake() {} }
+
+// ADR 0002 D175
+test "the key let go never overtakes what was said before it" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs, std.Log.Null } {
+        let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
+        load_seat.release()
+        let (ear, ear_seat) = Ear.new(hearing.feed())
+        let mac = std.sync.Shared.new_mutex(LateMac { mic: WavMicrophone.new() })
+        let counted = std.sync.Shared.new_mutex(Counted {})
+        let _ = hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        let _ = ear.send(.Start { take: std.Uuid.nil(), priority: [], age_ms: 0, pre_roll: false, recording: .None })
+        let _ = ear.send(.Feed { take: std.Uuid.nil(), job: 1 })
+        provide { LateInputs(mac, ear), NoTakeFile, WakesNobody } { run_ear(ear_seat) }
+        ear_seat.release()
+        ear.release()
+        hearing.close()
+        let board = hear_seat.board()
+        provide { awaaz.hear.BoardStop(board), CountsFed(counted), awaaz.hear.WavFile, WakesNobody } { awaaz.hear.run_hearing(hear_seat) }
+        std.sync.Shared.release_mutex(move board)
+        hear_seat.release()
+        hearing.release()
+        let (fed, at_release) = std.sync.Shared.with_mutex(counted, { mut c => (c.fed, c.fed_at_release) })
+        std.sync.Shared.release_mutex(move counted)
+        std.sync.Shared.release_mutex(move mac)
+        // 0.7 s had been said when the key went up, 0.4 s of it while the thread was held up.
+        let said = (((BEFORE_NS + HELD_NS - 1_000_000_000).to_f64() / 1e9 - 0.02) * 16_000.0).to_u64()
+        assert at_release is .Some(heard) && heard >= said
+        assert fed > said
+    }
+}

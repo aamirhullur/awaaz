@@ -1,0 +1,16 @@
+awaaz.hotkey: port of Sources/AwaazHotkey
+
+HotkeyDecoder.swift    ported: hotkey_decoder.blood
+KeyEdge.swift          ported: key_edge.blood (Duration `at` seen is `seen_ns`)
+KeyEdgeReader.swift    ported: key_edge_reader.blood; CGEventType is its u32 number
+Hotkey+Tap.swift       ported: tap_keys.blood, free functions, since the types are awaaz.core's
+HotkeyEvent.swift      ported: hotkey_decoder.blood
+HotkeyWatching.swift   ported as `service HotkeyWatching` in hotkey_monitor.blood; events go into a Sink
+HotkeyMonitor.swift    partly: the masks, TapEvent, the event time, and what the tap's callback decides (KeyEdgeReader.handle, needs_key_tap) are in hotkey_monitor.blood. The CGEventTap, its thread and run loop, restarting a tap and the lock are the Mac layer's.
+
+Tests
+HotkeyDecoderTests     all ported (14 gestures, 34 traces, the rest one for one)
+KeyEdgeReaderTests     all ported
+HotkeyMonitorTests     ported except aNewMonitorHasNoTapUntilAskedForEvents, which needs the live monitor. The tests that used the machine's uptime use a fixed clock, so they compare exactly.
+
+Bench: a press, another key and the release, read and decoded, take 16 ns together (benches.blood, -O3 median). Nothing was tuned.

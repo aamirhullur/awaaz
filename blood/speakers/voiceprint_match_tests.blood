@@ -1,0 +1,111 @@
+/// ADR 0016 D10, ADR 0016 D23
+namespace awaaz.speakers
+
+fn voiceprint_at(distance: f64) -> Vec<f32> {
+    let cosine = 1.0 - distance
+    [cosine.to_f32(), (1.0 - cosine * cosine).sqrt().to_f32()]
+}
+
+fn matched(distances: Vec<f64>, speech: f64 = 60.0) -> VoiceprintMatch {
+    VoiceprintMatch.of_voice([1.0f32, 0.0], speech, distances.map { d => voiceprint_at(d) })
+}
+
+fn asks(found: VoiceprintMatch, about: u64, at: f64) -> bool {
+    if found is .Ask { index, distance } { index == about && (distance - at).abs() < 1e-6 } else { false }
+}
+
+fn matched_call(distances: Vec<f64>, taken: Vec<u64>) -> Vec<VoiceprintMatch> {
+    VoiceprintMatch.of_voices(distances.map { d => HeardVoice { voice: voiceprint_at(d), speech: 60.0 } }, [[1.0f32, 0.0]], taken)
+}
+
+test "a close voice far from the rest is named" {
+    assert matched([0.19]) == .Named { index: 0 }
+    assert matched([0.9, 0.19, 0.65]) == .Named { index: 1 }
+    assert matched([0.05, 0.31]) == .Named { index: 0 }
+}
+
+test "a close voice near another is asked" {
+    assert asks(matched([0.19, 0.42]), 0, 0.19)
+    assert asks(matched([0.1, 0.1]), 0, 0.1)
+    assert asks(matched([0.05, 0.28]), 0, 0.05)
+}
+
+test "a voice in the middle is asked" {
+    assert asks(matched([0.41]), 0, 0.41)
+    assert asks(matched([0.9, 0.64]), 1, 0.64)
+}
+
+test "only a voice near its voiceprint is named" {
+    assert matched([0.19]) == .Named { index: 0 }
+    assert matched([0.21]) != .Named { index: 0 }
+    assert matched([0.35]) != .Named { index: 0 }
+    assert matched([0.39]) != .Named { index: 0 }
+    assert asks(matched([0.21]), 0, 0.21)
+    assert asks(matched([0.35]), 0, 0.35)
+    assert asks(matched([0.39]), 0, 0.39)
+}
+
+test "a voiceprint names only the nearest voice of a call" {
+    let found = matched_call([0.15, 0.05, 0.5, 0.1], [])
+    assert found[1] == .Named { index: 0 }
+    assert asks(found[0], 0, 0.15)
+    assert asks(found[2], 0, 0.5)
+    assert asks(found[3], 0, 0.1)
+}
+
+test "of two voices as near the first to speak is named" {
+    let found = matched_call([0.1, 0.1], [])
+    assert found[0] == .Named { index: 0 }
+    assert asks(found[1], 0, 0.1)
+}
+
+test "a voiceprint whose name the call has names no voice" {
+    let found = matched_call([0.05, 0.3], [0])
+    assert asks(found[0], 0, 0.05)
+    assert asks(found[1], 0, 0.3)
+}
+
+test "each voiceprint names its own nearest voice" {
+    let ana = voiceprint_at(0.05)
+    let bo: Vec<f32> = [ana[1], ana[0]]
+    let found = VoiceprintMatch.of_voices([
+        HeardVoice { voice: bo, speech: 60.0 }, HeardVoice { voice: ana, speech: 60.0 },
+        HeardVoice { voice: voiceprint_at(0.01), speech: 10.0 },
+    ], [[1.0f32, 0.0], [0.0f32, 1.0]])
+    assert found.len() == 3
+    assert found[0] == .Named { index: 1 }
+    assert found[1] == .Named { index: 0 }
+    assert found[2] == .TooLittleSpeech
+}
+
+test "a far voice is unknown" {
+    assert matched([0.66]) == .Unknown
+    assert matched([1.5, 0.7]) == .Unknown
+    assert matched([]) == .Unknown
+}
+
+test "a voice with little speech is not judged" {
+    assert matched([0.1], 29.9) == .TooLittleSpeech
+    assert matched([0.1], 30.0) == .Named { index: 0 }
+}
+
+test "a voiceprint that cannot be compared is left out" {
+    let prints: Vec<Vec<f32>> = [[0.0f32, 0.0], [1.0f32, std.f32.NAN], [1.0f32, 0.0, 0.0], [], voiceprint_at(0.1)]
+    assert VoiceprintMatch.of_voice([1.0f32, 0.0], 60.0, prints) == .Named { index: 4 }
+    assert VoiceprintMatch.of_voice([0.0f32, 0.0], 60.0, [voiceprint_at(0.1)]) == .Unknown
+}
+
+test "distance is one minus the cosine" {
+    let same = VoiceprintMatch.distance([1.0f32, 2.0, 3.0], [1.0f32, 2.0, 3.0]) ?? 9.0
+    assert same.abs() < 1e-12
+    let scaled = VoiceprintMatch.distance([1.0f32, 2.0, 3.0], [2.0f32, 4.0, 6.0]) ?? 9.0
+    assert scaled.abs() < 1e-12
+    assert VoiceprintMatch.distance([1.0f32, 0.0], [0.0f32, 3.0]) == .Some(1.0)
+    assert VoiceprintMatch.distance([1.0f32, 0.0], [-2.0f32, 0.0]) == .Some(2.0)
+    let tilted = VoiceprintMatch.distance([1.0f32, 0.0], voiceprint_at(0.4)) ?? 9.0
+    assert (tilted - 0.4).abs() < 1e-6
+    assert VoiceprintMatch.distance([1.0f32, 0.0], [1.0f32, 0.0, 0.0]) == .None
+    assert VoiceprintMatch.distance([], []) == .None
+    assert VoiceprintMatch.distance([0.0f32, 0.0], [1.0f32, 0.0]) == .None
+    assert VoiceprintMatch.distance([std.f32.INFINITY, 0.0], [1.0f32, 0.0]) == .None
+}

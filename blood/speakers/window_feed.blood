@@ -1,0 +1,142 @@
+/// The windows a call's audio gives as it arrives, and the audio they still need. ADR 0016 D3
+namespace awaaz.speakers
+
+pub const SAMPLE_RATE: i64 = 16_000
+
+/// A part of a piece that fits in a window. `Audio` names samples of the piece it was cut from.
+@derive(Copy, Eq)
+pub enum Slice {
+    Audio { from: u64, to: u64 },
+    Gap { count: u64 },
+}
+
+/// Samples `start..end` of the call.
+@derive(Copy, Eq)
+pub struct SampleRange { pub start: i64, pub end: i64 }
+
+pub struct Ready {
+    /// The windows to run, by first sample.
+    pub run: Vec<u64> = [],
+    pub skipped: u64 = 0,
+    pub waits: bool = false,
+    pub next: i64,
+}
+
+pub struct WindowFeed {
+    pub window: i64
+    pub step: i64
+    pub tail: FeedAudio
+    pub received: i64
+    pub next: i64
+    pub gaps: Vec<SampleRange>
+    pub most_held: u64
+    pub skipped: u64
+    pub waiting: bool
+}
+
+/// Windows overlap or touch.
+pub fn WindowFeed.new(window: u64, step: u64) -> WindowFeed requires window > 0 && step > 0 && step <= window {
+    WindowFeed {
+        window: window.to_i64(), step: step.to_i64(), tail: FeedAudio { start: 0, samples: [] },
+        received: 0, next: 0, gaps: [], most_held: 0, skipped: 0, waiting: false
+    }
+}
+
+pub fn WindowFeed.sample_at(seconds: f64) -> i64 {
+    assert seconds.is_finite()
+    (seconds * SAMPLE_RATE.to_f64()).round().to_i64()
+}
+
+pub fn WindowFeed.has_ready(f: WindowFeed) -> bool { !f.waiting && f.next + f.window <= f.received }
+
+/// Cuts a piece that starts at `start` into the silence before it and its new samples. ADR 0016 D5
+pub fn WindowFeed.slices(f: WindowFeed, samples: [f32], start: i64) -> Vec<Slice> {
+    let out: Vec<Slice> = []
+    let gap = start - f.received
+    while gap > 0 {
+        out.push(Slice.Gap { count: std.num.min(gap, f.window).to_u64() })
+        gap -= f.window
+    }
+    let at = std.num.min(samples.len(), std.num.max(0, f.received - start).to_u64())
+    while at < samples.len() {
+        let end = std.num.min(at + f.window.to_u64(), samples.len())
+        out.push(Slice.Audio { from: at, to: end })
+        at = end
+    }
+    out
+}
+
+/// Takes one slice of `samples`; the windows ready run before more audio is appended. ADR 0016 D5
+pub fn WindowFeed.append(mut f: WindowFeed, slice: Slice, samples: [f32]) requires !f.has_ready() {
+    let count: u64 = 0
+    match slice {
+        .Audio { from, to } => {
+            count = to - from
+            push_all(mut f.tail.samples, samples[from..to])
+        }
+        .Gap { count: silent } => {
+            count = silent
+            f.tail.samples.reserve(silent)
+            for _ in 0..silent { f.tail.samples.push(0.0) }
+            let end = f.received + silent.to_i64()
+            let last = f.gaps.len()
+            if last > 0 && f.gaps[last - 1].end == f.received { f.gaps[last - 1].end = end }
+            else { f.gaps.push(SampleRange { start: f.received, end }) }
+        }
+    }
+    f.received += count.to_i64()
+    f.most_held = std.num.max(f.most_held, f.tail.samples.len())
+}
+
+/// The windows to run now, and those deep enough in silence to skip. ADR 0016 D7
+pub fn WindowFeed.ready(f: WindowFeed, final: bool, silent_until: i64 = 0, silence_goes_on: bool = false) -> Ready {
+    let ready = Ready { next: f.next }
+    while (if final { ready.next < f.received } else { ready.next + f.window <= f.received }) {
+        if f.skippable(ready.next, silent_until) {
+            ready.skipped += 1
+        } else if !final && silence_goes_on && f.may_turn_skippable(ready.next) {
+            // ADR 0016 D25
+            ready.waits = true
+            break
+        } else {
+            ready.run.push(ready.next.to_u64())
+        }
+        ready.next += f.step
+    }
+    ready
+}
+
+/// ADR 0016 D6
+pub fn WindowFeed.skippable(f: WindowFeed, offset: i64, silent_until: i64) -> bool {
+    let from = std.num.max(0, offset - f.window + f.step)
+    let to = offset + 2 * f.window - f.step
+    for gap in f.gaps {
+        let silent = if gap.end == f.received { std.num.max(gap.end, silent_until) } else { gap.end }
+        if gap.start <= from && to <= silent { return true }
+    }
+    false
+}
+
+/// ADR 0016 D25
+pub fn WindowFeed.may_turn_skippable(f: WindowFeed, offset: i64) -> bool {
+    let last = f.gaps.len()
+    last > 0 && f.gaps[last - 1].end == f.received && f.gaps[last - 1].start <= std.num.max(0, offset - f.window + f.step)
+}
+
+/// Lets go of the audio no window still to come reads. Windows are decided once, in order.
+pub fn WindowFeed.advance(mut f: WindowFeed, ready: Ready) requires ready.next >= f.next {
+    f.next = ready.next
+    f.skipped += ready.skipped
+    f.waiting = ready.waits
+    let held = f.tail.samples.len()
+    let drop = std.num.min(std.num.max(0, f.next - f.tail.start.to_i64()).to_u64(), held)
+    if drop > 0 {
+        f.tail.samples.copy_within(0, drop, held - drop)
+        f.tail.samples.truncate(held - drop)
+        f.tail.start += drop
+    }
+    let passed = f.next - f.window + f.step
+    let kept: Vec<SampleRange> = []
+    for gap in f.gaps { if gap.end > passed { kept.push(gap) } }
+    f.gaps = kept
+}

@@ -1,0 +1,95 @@
+/// A made-up call of six voices, the input of this package's benchmarks. STATUS.txt spells the
+/// generator out so that a Swift benchmark can make the same bits.
+namespace awaaz.speakers
+
+pub struct SyntheticCall {
+    /// Two embeddings a window, `SYNTHETIC_DIMENSION` values each.
+    pub embeddings: Vec<f32>
+    /// The first 128 values of each embedding, times 4.
+    pub rho: Vec<f64>
+    pub psi: Vec<f64>
+    pub voices: Vec<u64>
+    pub count: u64
+}
+
+pub const SYNTHETIC_DIMENSION: u64 = 256
+pub const SYNTHETIC_RHO_DIMENSION: u64 = 128
+priv const SYNTHETIC_VOICES: u64 = 6
+
+/// SplitMix64.
+pub struct SplitMix { state: u64 }
+
+impl SwiftGenerator for SplitMix {
+    @overflow(wrap)
+    fn next(mut g: SplitMix) -> u64 {
+        g.state += 0x9E37_79B9_7F4A_7C15
+        let z = g.state
+        z = (z ^ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) * 0x94D0_49BB_1331_11EB
+        z ^ (z >> 31)
+    }
+}
+
+/// From -1 up to 1, in steps of 2^-52.
+pub fn SplitMix.signed(mut g: SplitMix) -> f64 {
+    (g.next() >> 11).to_f64() * 2.220446049250313e-16 - 1.0
+}
+
+pub fn SyntheticCall.of_windows(windows: u64, seed: u64) -> SyntheticCall {
+    let g = SplitMix { state: seed }
+    let centers: Vec<f64> = []
+    for _ in 0..SYNTHETIC_VOICES * SYNTHETIC_DIMENSION { centers.push(g.signed()) }
+    let call = SyntheticCall { embeddings: [], rho: [], psi: [], voices: [], count: 2 * windows }
+    for _ in 0..windows {
+        let first = g.next() % SYNTHETIC_VOICES
+        let second = (first + 1 + g.next() % (SYNTHETIC_VOICES - 1)) % SYNTHETIC_VOICES
+        for voice in [first, second] {
+            call.voices.push(voice)
+            for k in 0..SYNTHETIC_DIMENSION {
+                let x = (centers[voice * SYNTHETIC_DIMENSION + k] + 0.65 * g.signed()).to_f32()
+                call.embeddings.push(x)
+                if k < SYNTHETIC_RHO_DIMENSION { call.rho.push(4.0 * x.to_f64()) }
+            }
+        }
+    }
+    for k in 0..SYNTHETIC_RHO_DIMENSION { call.psi.push(8.0 / (1.0 + 0.1 * k.to_f64())) }
+    call
+}
+
+/// Each row scaled to length one, as `AHCClustering` hands them to the linkage.
+pub fn SyntheticCall.unit_rows(call: SyntheticCall) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for r in 0..call.count {
+        let sum: f64 = 0.0
+        for k in 0..SYNTHETIC_DIMENSION { let x = call.embeddings[r * SYNTHETIC_DIMENSION + k].to_f64(); sum += x * x }
+        let scale = 1.0 / sum.sqrt()
+        for k in 0..SYNTHETIC_DIMENSION { out.push(call.embeddings[r * SYNTHETIC_DIMENSION + k].to_f64() * scale) }
+    }
+    out
+}
+
+/// The call as the models would hand it to the end sort: a window every 2 s, 589 frames of 10/589 s,
+/// the window's first voice in frames 0 to 329 of slot 0 and its second in 300 to 588 of slot 1.
+pub fn SyntheticCall.prepared(call: SyntheticCall) -> PreparedDiarization {
+    let windows = call.count / 2
+    let frames: u64 = 589
+    let segmentation = SegmentationOutput {
+        speaker_weights: Vec.filled(windows * frames * 3, 0.0f32), num_chunks: windows, num_frames: frames, num_speakers: 3,
+        chunk_offsets: Vec.from_fn(windows, { w => 2.0 * w.to_f64() }), frame_duration: 10.0 / frames.to_f64()
+    }
+    let timed: Vec<TimedEmbedding> = Vec.with_capacity(call.count)
+    for i in 0..call.count {
+        let slot = i % 2
+        let first: u64 = if slot == 0 { 0 } else { 300 }
+        let last: u64 = if slot == 0 { 330 } else { frames }
+        for f in first..last { segmentation.speaker_weights[(i / 2 * frames + f) * 3 + slot] = 1.0 }
+        let start = 2.0 * (i / 2).to_f64()
+        timed.push(TimedEmbedding {
+            chunk_index: i / 2, speaker_index: slot, start_frame: first, end_frame: last, frame_weights: [],
+            start_time: start + first.to_f64() * segmentation.frame_duration, end_time: start + last.to_f64() * segmentation.frame_duration,
+            embedding256: call.embeddings.view_of()[i * SYNTHETIC_DIMENSION..(i + 1) * SYNTHETIC_DIMENSION].to_vec(),
+            rho128: call.rho.view_of()[i * SYNTHETIC_RHO_DIMENSION..(i + 1) * SYNTHETIC_RHO_DIMENSION].to_vec()
+        })
+    }
+    PreparedDiarization { segmentation, timed_embeddings: timed }
+}

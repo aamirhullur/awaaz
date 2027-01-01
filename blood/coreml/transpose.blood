@@ -1,0 +1,45 @@
+namespace awaaz.coreml
+
+/// `rows` by `columns` values at `from`, `row_stride` and `column_stride` apart, into `out` as
+/// `columns` runs of `rows`. Rows of adjacent columns go eight at a time.
+pub fn transpose(from: [f32], rows: u64, columns: u64, row_stride: u64, column_stride: u64, mut out: Vec<f32>) {
+    let size = rows * columns
+    if out.len() != size { out = Vec.filled(size, 0.0f32) }
+    let whole_rows = if column_stride == 1 { rows & ~7u64 } else { 0u64 }
+    let whole_columns = columns & ~7u64
+    let r: u64 = 0
+    while r < whole_rows {
+        transpose_rows(from[r * row_stride..], r, rows, whole_columns, row_stride, mut out)
+        for i in r..r + 8 { for c in whole_columns..columns { out[c * rows + i] = from[i * row_stride + c] } }
+        r += 8
+    }
+    for i in whole_rows..rows { for c in 0..columns { out[c * rows + i] = from[i * row_stride + c * column_stride] } }
+}
+
+/// Eight rows at once, in squares of eight.
+priv fn transpose_rows(from: [f32], r: u64, rows: u64, columns: u64, stride: u64, mut out: [f32]) {
+    let c: u64 = 0
+    while c < columns {
+        let (a, b, d, e, f, g, h, i) = awaaz.parakeet.transpose8(
+            std.simd.f32x8.load_slice(from, c), std.simd.f32x8.load_slice(from, stride + c),
+            std.simd.f32x8.load_slice(from, 2 * stride + c), std.simd.f32x8.load_slice(from, 3 * stride + c),
+            std.simd.f32x8.load_slice(from, 4 * stride + c), std.simd.f32x8.load_slice(from, 5 * stride + c),
+            std.simd.f32x8.load_slice(from, 6 * stride + c), std.simd.f32x8.load_slice(from, 7 * stride + c))
+        std.simd.f32x8.store_slice(a, mut out, c * rows + r)
+        std.simd.f32x8.store_slice(b, mut out, (c + 1) * rows + r)
+        std.simd.f32x8.store_slice(d, mut out, (c + 2) * rows + r)
+        std.simd.f32x8.store_slice(e, mut out, (c + 3) * rows + r)
+        std.simd.f32x8.store_slice(f, mut out, (c + 4) * rows + r)
+        std.simd.f32x8.store_slice(g, mut out, (c + 5) * rows + r)
+        std.simd.f32x8.store_slice(h, mut out, (c + 6) * rows + r)
+        std.simd.f32x8.store_slice(i, mut out, (c + 7) * rows + r)
+        c += 8
+    }
+}
+
+pub fn bench_transpose_encoder(mut b: std.perf.Bencher) -> u64 {
+    let from = Vec.filled(1024 * 187, 0.5f32)
+    let out: Vec<f32> = []
+    while b.step() { transpose(from, 1024, 187, 187, 1, mut out) }
+    out.len()
+}

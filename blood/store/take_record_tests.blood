@@ -1,0 +1,80 @@
+namespace awaaz.store
+
+fn json_of(take: TakeRecord) -> str { take.to_json() }
+
+fn back(text: str) -> TakeRecord fails { std.json.Bad } { TakeRecord.from_json(std.json.Cursor.new(text))? }
+
+test "a record round trips through JSON" {
+    for mode in [awaaz.core.TakeMode.Dictate, awaaz.core.TakeMode.Raw, awaaz.core.TakeMode.Rewrite { selection: "make this shorter" }] {
+        let take = a_take(std.Uuid.parse("6F1E1E2A-6C1B-4C43-9F0B-3E4B8C2D7A10")?, START + 500)
+        take.duration_ms = 4200
+        take.raw_text = "um hello there"
+        take.final_text = "Hello there."
+        take.mode = mode.clone()
+        take.audio_path = .Some("takes/x.m4a.enc")
+        take.receipt = .Some(awaaz.core.Receipt { app_name: .Some("Notes"), bundle_id: .Some("com.apple.Notes"), text: "Hello there.", inserted_at_ms: START + 4250, anchor_caret: .Some(12) })
+        take.levels = [42, 0, 255, 128]
+        assert back(json_of(take))? == take
+    }
+}
+
+test "the mode is a kind and a selection" {
+    let take = a_take(std.Uuid.nil(), START)
+    take.app_name = .None
+    take.mode = .Rewrite { selection: "the old words" }
+    let text = json_of(take)
+    let c = std.json.Cursor.new(text)
+    assert c.field("mode")?.field("kind")?.as_str()? == "rewrite"
+    assert c.field("mode")?.field("selection")?.as_str()? == "the old words"
+    assert c.opt_field("receipt")? is .None
+    assert c.opt_field("appName")? is .None
+    assert c.opt_field("levels")? is .None
+}
+
+test "levels are base64" {
+    let take = a_take(std.Uuid.nil(), START)
+    take.levels = [0, 127, 255]
+    assert std.json.Cursor.new(json_of(take)).field("levels")?.as_str()? == "AH//"
+}
+
+test "the live text is encoded only when the pass ran" {
+    let live = a_take(std.Uuid.nil(), START)
+    let passed = live.clone()
+    passed.live_text = .Some("Um, so.")
+    assert std.json.Cursor.new(json_of(passed)).field("liveText")?.as_str()? == "Um, so."
+    assert std.json.Cursor.new(json_of(live)).opt_field("liveText")? is .None
+    assert back(json_of(passed))? == passed
+}
+
+test "the microphone is encoded only when kept" {
+    let old = a_take(std.Uuid.nil(), START)
+    let heard = old.clone()
+    heard.microphone = .Some("AirPods Pro")
+    heard.microphone_transport = .Some("bluetooth")
+    heard.bridged_ms = .Some(700)
+    let text = json_of(heard)
+    let c = std.json.Cursor.new(text)
+    assert c.field("microphone")?.as_str()? == "AirPods Pro"
+    assert c.field("microphoneTransport")?.as_str()? == "bluetooth"
+    assert c.field("bridgedMs")?.as_i64()? == 700
+    let bare = json_of(old)
+    let without = std.json.Cursor.new(bare)
+    assert without.opt_field("microphone")? is .None
+    assert without.opt_field("bridgedMs")? is .None
+    assert back(text)? == heard
+}
+
+test "a record without levels decodes" {
+    let take = back(r#"{"id": "6F1E1E2A-6C1B-4C43-9F0B-3E4B8C2D7A10", "startedAt": 780000000, "durationMs": 10, "rawText": "a", "finalText": "A.", "mode": {"kind": "dictate"}}"#)?
+    assert take.started_at_ms == START
+    assert take.levels.len() == 0
+    assert take.live_text is .None
+    assert take.microphone is .None
+    assert take.bridged_ms is .None
+}
+
+test "plain modes carry no selection" {
+    let take = a_take(std.Uuid.nil(), START)
+    take.mode = .Raw
+    assert json_of(take).contains("\"mode\":{\"kind\":\"raw\"}")
+}

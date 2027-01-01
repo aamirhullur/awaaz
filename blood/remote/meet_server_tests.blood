@@ -1,0 +1,171 @@
+namespace awaaz.remote
+
+const ADA: str = "Ada Ode"
+const RIN: str = "Rin Kato"
+
+fn call_of_two() -> MeetSignal { .Roster { names: [ADA, RIN], code: .Some("abc-defg-hij") } }
+fn muted(i: u64) -> MeetSignal { .Muted(i % 2 == 0) }
+
+fn say(mut c: RemoteClient, signal: MeetSignal) needs { Ground } { c.send(.Meet(signal.clone()), NO_FILE) }
+
+fn is_answered(mut c: RemoteClient) -> bool needs { Ground } { asked(mut c, .Status) is .Some(_) }
+
+test "turning names from Meet off closes every Meet connection" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let meet = rig.connect()
+            let other = rig.connect()
+            say(mut meet, call_of_two())
+            assert fake.next_signal() == Option.Some(call_of_two())
+            fake.allow([.HearFiles, .ReadTakes, .ChangeDictionary, .ControlRecording])
+            rig.server.revoke([.MeetNames])
+            assert !is_answered(mut meet)
+            assert fake.next_signal() == Option.Some(MeetSignal.Left)
+            assert is_answered(mut other)
+            assert kinds(fake) == [AskKind.MeetCall]
+            meet.close()
+            other.close()
+        })?
+    }
+}
+
+test "the switch is asked once per Meet connection" {
+    provide { Machine } {
+        let fake = Fake.new([.MeetNames], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let marks: Vec<MeetSignal> = [call_of_two(), .Muted(true), .Speaking { name: ADA, start_ms: 10_000 }, .Stopped { name: ADA, end_ms: 20_000 }]
+            let allowed = rig.connect()
+            for mark in marks { say(mut allowed, mark) }
+            for mark in marks { assert fake.next_signal() == Option.Some(mark.clone()) }
+            fake.allow([])
+            let refused = rig.connect()
+            for mark in marks { assert asked(mut refused, .Meet(mark.clone())) == Option.Some(Event.Failed(.Off)) }
+            assert kinds(fake) == [AskKind.MeetCall, .MeetCall]
+            allowed.close()
+            refused.close()
+        })?
+    }
+}
+
+test "a check that comes back allowed as the switch turns on keeps its call" {
+    provide { Machine } {
+        let fake = Fake.new([.MeetNames], Shut { ask: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            say(mut c, call_of_two())
+            assert is_answered(mut c)
+            rig.server.grant([.MeetNames])
+            assert is_answered(mut c)
+            fake.ask_gate.open()
+            assert fake.next_signal() == Option.Some(call_of_two())
+            say(mut c, .Muted(true))
+            assert fake.next_signal() == Option.Some(MeetSignal.Muted(true))
+            assert is_answered(mut c)
+            c.close()
+        })?
+    }
+}
+
+test "a check that comes back refused after the switch turned on is closed" {
+    provide { Machine } {
+        let fake = Fake.new([], Shut { ask: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            say(mut c, call_of_two())
+            assert is_answered(mut c)
+            rig.server.grant([.MeetNames])
+            assert is_answered(mut c)
+            fake.ask_gate.open()
+            while next_event(mut c) is .Some(_) {}
+            assert c.is_over()
+            c.close()
+        })?
+    }
+}
+
+// ADR 0013 D400
+test "a signal handed over after a quick off and on never reaches the app" {
+    provide { Machine } {
+        let fake = Fake.new(awaaz.core.ALL_ACCESS, Shut { meet: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            say(mut c, call_of_two())
+            say(mut c, .Speaking { name: ADA, start_ms: 10_000 })
+            assert is_answered(mut c)
+            assert first(fake.entered) == Option.Some(call_of_two())
+            rig.server.revoke([.MeetNames])
+            assert !is_answered(mut c)
+            rig.server.grant([.MeetNames])
+            fake.meet_gate.open()
+            assert fake.next_signal() == Option.Some(call_of_two())
+            assert fake.next_signal() == Option.Some(MeetSignal.Left)
+            c.close()
+        })?
+    }
+}
+
+// ADR 0013 D400
+test "a check that answers allowed after the switch went off keeps the call refused" {
+    let permit = Permit {}
+    permit.revoke()
+    let _ = permit.settle(true)
+    assert !permit.allowed() && !permit.ever_allowed
+    assert permit.grant()
+}
+
+// ADR 0013 D400
+test "a burst that drains leaves the connection open for the next signal" {
+    provide { Machine } {
+        let fake = Fake.new(awaaz.core.ALL_ACCESS, Shut { meet: true, ask: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits { meet_backlog: 4 }, { rig =>
+            let c = rig.connect()
+            say(mut c, muted(0))
+            assert is_answered(mut c)
+            fake.ask_gate.open()
+            assert first(fake.entered) == Option.Some(muted(0))
+            for i in 1..5u64 { say(mut c, muted(i)) }
+            assert is_answered(mut c)
+            fake.meet_gate.open()
+            for i in 0..5u64 { assert fake.next_signal() == Option.Some(muted(i)) }
+            say(mut c, .Speaking { name: RIN, start_ms: 10_000 })
+            assert fake.next_signal() == Option.Some(MeetSignal.Speaking { name: RIN, start_ms: 10_000 })
+            assert is_answered(mut c)
+            c.close()
+        })?
+    }
+}
+
+// ADR 0013 D400
+test "Meet signals waiting across connections share one budget" {
+    provide { Machine } {
+        let fake = Fake.new(awaaz.core.ALL_ACCESS, Shut { meet: true, ask: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits { meet_backlog: 4, meet_budget: 6 }, { rig =>
+            let one = rig.connect()
+            say(mut one, muted(0))
+            assert is_answered(mut one)
+            fake.ask_gate.open()
+            assert first(fake.entered) == Option.Some(muted(0))
+            for i in 1..5u64 { say(mut one, muted(i)) }
+            assert is_answered(mut one)
+            let two = rig.connect()
+            say(mut two, muted(0))
+            assert first(fake.entered) == Option.Some(muted(0))
+            for i in 1..3u64 { say(mut two, muted(i)) }
+            assert is_answered(mut two)
+            say(mut two, .Muted(true))
+            assert !is_answered(mut two)
+            assert is_answered(mut one)
+            fake.meet_gate.open()
+            one.close()
+            two.close()
+        })?
+    }
+}

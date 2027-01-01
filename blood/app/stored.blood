@@ -1,0 +1,211 @@
+namespace awaaz.app
+
+// ADR 0010 D68
+/// The names the settings are stored under, as the Swift app has them. `awaaz.core.Settings.DEFAULTS_KEY` holds the rest in one dictionary.
+pub struct SettingsKey {}
+
+pub const SettingsKey.PREVIEW_OFFSETS: str = "previewOffsets"
+// ADR 0007 D21
+pub const SettingsKey.LEGACY_RECORDINGS_SWEPT: str = "legacyRecordingsSwept"
+pub const SettingsKey.PAGE: str = "windowPage"
+pub const SettingsKey.SETTINGS_TAB: str = "settingsTab"
+pub const SettingsKey.DICTIONARY_SORT: str = "dictionarySort"
+pub const SettingsKey.ONBOARDING_COMPLETED: str = "onboardingCompleted"
+pub const SettingsKey.FIX_COMPLETED: str = "fixCompleted"
+// ADR 0010 D69
+pub const SettingsKey.SHOWS_IN_MENU_BAR: str = "showsInMenuBar"
+pub const SettingsKey.SHOWS_IN_DOCK: str = "showsInDock"
+// ADR 0010 D8
+pub const SettingsKey.PILL_IN_SCREENSHOTS: str = "pillInScreenshots"
+// ADR 0005 D1
+pub const SettingsKey.PASTES: str = "lab.pastes"
+/// Whether the notice of a learned word was ever shown.
+pub const SettingsKey.FIRST_NOTICE_SHOWN: str = "learn.firstNoticeShown"
+/// The time of the last crash the person was told of, in seconds since 1970. `awaaz.relaunch` keeps the crashes themselves.
+pub const SettingsKey.CRASHES_TOLD: str = "crashesTold"
+/// Where to fetch the English model instead of its release.
+pub const SettingsKey.MODEL_SOURCE: str = "modelSourceURL"
+
+// ADR 0010 D7
+/// Settings of builds before this one, removed at launch.
+pub const RETIRED_KEYS: [str; 5] = ["lab.earlyWords", "lab.rollingPass", "lab.tapToggles", "lab.unifiedLatency", "lab.unifiedLatencyMoved"]
+
+/// One stored setting, to say which one changed.
+@derive(Copy, Eq, Hash, Show)
+pub enum Setting {
+    /// Everything in `awaaz.core.Settings`.
+    Main
+    Page
+    SettingsTab
+    DictionarySort
+    PreviewOffsets
+    OnboardingCompleted
+    FixCompleted
+    LegacyRecordingsSwept
+    ShowsInMenuBar
+    ShowsInDock
+    PillInScreenshots
+    Pastes
+    FirstNoticeShown
+    CrashesTold
+}
+
+/// Every setting the app keeps between launches, read from `awaaz.core.Defaults` at launch and written one by one.
+pub struct Stored {
+    pub main: awaaz.core.Settings = awaaz.core.Settings {}
+    pub page: Page = Page.FRESH
+    pub settings_tab: awaaz.models.SettingsTab = .General
+    pub dictionary_sort: awaaz.models.DictionarySort = .Name
+    /// Where the pill was dragged to on each screen.
+    pub preview_placement: awaaz.models.PreviewPlacement = awaaz.models.PreviewPlacement {}
+    pub onboarding_completed: bool = false
+    pub fix_completed: bool = false
+    pub legacy_recordings_swept: bool = false
+    pub shows_in_menu_bar: bool = true
+    pub shows_in_dock: bool = true
+    pub pill_in_screenshots: bool = false
+    /// Whether takes are pasted; only a build that is not prod can turn it off.
+    pub pastes: bool = true
+    pub first_notice_shown: bool = false
+    pub crashes_told_s: f64 = 0.0
+    pub model_source: Option<str> = .None
+}
+
+/// Reads them all and writes nothing. `flavor` says what the main ones are when nothing is stored.
+pub fn Stored.read(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std.Log } {
+    Stored {
+        main: awaaz.core.Settings.load(flavor.default_settings())
+        page: Page.stored()
+        settings_tab: tab_from_raw(text(SettingsKey.SETTINGS_TAB) ?? "") ?? .General
+        dictionary_sort: stored_sort()
+        preview_placement: stored_placement()
+        onboarding_completed: flag(SettingsKey.ONBOARDING_COMPLETED)
+        fix_completed: flag(SettingsKey.FIX_COMPLETED)
+        legacy_recordings_swept: flag(SettingsKey.LEGACY_RECORDINGS_SWEPT)
+        shows_in_menu_bar: strict_bool(SettingsKey.SHOWS_IN_MENU_BAR) ?? true
+        shows_in_dock: strict_bool(SettingsKey.SHOWS_IN_DOCK) ?? true
+        pill_in_screenshots: flag(SettingsKey.PILL_IN_SCREENSHOTS)
+        pastes: !flavor.has_lab() || (strict_bool(SettingsKey.PASTES) ?? true)
+        first_notice_shown: flag(SettingsKey.FIRST_NOTICE_SHOWN)
+        crashes_told_s: stored_value(SettingsKey.CRASHES_TOLD).as_f64() ?? 0.0
+        model_source: text(SettingsKey.MODEL_SOURCE)
+    }
+}
+
+// ADR 0010 D94
+/// Reads them at launch, and puts the menu bar icon back when the Dock icon is off as well.
+pub fn Stored.load(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std.Log } {
+    let s = Stored.read(flavor)
+    let shows = awaaz.appkit.PresencePolicy.launch_shows_in_menu_bar(awaaz.appkit.Places { shows_in_dock: s.shows_in_dock, shows_in_menu_bar: s.shows_in_menu_bar })
+    if shows != s.shows_in_menu_bar {
+        s.shows_in_menu_bar = shows
+        std.Log.info("presence: menu bar icon back on, the Dock icon was off too")
+        s.save(.ShowsInMenuBar)
+    }
+    s
+}
+
+/// Forgets what earlier builds stored and this one does not read.
+pub fn remove_retired() needs { awaaz.core.Defaults } { for key in RETIRED_KEYS { awaaz.core.Defaults.remove(key) } }
+
+/// Writes one of them.
+pub fn Stored.save(s: Stored, which: Setting) needs { awaaz.core.Defaults } {
+    match which {
+        .Main => s.main.save()
+        .Page => put_text(SettingsKey.PAGE, s.page.raw_value())
+        .SettingsTab => put_text(SettingsKey.SETTINGS_TAB, tab_raw_value(s.settings_tab))
+        .DictionarySort => put_text(SettingsKey.DICTIONARY_SORT, sort_raw_value(s.dictionary_sort))
+        .PreviewOffsets => if s.preview_placement.offsets.is_empty() {
+            awaaz.core.Defaults.remove(SettingsKey.PREVIEW_OFFSETS)
+        } else {
+            awaaz.core.Defaults.set_json(SettingsKey.PREVIEW_OFFSETS, placement_json(s.preview_placement))
+        }
+        .OnboardingCompleted => put_bool(SettingsKey.ONBOARDING_COMPLETED, s.onboarding_completed)
+        .FixCompleted => put_bool(SettingsKey.FIX_COMPLETED, s.fix_completed)
+        .LegacyRecordingsSwept => put_bool(SettingsKey.LEGACY_RECORDINGS_SWEPT, s.legacy_recordings_swept)
+        .ShowsInMenuBar => put_bool(SettingsKey.SHOWS_IN_MENU_BAR, s.shows_in_menu_bar)
+        .ShowsInDock => put_bool(SettingsKey.SHOWS_IN_DOCK, s.shows_in_dock)
+        .PillInScreenshots => put_bool(SettingsKey.PILL_IN_SCREENSHOTS, s.pill_in_screenshots)
+        .Pastes => put_bool(SettingsKey.PASTES, s.pastes)
+        .FirstNoticeShown => put_bool(SettingsKey.FIRST_NOTICE_SHOWN, s.first_notice_shown)
+        .CrashesTold => awaaz.core.Defaults.set_json(SettingsKey.CRASHES_TOLD, std.json.encode(s.crashes_told_s))
+    }
+}
+
+// ADR 0010 D76
+pub fn Page.stored() -> Page needs { awaaz.core.Defaults } { Page.from_raw(text(SettingsKey.PAGE) ?? "") ?? Page.FRESH }
+
+pub fn stored_sort() -> awaaz.models.DictionarySort needs { awaaz.core.Defaults } {
+    match text(SettingsKey.DICTIONARY_SORT) ?? "" {
+        "newest" => .Newest
+        "mostUsed" => .MostUsed
+        _ => .Name
+    }
+}
+
+fn sort_raw_value(s: awaaz.models.DictionarySort) -> str { match s { .Name => "name", .Newest => "newest", .MostUsed => "mostUsed" } }
+
+fn tab_raw_value(t: awaaz.models.SettingsTab) -> str {
+    match t {
+        .General => "general"
+        .Keys => "keys"
+        .Microphone => "microphone"
+        .Models => "models"
+        .Dictionary => "dictionary"
+        .Meetings => "meetings"
+        .History => "history"
+    }
+}
+
+fn tab_from_raw(raw: str) -> Option<awaaz.models.SettingsTab> {
+    for tab in awaaz.models.SettingsTab.ALL { if tab_raw_value(tab) == raw { return .Some(tab) } }
+    .None
+}
+
+/// None of them counts unless every screen holds a list of numbers; a list that is not a pair leaves its screen alone.
+fn stored_placement() -> awaaz.models.PreviewPlacement needs { awaaz.core.Defaults } {
+    let out = awaaz.models.PreviewPlacement {}
+    let screens = std.json.decode<Map<str, Vec<f64>>>(awaaz.core.Defaults.json(SettingsKey.PREVIEW_OFFSETS) ?? "") ?? return out
+    for screen in screens.keys_view() {
+        let pair = screens.get(screen) ?? []
+        if pair.len() == 2 { out.offsets.insert(screen.clone(), awaaz.core.Point { x: pair[0], y: pair[1] }) }
+    }
+    out
+}
+
+fn placement_json(p: awaaz.models.PreviewPlacement) -> str {
+    let screens: Map<str, Vec<f64>> = Map.new()
+    p.offsets.for_each({ screen, at => screens.insert(screen.clone(), [at.x, at.y]) })
+    std.json.encode(screens)
+}
+
+fn stored_value(key: str) -> std.json.Value needs { awaaz.core.Defaults } {
+    match awaaz.core.Defaults.json(key) { .Some(json) => std.json.Value.parse(json) ?? std.json.Value.Null, .None => .Null }
+}
+
+fn text(key: str) -> Option<str> needs { awaaz.core.Defaults } { stored_value(key).as_str() }
+
+/// `object(forKey:) as? Bool`: a boolean, or the numbers 0 and 1.
+fn strict_bool(key: str) -> Option<bool> needs { awaaz.core.Defaults } {
+    let v = stored_value(key)
+    if v.as_bool() is .Some(b) { return .Some(b) }
+    match v.as_f64() {
+        .Some(n) if n == 0.0 => .Some(false)
+        .Some(n) if n == 1.0 => .Some(true)
+        _ => .None
+    }
+}
+
+/// `bool(forKey:)`: any number but 0 is on, and so is the text a launch argument such as `-pillInScreenshots YES` gives.
+fn flag(key: str) -> bool needs { awaaz.core.Defaults } {
+    let v = stored_value(key)
+    if v.as_bool() is .Some(b) { return b }
+    if v.as_f64() is .Some(n) { return n != 0.0 }
+    match v.as_str() {
+        .Some(said) => said.starts_with("Y") || said.starts_with("y") || said.starts_with("T") || said.starts_with("t") || (std.num.parse_i64(said) ?? 0) != 0
+        .None => false
+    }
+}
+
+fn put_bool(key: str, value: bool) needs { awaaz.core.Defaults } { awaaz.core.Defaults.set_json(key, if value { "true" } else { "false" }) }
+fn put_text(key: str, value: str) needs { awaaz.core.Defaults } { awaaz.core.Defaults.set_json(key, std.json.encode(value)) }

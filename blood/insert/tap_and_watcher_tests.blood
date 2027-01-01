@@ -1,0 +1,124 @@
+/// The tap's reading of a key and the watcher's judgement of an edit, together.
+// ADR 0013 D398
+namespace awaaz.insert
+
+priv const TIMEBASE: awaaz.hotkey.Timebase = awaaz.hotkey.Timebase { numer: 125, denom: 3 }
+priv const PASTED_WORDS: str = "Hello :smile: to Etme"
+
+/// How an event's time is written, `ticks` as Apple silicon counts them.
+priv fn stamped(uptime: f64, ticks: bool) -> u64 {
+    let ns = (uptime * 1000000000.0).to_u64()
+    if ticks { ns / 125 * 3 } else { ns }
+}
+
+/// The person's keys as the tap's thread counts them.
+pub struct TapHarness { h: WatcherHarness = WatcherHarness {}, keys: awaaz.core.PersonKeys, reader: awaaz.hotkey.KeyEdgeReader }
+
+pub fn TapHarness.new() -> TapHarness {
+    TapHarness { keys: awaaz.core.PersonKeys.new(), reader: awaaz.hotkey.KeyEdgeReader.new(awaaz.core.Hotkey.fn_globe()) }
+}
+
+/// The tap gets a key event now, and the clock shows what it counted.
+pub fn TapHarness.hears(mut t: TapHarness, event: awaaz.hotkey.TapEvent) needs { InputClock, DeskControl } {
+    let now_ns = (InputClock.now() * 1000000000.0).to_u64()
+    let _ = t.reader.handle(t.keys, event, now_ns, 0, TIMEBASE)
+    let downs = t.keys.downs()
+    let last = t.keys.last_down()
+    change({ mut d =>
+        d.key_downs = downs
+        d.last_down = last
+    })
+}
+
+pub fn TapHarness.persons_key(mut t: TapHarness, timestamp: u64, repeating: bool) needs { InputClock, DeskControl } {
+    t.hears(awaaz.hotkey.TapEvent { event_type: awaaz.hotkey.EVENT_KEY_DOWN, key_code: 51, is_autorepeat: repeating, timestamp })
+}
+
+pub fn TapHarness.pastes(mut t: TapHarness) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    t.h.tell(.OwnWrite { pid: .Some(42), at: InputClock.now() })
+    put_in(at(4, 4), PASTED_WORDS)
+    t.h.tell(.Watch { receipt: slack_receipt(PASTED_WORDS, 4), take: new_take(), at: InputClock.now() })
+    assert DeskControl.read().keys_watched
+}
+
+pub fn TapHarness.reads_back(mut t: TapHarness) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    pass(READ_BACK_WAIT)
+    t.h.polls(3)
+}
+
+/// Empties the field and gives the one result.
+pub fn TapHarness.sends(mut t: TapHarness) -> FieldWatchResult needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } fails { std.NotFound } {
+    put_in(at(0, field_len()), "")
+    t.h.polls(1)
+    assert !DeskControl.read().keys_watched
+    t.h.results.remove(0)?
+}
+
+test "awaaz's Command V reaching the tap after the watch began is never the person's" {
+    for ticks in [false, true] {
+        provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+            let t = TapHarness.new()
+            t.pastes()
+            let timestamp = stamped(InputClock.now(), ticks)
+            for event_type in [awaaz.hotkey.EVENT_KEY_DOWN, 11u32] {
+                t.hears(awaaz.hotkey.TapEvent { event_type, key_code: 9, flags: MASK_COMMAND, user_data: awaaz.core.PersonKeys.AWAAZ_TAG, timestamp })
+            }
+            t.reads_back()
+            put_in(where_is(":smile:"), "\u{FFFC}")
+            t.h.polls(3)
+            let result = t.sends()?
+            assert result.final_text == "Hello \u{FFFC} to Etme"
+            assert !result.is_all_user
+        }
+    }
+}
+
+test "a held key's repeat reaching the tap before the edit makes it the person's" {
+    for ticks in [false, true] {
+        provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+            let t = TapHarness.new()
+            t.pastes()
+            t.reads_back()
+            t.persons_key(stamped(InputClock.now(), ticks), true)
+            let end = field_len()
+            put_in(at(end - 1, end), "")
+            t.h.polls(3)
+            let result = t.sends()?
+            assert result.final_text == "Hello :smile: to Etm"
+            assert result.is_all_user
+        }
+    }
+}
+
+test "a key pressed before the paste whose callback runs late is not the person's" {
+    for ticks in [false, true] {
+        provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+            let t = TapHarness.new()
+            let went_down = stamped(InputClock.now() - 0.2, ticks)
+            t.pastes()
+            t.reads_back()
+            t.persons_key(went_down, false)
+            put_in(where_is(":smile:"), "\u{FFFC}")
+            t.h.polls(3)
+            let result = t.sends()?
+            assert result.final_text == "Hello \u{FFFC} to Etme"
+            assert !result.is_all_user
+        }
+    }
+}
+
+test "a key stamped on neither clock is no input" {
+    for timestamp in [0u64, 4_600_000_000_000] {
+        provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+            let t = TapHarness.new()
+            t.pastes()
+            t.reads_back()
+            t.persons_key(timestamp, false)
+            put_in(where_is(":smile:"), "\u{FFFC}")
+            t.h.polls(3)
+            let result = t.sends()?
+            assert result.final_text == "Hello \u{FFFC} to Etme"
+            assert !result.is_all_user
+        }
+    }
+}

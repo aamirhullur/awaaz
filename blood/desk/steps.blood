@@ -1,0 +1,623 @@
+/// A script that plays the person, for a run nobody watches: one step on each line, one line of JSON for each when it is over. A `#` begins a comment.
+///
+///     press | release | escape          the push-to-talk key, past its decoder
+///     say <file.wav>                    what the microphone hears in the next takes
+///     open [page] | page <page> | close the main window
+///     welcome                           opens the welcome window as on a first launch
+///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows, waiting 3 s for it; #2 is the second of that name
+///     right-click <name> [#2]
+///     cmd-click <name> [#2] | shift-click <name> [#2] | double-click <name> [#2]
+///     press-at <x> <y> [clicks] | point <x> <y> | drag <x> <y> <x> <y>   in points from the window's corner
+///     resize <width> <height>           the front window, in points
+///     takes <n>                         puts n takes of the last days into the store, one of them very long
+///     meetings <n> <lines>              puts n meetings that are over into the store, the newest of so many paragraphs; words <n>   n words
+///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
+///     press-keys <keys>                 a letter with modifiers, as for key, on the Mac's own keyboard: whatever listens for it anywhere hears it
+///     modifier down|up left|right cmd|opt|ctrl|shift   one modifier key of the Mac's own keyboard
+///     front                             brings the app forward, so that the Mac's keyboard types into it
+///     clipboard <text>                  puts the text on the clipboard of the run
+///     type <text>                       into the field that has the caret
+///     scroll <points>                   under the middle of the page, down when positive
+///     see <text> | unseen <text>        whether the front window shows it, waiting 3 s for it
+///     menu <title>                      a line of the menu bar item's menu, chosen through AppKit
+///     choose <title>                    a line of the menu a page just opened
+///     pause | resume
+///     screenshot <file.png> [pill|welcome|meeting|card]
+///     wait <ms>
+///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
+///     meeting hear call|you <file.wav>  what one track of the next meetings hears
+///     meeting start|stop|pause|resume|mark|panel   panel opens or closes the one under the menu bar item
+///     call <bundle id>|over              an app takes the microphone, or the last one lets it go, in a run without the Mac's own tracks
+///     card <name>                       a click on the card under the menu bar item, waiting 3 s for it
+///     wait-for card|no-card             whether one is up
+///     rest-for <as wait-for>            the same, with the loop at rest meanwhile as when no script plays: what comes has to wake it
+///     wait-for file <path>              something beside the run has made this file
+///     wait-for clipboard <words>        the clipboard of the run holds this
+///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
+///     quit
+namespace awaaz.desk
+
+@derive(Eq, Show)
+pub enum Awaited {
+    Idle
+    Listening
+    Writing
+    Error
+    /// The engine hears.
+    Model
+    /// The main window has drawn.
+    Window
+    /// Takes stored since the start.
+    Stored(u64)
+    /// Lines of the meeting stored.
+    Lines(u64)
+    Recording
+    Card(bool)
+    /// No meeting is under way, and one ended since the start.
+    Sorted
+    File(str)
+    Clipboard(str)
+    /// The words so far hold this.
+    Text(str)
+}
+
+@derive(Eq, Show)
+pub enum StepAct {
+    Press
+    Release
+    Escape
+    Say(str)
+    Open(Option<awaaz.app.Page>)
+    Page(awaaz.app.Page)
+    Close
+    Welcome
+    Click { name: str, nth: u64, how: ClickHow }
+    Drag { from: Aim, to: Aim }
+    Pointer { at: Aim, clicks: u64, hold: Hold }
+    Resize { w: f32, h: f32 }
+    Takes(u64)
+    Meetings { count: u64, lines: u64 }
+    Words(u64)
+    Key { code: u32, mods: u32 }
+    PressKeys(awaaz.hotkey.Shortcut)
+    Modifier { key: ModifierPress, is_down: bool }
+    Front
+    Clipboard(str)
+    Type(str)
+    Scroll(f32)
+    See { text: str, is_there: bool }
+    Menu(str)
+    Choose(str)
+    Pause
+    Resume
+    Screenshot { path: str, window: WinId }
+    MeetingHear { track: awaaz.meetings.Track, path: str }
+    Meeting(MeetingAct)
+    /// The app on the microphone.
+    Call(Option<str>)
+    Card(str)
+    Wait(i64)
+    /// `rests` when only an event may wake the loop.
+    WaitFor { what: Awaited, within_ms: i64, rests: bool }
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+pub enum ClickHow { Left, Right, Command, Shift, Double }
+
+@derive(Copy, Eq, Show)
+pub enum Hold { None, Down, Up }
+
+@derive(Copy, Eq, Show)
+pub enum MeetingAct { Start, Stop, Pause, Resume, Mark, Panel }
+
+pub struct Step { pub line: str, pub act: StepAct }
+
+@derive(Eq, Show)
+pub struct BadStep { pub line: str }
+
+const WITHIN_MS: i64 = 10_000
+
+pub fn read_steps(text: str) -> Vec<Step> fails { BadStep } {
+    let steps: Vec<Step> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let .Some(act) = act_of(line) else { fail BadStep { line: line.clone() } }
+        // A hand takes several frames to drag.
+        if act is .Drag { from, to } {
+            steps.push(Step { line: line.clone(), act: .Pointer { at: from, clicks: 0, hold: .Down } })
+            for i in 1..5 { steps.push(Step { line: line.clone(), act: .Pointer { at: Aim { x: from.x + (to.x - from.x) * i.to_f32() / 4.0, y: from.y + (to.y - from.y) * i.to_f32() / 4.0 }, clicks: 0, hold: .None } }) }
+            steps.push(Step { line: line.clone(), act: .Pointer { at: to, clicks: 0, hold: .Up } })
+            continue
+        }
+        steps.push(Step { line: line.clone(), act })
+    }
+    steps
+}
+
+/// The first word of a line and what follows it.
+fn cut(line: str) -> (str, str) {
+    match try line.split_once(" ") { .Ok(found) => (found.before.clone(), found.after.trim().clone()), .Err(_) => (line.clone(), "") }
+}
+
+fn act_of(line: str) -> Option<StepAct> {
+    let (word, rest) = cut(line)
+    match word {
+        "press" => .Some(.Press)
+        "release" => .Some(.Release)
+        "escape" => .Some(.Escape)
+        "say" => if rest.is_empty() { .None } else { .Some(.Say(rest)) }
+        "open" => if rest.is_empty() { .Some(.Open(.None)) } else { .Some(.Open(.Some(awaaz.app.Page.from_raw(rest)?))) }
+        "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
+        "close" => .Some(.Close)
+        "welcome" => .Some(.Welcome)
+        "type" => .Some(.Type(rest))
+        "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
+        "modifier" => modifier_step(rest)
+        "front" => .Some(.Front)
+        "press-keys" => .Some(.PressKeys(combination(rest)?))
+        "press-at" | "point" | "drag" => {
+            let at: Vec<f32> = []
+            for part in rest.split(" ") { at.push((try std.num.parse_i64(part)).ok()?.to_f32()) }
+            if at.len() < 2 { return .None }
+            let from = Aim { x: at[0], y: at[1] }
+            match word {
+                "drag" => if at.len() == 4 { .Some(.Drag { from, to: Aim { x: at[2], y: at[3] } }) } else { .None }
+                "point" => .Some(.Pointer { at: from, clicks: 0, hold: .None })
+                _ => .Some(.Pointer { at: from, hold: .None, clicks: if at.len() > 2 { at[2].to_u64() } else { 1 } })
+            }
+        }
+        "resize" => {
+            let (w, h) = cut(rest)
+            .Some(.Resize { w: (try std.num.parse_i64(w)).ok()?.to_f32(), h: (try std.num.parse_i64(h)).ok()?.to_f32() })
+        }
+        "takes" => .Some(.Takes((try std.num.parse_u64(rest)).ok()?))
+        "words" => .Some(.Words((try std.num.parse_u64(rest)).ok()?))
+        "meetings" => {
+            let (count, lines) = cut(rest)
+            .Some(.Meetings { count: (try std.num.parse_u64(count)).ok()?, lines: (try std.num.parse_u64(lines)).ok()? })
+        }
+        "click" | "right-click" | "cmd-click" | "shift-click" | "double-click" => {
+            let name = rest.clone()
+            let nth: u64 = 1
+            if (try rest.split_once(" #")) is .Ok(found) {
+                name = found.before.clone()
+                nth = (try std.num.parse_u64(found.after)).ok()?
+            }
+            if name.is_empty() || nth == 0 { return .None }
+            .Some(.Click { name, nth, how: match word { "right-click" => .Right, "cmd-click" => .Command, "shift-click" => .Shift, "double-click" => .Double, _ => .Left } })
+        }
+        "key" => {
+            let (code, mods) = key_of(rest)?
+            .Some(.Key { code, mods })
+        }
+        "scroll" => .Some(.Scroll((try std.num.parse_i64(rest)).ok()?.to_f32()))
+        "see" | "unseen" => if rest.is_empty() { .None } else { .Some(.See { text: rest, is_there: word == "see" }) }
+        "menu" => if rest.is_empty() { .None } else { .Some(.Menu(rest)) }
+        "choose" => if rest.is_empty() { .None } else { .Some(.Choose(rest)) }
+        "pause" => .Some(.Pause)
+        "resume" => .Some(.Resume)
+        "screenshot" => {
+            let (path, window) = cut(rest)
+            if path.is_empty() { return .None }
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "welcome" => .Onboarding, "meeting" => .Meeting, "card" => .Card, _ => return .None } })
+        }
+        "call" => if rest.is_empty() { .None } else { .Some(.Call(if rest == "over" { .None } else { .Some(rest) })) }
+        "card" => if rest.is_empty() { .None } else { .Some(.Card(rest)) }
+        "meeting" => {
+            let (what, after) = cut(rest)
+            match what {
+                "start" => .Some(.Meeting(.Start))
+                "stop" => .Some(.Meeting(.Stop))
+                "pause" => .Some(.Meeting(.Pause))
+                "resume" => .Some(.Meeting(.Resume))
+                "mark" => .Some(.Meeting(.Mark))
+                "panel" => .Some(.Meeting(.Panel))
+                "hear" => {
+                    let (track, path) = cut(after)
+                    if path.is_empty() { return .None }
+                    .Some(.MeetingHear { track: match track { "call" => .Call, "you" => .You, _ => return .None }, path })
+                }
+                _ => .None
+            }
+        }
+        "wait" => .Some(.Wait((try std.num.parse_i64(rest)).ok()?))
+        "wait-for" | "rest-for" => {
+            let within = WITHIN_MS
+            let what = rest.clone()
+            if (try rest.split_once(" within ")) is .Ok(found) {
+                within = (try std.num.parse_i64(found.after.trim())).ok()?
+                what = found.before.trim().clone()
+            }
+            .Some(.WaitFor { what: awaited(what)?, within_ms: within, rests: word == "rest-for" })
+        }
+        "quit" => .Some(.Quit)
+        _ => .None
+    }
+}
+
+/// A key of the keyboard as the window's host numbers it, and its modifiers.
+fn key_of(text: str) -> Option<(u32, u32)> {
+    let parts: Vec<str> = []
+    for part in text.split("+") { parts.push(part.clone()) }
+    let name = (try parts.pop()).ok()?
+    let mods: u32 = 0
+    for part in parts {
+        mods |= match part { "cmd" => 1, "shift" => 2, "opt" => 4, "ctrl" => 8, _ => return .None }
+    }
+    let code: u32 = match name {
+        "return" => 13
+        "escape" => 27
+        "tab" => 9
+        "space" => 32
+        "delete" => 127
+        "up" => 0xF700
+        "down" => 0xF701
+        "left" => 0xF702
+        "right" => 0xF703
+        "home" => 0xF729
+        "end" => 0xF72B
+        "pageup" => 0xF72C
+        "pagedown" => 0xF72D
+        _ => {
+            if name.len() != 1 { return .None }
+            name.byte(0).to_u32()
+        }
+    }
+    .Some((code, mods))
+}
+
+/// The modifier keys with their codes and the bits of their sides, left then right.
+const MODIFIER_PRESSES: [(str, ModifierPress, ModifierPress); 4] = [
+    ("cmd", ModifierPress { code: 55, flags: 0x10_0008 }, ModifierPress { code: 54, flags: 0x10_0010 }),
+    ("opt", ModifierPress { code: 58, flags: 0x8_0020 }, ModifierPress { code: 61, flags: 0x8_0040 }),
+    ("ctrl", ModifierPress { code: 59, flags: 0x4_0001 }, ModifierPress { code: 62, flags: 0x4_2000 }),
+    ("shift", ModifierPress { code: 56, flags: 0x2_0002 }, ModifierPress { code: 60, flags: 0x2_0004 }),
+]
+
+fn modifier_step(text: str) -> Option<StepAct> {
+    let (way, key) = cut(text)
+    let (side, name) = cut(key)
+    if way != "down" && way != "up" || side != "left" && side != "right" { return .None }
+    for (known, left, right) in MODIFIER_PRESSES { if known == name { return .Some(.Modifier { key: if side == "left" { left } else { right }, is_down: way == "down" }) } }
+    .None
+}
+
+/// A letter where an American keyboard has it.
+fn combination(text: str) -> Option<awaaz.hotkey.Shortcut> {
+    let (letter, mods) = key_of(text)?
+    let flags: u64 = 0
+    for (bit, flag) in [(1u32, awaaz.hotkey.FLAG_COMMAND), (2u32, awaaz.hotkey.FLAG_SHIFT), (4u32, awaaz.hotkey.FLAG_OPTION), (8u32, awaaz.hotkey.FLAG_CONTROL)] { if mods & bit != 0 { flags |= flag } }
+    for (key_code, name) in US_LETTERS { if name.lower().byte(0).to_u32() == letter { return .Some(awaaz.hotkey.Shortcut { key_code, flags }) } }
+    .None
+}
+
+fn awaited(line: str) -> Option<Awaited> {
+    let (word, rest) = cut(line)
+    match word {
+        "idle" => .Some(.Idle)
+        "listening" => .Some(.Listening)
+        "writing" => .Some(.Writing)
+        "error" => .Some(.Error)
+        "model" => .Some(.Model)
+        "window" => .Some(.Window)
+        "lines" => .Some(.Lines((try std.num.parse_u64(rest)).ok()?))
+        "recording" => .Some(.Recording)
+        "sorted" => .Some(.Sorted)
+        "card" => .Some(.Card(true))
+        "no-card" => .Some(.Card(false))
+        "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
+        "file" => if rest.is_empty() { .None } else { .Some(.File(rest)) }
+        "clipboard" => if rest.is_empty() { .None } else { .Some(.Clipboard(rest)) }
+        "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
+        _ => .None
+    }
+}
+
+/// One line of what the run says.
+@derive(std.Json, Eq, Show)
+pub struct StepLine {
+    pub step: str
+    pub ok: bool
+    pub value: str
+    pub took_ms: f64
+    /// Since the process started.
+    pub at_ms: f64
+}
+
+/// The steps left, and what is said of those done.
+pub struct Script {
+    priv steps: Vec<Step> = []
+    priv at: u64 = 0
+    /// When the step in turn began.
+    priv began_ns: Option<u64> = .None
+    /// When the process started, on the monotonic clock.
+    pub born_ns: u64 = 0
+    pub failed: u64 = 0
+    /// To be printed.
+    pub lines: Vec<StepLine> = []
+}
+
+/// What only the loop can do for a step; it answers with `Script.answered`.
+@derive(Eq, Show)
+pub enum LoopAsk {
+    Screenshot { path: str, window: WinId }
+    Front
+    Menu(str)
+    /// A click on the menu bar item.
+    Panel
+    /// This, `Type` and `See` are asked in every turn until they can be done or `gives_up`.
+    Click { name: str, nth: u64, how: ClickHow, gives_up: bool }
+    Card { name: str, gives_up: bool }
+    Pointer { at: Aim, clicks: u64, hold: Hold }
+    Resize { w: f32, h: f32 }
+    Key { code: u32, mods: u32 }
+    Type { text: str, gives_up: bool }
+    Scroll(f32)
+    See { text: str, is_there: bool, gives_up: bool }
+}
+
+const SEE_WITHIN_MS: i64 = 3000
+
+pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
+pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
+pub fn Script.is_over(s: Script) -> bool { s.left() == 0 }
+
+/// How long the loop may rest: not at all while a step wants its turns, and a step's own time while it waits at rest.
+@derive(Copy, Eq, Show)
+pub enum ScriptRest { Working, Until(i64), Over }
+
+pub fn Script.rest(s: Script) -> ScriptRest needs { std.sys.Clock } {
+    if s.is_over() { return .Over }
+    if s.steps[s.at].act is .WaitFor { rests: true, within_ms, .. } && s.began_ns is .Some(began) {
+        let left = within_ms - ((std.sys.Clock.now() - began) / 1_000_000).to_i64()
+        if left > 0 { return .Until(left) }
+    }
+    .Working
+}
+
+/// Says something that is no step, such as the first frame.
+pub fn Script.say(mut s: Script, step: str, ok: bool, value: str, since_ns: u64) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !ok { s.failed += 1 }
+    s.lines.push(StepLine { step: step.clone(), ok, value: value.clone(), took_ms: ms_between(since_ns, now), at_ms: ms_between(s.born_ns, now) })
+}
+
+fn ms_between(from_ns: u64, to_ns: u64) -> f64 { if to_ns <= from_ns { 0.0 } else { ((to_ns - from_ns) / 1000).to_f64() / 1000.0 } }
+
+pub fn Script.answered(mut s: Script, ok: bool, value: str) needs { std.sys.Clock } {
+    if s.is_over() { return }
+    let line = s.steps[s.at].line.clone()
+    s.say(line, ok, value, s.began_ns ?? s.born_ns)
+    s.at += 1
+    s.began_ns = .None
+}
+
+fn Desk.phase_name(d: Desk) -> str { match d.app.activity { .Idle => "idle", .Listening => "listening", .Writing => "writing", .Error(why) => "error: $why" } }
+
+pub fn Desk.model_ready(d: Desk) -> bool { d.app.english_model == .Some(.Ready) }
+
+fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool needs { awaaz.insert.Pasteboard, std.sys.Fs } {
+    match what {
+        .Idle => d.app.activity is .Idle
+        .Listening => d.app.activity is .Listening
+        .Writing => d.app.activity is .Writing
+        .Error => d.app.activity is .Error(_)
+        .Model => d.model_ready()
+        .Window => main_drawn
+        .Stored(n) => d.stored >= n
+        .Lines(n) => d.app.meetings.lines_stored >= n
+        .Recording => d.app.meetings.is_recording()
+        .Card(is_up) => d.cards.up is .Some(_) == is_up
+        .Sorted => d.app.meetings.phase is .Idle && d.meeting.ended > 0
+        .File(path) => (try std.sys.Fs.exists(path)).ok() ?? false
+        .Clipboard(words) => text_of(awaaz.insert.Pasteboard.contents()).contains(words)
+        .Text(words) => {
+            let all: Vec<str> = []
+            for w in d.takes.preview.text.words { all.push(w.text.clone()) }
+            std.text.join(all, "").contains(words)
+        }
+    }
+}
+
+/// What a step says of the meetings, nothing in a run without one.
+fn Desk.meeting_line(d: Desk) -> str {
+    let phase = match d.app.meetings.phase { .Idle => "", .Starting { .. } => "starting", .Recording(_) => "recording", .Stopping(_) => "stopping", .Sorting(_) => "sorting" }
+    if phase.is_empty() && d.meeting.ended == 0 { return "" }
+    ", meeting ${if phase.is_empty() { "over" } else { phase }}, ${d.app.meetings.lines_stored} lines, ${d.meeting.ended} ended"
+}
+
+fn Desk.play_meeting(mut d: Desk, hands: Hands, act: MeetingAct) needs { DeskHost } {
+    match act {
+        // The call of the files is an app's when they stand in for one, and all sound on the Mac.
+        .Start => if hands.meeting.files is .Some(_) { d.app.record(awaaz.models.CallApp.new(WAV_CALL_APP, "Parley")) } else { d.app.record_by_hand(d.app.front_app.start()) }
+        .Stop => d.app.stop_recording()
+        .Pause => return d.pause_meeting(hands, true)
+        .Resume => return d.pause_meeting(hands, false)
+        .Mark => return d.mark_meeting(hands)
+        .Panel => return
+    }
+    d.settle(hands)
+}
+
+/// Does the step in turn, or looks again whether what it waits for has come. Call it once in each turn of the loop.
+pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, main_drawn: bool) -> Option<LoopAsk> needs { DeskHost } {
+    if s.is_over() { return .None }
+    let now = std.sys.Clock.now()
+    let began = s.began_ns ?? now
+    s.began_ns = .Some(began)
+    let waited_ms = ((now - began) / 1_000_000).to_i64()
+    let act = s.steps[s.at].act.clone()
+    let gives_up = waited_ms >= SEE_WITHIN_MS
+    match act {
+        .Press => d.key(hands, .Down)
+        .Release => d.key(hands, .Up)
+        .Escape => d.key(hands, .Escape)
+        .Say(path) => {
+            let is_read = say_file(wav, path)
+            s.answered(is_read, if is_read { "" } else { "not a WAV file" })
+            return .None
+        }
+        .Open(page) => {
+            let shown = page ?? d.app.stored.page
+            d.open_page(hands, shown)
+        }
+        .Page(page) => d.show_page(hands, page)
+        .Close => d.window_open = false
+        .Welcome => d.show_welcome(hands)
+        .Type(text) => return .Some(.Type { text, gives_up })
+        .Click { name, nth, how } => return .Some(.Click { name, nth, how, gives_up })
+        .Pointer { at, clicks, hold } => return .Some(.Pointer { at, clicks, hold })
+        // `read_steps` made pointer steps of it.
+        .Drag { .. } => {}
+        .Resize { w, h } => return .Some(.Resize { w, h })
+        .Takes(_) | .Meetings { .. } | .Words(_) => {
+            if !(d.app.store is .Open { .. }) {
+                if waited_ms >= WITHIN_MS { s.answered(false, "the store is not open") }
+                return .None
+            }
+            let left = d.make(hands, s.steps[s.at].act)
+            if !left.is_empty() {
+                s.answered(false, left)
+                return .None
+            }
+        }
+        .PressKeys(keys) => {
+            let is_pressed = KeySide.press(keys)
+            s.answered(is_pressed, if is_pressed { "" } else { "no keyboard to press" })
+            return .None
+        }
+        .Modifier { key, is_down } => {
+            let is_moved = KeySide.move_modifier(key, is_down)
+            s.answered(is_moved, if is_moved { "" } else { "no keyboard to press" })
+            return .None
+        }
+        .Front => return .Some(.Front)
+        .Clipboard(text) => if (try awaaz.insert.Pasteboard.write(awaaz.insert.PasteboardContents.plain(text))) is .Err(_) {
+            s.answered(false, "the clipboard took nothing")
+            return .None
+        }
+        .Key { code, mods } => return .Some(.Key { code, mods })
+        .Scroll(by) => return .Some(.Scroll(by))
+        .See { text, is_there } => return .Some(.See { text, is_there, gives_up })
+        .Choose(title) => {
+            let id: Option<i32> = .None
+            if d.page_menu is .Some(menu) {
+                for entry in menu.entries { if entry is .Action(action) && action.enabled && action.title == title { id = .Some(action.id) } }
+            }
+            let .Some(found) = id else {
+                if waited_ms >= SEE_WITHIN_MS { s.answered(false, if d.page_menu is .Some(menu) { "no such line; there is ${std.text.join(menu.titles(), " | ")}" } else { "no page opened a menu" }) }
+                return .None
+            }
+            d.did(hands, .MenuChosen(found))
+        }
+        .Pause => d.set_paused(hands, true)
+        .Resume => d.set_paused(hands, false)
+        .Menu(title) => return .Some(.Menu(title))
+        .Screenshot { path, window } => return .Some(.Screenshot { path, window })
+        .MeetingHear { track, path } => {
+            let is_read = if hands.meeting.files is .Some(files) { say_track(files, track, path) } else { false }
+            s.answered(is_read, if is_read { "" } else { "not a WAV file, or this run records the Mac's own sound" })
+            return .None
+        }
+        .Call(app) => {
+            let on: Vec<str> = if app is .Some(id) { [id] } else { [] }
+            d.track_told(.Uses { found: awaaz.audio.AudioUse { recording: on.clone(), playing: on } })
+            d.settle(hands)
+        }
+        .Card(name) => return .Some(.Card { name, gives_up })
+        .Meeting(.Panel) => return .Some(.Panel)
+        // The store opens on its own thread, and a call needs it.
+        .Meeting(.Start) => {
+            if !(d.app.store is .Open { .. }) {
+                if waited_ms >= WITHIN_MS { s.answered(false, "the store is not open") }
+                return .None
+            }
+            d.play_meeting(hands, .Start)
+        }
+        .Meeting(act) => d.play_meeting(hands, act)
+        .Wait(ms) => if waited_ms < ms { return .None }
+        // The end of a rest is a turn too, which would bring what the rest slept through.
+        .WaitFor { what, within_ms, rests } => if rests && waited_ms >= within_ms || !d.has(what, main_drawn) {
+            if waited_ms >= within_ms { s.answered(false, "still ${d.phase_name()}, ${d.stored} stored${d.meeting_line()}") }
+            return .None
+        }
+        .Quit => d.quits = true
+    }
+    s.answered(true, "${d.phase_name()}, ${d.stored} stored${d.meeting_line()}")
+    .None
+}
+
+const MADE_WORDS: [str; 6] = [
+    "Could we move the review to Thursday morning instead?", "Buy oat milk, coffee beans and a new notebook.", "Typing slowly, guy, jumpy pygmy quay."
+    "Thanks for the notes. I will send the draft over by Friday afternoon, once the design team has gone through the last two pages of it and said which pictures stay.", "Yes.", "On my way, see you soon."
+]
+const MADE_APPS: [(str, str); 4] = [("Notes", "com.apple.Notes"), ("Mail", "com.apple.mail"), ("TextEdit", "com.apple.TextEdit"), ("Messages", "com.apple.MobileSMS")]
+
+/// Takes nobody spoke, half an hour apart back from now; the third is as long as twenty minutes of talk. Says what went wrong, or nothing.
+fn Desk.make_takes(mut d: Desk, hands: Hands, n: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut d =>
+        let .Some(open) = s else { return }
+        for i in 0..n {
+            let text = MADE_WORDS[i % MADE_WORDS.len()].clone()
+            if i == 2 { for k in 0..60 { text.push(" $k. ${MADE_WORDS[3]}") } }
+            let (name, bundle_id) = MADE_APPS[i % MADE_APPS.len()]
+            let at = now - (i.to_i64() * 30 + 1) * 60_000
+            let levels: Vec<u8> = []
+            for k in 0..60 { levels.push(((k * 37 + i * 53) % 170 + 40).to_u8()) }
+            let receipt: Option<awaaz.core.Receipt> = if i % 7 == 3 { .None } else { .Some(awaaz.core.Receipt { app_name: .Some(name.clone()), bundle_id: .Some(bundle_id.clone()), text: text.clone(), inserted_at_ms: at + 5000 }) }
+            let record = awaaz.store.TakeRecord { id: (try std.Uuid.v4()).ok() ?? std.Uuid.nil(), started_at_ms: at, duration_ms: 5000, raw_text: text.clone(), final_text: text, mode: .Dictate, app_bundle_id: .Some(bundle_id.clone()), app_name: .Some(name.clone()), receipt, levels }
+            if (try open.save(record, .None)) is .Err(why) { wrong = "$why" }
+        }
+        d.app.history.reload(s, now)
+    }
+    d.today_is_stale = true
+    wrong
+}
+
+/// Fills the store as the step asks; says what went wrong, or nothing.
+fn Desk.make(mut d: Desk, hands: Hands, act: StepAct) -> str needs { DeskHost } {
+    match act {
+        .Takes(n) => d.make_takes(hands, n)
+        .Meetings { count, lines } => d.make_meetings(hands, count, lines)
+        .Words(n) => d.make_words(hands, n)
+        _ => ""
+    }
+}
+
+/// Meetings nobody held, three hours apart back from now.
+fn Desk.make_meetings(mut d: Desk, hands: Hands, count: u64, lines: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut d =>
+        let .Some(open) = s else { return }
+        for i in 0..count {
+            let at = now - (i.to_i64() * 180 + 60) * 60_000
+            let meeting = awaaz.store.MeetingRecord { id: (try std.Uuid.v4()).ok() ?? std.Uuid.nil(), started_at_ms: at, ended_at_ms: .Some(at + 3_000_000), app_bundle_id: .Some("us.zoom.xos"), app_name: .Some("Zoom"), state: .Ready, locale: "en_US" }
+            let made = try {
+                open.create_meeting(meeting, [])?
+                for k in 0..if i == 0 { lines } else { 1 } {
+                    let text = "Meeting $i, line $k. ${MADE_WORDS[k % MADE_WORDS.len()]}"
+                    let _ = open.append_line(meeting.id, awaaz.store.NewLine { track: if k % 2 == 0 { .You } else { .Call }, start: (k * 10).to_f64(), end: (k * 10 + 8).to_f64(), heard: text.clone(), text })?
+                }
+            }
+            if made is .Err(why) { wrong = "$why" }
+        }
+        d.app.transcripts.reload(s, now)
+    }
+    wrong
+}
+
+fn Desk.make_words(mut d: Desk, hands: Hands, n: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut _d =>
+        let .Some(open) = s else { return }
+        for i in 0..n { if (try open.set_replacement(awaaz.core.Replacement { spoken: "heard word $i", written: "Written $i" }, now - i.to_i64() * 60_000)) is .Err(why) { wrong = "$why" } }
+    }
+    d.reload_dictionary(hands)
+    wrong
+}

@@ -1,0 +1,610 @@
+// ADR 0017 D39
+namespace awaaz.models
+
+const EMBER: str = "com.example.ember"
+const PARLEY: str = "com.example.parley"
+const ZOOM: str = "us.zoom.xos"
+
+fn watch_call(bundle_id: str, app_name: str, service: Option<awaaz.meetings.CallApps.Service>) -> awaaz.meetings.CallWatch.Call { awaaz.meetings.CallWatch.Call { bundle_id: bundle_id.clone(), app_name: app_name.clone(), service } }
+fn zoom_call() -> awaaz.meetings.CallWatch.Call { watch_call(ZOOM, "zoom.us", .Some(.Zoom)) }
+fn meet_call() -> awaaz.meetings.CallWatch.Call { watch_call(EMBER, "Ember", .Some(.Meet)) }
+fn ember_call() -> awaaz.meetings.CallWatch.Call { watch_call(EMBER, "Ember", .None) }
+fn parley_call() -> awaaz.meetings.CallWatch.Call { watch_call(PARLEY, "Parley", .None) }
+
+/// A Mac the watcher runs on: what it is asked is answered at once, unless the test holds the answers back.
+struct WatchRig {
+    watcher: CallWatcher
+    now_ms: i64 = EVENING
+    site: Option<str> = .None
+    reads: u64 = 0
+    probes: u64 = 0
+    checked: u64 = 0
+    started: Vec<awaaz.meetings.CallWatch.Call> = []
+    kept: Vec<Option<str>> = []
+    events: Vec<awaaz.meetings.CalendarEvent> = []
+    holds_tabs: bool = false
+    holds_probes: bool = false
+    holds_starts: bool = false
+    holds_calendar: bool = false
+    held: Vec<CallWatcher.Want> = []
+}
+
+fn a_rig(rules: [(str, awaaz.core.CallRule)], on_microphone: [str], site: str) -> WatchRig {
+    let r = WatchRig { watcher: CallWatcher.new("com.example.awaaz") }
+    for (key, rule) in rules { r.watcher.world.rules.insert(key.clone(), rule) }
+    let open: [(i32, str, str); 4] = [(10, ZOOM, "zoom.us"), (11, PARLEY, "Parley"), (99, EMBER, "Ember"), (12, "com.apple.VoiceMemos", "Voice Memos")]
+    for (pid, id, name) in open { r.watcher.world.open.push(CallApp.User { app: OpenApp { pid, bundle_id: id.clone(), policy: .Regular }, name: name.clone() }) }
+    if !site.is_empty() { r.site = .Some(site.clone()) }
+    r.post_unheard(on_microphone, on_microphone)
+    r
+}
+fn plain_rig() -> WatchRig { a_rig([], [], "") }
+fn meet_rig(rule: awaaz.core.CallRule) -> WatchRig { a_rig([("meet", rule)], [], "meet.google.com") }
+
+fn WatchRig.post_unheard(mut r: WatchRig, apps: [str], unheard: [str]) {
+    let recording = [id.clone() for id in apps]
+    recording.sort()
+    let now = [id.clone() for id in unheard if recording.contains(id)]
+    r.watcher.saw(awaaz.audio.AudioUse { recording, unheard: now }, r.now_ms)
+    r.serve()
+}
+fn WatchRig.post(mut r: WatchRig, apps: [str]) { r.post_unheard(apps, []) }
+
+fn WatchRig.advance(mut r: WatchRig, ms: i64) {
+    r.now_ms += ms
+    r.watcher.tick(r.now_ms)
+    r.serve()
+}
+fn WatchRig.hold(mut r: WatchRig) { r.advance(CallWatcher.HOLD_MS) }
+
+/// Does what the watcher wants until it wants nothing more.
+fn WatchRig.serve(mut r: WatchRig) {
+    while !r.watcher.wants.is_empty() {
+        let wants = std.mem.take(mut r.watcher.wants)
+        for want in wants { r.meet(want) }
+    }
+}
+
+fn WatchRig.meet(mut r: WatchRig, want: CallWatcher.Want) {
+    let is_held = match want {
+        .Probe { .. } => { r.probes += 1; r.holds_probes }
+        .ReadTab { .. } => { r.reads += 1; r.holds_tabs }
+        .ReadCalendar { .. } => { r.checked += 1; r.holds_calendar }
+        .Start { call, .. } => { r.started.push(call.clone()); r.holds_starts }
+        .Kept { event, .. } => { r.kept.push(event.clone()); false }
+    }
+    if is_held { r.held.push(want.clone()) } else { r.answer(want) }
+}
+
+fn WatchRig.answer(mut r: WatchRig, want: CallWatcher.Want) {
+    match want {
+        .Probe { bundle_id, .. } => r.watcher.probed(bundle_id, bundle_id == EMBER, r.now_ms)
+        .ReadTab { bundle_id, ticket, .. } => r.watcher.tab_read(bundle_id, ticket, r.site, r.now_ms)
+        .ReadCalendar { bundle_id, ticket, .. } => r.watcher.calendar_read(bundle_id, ticket, r.events.clone())
+        .Start { call, event, by_rule } => r.watcher.started(call, event, by_rule, true, r.now_ms)
+        .Kept { .. } => {}
+    }
+}
+
+/// Lets every held answer go.
+fn WatchRig.release(mut r: WatchRig) {
+    r.holds_tabs = false
+    r.holds_probes = false
+    r.holds_starts = false
+    r.holds_calendar = false
+    let held = std.mem.take(mut r.held)
+    for want in held { r.answer(want) }
+    r.serve()
+}
+
+fn WatchRig.call_on(mut r: WatchRig, site: str) {
+    r.site = .Some(site.clone())
+    r.post([EMBER])
+    r.hold()
+}
+fn WatchRig.closes(mut r: WatchRig, call: awaaz.meetings.CallWatch.Call) {
+    r.watcher.answered(call, r.now_ms)
+    r.serve()
+}
+fn WatchRig.opens_store(mut r: WatchRig) {
+    r.watcher.world.can_start = true
+    r.watcher.starts_allowed(r.now_ms)
+    r.serve()
+}
+fn WatchRig.is_asking(r: WatchRig, call: awaaz.meetings.CallWatch.Call) -> bool { if r.watcher.asking is .Some(asked) { asked == call } else { false } }
+fn WatchRig.asks_nothing(r: WatchRig) -> bool { r.watcher.asking is .None }
+fn WatchRig.ember_calls(r: WatchRig) -> Vec<awaaz.meetings.CallWatch.Call> { [call.clone() for call in r.watcher.calls if call.bundle_id == EMBER] }
+
+test "a call app on the microphone is asked about and offered by its service" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    assert [CallApp.of_call(call).record_title() for call in rig.watcher.calls] == ["Record Zoom Call"]
+}
+
+// ADR 0017 D34
+test "an app off the table that holds the microphone two seconds is asked about" {
+    let rig = plain_rig()
+    rig.post([PARLEY])
+    assert rig.watcher.calls == [parley_call()]
+    // Not before it has held the microphone for 2 s.
+    assert rig.asks_nothing()
+    rig.hold()
+    assert rig.is_asking(parley_call())
+    assert [CallApp.of_call(call).record_title() for call in rig.watcher.calls] == ["Record Parley Call"]
+}
+
+// ADR 0017 D34
+test "a call app that lets go of the microphone within two seconds is not asked about" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    assert rig.watcher.calls == [zoom_call()]
+    // A call app too is asked about only after 2 s.
+    assert rig.asks_nothing()
+    rig.post([])
+    assert rig.watcher.calls.is_empty()
+    rig.hold()
+    assert rig.asks_nothing()
+}
+
+// ADR 0017 D34
+test "a call app that lets go and comes back is asked two seconds after it came back" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    assert rig.watcher.next_due() == .Some(rig.now_ms + 2000)
+    rig.advance(1500)
+    rig.post([])
+    assert rig.watcher.calls.is_empty()
+    rig.advance(400)
+    rig.post([ZOOM])
+    rig.advance(100)
+    // Not at 2 s, from the first take.
+    assert rig.asks_nothing()
+    rig.advance(1800)
+    assert rig.asks_nothing()
+    rig.advance(100)
+    assert rig.is_asking(zoom_call())
+}
+
+// ADR 0017 D34
+test "a call steady while another is asked about is asked when that ask closes" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.post([ZOOM, PARLEY])
+    assert rig.watcher.calls.len() == 2
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.closes(zoom_call())
+    assert rig.is_asking(parley_call())
+}
+
+// ADR 0017 D35
+test "a browser call with no service is asked about under Always and offers no Always" {
+    let rig = a_rig([(EMBER, .Always)], [], "docs.example.com")
+    rig.post([EMBER])
+    assert rig.reads == 1 && rig.watcher.calls == [ember_call()]
+    rig.hold()
+    assert rig.is_asking(ember_call())
+    assert rig.started.is_empty()
+    assert !rig.watcher.takes_always(ember_call())
+    let meet = plain_rig()
+    meet.call_on("meet.google.com")
+    assert meet.is_asking(meet_call())
+    assert meet.watcher.takes_always(meet_call())
+}
+
+// ADR 0017 D54
+test "the calendar is read only for a call never for a recorder or an app not open" {
+    let rig = plain_rig()
+    rig.post(["com.apple.VoiceMemos", "com.example.ghost"])
+    rig.hold()
+    assert rig.checked == 0
+    rig.post(["com.apple.VoiceMemos", "com.example.ghost", ZOOM])
+    assert rig.checked == 1
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    assert rig.checked == 1
+}
+
+fn WatchRig.meeting_is(mut r: WatchRig, runs: bool) {
+    r.watcher.world.meeting_runs = runs
+    r.watcher.meeting(runs, r.now_ms)
+    r.serve()
+}
+
+// ADR 0017 D54
+test "the calendar is not read while a meeting records" {
+    let rig = plain_rig()
+    rig.meeting_is(true)
+    rig.post([ZOOM])
+    assert rig.watcher.calls == [zoom_call()]
+    rig.hold()
+    assert rig.checked == 0
+    assert rig.asks_nothing()
+    rig.meeting_is(false)
+    rig.post([PARLEY, ZOOM])
+    assert rig.checked == 1
+}
+
+// ADR 0017 D54
+test "the calendar is not read while the watcher's own start is held or under way" {
+    let rig = meet_rig(.Always)
+    rig.watcher.world.can_start = false
+    rig.post([EMBER])
+    assert rig.watcher.calls == [meet_call()]
+    rig.hold()
+    assert rig.checked == 1
+    rig.post([EMBER, PARLEY])
+    assert rig.watcher.calls.len() == 2
+    // Not while its start is held.
+    assert rig.checked == 1
+    rig.holds_starts = true
+    rig.opens_store()
+    assert rig.started == [meet_call()]
+    rig.post([EMBER, PARLEY, ZOOM])
+    assert rig.watcher.calls.len() == 3
+    // Not while its start is under way.
+    assert rig.checked == 1
+    rig.release()
+}
+
+// ADR 0017 D54
+test "a calendar read still out when a recording starts is dropped" {
+    let rig = plain_rig()
+    rig.holds_calendar = true
+    rig.post([ZOOM])
+    assert rig.held.len() == 1
+    rig.meeting_is(true)
+    rig.release()
+    assert !rig.watcher.has_schedule(ZOOM)
+}
+
+// ADR 0017 D34
+test "a call waiting that lets go of the microphone for a moment is asked once it holds it again" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.post([ZOOM, PARLEY])
+    rig.hold()
+    rig.post([ZOOM])
+    assert rig.watcher.calls == [zoom_call()]
+    rig.advance(300)
+    rig.post([ZOOM, PARLEY])
+    rig.advance(1000)
+    rig.closes(zoom_call())
+    // Not before it has held the microphone again.
+    assert rig.asks_nothing()
+    rig.advance(1000)
+    assert rig.is_asking(parley_call())
+}
+
+// ADR 0017 D34
+test "a call held two seconds during a held start is asked when that start is dropped" {
+    let rig = meet_rig(.Always)
+    rig.watcher.world.can_start = false
+    rig.post([EMBER])
+    rig.hold()
+    rig.post([EMBER, PARLEY])
+    rig.hold()
+    rig.post([PARLEY])
+    assert rig.watcher.next_due() == .Some(rig.now_ms + CALL_END_GRACE_MS)
+    rig.advance(CALL_END_GRACE_MS)
+    assert rig.is_asking(parley_call())
+    assert rig.started.is_empty()
+}
+
+// ADR 0017 D35
+test "a browser whose check lands after its hold is never started as a plain app" {
+    let rig = a_rig([(EMBER, .Always)], [], "docs.example.com")
+    rig.holds_probes = true
+    rig.post([EMBER])
+    assert rig.held.len() == 1
+    rig.hold()
+    assert rig.started.is_empty()
+    // Not before its browser check lands.
+    assert rig.asks_nothing()
+    rig.release()
+    assert rig.is_asking(ember_call())
+    assert rig.started.is_empty()
+}
+
+// ADR 0003 D221
+test "a Meet take only the seconds read finds is named Google Meet from its tab" {
+    let rig = a_rig([], [ZOOM], "meet.google.com")
+    assert rig.watcher.calls == [zoom_call()]
+    rig.post_unheard([ZOOM, EMBER], [ZOOM])
+    assert rig.watcher.calls.contains(meet_call())
+    assert rig.reads == 1
+}
+
+// ADR 0013 D457
+test "Always starts the meeting without asking" {
+    let rig = meet_rig(.Always)
+    rig.post([EMBER])
+    assert rig.watcher.calls == [meet_call()]
+    rig.hold()
+    assert rig.started == [meet_call()]
+    assert rig.asks_nothing()
+}
+
+// ADR 0017 D34
+test "a browser on a page that is no call is asked about under its own name" {
+    let rig = a_rig([], [], "docs.example.com")
+    rig.post([EMBER])
+    assert rig.reads == 1 && rig.watcher.calls == [ember_call()]
+    assert rig.asks_nothing()
+    rig.hold()
+    assert rig.is_asking(ember_call())
+}
+
+// ADR 0013 D457
+test "a browser tab is read once for many microphone events" {
+    let rig = a_rig([], [], "docs.example.com")
+    rig.post([EMBER])
+    assert rig.reads == 1
+    rig.post([EMBER, ZOOM])
+    rig.post([EMBER])
+    rig.post([EMBER, ZOOM])
+    assert rig.watcher.calls.len() == 2
+    rig.post([EMBER])
+    assert rig.watcher.calls.len() == 1
+    assert rig.reads == 1
+}
+
+test "a call site in front after the browser took the microphone does not name the call" {
+    let rig = a_rig([], [], "call.example.org")
+    rig.post([EMBER])
+    assert rig.reads == 1 && rig.watcher.calls == [ember_call()]
+    rig.hold()
+    rig.site = .Some("app.slack.com")
+    rig.post([EMBER, ZOOM])
+    assert rig.watcher.calls.len() == 2
+    assert rig.ember_calls() == [ember_call()]
+    assert rig.reads == 1
+    assert rig.is_asking(ember_call())
+}
+
+// ADR 0017 D48
+test "a browser on the microphone before the watch starts is not named by its front tab" {
+    let rig = a_rig([], [EMBER], "app.slack.com")
+    assert rig.probes == 1
+    rig.hold()
+    rig.post_unheard([EMBER, ZOOM], [EMBER])
+    assert rig.watcher.calls.len() == 2
+    assert rig.ember_calls() == [ember_call()]
+    assert rig.reads == 0
+    assert rig.is_asking(ember_call())
+}
+
+// ADR 0017 D48
+test "a browser the watch did not hear take the microphone is not named or started" {
+    let rig = meet_rig(.Always)
+    rig.post_unheard([EMBER], [EMBER])
+    assert rig.probes == 1
+    rig.hold()
+    rig.post([EMBER, ZOOM])
+    assert rig.watcher.calls.len() == 2
+    assert rig.ember_calls() == [ember_call()]
+    assert rig.reads == 0
+    assert rig.started.is_empty()
+    assert rig.is_asking(ember_call())
+}
+
+test "the ask goes only once the call has been off the microphone for the grace" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.post([])
+    assert rig.watcher.next_due() is .Some(_)
+    rig.advance(CALL_END_GRACE_MS - 1000)
+    assert rig.is_asking(zoom_call())
+    rig.advance(1000)
+    assert rig.asks_nothing()
+}
+
+// ADR 0013 D457
+test "a browser that leaves the microphone during its tab read does not start Always" {
+    let rig = meet_rig(.Always)
+    rig.holds_tabs = true
+    rig.post([EMBER])
+    assert rig.held.len() == 1
+    rig.post([])
+    assert rig.watcher.calls.is_empty()
+    rig.release()
+    assert rig.started.is_empty()
+    assert rig.watcher.calls.is_empty()
+}
+
+// ADR 0017 D49
+test "a plain browser call taken back inside the grace is not named by the tab in front" {
+    let rig = a_rig([], [EMBER], "meet.google.com")
+    assert rig.probes == 1
+    rig.site = .Some("app.slack.com")
+    rig.post([])
+    assert rig.watcher.calls.is_empty()
+    rig.post([EMBER])
+    rig.post([EMBER, ZOOM])
+    assert rig.watcher.calls.len() == 2
+    assert rig.ember_calls() == [ember_call()]
+    assert rig.reads == 0
+}
+
+// ADR 0017 D49
+test "a plain browser call whose quick retake is one report is not named by the tab in front" {
+    let rig = a_rig([], [EMBER], "meet.google.com")
+    assert rig.probes == 1
+    rig.site = .Some("app.slack.com")
+    // The two reports of the retake reach the watcher as one.
+    rig.post([EMBER])
+    rig.post([EMBER, ZOOM])
+    assert rig.watcher.calls.len() == 2
+    assert rig.ember_calls() == [ember_call()]
+    assert rig.reads == 0
+}
+
+// ADR 0017 D49
+test "a plain browser call taken back after the grace is read as a new call" {
+    let rig = a_rig([], [EMBER], "app.slack.com")
+    assert rig.probes == 1
+    rig.post([])
+    assert rig.watcher.calls.is_empty()
+    assert rig.watcher.next_due() == .Some(rig.now_ms + CALL_END_GRACE_MS)
+    rig.advance(CALL_END_GRACE_MS)
+    rig.post([EMBER])
+    assert rig.reads == 1
+    assert rig.watcher.calls == [watch_call(EMBER, "Ember", .Some(.SlackHuddle))]
+}
+
+// ADR 0017 D49
+test "a retake inside the grace keeps the call's service and after the grace is a new call" {
+    let rig = a_rig([("zoom", .Always)], [], "")
+    rig.call_on("meet.google.com")
+    assert rig.is_asking(meet_call())
+    rig.closes(meet_call())
+    rig.post([])
+    let grace = rig.now_ms + CALL_END_GRACE_MS
+    assert rig.watcher.next_due() == .Some(grace)
+    rig.site = .Some("app.zoom.us")
+    rig.post([EMBER])
+    assert rig.watcher.next_due() != Option.Some(grace)
+    assert rig.watcher.calls == [meet_call()]
+    assert rig.reads == 1
+    assert rig.started.is_empty()
+    assert rig.asks_nothing()
+    rig.post([])
+    rig.advance(CALL_END_GRACE_MS)
+    assert rig.watcher.calls.is_empty()
+    rig.post([EMBER])
+    rig.hold()
+    assert rig.started == [watch_call(EMBER, "Ember", .Some(.Zoom))]
+    assert rig.reads == 2
+}
+
+test "an app that quits ends its call at once" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.watcher.quit(ZOOM, rig.now_ms)
+    assert rig.asks_nothing()
+    assert rig.watcher.calls.is_empty()
+    assert rig.watcher.next_due() is .None
+}
+
+/// A Meet call its rule records, held because the store is not open yet.
+fn held_start() -> WatchRig {
+    let rig = meet_rig(.Always)
+    rig.watcher.world.can_start = false
+    rig.post([EMBER])
+    assert rig.watcher.calls == [meet_call()]
+    rig.hold()
+    assert rig.started.is_empty()
+    rig
+}
+
+// ADR 0013 D457
+test "an Always start waits for the store" {
+    let rig = held_start()
+    rig.opens_store()
+    assert rig.started == [meet_call()]
+}
+
+// ADR 0013 D457
+test "a held start whose call ended never starts and the next call is asked" {
+    let rig = held_start()
+    rig.post([])
+    rig.advance(CALL_END_GRACE_MS)
+    assert rig.watcher.next_due() is .None
+    rig.opens_store()
+    assert rig.started.is_empty()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+}
+
+// ADR 0013 D457
+test "a held start in its grace starts when the store opens" {
+    let rig = held_start()
+    rig.post([])
+    rig.opens_store()
+    assert rig.started == [meet_call()]
+}
+
+fn WatchRig.set_rule(mut r: WatchRig, key: str, rule: awaaz.core.CallRule) {
+    r.watcher.world.rules.insert(key.clone(), rule)
+    r.watcher.rules_changed(r.now_ms)
+    r.serve()
+}
+
+// ADR 0013 D457
+test "a held start whose rule is no longer Always never starts" {
+    let rig = held_start()
+    rig.set_rule("meet", .Never)
+    rig.opens_store()
+    assert rig.started.is_empty()
+    assert rig.asks_nothing()
+}
+
+// ADR 0017 D39
+test "a held start whose rule is now Ask is asked about while it holds the microphone" {
+    let rig = held_start()
+    rig.set_rule("meet", .Ask)
+    rig.opens_store()
+    assert rig.is_asking(meet_call())
+    assert rig.started.is_empty()
+}
+
+test "an app that quits is not asked about again while the microphone lags" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.watcher.quit(ZOOM, rig.now_ms)
+    rig.post([ZOOM, EMBER])
+    assert rig.reads == 1
+    rig.hold()
+    assert rig.is_asking(ember_call())
+    assert [call.bundle_id.clone() for call in rig.watcher.calls] == [EMBER.clone()]
+    rig.closes(ember_call())
+    rig.post([])
+    rig.post([ZOOM])
+    rig.hold()
+    // A relaunch is a new call.
+    assert rig.is_asking(zoom_call())
+}
+
+test "an app relaunched while the microphone lags is asked about again" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.watcher.quit(ZOOM, rig.now_ms)
+    assert rig.asks_nothing()
+    rig.watcher.launched(ZOOM, rig.now_ms)
+    rig.serve()
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+}
+
+test "a meeting still starting holds the ask back" {
+    let rig = plain_rig()
+    rig.meeting_is(true)
+    rig.post([ZOOM])
+    assert rig.watcher.calls == [zoom_call()]
+    rig.hold()
+    assert rig.asks_nothing()
+}
+
+test "a rule set to Never in Settings takes the ask back" {
+    let rig = plain_rig()
+    rig.post([ZOOM])
+    rig.hold()
+    assert rig.is_asking(zoom_call())
+    rig.set_rule(ZOOM, .Never)
+    assert rig.asks_nothing()
+}

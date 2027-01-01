@@ -1,0 +1,281 @@
+// ADR 0007 D108
+namespace awaaz.store
+
+/// A closed store of takes, meetings and kept rows, a third of its takes deleted.
+fn filled(takes: i64) -> Desk needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let desk = Desk.new()?
+    errdefer desk.release()
+    let _ = fill_all(desk.store, takes)?
+    keep_rows(desk.store)?
+    desk.script("DELETE FROM takes WHERE rowid % 3 = 0")?
+    desk.store.close()?
+    desk
+}
+
+/// A connection of its own to the store's file, as another process has.
+fn beside(folder: str, key: DataKey) -> Tx needs { awaaz.db.Db } fails { TakeStoreError } {
+    let conn = try { awaaz.db.Db.open(std.path.join(folder, TakeStore.DATABASE_NAME), database_key(key), .ReadWrite)? } catch { awaaz.db.DbError { code, message } => fail TakeStoreError.Database { code, message } }
+    Tx { conn }
+}
+
+fn shut(mut tx: Tx) needs { awaaz.db.Db } { let _ = try awaaz.db.Db.close(mut tx.conn) }
+
+fn contents_beside(folder: str, key: DataKey) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let tx = beside(folder, key)?
+    defer shut(mut tx)
+    contents_in(mut tx)?
+}
+
+fn database_of(folder: str) -> str { std.path.join(folder, TakeStore.DATABASE_NAME) }
+
+fn size_of(folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(database_of(folder))?.len }
+
+fn add_past_the_end(folder: str, count: u64) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let bytes = std.sys.Fs.read(database_of(folder))?
+    for byte in random_bytes(count)? { bytes.push(byte) }
+    std.sys.Fs.write(database_of(folder), bytes)?
+}
+
+/// Opens the store, checks that it is whole and holds one of `expected`, and gives which.
+fn check_whole(folder: str, key: DataKey, expected: [Vec<str>]) -> u64 needs { Hands } fails { TakeStoreError } {
+    let store = TakeStore.open_with(folder, key, true)?
+    defer store.release()
+    let contents = contents_of(store)?
+    assert is_sound(store)?
+    for i in 0..expected.len() { if contents == expected[i] { return i } }
+    assert false
+    0
+}
+
+/// A disk that refuses to cut a file.
+layer NoCut: Files needs { Files } {
+    fn cut(_path: str, _size: i64) fails { std.os.Errno } { fail std.os.Errno { code: std.os.EIO } }
+    fn set_mode(folder: i32, name: str, mode: u32, flags: i32) fails { std.os.Errno } { Files.set_mode(folder, name, mode, flags)? }
+}
+
+test "a cut that fails still opens the store and is tried again" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        let whole = size_of(folder)?
+        add_past_the_end(folder, 3 * PAGE)?
+        let take = new_take(START)?
+        let contents = provide { NoCut } {
+            let store = TakeStore.open_with(folder, desk.key, true)?
+            defer store.release()
+            assert size_of(folder)? == whole + 3 * PAGE
+            assert store.vocabulary()?.words.contains("Drellick")
+            store.save(take, .Some([1, 2]))?
+            contents_of(store)?
+        }
+        assert check_whole(folder, desk.key, [move contents])? == 0
+        let again = TakeStore.open_with(folder, desk.key, true)?
+        defer again.release()
+        assert again.audio(take.id)? == [1, 2]
+        assert size_of(folder)?.to_i64() == number_in(again, "PRAGMA page_count")? * PAGE.to_i64()
+    }
+}
+
+test "a good store is opened byte for byte as it was" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        let bytes = std.sys.Fs.read(database_of(folder))?
+        let contents = contents_beside(folder, desk.key)?
+        let _ = check_whole(folder, desk.key, [move contents])?
+        assert std.sys.Fs.read(database_of(folder))? == bytes
+    }
+}
+
+test "only what is past the last page is cut" {
+    provide { Machine } {
+        for extra in [1u64, 1000, 4095, 4097, 9000] {
+            let desk = filled(12)?
+            defer desk.release()
+            let folder = desk.path("store")
+            let bytes = std.sys.Fs.read(database_of(folder))?
+            let contents = contents_beside(folder, desk.key)?
+            add_past_the_end(folder, extra)?
+            let _ = check_whole(folder, desk.key, [move contents])?
+            assert std.sys.Fs.read(database_of(folder))? == bytes
+        }
+    }
+}
+
+test "a page count SQLite does not trust cuts nothing" {
+    provide { Machine } {
+        for (count, trusted) in [(0u32, true), (0, false), (5, false)] {
+            let desk = filled(12)?
+            defer desk.release()
+            let folder = desk.path("store")
+            let contents = contents_beside(folder, desk.key)?
+            let size = size_of(folder)?
+            set_page_count(database_of(folder), desk.key, count, trusted)?
+            let _ = check_whole(folder, desk.key, [move contents])?
+            assert size_of(folder)? == size
+        }
+    }
+}
+
+test "a count from before another connection wrote cuts nothing" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let size = size_of(folder)?
+        let other = TakeStore.open_with(folder, desk.key, false)?
+        defer other.release()
+        let _ = fill_all(other, 12)?
+        assert size_of(folder)? > size
+        store.cut_deleted_pages()
+        assert is_sound(store)?
+        assert contents_of(store)? == contents_of(other)?
+    }
+}
+
+test "a connection reading meanwhile keeps every row" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        let size = size_of(folder)?
+        add_past_the_end(folder, 2 * PAGE)?
+        let reader = beside(folder, desk.key)?
+        defer shut(mut reader)
+        let _ = reader.run("BEGIN", [])?
+        let before = contents_in(mut reader)?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        assert size_of(folder)? == size
+        assert contents_of(store)? == before
+        assert is_sound(store)?
+        assert contents_in(mut reader)? == before
+        let _ = reader.run("COMMIT", [])?
+    }
+}
+
+const REWRITE: str = "UPDATE takes SET rawText = rawText || rawText, finalText = 'again ' || finalText; DELETE FROM meetings WHERE rowid = 2; UPDATE takes SET rawText = 'short' WHERE rowid % 2 = 0"
+
+test "a connection writing meanwhile is left alone" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        add_past_the_end(folder, 2 * PAGE)?
+        let writer = beside(folder, desk.key)?
+        writer.script("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE; $REWRITE")?
+        let size = size_of(folder)?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        store.release()
+        assert size_of(folder)? == size
+        let written = contents_in(mut writer)?
+        let _ = writer.run("COMMIT", [])?
+        shut(mut writer)
+        let _ = check_whole(folder, desk.key, [move written])?
+    }
+}
+
+test "a store with a write ahead log is not cut" {
+    provide { Machine } {
+        let desk = filled(12)?
+        defer desk.release()
+        let folder = desk.path("store")
+        let other = beside(folder, desk.key)?
+        assert other.text("PRAGMA journal_mode = wal", [])? == Option.Some("wal")
+        shut(mut other)
+        let contents = contents_beside(folder, desk.key)?
+        add_past_the_end(folder, 2 * PAGE)?
+        let size = size_of(folder)?
+        let _ = check_whole(folder, desk.key, [move contents])?
+        assert size_of(folder)? == size
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum Phase { Deleting, RemovingAudio, Writing, Opening }
+
+/// Does one phase's work on the store in `folder`, calling `ready` when what comes next may be cut short.
+fn run_phase(phase: Phase, folder: str, key: DataKey, ready: || -> () from { ready }) needs { Hands } fails { TakeStoreError } {
+    if phase is .Opening { ready() }
+    let store = TakeStore.open_with(folder, key, !(phase is .Writing))?
+    defer store.release()
+    match phase {
+        .Deleting => {
+            ready()
+            store.delete_history(key)?
+        }
+        .RemovingAudio => {
+            store.delete_history(key)?
+            ready()
+            store.remove_deleted_audio({ => () })?
+        }
+        .Writing => {
+            store.queue.read<()> { mut tx => try { tx.script("PRAGMA cache_size = 5")? } }?
+            ready()
+            run_script(store, REWRITE)?
+        }
+        .Opening => {}
+    }
+}
+
+/// Runs `body` in a child, which it hands what tells the parent that it is ready; the parent kills it `delay_ns` after that.
+fn killed_once_ready(flag: str, delay_ns: u64, body: || -> bool from { body }) -> End needs { Kin, std.sys.Clock, std.sys.Fs } fails { std.os.Errno } {
+    let pid = Kin.fork()
+    if pid == 0 {
+        let _ = Kin.quit(if body() { FINISHED } else { FAILED })
+    }
+    let waited: u64 = 0
+    while !is_there(flag) && waited < 100_000 {
+        std.sys.Clock.sleep(std.time.nanos(50_000))
+        waited += 1
+    }
+    std.sys.Clock.sleep(std.time.nanos(delay_ns))
+    let _ = Kin.kill(pid, SIGKILL)
+    ended(pid)?
+}
+
+fn killed_in(phase: Phase) needs { Hands, Kin } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let desk = filled(40)?
+    defer desk.release()
+    let start = desk.path("store")
+    let before = contents_beside(start, desk.key)?
+    if phase is .Writing || phase is .Opening { add_past_the_end(start, 20 * PAGE)? }
+    let done = desk.path("done")
+    copy_folder(start, done)?
+    let began = std.sys.Clock.now()
+    run_phase(phase, done, desk.key, { => began = std.sys.Clock.now() })?
+    let took = std.sys.Clock.now() - began
+    let after = contents_beside(done, desk.key)?
+    for round in 0..6u64 {
+        let folder = desk.path("killed-$round")
+        copy_folder(start, folder)?
+        let flag = desk.path("ready-$round")
+        let end = killed_once_ready(flag, 2 * took * round / 6, { =>
+            (try run_phase(phase, folder, desk.key, { => let _ = try std.sys.Fs.write(flag, [1]) })) is .Ok(_)
+        })?
+        assert end is .Killed || end is .Finished
+        let which = check_whole(folder, desk.key, [before.clone(), after.clone()])?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let _ = store.remove_unclaimed_audio(.None, .None, { _ => () })?
+        assert size_of(folder)?.to_i64() == number_in(store, "PRAGMA page_count")? * PAGE.to_i64()
+        if which == 1 && (phase is .Deleting || phase is .RemovingAudio) {
+            assert !holds_text(decrypted(database_of(folder), desk.key)?, SAID)
+            assert store.sealed_audio_files()?.len() == 0
+        } else {
+            for take in store.takes(100, .None)? { assert store.audio(take.id)? == said_audio() }
+        }
+    }
+}
+
+test "a process killed while it clears the history leaves a whole store" { provide { Machine, Kin } { killed_in(.Deleting)? } }
+
+test "a process killed while it removes the audio leaves a whole store" { provide { Machine, Kin } { killed_in(.RemovingAudio)? } }
+
+test "a process killed while it writes leaves a whole store" { provide { Machine, Kin } { killed_in(.Writing)? } }
+
+test "a process killed while it opens leaves a whole store" { provide { Machine, Kin } { killed_in(.Opening)? } }

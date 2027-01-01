@@ -1,0 +1,72 @@
+namespace awaaz.speakers
+
+/// One stretch of one voice, in seconds from the call's start.
+@derive(Copy, Eq)
+pub struct SpeakerSpan {
+    pub start: f64
+    pub end: f64
+    /// The speaker's number in the sorting.
+    pub speaker: u64
+}
+
+/// The voices in one call: who spoke when, how long each spoke, and what each sounds like.
+@derive(Eq)
+pub struct SpeakerSorting {
+    /// Who spoke when, in order of start; speakers are numbered in order of first speech.
+    pub spans: Vec<SpeakerSpan> = [],
+    /// Seconds of speech per speaker.
+    pub speech: Vec<f64> = [],
+    /// Each speaker's voice embedding, to match against voiceprints.
+    pub centroids: Vec<Vec<f32>> = [],
+}
+
+/// The number of voices heard.
+pub fn SpeakerSorting.speakers(s: SpeakerSorting) -> u64 { s.speech.len() }
+
+/// The speaker whose voice covers most of the time from `start` to `end`, the first-numbered on a
+/// tie; none when no voice covers any of it. ADR 0016 D15
+pub fn SpeakerSorting.speaker(s: SpeakerSorting, start: f64, end: f64) -> Option<u64> {
+    let covered: Vec<f64> = Vec.filled(s.speakers(), 0.0)
+    for span in s.spans {
+        if !(span.start < end) { break }
+        covered[span.speaker] = covered[span.speaker] + std.f64.max(0.0, std.f64.min(span.end, end) - std.f64.max(span.start, start))
+    }
+    most_covering(covered)
+}
+
+priv fn most_covering(covered: [f64]) -> Option<u64> {
+    if covered.len() == 0 { return .None }
+    let most = first_greatest(covered)
+    if covered[most] > 0.0 { .Some(most) } else { .None }
+}
+
+/// ADR 0016 D7
+pub fn SpeakerSorting.of_result(result: DiarizationResult, until: f64) -> SpeakerSorting {
+    let heard: Vec<SpeakerSpan> = Vec.with_capacity(result.segments.len())
+    for s in result.segments {
+        let start = std.f64.max(0.0, s.start_time_seconds.to_f64())
+        let end = std.f64.min(until, s.end_time_seconds.to_f64())
+        if end > start { heard.push(SpeakerSpan { start, end, speaker: s.speaker }) }
+    }
+    heard.sort_by({ a, b =>
+        if a.start != b.start { if a.start < b.start { .Less } else { .Greater } }
+        else if a.end != b.end { if a.end < b.end { .Less } else { .Greater } }
+        else if a.speaker == b.speaker { .Equal }
+        else if id_before(a.speaker, b.speaker) { .Less }
+        else { .Greater }
+    })
+    let numbers: Vec<Option<u64>> = []
+    let out = SpeakerSorting {}
+    for s in heard {
+        while numbers.len() <= s.speaker { numbers.push(.None) }
+        let number = numbers[s.speaker] ?? out.speech.len()
+        if number == out.speech.len() {
+            numbers[s.speaker] = .Some(number)
+            out.speech.push(0.0)
+            out.centroids.push(if s.speaker < result.speaker_database.len() { result.speaker_database[s.speaker].clone() } else { [] })
+        }
+        out.spans.push(SpeakerSpan { start: s.start, end: s.end, speaker: number })
+        out.speech[number] = out.speech[number] + s.end - s.start
+    }
+    out
+}

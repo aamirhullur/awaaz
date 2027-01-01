@@ -1,0 +1,110 @@
+namespace awaaz.app
+
+// ADR 0012 D73
+/// How long a quit waits for the store to close, once everything before that is done.
+pub const Quit.STORE_CLOSE_MS: i64 = 3000
+
+/// What the host does for a quit. It answers the three waits with `finished` and `CloseStore` with `store_closed`.
+@derive(Copy, Eq, Show)
+pub enum Quit.Want {
+    // ADR 0005 D2
+    /// Take coordinator: stop watching for fixes.
+    StopLearning
+    // ADR 0017 D14
+    /// Meetings: hear and store the last words of the call.
+    DrainMeeting
+    // ADR 0007 D108
+    /// Wait for an export of the history that is being written.
+    AwaitExport
+    // ADR 0007 D108
+    /// Wait for the audio of a history that was deleted.
+    AwaitAudioRemoval
+    /// Meetings: end the call's record.
+    EndMeetings
+    /// Pruner: `TakePruner.prune_at_quit`.
+    PruneTakes
+    /// Store: wait for its opening if that is under way, then `close_store` on a task of its own; with no store, it is closed already.
+    CloseStore
+    /// Tell macOS that the app may end. With `closed` false the store is still busy: end at once, without exit handlers.
+    Reply { closed: bool }
+}
+
+/// One quit, from the ask to the answer. It never answers twice.
+@derive(Eq, Show)
+pub struct Quit {
+    /// What the host does next, in order; it empties the list.
+    pub wants: Vec<Quit.Want> = []
+    /// The answer, once there is one.
+    pub closed: Option<bool> = .None
+    waiting: Option<Quit.Want> = .None
+    due_ms: Option<i64> = .None
+}
+
+/// The app was asked to quit.
+pub fn Quit.app() -> Quit { Quit { wants: [.StopLearning, .DrainMeeting], waiting: .Some(.DrainMeeting) } }
+
+// ADR 0012 D74
+/// A headless job ended, or the app was asked to quit during one: only its store is waited for.
+pub fn Quit.headless(now_ms: i64) -> Quit {
+    let q = Quit {}
+    q.close_store(now_ms)
+    q
+}
+
+/// One of the waits is over; another than the one asked for last changes nothing.
+pub fn Quit.finished(mut q: Quit, want: Quit.Want, now_ms: i64) {
+    if q.waiting != .Some(want) { return }
+    match want {
+        .DrainMeeting => q.wait_for(.AwaitExport)
+        .AwaitExport => q.wait_for(.AwaitAudioRemoval)
+        .AwaitAudioRemoval => {
+            q.wants.push(.EndMeetings)
+            q.wants.push(.PruneTakes)
+            q.close_store(now_ms)
+        }
+        _ => ()
+    }
+}
+
+fn Quit.wait_for(mut q: Quit, want: Quit.Want) {
+    q.wants.push(want)
+    q.waiting = .Some(want)
+}
+
+fn Quit.close_store(mut q: Quit, now_ms: i64) {
+    q.wait_for(.CloseStore)
+    q.due_ms = .Some(now_ms + Quit.STORE_CLOSE_MS)
+}
+
+/// The store closed, or refused to.
+pub fn Quit.store_closed(mut q: Quit, closed: bool) { if q.waiting == .Some(.CloseStore) { q.reply(closed) } }
+
+pub fn Quit.next_due(q: Quit) -> Option<i64> { q.due_ms }
+
+pub fn Quit.tick(mut q: Quit, now_ms: i64) { if q.due_ms is .Some(due) && now_ms >= due { q.reply(false) } }
+
+fn Quit.reply(mut q: Quit, closed: bool) {
+    q.closed = .Some(closed)
+    q.waiting = .None
+    q.due_ms = .None
+    q.wants.push(.Reply { closed })
+}
+
+/// What macOS is told when it asks whether the app may end.
+@derive(Copy, Eq, Show)
+pub enum TerminateReply { Now, Later }
+
+pub fn TerminateReply.of(has_quit: bool) -> TerminateReply { if has_quit { .Later } else { .Now } }
+
+/// Closes the store after the access in flight, which can take as long as that does.
+pub fn close_store(store: awaaz.store.TakeStore) -> bool needs { awaaz.db.Db, std.Log } {
+    if (try store.close()) is .Err(why) {
+        std.Log.error("store not closed at quit: $why")
+        return false
+    }
+    true
+}
+
+/// How a headless job ended: the status the app exits with, and whether its store closed. One that did not exits without exit handlers.
+@derive(Copy, Eq, Show)
+pub struct Ending { pub code: i32, pub closed: bool }

@@ -1,0 +1,45 @@
+namespace awaaz.writing
+
+/// The passes from an engine's transcript to the text a take pastes, for one person's words.
+pub struct TakeShaper {
+    shaper: Shaper
+    dictionary: Option<awaaz.words.DictionaryMatcher>
+}
+
+/// The passes for a vocabulary, as the app builds them for a take in dictation.
+// ADR 0008 D132
+pub fn TakeShaper.new(
+    words: Vec<str>, replacements: Vec<awaaz.core.Replacement>, snippets: Vec<awaaz.core.Snippet>, locale: str,
+) -> TakeShaper {
+    let shaper = Shaper.new(replacements, snippets)
+    if !awaaz.words.DictionaryMatcher.applies(locale) { return TakeShaper { shaper, dictionary: .None } }
+    let holding: Vec<str> = []
+    for r in replacements { holding.push(r.spoken.clone()) }
+    for s in snippets { holding.push(s.trigger.clone()) }
+    let matcher = awaaz.words.DictionaryMatcher.with_replacements(
+        words, replacements, holding, awaaz.words.ScreenWords.new())
+    TakeShaper { shaper, dictionary: .Some(matcher) }
+}
+
+/// The shaped text of `transcript` with its spoken list laid out: cleanup, the dictionary, the
+/// spoken commands, replacements and snippets, then the list.
+pub fn TakeShaper.shape(
+    t: TakeShaper, transcript: str, mode: awaaz.core.TakeMode, locale: str,
+) -> awaaz.core.ShapedText {
+    let text = awaaz.core.ShapedText.from_heard(transcript.clone())
+    let atoms: Vec<Atom> = []
+    Atom.scan(text.text, mut atoms)
+    let is_dictated = Shaper.cleans(mode, locale)
+    if is_dictated && clean_atoms(mut text, atoms) { Atom.scan(text.text, mut atoms) }
+    if t.dictionary is .Some(matcher) {
+        let corrected = matcher.correct_shaped(text)
+        if corrected.text != text.text {
+            text = corrected
+            Atom.scan(text.text, mut atoms)
+        }
+    }
+    if apply_commands(mut text, atoms) { Atom.scan(text.text, mut atoms) }
+    if !(mode is .Raw) && t.shaper.expand_atoms(mut text, atoms, false) { Atom.scan(text.text, mut atoms) }
+    if is_dictated { let _ = lay_out_list(mut text, atoms) }
+    text
+}

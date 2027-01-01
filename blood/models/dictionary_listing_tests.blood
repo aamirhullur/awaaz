@@ -1,0 +1,196 @@
+namespace awaaz.models
+
+fn aged(heard: str, written: str, origin: awaaz.store.ReplacementOrigin, minutes: i64, fired: i64) -> DictionaryRow { from_history(heard, written, origin, .Some(LONG_AGO + minutes * MINUTE_MS), .None, fired) }
+
+// ADR 0011 D335
+fn listed_rows() -> Vec<DictionaryRow> {
+    [aged("awaz", "awaaz", .Typed, 1, 4), aged("get hub", "GitHub", .Learned, 3, 0), d_row("Parakeet", "Parakeet"), d_row("SwiftUI", "SwiftUI"), aged("tide field", "Tidefield", .Learned, 2, 7)]
+}
+
+fn listed_snippets() -> Vec<DictionaryRow> { [d_row("my email", "sam@example.com"), d_row("sign off", "Thanks, Sam")] }
+
+fn listed_pairs() -> Vec<awaaz.core.NeverLearnPair> {
+    [awaaz.core.NeverLearnPair.new("their", "there", .Removed, .Some(LONG_AGO)), awaaz.core.NeverLearnPair.new("two", "too", .Removed, .Some(LONG_AGO + MINUTE_MS))]
+}
+
+fn listing_of(shown: DictionaryView) -> DictionaryListing { DictionaryListing.make(listed_rows(), listed_snippets(), listed_pairs(), shown) }
+fn listed_heard(shown: DictionaryView) -> Vec<str> { heard_at(listed_rows(), listing_of(shown).replacements) }
+
+test "All lists every row and counts every tab" {
+    let listing = listing_of(DictionaryView {})
+    assert listing.replacements == [0, 1, 2, 3, 4]
+    assert listing.snippets == [0, 1]
+    assert listing.never_learn == [0, 1]
+    assert listing.counts == [5, 2, 2, 2]
+    assert listing.filter_counts == [5, 2, 3, 1]
+}
+
+test "Learned lists only what was learned and counts the filter there" {
+    assert listed_heard(DictionaryView { tab: .Learned }) == ["get hub", "tide field"]
+    assert listing_of(DictionaryView { tab: .Learned }).filter_counts == [2, 0, 2, 1]
+}
+
+test "the filter narrows the replacements and their tabs" {
+    let cases: [(DictionaryFilter, Vec<str>); 3] = [(.Words, ["Parakeet", "SwiftUI"]), (.Replacements, ["awaz", "get hub", "tide field"]), (.Unused, ["get hub"])]
+    for (filter, heard) in cases {
+        assert listed_heard(DictionaryView { filter }) == heard
+        let listing = listing_of(DictionaryView { filter })
+        assert listing.count(.All) == heard.len()
+        // ADR 0009 D112
+        assert listing.count(.Snippets) == 2
+        assert listing.count(.NeverLearn) == 2
+    }
+}
+
+test "the filter narrows Learned too" {
+    assert listed_heard(DictionaryView { tab: .Learned, filter: .Unused }) == ["get hub"]
+    assert listing_of(DictionaryView { tab: .Learned, filter: .Unused }).count(.Learned) == 1
+    assert listing_of(DictionaryView { filter: .Words }).count(.Learned) == 0
+}
+
+test "the search narrows every list and every count" {
+    let listing = listing_of(DictionaryView { query: " FIELD " })
+    assert listing.replacements == [4]
+    assert listing.snippets.is_empty()
+    assert listing.counts == [1, 1, 0, 0]
+    assert listing.filter_counts == [1, 0, 1, 0]
+    assert listing_of(DictionaryView { query: "there" }).never_learn == [0]
+    assert listing_of(DictionaryView { query: "sam" }).snippets.len() == 2
+}
+
+test "the sort orders the replacements and the never learn pairs" {
+    assert listed_heard(DictionaryView { sort: .Newest }) == ["get hub", "tide field", "awaz", "Parakeet", "SwiftUI"]
+    assert listed_heard(DictionaryView { sort: .MostUsed }) == ["tide field", "awaz", "get hub", "Parakeet", "SwiftUI"]
+    assert listing_of(DictionaryView { sort: .Newest }).never_learn == [1, 0]
+    assert listing_of(DictionaryView { sort: .MostUsed }).never_learn == [0, 1]
+    assert listing_of(DictionaryView { sort: .Newest }).snippets == [0, 1]
+}
+
+test "the sort, the filter and the search work together" {
+    assert listed_heard(DictionaryView { filter: .Replacements, sort: .MostUsed, query: "i" }) == ["tide field", "get hub"]
+}
+
+test "a tab without replacements keeps All's rows" {
+    assert listing_of(DictionaryView { tab: .Snippets }).replacements == [0, 1, 2, 3, 4]
+    assert listing_of(DictionaryView { tab: .NeverLearn }).filter_counts == [5, 2, 3, 1]
+}
+
+test "a filter names its count in the menu and All kinds does not" {
+    assert DictionaryFilter.All.menu_title(12) == "All kinds"
+    assert DictionaryFilter.Words.menu_title(2) == "Words (2)"
+    assert DictionaryFilter.Unused.menu_title(0) == "Never used (0)"
+}
+
+fn upper_rule(heard: str, days: Option<i64>, fired: i64) -> DictionaryRow {
+    from_history(heard, "$heard!", .Typed, if days is .Some(days) { .Some(LONG_AGO + days * DAY_MS) } else { .None }, .None, fired)
+}
+
+fn ordered(sort: DictionarySort, rows: [DictionaryRow]) -> Vec<str> {
+    let places: Vec<u64> = []
+    for i in 0..rows.len() { places.push(i) }
+    sort.order_rows(rows, mut places)
+    heard_at(rows, places)
+}
+
+test "newest puts the latest first and the undated last A to Z" {
+    let rows = [upper_rule("alpha", .Some(1), 0), d_row("beta", "beta"), upper_rule("delta", .None, 0), upper_rule("gamma", .Some(3), 0), upper_rule("omega", .Some(2), 0)]
+    assert ordered(.Newest, rows) == ["gamma", "omega", "alpha", "beta", "delta"]
+}
+
+test "most used puts the busiest first, ties A to Z and words last" {
+    let rows = [upper_rule("alpha", .None, 2), d_row("beta", "beta"), upper_rule("delta", .None, 9), upper_rule("gamma", .None, 0), upper_rule("omega", .None, 2)]
+    assert ordered(.MostUsed, rows) == ["delta", "alpha", "omega", "gamma", "beta"]
+}
+
+test "never learn pairs sort by when they went on" {
+    let pairs = [
+        awaaz.core.NeverLearnPair.new("a", "b", .Removed, .Some(LONG_AGO)), awaaz.core.NeverLearnPair.new("c", "d", .Removed, .None)
+        awaaz.core.NeverLearnPair.new("e", "f", .Removed, .Some(LONG_AGO + MINUTE_MS))
+    ]
+    let cases: [(DictionarySort, Vec<u64>); 3] = [(.Newest, [2, 0, 1]), (.Name, [0, 1, 2]), (.MostUsed, [0, 1, 2])]
+    for (sort, expected) in cases {
+        let places: Vec<u64> = [0, 1, 2]
+        sort.order_pairs(pairs, mut places)
+        assert places == expected
+    }
+}
+
+test "a tab offers only the sorts its rows can take" {
+    assert DictionaryTab.All.sorts().len() == 3
+    assert DictionaryTab.Learned.sorts().len() == 3
+    assert DictionaryTab.Snippets.sorts() == [DictionarySort.Name]
+    assert DictionaryTab.NeverLearn.sorts() == [DictionarySort.Name, DictionarySort.Newest]
+    assert DictionaryTab.Snippets.sort(.MostUsed) == .Name
+    assert DictionaryTab.NeverLearn.sort(.Newest) == .Newest
+    assert DictionaryTab.NeverLearn.sort(.MostUsed) == .Name
+}
+
+test "the sort is remembered and an unknown one reads A to Z" {
+    assert DictionarySort.from_raw(.None) == .Name
+    assert DictionarySort.from_raw(.Some(DictionarySort.MostUsed.raw_value())) == .MostUsed
+    assert DictionarySort.from_raw(.Some("byMood")) == .Name
+}
+
+fn learn_records() -> Vec<awaaz.store.ReplacementRecord> {
+    [
+        rule_record("flicker", "Flickr", .Learned, .Some(LATE_MORNING - 2 * HOUR_MS), .None), rule_record("see vix", "cvix", .Learned, .Some(LATE_MORNING - 3 * DAY_MS), .None)
+        rule_record("T three", "T3", .Typed, .Some(LATE_MORNING - MINUTE_MS), .None), rule_record("Marjet", "merge it", .Learned, .None, .None)
+    ]
+}
+
+fn summary_of(health: awaaz.store.LearnHealth, records: [awaaz.store.ReplacementRecord], put_back: u64) -> DictionaryLearnSummary {
+    let vocabulary = awaaz.store.Vocabulary { replacements: [record.replacement.clone() for record in records] }
+    DictionaryLearnSummary.make(health, records, replacement_rows(vocabulary, records, []), put_back)
+}
+
+test "the latest is the newest dated learned rule" {
+    let records = learn_records()
+    assert DictionaryLearnSummary.latest_in(records) == .Some(DictionaryLearnSummary.Latest { heard: "flicker", written: "Flickr", at_ms: LATE_MORNING - 2 * HOUR_MS })
+    assert DictionaryLearnSummary.latest_in(records[2..4]) == .None
+    assert DictionaryLearnSummary.latest_in([]) == .None
+}
+
+// ADR 0009 D110
+test "the strip counts what the Learned tab lists" {
+    let summary = summary_of(awaaz.store.LearnHealth { learned: 4, removed: 1, fired: 9 }, learn_records(), 1)
+    assert summary == .Learned { count: 3, put_back: 1, latest: DictionaryLearnSummary.latest_in(learn_records()) }
+    assert summary.count_phrases() == .Some(("3 learned", "1 put back"))
+    assert summary.counts_line() == .Some("3 learned from your fixes, 1 put back by you")
+    assert (summary.latest() is .Some(latest) && latest.heard == "flicker")
+}
+
+test "one of each reads in the singular" {
+    assert summary_of(awaaz.store.LearnHealth { learned: 2, removed: 1 }, learn_records()[0..1], 1).counts_line() == .Some("1 learned from your fixes, 1 put back by you")
+}
+
+test "undone rules leave the counts without a latest" {
+    let summary = summary_of(awaaz.store.LearnHealth { learned: 2, undone: 2 }, [], 0)
+    assert summary == .Learned { count: 0, put_back: 0, latest: .None }
+    assert summary.latest() == .None
+    assert summary.counts_line() == .Some("0 learned from your fixes, 0 put back by you")
+}
+
+// ADR 0009 D111
+test "a learned rule shows the strip before any count" {
+    let summary = summary_of(awaaz.store.LearnHealth {}, learn_records(), 0)
+    assert (summary.latest() is .Some(latest) && latest.written == "Flickr")
+    assert (summary.count_phrases() is .Some(phrases) && phrases.0 == "3 learned")
+}
+
+test "nothing learned yet shows the how to" {
+    let summary = summary_of(awaaz.store.LearnHealth {}, learn_records()[2..3], 0)
+    assert summary == .HowTo
+    assert summary.count_phrases() == .None
+    assert summary.counts_line() == .None
+    assert summary.latest() == .None
+}
+
+test "how long ago is read in the largest unit" {
+    let cases: [(i64, str); 9] = [
+        (30_000, "just now"), (2 * HOUR_MS, "2 hours ago"), (5 * MINUTE_MS, "5 minutes ago"), (3 * DAY_MS, "3 days ago"), (DAY_MS, "yesterday")
+        (HOUR_MS, "1 hour ago"), (8 * DAY_MS, "last week"), (65 * DAY_MS, "2 months ago"), (400 * DAY_MS, "last year")
+    ]
+    for (ago_ms, expected) in cases { assert how_long_ago(LATE_MORNING - ago_ms, LATE_MORNING, Calendar.utc()) == expected }
+}
+
+test "the copy is plain ASCII" { for text in [DictionaryLearnSummary.HOW_TO_LINE, DictionaryLearnSummary.HOW_TO_HEARD, DictionaryLearnSummary.HOW_TO_WRITTEN] { assert std.text.is_ascii(text) } }

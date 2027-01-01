@@ -1,0 +1,106 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedMelExtractor.swift, by way of Awaaz's copy.
+namespace awaaz.parakeet
+
+/// Log-mel features for Parakeet Unified, a drop-in replacement for
+/// the CoreML `parakeet_unified_preprocessor` bundle.
+///
+/// Reproduces NeMo's `AudioToMelSpectrogramPreprocessor` exactly as configured in
+/// `nvidia/parakeet-unified-en-0.6b` (`model_config.yaml`):
+/// `n_fft=512`, `window_size=0.025` (400), `window_stride=0.01` (160),
+/// `features=128`, `window=hann` (symmetric), `preemph=0.97`,
+/// `log_zero_guard='add'/2^-24`, and crucially `normalize: per_feature`: the
+/// per-mel-bin mean/variance standardization that the EOU config (`normalize:
+/// "NA"`) omits. `AudioMelSpectrogram` supplies the spectrogram; this type adds
+/// the per-feature normalization and packs the fixed-shape encoder input.
+pub struct UnifiedMelExtractor {
+    priv mel: AudioMelSpectrogram
+    pub n_mels: u64
+    /// Total samples in the (zero-padded) encoder window.
+    pub window_samples: u64
+    /// Fixed mel frame count the encoder expects for the window (center-padded:
+    /// `window_samples / hop + 1`). Matches the CoreML `mel_shape` last dim.
+    pub total_frames: u64
+}
+
+priv const HOP: u64 = 160
+
+pub fn UnifiedMelExtractor.new(window_samples: u64, n_mels: u64) -> UnifiedMelExtractor {
+    UnifiedMelExtractor {
+        mel: AudioMelSpectrogram.new(MelOptions { n_mels }), n_mels, window_samples,
+        total_frames: window_samples / HOP + 1,
+    }
+}
+
+/// The values one encoder window takes: `n_mels` rows of `total_frames`.
+pub fn UnifiedMelExtractor.len(x: UnifiedMelExtractor) -> u64 { x.n_mels * x.total_frames }
+
+/// Computes the mel of one encoder window that starts with `audio` and is silent after it, into
+/// `out` as `[n_mels, total_frames]`, and returns the number of valid mel frames: the CoreML
+/// preprocessor's outputs. Only valid frames are computed, since the others are zeros.
+pub fn UnifiedMelExtractor.features(x: UnifiedMelExtractor, audio: [f32], mut out: [f32]) -> u64
+    requires audio.len() <= x.window_samples && out.len() == x.len()
+{
+    // NeMo `get_seq_len` (center padding, stft_pad_amount=0):
+    // floor((L + n_fft - n_fft) / hop) = floor(L / hop). Note: NO `+1`: the
+    // mel *tensor* has `floor(L/hop)+1` frames, but the valid length reported
+    // to the encoder (and used for per_feature stats + masking) is one less,
+    // so the final tensor frame is always normalized to 0. Getting this off by
+    // one only nudges WER at large chunks but balloons it at tiny chunks,
+    // whose decoded frames sit right at this boundary.
+    let valid = std.num.min(audio.len() / HOP, x.total_frames)
+    let is_padded = audio.len() < x.window_samples
+    x.mel.compute_rows(audio, 0.0, .Center, valid, x.total_frames, is_padded, mut out)
+    for m in 0..x.n_mels { normalize_row(mut out, m * x.total_frames, valid, x.total_frames) }
+    valid
+}
+
+/// NeMo `normalize_batch(..., normalize_type="per_feature")` for one mel bin:
+/// subtract the mean and divide by the unbiased std (`+1e-5`) computed over the
+/// valid frames, applied to all valid frames; pad frames are zeroed.
+@inline
+priv fn normalize_row(mut out: [f32], at: u64, valid: u64, total: u64) {
+    if valid > 0 {
+        let row = out[at..at + valid]
+        let sums = std.simd.f32x8.splat(0.0)
+        let i: u64 = 0
+        while i + 8 <= valid {
+            sums = sums + std.simd.f32x8.load_slice(row, i)
+            i += 8
+        }
+        let sum = std.simd.f32x8.reduce_add(sums)
+        while i < valid {
+            sum += row[i]
+            i += 1
+        }
+        let mean = sum / valid.to_f32()
+        let means = std.simd.f32x8.splat(mean)
+        let squares = std.simd.f32x8.splat(0.0)
+        i = 0
+        while i + 8 <= valid {
+            let d = std.simd.f32x8.load_slice(row, i) - means
+            squares = std.simd.f32x8.fma(d, d, squares)
+            i += 8
+        }
+        let square = std.simd.f32x8.reduce_add(squares)
+        while i < valid {
+            let d = row[i] - mean
+            square += d * d
+            i += 1
+        }
+        let spread = (square / std.num.max(valid - 1, 1u64).to_f32()).sqrt() + 1e-5
+        let scale = 1.0 / spread
+        let scales = std.simd.f32x8.splat(scale)
+        i = 0
+        while i + 8 <= valid {
+            let x = (std.simd.f32x8.load_slice(out, at + i) - means) * scales
+            std.simd.f32x8.store_slice(x, mut out, at + i)
+            i += 8
+        }
+        while i < valid {
+            out[at + i] = (out[at + i] - mean) * scale
+            i += 1
+        }
+    }
+    for i in at + valid..at + total { out[i] = 0.0 }
+}

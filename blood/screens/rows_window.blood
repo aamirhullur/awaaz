@@ -1,0 +1,187 @@
+/// Which rows of a long list are drawn, and where the list goes. The rows stand in a box of their own, under one another, with nothing between them; what is not drawn leaves its height.
+namespace awaaz.screens
+
+/// What was seen of a list after its last frame. The Takes page has its own, `TakesRows`, as its header follows the list.
+pub struct RowsWindow {
+    /// How tall each row was when it was last drawn, by its key; one that never was is guessed.
+    heights: Map<u64, f32> = Map.new()
+    /// The width those heights are for.
+    width: f32 = 0.0
+    /// Where the rows begin in what scrolls.
+    lead: f32 = 0.0
+    /// The place the drawn rows were chosen for.
+    pub scrolled: f32 = 0.0
+    pub view: f32 = 0.0
+    /// The most it can be scrolled.
+    most: f32 = 0.0
+    count: u64 = 0
+    wish: Option<RowWish> = .None
+    /// Looks since `wish` was made: rows that were guessed move it as they are drawn.
+    tries: u64 = 0
+}
+
+/// Where a list is asked to go.
+@derive(Copy, Eq, Show)
+pub enum RowWish {
+    /// As little as shows the row with this key.
+    Show(u64)
+    Center(u64)
+    /// What `Show` becomes once it is known which side the row is on.
+    Top(u64)
+    Bottom(u64)
+    /// The last row at the bottom.
+    Last
+    /// The end of all that scrolls.
+    End
+}
+
+/// A row before it was drawn.
+@derive(Copy)
+struct RowGuess { key: u64, height: f32 }
+
+/// Drawn at first, when the list's own height is not known.
+const FIRST_VIEW: f32 = 900.0
+const MOST_TRIES: u64 = 12
+
+fn RowsWindow.go(mut w: RowsWindow, wish: RowWish) {
+    w.wish = .Some(wish)
+    w.tries = 0
+}
+
+/// Where each row begins, and after them where the last one ends.
+fn RowsWindow.tops(w: RowsWindow, count: u64, row: |u64| -> RowGuess) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(count + 1)
+    let top: f32 = 0.0
+    let is_known = !w.heights.is_empty()
+    for i in 0..count {
+        out.push(top)
+        let guess = row(i)
+        top += if is_known { w.heights.get_cloned(guess.key) ?? guess.height } else { guess.height }
+    }
+    out.push(top)
+    out
+}
+
+/// The first row that ends below `y`.
+fn row_at_y(tops: [f32], y: f32) -> u64 {
+    let (lo, hi) = (0u64, tops.len() - 1)
+    while lo < hi {
+        let middle = (lo + hi) / 2
+        if tops[middle + 1] > y { hi = middle } else { lo = middle + 1 }
+    }
+    lo
+}
+
+/// The rows to draw, from the first up to the second.
+fn RowsWindow.span(w: RowsWindow, tops: [f32]) -> (u64, u64) {
+    let count = tops.len() - 1
+    if count == 0 { return (0, 0) }
+    let view = if w.view > 0.0 { w.view } else { FIRST_VIEW }
+    // A list that became shorter is scrolled back by the engine in the frame it is drawn.
+    let from = std.num.min(w.scrolled - w.lead, tops[count] - view) - BEYOND
+    let lo = std.num.min(row_at_y(tops, from), count - 1)
+    (lo, std.num.min(row_at_y(tops, from + view + 2.0 * BEYOND), count - 1) + 1)
+}
+
+/// Draws the rows in reach in a box called "rows".
+fn RowsWindow.draw<Msg>(w: RowsWindow, mut v: ui.View<Msg>, tops: [f32], row: |mut ui.View<Msg>, u64| -> ()) {
+    let count = tops.len() - 1
+    let (lo, hi) = w.span(tops)
+    v.col("rows", ui.Box {}) { mut v =>
+        if tops[lo] > 0.0 { v.row("above", ui.Box { h: .Fixed(tops[lo]) }) { _ => } }
+        for i in lo..hi { row(mut v, i) }
+        if hi < count { v.row("below", ui.Box { h: .Fixed(tops[count] - tops[hi]) }) { _ => } }
+    }
+}
+
+/// The scroll view of the frame that shows.
+fn list_in<Msg>(scene: view ui.Scene<Msg>) -> Option<ui.Id> {
+    let list: Option<ui.Id> = .None
+    for i in 0..scene.slab.v.decl.id.len() { if scene.slab.v.decl.kind[i] is .Scroll { list = .Some(scene.slab.v.decl.id[i]) } }
+    list
+}
+
+/// Looks at the frame that shows: how tall its rows are and where it is scrolled. `rows` is the box they stand in and `node` a row in it, or `.None` where the guesses are right.
+fn RowsWindow.look<Msg>(mut w: RowsWindow, scene: view ui.Scene<Msg>, list: ui.Id, rows: ui.Id, count: u64, row: |u64| -> RowGuess, node: |u64| -> Option<ui.Id>) -> ListLook {
+    let out = ListLook {}
+    let .Some(frame) = scene.rect_of(list) else { return out }
+    let .Some(box) = scene.rect_of(rows) else { return out }
+    let scrolled = scene.scroll_of(list)
+    let was = w.tops(count, row)
+    let (lo, hi) = w.span(was)
+    w.lead = box.y - frame.y + scrolled
+    if w.view != frame.h {
+        w.view = frame.h
+        out.is_stale = true
+    }
+    let is_new = false
+    if w.width != box.w {
+        is_new = !w.heights.is_empty()
+        out.is_stale = true
+        w.heights.clear()
+        w.width = box.w
+    }
+    for i in lo..hi {
+        let .Some(id) = node(i) else { break }
+        let .Some(rect) = scene.rect_of(id) else { continue }
+        let guess = row(i)
+        if w.heights.get_cloned(guess.key) == .Some(rect.h) { continue }
+        w.heights.insert(guess.key, rect.h)
+        is_new = true
+    }
+    let tops = if is_new { w.tops(count, row) } else { was.clone() }
+    let to = scrolled
+    // What is under or beside the rows is as tall as the engine says.
+    let shown_most = if scene.scroll_range_of(list) is .Some(range) { range.most } else { w.lead - w.view + box.h }
+    let laid = shown_most - box.h
+    let most = std.num.max(laid + tops[count], 0.0)
+    let was_at_end = w.most > 0.0 && scrolled >= std.num.min(w.most, shown_most) - 1.0 && w.count == count
+    w.most = most
+    w.count = count
+    if w.wish is .Some(wish) {
+        w.tries += 1
+        let (sided, place) = w.place(tops, wish, scrolled, most, row)
+        w.wish = .Some(sided)
+        to = std.num.max(std.num.min(place ?? scrolled, most), 0.0)
+        // Guessed rows are drawn on the way, and their real heights move the place.
+        let is_there = (to - scrolled).abs() < 1.0 && !is_new
+        if place is .None || is_there || w.tries >= MOST_TRIES { w.wish = .None } else { out.is_stale = true }
+    } else if is_new && was_at_end {
+        // The end stays the end when the last rows are taller than was guessed.
+        to = most
+    } else if is_new && scrolled > w.lead && count > 0 {
+        // What the person reads stays where it is when a row above it is not as tall as was guessed.
+        let first = std.num.min(row_at_y(was, scrolled - w.lead), count - 1)
+        to = std.num.max(std.num.min(scrolled + tops[first] - was[first], most), 0.0)
+    }
+    if (to - scrolled).abs() >= 0.5 { out.turn = .Some(ListTurn { list, by: to - scrolled, most }) }
+    if (to - w.scrolled).abs() >= REDRAWN_EVERY || out.turn is .Some(_) && to != w.scrolled {
+        w.scrolled = to
+        out.is_stale = true
+    }
+    out.wants_older = to + w.view + BEYOND >= w.lead + tops[count]
+    out
+}
+
+fn RowsWindow.place(w: RowsWindow, tops: [f32], wish: RowWish, scrolled: f32, most: f32, row: |u64| -> RowGuess) -> (RowWish, Option<f32>) {
+    let count = tops.len() - 1
+    let wanted: u64 = match wish {
+        .End => return (wish, .Some(most))
+        .Last => return (wish, .Some(w.lead + tops[count] - w.view))
+        .Show(key) | .Center(key) | .Top(key) | .Bottom(key) => key
+    }
+    for i in 0..count {
+        if row(i).key != wanted { continue }
+        let (top, bottom) = (w.lead + tops[i], w.lead + tops[i + 1])
+        if wish is .Center(_) { return (wish, .Some((top + bottom - w.view) / 2.0)) }
+        if wish is .Top(_) || wish is .Show(_) && top < scrolled { return (.Top(wanted), .Some(top)) }
+        if wish is .Bottom(_) || bottom > scrolled + w.view { return (.Bottom(wanted), .Some(bottom - w.view)) }
+        return (wish, .Some(scrolled))
+    }
+    (wish, .None)
+}
+
+/// About how many lines `bytes` of text take, and no more than `most`.
+fn guessed_lines(bytes: u64, width: f32, most: u64) -> f32 { std.num.min((bytes.to_f32() * LETTER_WIDTH / std.num.max(width, LETTER_WIDTH)).to_u64() + 1, most).to_f32() }
+
+const LETTER_WIDTH: f32 = 6.6

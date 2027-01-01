@@ -1,0 +1,38 @@
+namespace awaaz.screens
+
+/// Every shared control at once, which no Swift picture has: a sheet for the eye, and the proof that each one builds.
+fn draw_controls(w: World, mut v: ui.View<SnapMsg>) {
+    let l = w.look
+    let paper = v.style(ui.Style { bg: .Some(l.page()) })
+    v.col("controls", ui.Box { h: .Fill, gap: awaaz.look.Window.CARD_GAP, style: paper }) { mut v =>
+        l.page_header(mut v, "header", "Controls", "All of them") { mut v => l.button(mut v, "add", "Add a Word", awaaz.look.ButtonSpec { kind: .Primary, symbol: awaaz.look.Symbol.ADD }, .Ignored) }
+        v.row("columns", ui.Box { gap: awaaz.look.Spacing.XL, pad: ui.Insets.xy(awaaz.look.Window.PAGE_MARGIN, 0.0) }) { mut v =>
+            v.col("left", ui.Box { gap: awaaz.look.Spacing.LG }) { mut v =>
+                l.card_rows(mut v, "card", "A card", "A note under the card.") { mut v =>
+                    l.setting_row(mut v, "on", "Play sounds", "When a take starts and ends.") { mut v => l.toggle(mut v, "switch", "Play sounds", true, true, .Ignored) }
+                    l.card_divider(mut v, "line")
+                    l.setting_row(mut v, "off", "Keep audio", "") { mut v => l.toggle(mut v, "switch", "Keep audio", false, true, .Ignored) }
+                    l.card_divider(mut v, "line2")
+                    l.setting_row(mut v, "choice", "Appearance", "") { mut v => l.segmented(mut v, "choice", "Appearance", ["System", "Light", "Dark"], 1) { _ => SnapMsg.Ignored } }
+                }
+                v.row("buttons", ui.Box { gap: awaaz.look.Spacing.SM, align: .Center }) { mut v =>
+                    l.button(mut v, "plain", "Plain", awaaz.look.ButtonSpec {}, .Ignored)
+                    l.button(mut v, "off", "Off", awaaz.look.ButtonSpec { enabled: false }, .Ignored)
+                    l.button(mut v, "small", "Small", awaaz.look.ButtonSpec { small: true }, .Ignored)
+                    l.button(mut v, "danger", "Remove", awaaz.look.ButtonSpec { kind: .Destructive }, .Ignored)
+                    l.icon_button(mut v, "icon", "Edit", awaaz.look.Symbol.EDIT, awaaz.look.Font.SETTINGS_BODY, awaaz.look.Control.ICON_SIZE, true, l.page(), .Ignored)
+                }
+                l.empty_state(mut v, "empty", "No words yet", "Add a name the way you want it written.", awaaz.look.Symbol.EMPTY_LIST)
+            }
+            v.col("right", ui.Box { w: .Fixed(awaaz.look.Sheet.WIDTH), gap: awaaz.look.Spacing.LG }) { mut v =>
+                let sheet = awaaz.look.SheetAction { title: "Add" }
+                l.sheet(mut v, "sheet", "Add a word", "The way it should be written.", awaaz.look.Sheet.WIDTH, sheet, .Ignored, .Ignored) { mut v =>
+                    l.labeled(mut v, "word", "Word") { mut v =>
+                        l.field(mut v, "field", "Parakeet", "", awaaz.look.Sheet.WIDTH - 2.0 * awaaz.look.Sheet.PADDING, awaaz.look.FieldLook { focused: true }, l.background()) { move _ => SnapMsg.Ignored }
+                    }
+                }
+                v.scope("delete", |move _: TakesMsg| -> SnapMsg { .Ignored }) { mut v => delete_sheet(l, mut v, 3) }
+            }
+        }
+    }
+}

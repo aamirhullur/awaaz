@@ -1,0 +1,51 @@
+/// A heard word struck through and the written one, each on a wash of its color.
+namespace awaaz.screens
+
+@derive(Copy)
+struct PageMarkLook {
+    t: awaaz.look.Type
+    pad: f32
+    radius: f32
+    opacity: f32
+    /// What it stands on.
+    on: ui.Color
+}
+
+/// The Dictionary page's marks.
+fn PageMarkLook.of(t: awaaz.look.Type, on: ui.Color) -> PageMarkLook { PageMarkLook { t, pad: awaaz.look.Window.PAIR_TINT_INSET, radius: awaaz.look.Radius.XS, opacity: awaaz.look.Window.PAIR_TINT_OPACITY, on } }
+
+/// How far down its line the line through a word is.
+const STRIKE_SHARE: f32 = 0.6
+
+fn word_mark<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, text: str, is_heard: bool, look: PageMarkLook, room: f32) {
+    let ink = if is_heard { l.listening() } else { l.writing() }
+    let shown = awaaz.look.fitted(mut v, text, look.t, room - 2.0 * look.pad)
+    let wide = v.measure_text(shown, look.t.font(0.0))
+    let style = v.style(ui.Style { bg: .Some(awaaz.look.wash(ink, look.opacity, look.on)), radius: look.radius, squircle: true })
+    v.stack(key, ui.Box { style, ..ui.Box.fixed(wide + 2.0 * look.pad, look.t.line()) }) { mut v =>
+        v.row("word", ui.Box { pad: ui.Insets { left: look.pad } }) { mut v => l.text(mut v, "text", shown, look.t, ink) }
+        if is_heard {
+            let line = v.style(ui.Style { bg: .Some(ink) })
+            v.row("strike", ui.Box { pad: ui.Insets { left: look.pad, top: (look.t.line() * STRIKE_SHARE).floor() } }) { mut v => v.rect("line", ui.Box { style: line, ..ui.Box.fixed(wide, 1.0) }) }
+        }
+    }
+}
+
+fn pair_arrow<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str) {
+    l.symbol(mut v, key, awaaz.look.Symbol.PAIR_ARROW, awaaz.look.Type { size: awaaz.look.Window.PAIR_ARROW_SIZE, weight: .Medium }, l.text_tertiary())
+}
+
+/// Both marks with the arrow between them, `gap` apart, in at most `room`.
+fn word_pair<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, heard: str, written: str, look: PageMarkLook, gap: f32, room: f32) {
+    let left = room - 2.0 * gap - awaaz.look.symbol_box(awaaz.look.Window.PAIR_ARROW_SIZE)
+    let font = look.t.font(0.0)
+    let heard_wide = v.measure_text(heard, font) + 2.0 * look.pad
+    let written_wide = v.measure_text(written, font) + 2.0 * look.pad
+    // The shorter one keeps its width when both do not fit.
+    let heard_room = if heard_wide + written_wide <= left { heard_wide } else { std.num.max(left / 2.0, left - written_wide) }
+    v.row(key, ui.Box { w: .Hug, gap, align: .Center }) { mut v =>
+        word_mark(l, mut v, "heard", heard, true, look, heard_room)
+        pair_arrow(l, mut v, "arrow")
+        word_mark(l, mut v, "written", written, false, look, std.num.max(left - std.num.min(heard_room, heard_wide), 0.0))
+    }
+}

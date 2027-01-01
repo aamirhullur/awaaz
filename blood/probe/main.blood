@@ -1,0 +1,161 @@
+/// Runs each check in a process of its own with a time limit, so a check that traps or waits
+/// cannot stop the others, and prints one JSON line per check:
+///
+///     {"check":"screens","ok":true,"value":"1 screen(s) ...","error":"","ms":1.2}
+///
+/// `awaaz-probe NAME` runs one check in this process. A check that needs a permission it does not
+/// have is not ok, and its error starts with "permission".
+namespace awaaz.probe
+
+@derive(std.Json, Eq, Show)
+pub struct Line { check: str, ok: bool, value: str, error: str, ms: f64 }
+
+pub struct Outcome { ok: bool, value: str = "", error: str = "" }
+
+pub fn passed(value: str) -> Outcome { Outcome { ok: true, value: value.clone() } }
+pub fn failed(error: str) -> Outcome { Outcome { ok: false, error: error.clone() } }
+pub fn outcome(ok: bool, value: str) -> Outcome {
+    Outcome { ok, value: value.clone(), error: if ok { "" } else { "wrong value" } }
+}
+
+priv const CHECKS: [(str, u64); 37] = [
+    ("os", 5), ("permissions", 10), ("pipe", 5), ("strings", 5), ("defaults", 10), ("globe_key", 5),
+    ("pasteboard", 10), ("general_pasteboard", 5), ("spelling", 30), ("front_app", 5), ("screens", 5),
+    ("display_needs", 5), ("urls", 5), ("login_item", 10), ("sound", 10), ("status_item", 20),
+    ("workspace_events", 40), ("key_layouts", 20), ("off_main_rules", 5), ("combo", 25), ("hotkey_tap", 20),
+    ("focus", 10), ("field", 60), ("window_text", 60),
+    ("live_field", 60), ("live_paste", 60), ("live_context", 15), ("carry_monitor", 10),
+    ("presence", 20), ("front_changes", 10), ("copy", 5), ("playback", 15), ("export_panel", 20),
+    ("app_icons", 15), ("carry_outline", 10), ("live_spelling", 30), ("live_landing", 10),
+]
+
+extern service Program {
+    @target(os: "macos") fn path(@ptr mut out: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath"
+    fn alarm(seconds: u32) -> u32 = "alarm"
+    fn getpid() -> i32 = "getpid"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let args = std.os.args()
+    if args.len() > 0 {
+        return provide {
+            Program, std.Unsafe,
+            awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys,
+            awaaz.appkit.AppSys, awaaz.appkit.DefaultsSys, awaaz.appkit.PasteboardSys, awaaz.appkit.SpellSys,
+            awaaz.appkit.PermissionSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls,
+            awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PlayerSys, awaaz.appkit.PanelSys, awaaz.appkit.IconSys, awaaz.appkit.RingSys, TestWindows, std.sys.Threads.Live, objc.BlockSys,
+        } { provide { objc.DarwinBlockRuntime } { run_one(args[0]) } }
+    }
+    let own = provide { Program } { own_path() }
+    let all_ok = true
+    for c in CHECKS {
+        let line = run_child(own, c.0, c.1)
+        if line.is_empty() { all_ok = false }
+        if !line.contains("\"ok\":true") { all_ok = false }
+        put(line)
+    }
+    if all_ok { 0 } else { 1 }
+}
+
+priv fn put(line: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn own_path() -> str needs { Program } {
+    if !(std.os.target() is .MacOs) { return "/proc/self/exe" }
+    let out = Vec.zeroed_u8(4096)
+    let size: u32 = 4096
+    if Program.path(mut out.view_of_mut(), mut size) != 0 { return "" }
+    let end = std.bytes.find_byte(out, 0, out.len(), 0)
+    out.truncate(end)
+    Vec.into_str_lossy(move out)
+}
+
+priv fn run_child(own: str, name: str, limit_s: u64) -> str needs { std.sys.Process, std.sys.Clock } {
+    let command = std.sys.command(own)
+    std.sys.arg(mut command, name)
+    std.sys.timeout(mut command, limit_s * 1_000_000_000)
+    command.stderr = .Capture
+    let start = std.sys.Clock.now()
+    let error = try {
+        let out = std.sys.Process.run(command)?
+        let text = out.stdout.trim().clone()
+        if text.starts_with("{") { return text }
+        "printed no result"
+    } catch {
+        std.sys.Nonzero { .. } => "crashed or found out of time"
+        std.sys.IoError { kind, .. } => "did not finish within $limit_s s: $kind"
+    }
+    let ms = (std.sys.Clock.now() - start).to_f64() / 1e6
+    std.json.encode(Line { check: name.clone(), ok: false, value: "", error, ms })
+}
+
+priv fn run_one(name: str) -> u8 needs {
+    std.sys.Stdio, Program, awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys,
+    awaaz.appkit.AppSys, awaaz.appkit.DefaultsSys, awaaz.appkit.PasteboardSys, awaaz.appkit.SpellSys,
+    awaaz.appkit.PermissionSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls,
+    awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PlayerSys, awaaz.appkit.PanelSys, awaaz.appkit.IconSys, awaaz.appkit.RingSys, TestWindows, std.sys.Threads, objc.BlockRuntime, std.sys.Process, std.sys.Fs, std.sys.Clock, std.Unsafe,
+} {
+    let limit: u64 = 0
+    for c in CHECKS { if c.0 == name { limit = c.1 } }
+    if limit == 0 {
+        std.sys.Stdio.eprintln("no check named $name")
+        return 2
+    }
+    // SIGALRM ends a check that runs alone too.
+    let _ = Program.alarm(limit.to_u32() + 1)
+    let start = std.sys.Clock.now()
+    let o = check(name)
+    let ms = (std.sys.Clock.now() - start).to_f64() / 1e6
+    put(std.json.encode(Line { check: name.clone(), ok: o.ok, value: o.value.clone(), error: o.error.clone(), ms }))
+    0
+}
+
+priv fn check(name: str) -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys,
+    awaaz.appkit.AppSys, awaaz.appkit.DefaultsSys, awaaz.appkit.PasteboardSys, awaaz.appkit.SpellSys,
+    awaaz.appkit.PermissionSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls,
+    awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PlayerSys, awaaz.appkit.PanelSys, awaaz.appkit.IconSys, awaaz.appkit.RingSys, TestWindows, std.sys.Threads, objc.BlockRuntime, std.sys.Process, std.sys.Fs, std.sys.Clock, std.Unsafe,
+} {
+    match name {
+        "os" => check_os()
+        "permissions" => check_permissions()
+        "pipe" => check_pipe()
+        "strings" => check_strings()
+        "defaults" => check_defaults()
+        "globe_key" => passed("${awaaz.appkit.GlobeKeyUsage.current()}")
+        "pasteboard" => check_pasteboard()
+        "general_pasteboard" => check_general_pasteboard()
+        "spelling" => check_spelling()
+        "front_app" => check_front_app()
+        "screens" => check_screens()
+        "display_needs" => passed("${awaaz.appkit.display_needs()}")
+        "urls" => check_urls()
+        "login_item" => check_login_item()
+        "sound" => check_sound()
+        "status_item" => check_status_item()
+        "workspace_events" => check_workspace_events()
+        "key_layouts" => check_key_layouts()
+        "off_main_rules" => check_off_main_rules()
+        "combo" => check_combo()
+        "hotkey_tap" => check_hotkey_tap()
+        "focus" => check_focus()
+        "field" => check_field()
+        "window_text" => check_window_text()
+        "live_field" => check_live_field()
+        "live_paste" => check_live_paste()
+        "live_context" => check_live_context()
+        "carry_monitor" => check_carry_monitor()
+        "presence" => check_presence()
+        "front_changes" => check_front_changes()
+        "copy" => check_copy()
+        "playback" => check_playback()
+        "export_panel" => check_export_panel()
+        "app_icons" => check_app_icons()
+        "carry_outline" => check_carry_outline()
+        "live_spelling" => check_live_spelling()
+        "live_landing" => check_live_landing()
+        _ => failed("no such check")
+    }
+}

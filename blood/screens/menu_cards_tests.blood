@@ -1,0 +1,234 @@
+/// The asks, the notices and the saved meetings, as the call watcher, the menu and the person come and go.
+namespace awaaz.screens
+
+fn a_call(bundle_id: str, app_name: str, service: Option<awaaz.meetings.CallApps.Service>) -> awaaz.meetings.CallWatch.Call { awaaz.meetings.CallWatch.Call { bundle_id: bundle_id.clone(), app_name: app_name.clone(), service } }
+fn zoom() -> awaaz.meetings.CallWatch.Call { a_call("us.zoom.xos", "zoom.us", .Some(.Zoom)) }
+fn parley() -> awaaz.meetings.CallWatch.Call { a_call("com.example.parley", "Parley", .None) }
+fn ember(service: Option<awaaz.meetings.CallApps.Service>) -> awaaz.meetings.CallWatch.Call { a_call("com.example.ember", "Ember", service) }
+
+struct CardRig { cards: MenuCards, watcher: awaaz.models.CallWatcher, now_ms: i64 = T }
+
+fn card_rig() -> CardRig { CardRig { cards: MenuCards { card: a_card() }, watcher: awaaz.models.CallWatcher.new("com.razah.awaaz") } }
+fn CardRig.asks(mut r: CardRig, call: Option<awaaz.meetings.CallWatch.Call>) {
+    r.watcher.asking = call.clone()
+    r.follow()
+}
+fn CardRig.follow(mut r: CardRig) { r.cards.follow_watcher(r.watcher, r.now_ms) }
+fn CardRig.pass(mut r: CardRig, ms: i64) {
+    r.now_ms += ms
+    r.cards.tick(r.now_ms)
+}
+fn CardRig.save(mut r: CardRig) { r.cards.saved(awaaz.models.SavedMeeting { id: std.Uuid { hi: 1, lo: 9 }, duration: 30.0, marks: 0 }, .Idle, r.now_ms) }
+
+fn CardRig.answers(r: CardRig) -> Vec<CallAnswer> {
+    let out: Vec<CallAnswer> = []
+    for wish in r.cards.wishes { if wish is .Answer { answer, .. } { out.push(answer) } }
+    out
+}
+fn CardRig.said(r: CardRig) -> Vec<str> {
+    let out: Vec<str> = []
+    for wish in r.cards.wishes { if wish is .Announce(text) { out.push(text.clone()) } }
+    out
+}
+fn is_up(r: CardRig) -> bool { r.cards.card.is_shown() }
+
+const ASKED: str = "Keep this Zoom call as text? Awaaz asks from the menu bar."
+
+test "an ask hangs the card and announces it" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.follow()
+    assert r.cards.card.did() == "hang 1, lit, watch"
+    assert r.said() == [ASKED] && r.answers().is_empty()
+}
+
+test "the ask goes as not now after fifteen seconds" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.pass(14_000)
+    assert is_up(r) && r.answers().is_empty()
+    r.pass(1000)
+    assert !is_up(r) && r.answers() == [CallAnswer.NotNow]
+    // The watcher has not heard the answer yet, and is not taken to ask again.
+    r.follow()
+    assert !is_up(r)
+}
+
+test "each answer is given once and lifts the card" {
+    for (msg, answer) in [(CardMsg.Keep, CallAnswer.Keep), (.NotNow, .NotNow)] {
+        let r = card_rig()
+        r.asks(.Some(zoom()))
+        let _ = r.cards.card.did()
+        r.cards.pressed(msg)
+        r.cards.pressed(.NotNow)
+        assert r.answers() == [answer] && r.cards.card.did() == "unlit, unwatch, lift 1"
+        r.pass(15_000)
+        assert r.answers() == [answer]
+    }
+}
+
+test "an ask taken back lifts the card and answers nothing" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.asks(.None)
+    assert !is_up(r) && r.answers().is_empty()
+}
+
+test "opening the menu lifts the ask as not now" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    let _ = r.cards.card.did()
+    r.cards.menu_opened()
+    assert !is_up(r) && r.answers() == [CallAnswer.NotNow]
+    // The menu has the item's highlight.
+    assert r.cards.card.did() == "unwatch, lift 1"
+}
+
+test "an ask with nowhere to hang is not now" {
+    let r = card_rig()
+    r.cards.card.spot = .None
+    r.asks(.Some(zoom()))
+    assert r.answers() == [CallAnswer.NotNow] && r.said().is_empty()
+}
+
+test "a saved card in the way gives the ask not now" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.save()
+    assert r.answers() == [CallAnswer.NotNow] && is_up(r)
+}
+
+test "an ask waits for a saved card showing to go" {
+    let r = card_rig()
+    r.save()
+    r.asks(.Some(zoom()))
+    r.follow()
+    assert r.said() == ["Meeting saved, under a minute. It is first on the Meetings page."]
+    r.pass(8000)
+    assert !is_up(r)
+    r.follow()
+    assert is_up(r) && r.said().len() == 2 && r.said()[1] == ASKED && r.answers().is_empty()
+}
+
+test "opening the menu while an ask waits is not now" {
+    let r = card_rig()
+    r.save()
+    r.asks(.Some(zoom()))
+    r.cards.menu_opened()
+    assert r.answers() == [CallAnswer.NotNow]
+    r.cards.menu_closed()
+    r.follow()
+    assert !is_up(r) && r.said().len() == 1
+}
+
+test "the next ask waits for the menu its answer opened to close" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.cards.menu_opened()
+    r.asks(.Some(parley()))
+    // No ask beside the open menu.
+    assert !is_up(r) && r.said().len() == 1
+    r.cards.menu_closed()
+    r.follow()
+    assert is_up(r) && r.said().len() == 2
+}
+
+test "a record chosen as the menu closes shows no ask waiting" {
+    let r = card_rig()
+    r.asks(.Some(zoom()))
+    r.cards.menu_opened()
+    r.asks(.Some(parley()))
+    r.cards.menu_closed()
+    r.watcher.world.meeting_runs = true
+    r.follow()
+    assert !is_up(r) && r.said().len() == 1
+    r.asks(.None)
+    assert !is_up(r) && r.said().len() == 1
+}
+
+test "the calendar's event names the ask" {
+    let r = card_rig()
+    r.watcher.asking_event = .Some("Design review")
+    r.asks(.Some(zoom()))
+    assert r.said() == ["Keep Design review as text? Awaaz asks from the menu bar."]
+}
+
+test "an ask says what is kept and whether the next call keeps on its own" {
+    let plain = CallAsk.of(ember(.None), .None, false)
+    assert plain.detail() == "Text only, no audio." && plain.keep_hint() == "Keeps this call as text"
+    let ask = CallAsk.of(zoom(), .None, true)
+    assert ask.detail() == "Text only, no audio. Later Zoom calls are kept too."
+    assert ask.keep_hint() == "Keeps this call as text, and every later Zoom call on its own"
+    assert CallAsk.of(zoom(), .Some("Design review"), true).detail() == "Text only, no audio. Later Zoom calls are kept too."
+}
+
+test "a browser call shows its service's app icon never the browser's" {
+    assert icon_apps(ember(.Some(.SlackHuddle))) == ["com.tinyspeck.slackmacgap"]
+    assert icon_apps(ember(.Some(.Teams))) == ["com.microsoft.teams", "com.microsoft.teams2"]
+    assert icon_apps(ember(.Some(.Meet))).is_empty()
+    assert icon_apps(zoom()) == ["us.zoom.xos"]
+    assert icon_apps(ember(.None)) == ["com.example.ember"]
+}
+
+test "the ask names the service and its rule" {
+    let meet = CallAsk.of(ember(.Some(.Meet)), .None, true)
+    let huddle = a_call("com.tinyspeck.slackmacgap", "Slack", .Some(.SlackHuddle))
+    assert CallAsk.of(zoom(), .None, true).call == "Zoom call"
+    assert meet.call == "Google Meet call" && meet.rule_name == "Google Meet"
+    assert CallAsk.of(huddle, .None, true).call == "Slack huddle" && CallAsk.of(huddle, .None, true).rule_name == "Slack"
+    assert CallAsk.of(zoom(), .None, true).title() == "Keep this Zoom call as text?"
+    assert CallAsk.of(huddle, .Some("Design review"), true).title() == "Keep Design review as text?"
+}
+
+test "a call its rule starts drops the keeping notice for six seconds" {
+    let r = card_rig()
+    r.cards.kept(zoom(), .None, r.now_ms)
+    assert r.said() == ["Keeping Zoom call as text. Text only, no audio."]
+    r.pass(5000)
+    assert is_up(r)
+    r.pass(1000)
+    assert !is_up(r) && r.answers().is_empty()
+    assert keeping_title("Zoom call", .Some("Design review")) == "Keeping Design review as text"
+}
+
+test "the keeping notice goes when the menu or the panel opens" {
+    let r = card_rig()
+    r.cards.kept(zoom(), .None, r.now_ms)
+    let _ = r.cards.card.did()
+    r.cards.menu_opened()
+    assert !is_up(r)
+    r.cards.end_notice()
+    // A notice already gone is not lifted twice.
+    assert r.cards.card.did() == "unwatch, lift 1"
+}
+
+test "Stop on the notice ends the recording once" {
+    let r = card_rig()
+    r.cards.kept(zoom(), .None, r.now_ms)
+    r.cards.pressed(.Keep)
+    assert is_up(r)
+    r.cards.pressed(.Stop)
+    r.cards.pressed(.Stop)
+    assert !is_up(r) && r.cards.wishes[1..r.cards.wishes.len()] == [CardWish.StopKeeping(zoom())]
+}
+
+test "a saved card opens its meeting, and goes when a recording starts or the menu opens" {
+    let r = card_rig()
+    r.save()
+    r.cards.meeting_moved(.Idle)
+    assert is_up(r)
+    r.cards.pressed(.Open)
+    assert !is_up(r) && r.cards.wishes[1] == CardWish.OpenMeeting(std.Uuid { hi: 1, lo: 9 })
+    r.save()
+    r.cards.meeting_moved(.Starting { app_name: .None })
+    assert !is_up(r)
+    r.save()
+    r.cards.menu_opened()
+    assert !is_up(r)
+}
+
+test "a meeting saved while the next is under way shows no card" {
+    let r = card_rig()
+    r.cards.saved(awaaz.models.SavedMeeting { id: std.Uuid { hi: 1, lo: 9 }, duration: 30.0, marks: 0 }, .Starting { app_name: .None }, T)
+    assert !is_up(r) && r.said().is_empty()
+}

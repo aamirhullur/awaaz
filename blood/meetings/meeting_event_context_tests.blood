@@ -1,0 +1,197 @@
+namespace awaaz.meetings
+
+fn address_on(host: str) -> str { "c_1a2b3c@$host" }
+
+fn attendee(name: str, email: str, part: CalendarEvent.Part) -> CalendarEvent.Attendee {
+    CalendarEvent.Attendee.new(
+        if name.is_empty() { .None } else { .Some(name.clone()) }, if email.is_empty() { .None } else { .Some(email.clone()) },
+        part
+    )
+}
+
+fn event_with(title: str, attendees: [CalendarEvent.Attendee], link: Option<str>) -> CalendarEvent {
+    CalendarEvent {
+        title: title.clone(), start_ms: START, end_ms: START, origin: CalendarEvent.Origin.OWN,
+        attendees: attendees.to_vec(), services: CalendarEvent.services_in(.None, link, .None)
+    }
+}
+
+fn context(title: str, attendees: [CalendarEvent.Attendee]) -> MeetingEventContext {
+    MeetingEventContext.from_event(event_with(title, attendees, .None), .None, false)
+}
+
+fn mira() -> CalendarEvent.Attendee { attendee("Mira Castellanos", "mira@kestrel.example", is_you: true) }
+fn jonah() -> CalendarEvent.Attendee { attendee("Jonah Abernathy", "jonah@kestrel.example", .{}) }
+
+test "people are the invitees' names without rooms or groups" {
+    let one = context("Kestrel standup", [
+        mira(), attendee("  Jonah\n Abernathy ", "jonah@kestrel.example", .{}),
+        attendee("Studio 4B", "studio4b@rooms.kestrel.example", kind: .Room),
+        attendee("Design list", "design@kestrel.example", kind: .Group),
+        attendee("mira castellanos", "mira@kestrel.example", .{})
+    ])
+    assert one.people == ["Mira Castellanos", "Jonah Abernathy"]
+}
+
+// ADR 0017 D61
+test "the others are the people coming without the person and with a count of the unnamed" {
+    let event = event_with("Kestrel standup", [
+        mira(), attendee("Mira", "Mira@kestrel.example", .{}), jonah(), attendee("Ines Okafor", "", kind: .Unknown),
+        attendee("jonah abernathy", "jonah@mailbox.example", .{}), attendee("", "Jonah@kestrel.example", .{}),
+        attendee("", "pell@kestrel.example", .{}), attendee("Pell@kestrel.example", "Pell@kestrel.example", .{}),
+        attendee("Studio 4B", "studio4b@rooms.kestrel.example", kind: .Room),
+        attendee("Design list", "design@kestrel.example", kind: .Group),
+        attendee("Lena Ruiz", "lena@kestrel.example", response: .Declined),
+        attendee("", "wren@kestrel.example", response: .Declined)
+    ], .None)
+    let others = MeetingEventContext.others(event)
+    assert others.names == ["Jonah Abernathy", "Ines Okafor"]
+    assert others.unnamed == 2
+    let people = MeetingEventContext.from_event(event, .None, false).people
+    for name in others.names { assert people.contains(name) }
+}
+
+test "an invitee with no name is named from an email like first dot last" {
+    let cases: [(str, str); 6] = [
+        ("tobias.ferreira-lund@kestrel.example", "Tobias Ferreira Lund"), ("ines_okafor@mailbox.example", "Ines Okafor"),
+        ("tobias@kestrel.example", ""), ("t.ferreira@kestrel.example", ""), ("ops.team2@kestrel.example", ""),
+        ("all-staff@kestrel.example", "")
+    ]
+    for one in cases {
+        assert (MeetingEventContext.name(attendee(one.0, one.0, .{})) ?? "") == one.1
+        assert (MeetingEventContext.name(attendee("", one.0, .{})) ?? "") == one.1
+    }
+}
+
+test "a company from work mail is kept only as the title spells it" {
+    let one = context("Orbit Labs <> Kestrel: weekly sync", [
+        attendee("Mira Castellanos", "mira@kestrel.example", .{}), attendee("Dev Raman", "dev@eng.orbitlabs.example", .{}),
+        attendee("Ines Okafor", "ines.okafor@mailbox.example", .{}), attendee("Pell Hanley", "pell@pellhanley.example", .{}),
+        attendee("Studio 4B", "studio4b@rooms.kestrel.example", kind: .Room)
+    ])
+    assert one.companies == ["Kestrel", "Orbit Labs"]
+    assert one.title == Option.Some("Orbit Labs <> Kestrel: weekly sync")
+}
+
+test "free mail and calendar domains name no company" {
+    for one in [
+        ("outlook.com", true), ("yahoo.com", true), ("icloud.com", true), ("proton.me", true), ("yahoo.co.uk", true),
+        ("resource.calendar.google.com", true), ("group.calendar.google.com", true), ("calendar.google.com", true),
+        ("kestrel.example", false), ("pellhanley.co.uk", false), ("notcalendar.google.com", false)
+    ] {
+        assert MailDomains.is_personal(one.0) == one.1
+    }
+}
+
+test "a domain's organization is the label before its suffix" {
+    for one in [
+        ("pellhanley.co.uk", "pellhanley"), ("eng.orbitlabs.co.uk", "orbitlabs"), ("eng.orbitlabs.example", "orbitlabs"),
+        ("blue-heron.com.au", "blue-heron"), ("co.uk", ""), ("localhost", "")
+    ] {
+        assert (MailDomains.organization(one.0) ?? "") == one.1
+    }
+}
+
+test "a hyphenated domain matches the title's words" {
+    let heron = [attendee("Ana Diaz", "ana@blue-heron.example", .{})]
+    assert context("Blue Heron intro", heron).companies == ["Blue Heron"]
+    assert context("Intro", heron).companies.is_empty()
+}
+
+test "a company only an address names is no known name" {
+    let one = context("Weekly sync", [attendee("Pat Example", "pat.example@orvanai.example", .{})])
+    assert one.companies.is_empty()
+    assert one.known_names() == ["Pat Example"]
+}
+
+test "names in the title are companies unless the people have them" {
+    let people = [
+        attendee("Mira Castellanos", "mira@mailbox.example", .{}), attendee("Jonah Abernathy", "jonah@mailbox.example", .{})
+    ]
+    let cases: Vec<(str, Vec<str>)> = [
+        ("Quillon x Ardent pricing review", ["Quillon", "Ardent"]), ("Weekly Product Review", []), ("Mira / Jonah 1:1", []),
+        ("Q4 Planning (Harrow Bank)", ["Harrow Bank"]), ("Standup", []), ("", [])
+    ]
+    for one in cases { assert context(one.0, people).companies == one.1 }
+}
+
+test "the title is one line and an empty one is none" {
+    assert context("  Kestrel\n standup  ", []).title == Option.Some("Kestrel standup")
+    assert context(" \n ", []).title is .None
+}
+
+test "known names are people then companies" {
+    let quillon = [attendee("Mira Castellanos", "mira@quillon.example", .{})]
+    assert context("Quillon <> Kestrel standup", quillon).known_names() == ["Mira Castellanos", "Quillon", "Kestrel"]
+    assert context("standup with quillon", quillon).companies.is_empty()
+}
+
+// ADR 0017 D55
+fn invited_by(attendees: [CalendarEvent.Attendee], link: str, app: str, is_browser: bool) -> str {
+    let link: Option<str> = if link.is_empty() { .None } else { .Some(link.clone()) }
+    let app: Option<view str> = if app.is_empty() { .None } else { .Some(app) }
+    MeetingEventContext.from_event(event_with("Sync", attendees, link), app, is_browser).invited ?? "none"
+}
+
+fn invited(attendees: [CalendarEvent.Attendee]) -> str {
+    invited_by(attendees, "https://zoom.us/j/4155550123", "us.zoom.xos", false)
+}
+
+test "the one other person invited is the invitee" {
+    let ines = attendee("Ines Okafor", "ines@orbitlabs.example", .{})
+    assert invited([mira(), jonah()]) == "Jonah Abernathy"
+    assert invited([mira(), jonah(), ines]) == "none"
+    assert invited([mira()]) == "none"
+    assert invited([mira(), jonah(), attendee("mira castellanos", "mira@kestrel.example", .{})]) == "Jonah Abernathy"
+    let declined = attendee("Ines Okafor", "ines@orbitlabs.example", response: .Declined)
+    assert invited([mira(), jonah(), declined]) == "Jonah Abernathy"
+    assert invited([mira(), jonah(), attendee("Studio 4B", "studio4b@rooms.example", kind: .Room)]) == "Jonah Abernathy"
+    assert invited([mira(), jonah(), jonah()]) == "Jonah Abernathy"
+    assert invited([mira(), jonah(), attendee("", "ops@kestrel.example", .{})]) == "none"
+}
+
+test "an invitee of no known kind or a group leaves the call unnamed" {
+    let unknown = attendee("Ines Okafor", "ines@orbitlabs.example", kind: .Unknown)
+    let group = attendee("Design list", "design@kestrel.example", kind: .Group)
+    assert invited([mira(), unknown.clone()]) == "none"
+    assert invited([mira(), group.clone()]) == "none"
+    assert invited([mira(), jonah(), unknown]) == "none"
+    assert invited([mira(), jonah(), group]) == "none"
+    let declined = attendee("Design list", "design@kestrel.example", kind: .Group, response: .Declined)
+    assert invited([mira(), jonah(), declined]) == "Jonah Abernathy"
+    assert invited([mira(), attendee("All Staff", "all-staff@kestrel.example", .{})]) == "none"
+    assert invited([mira(), attendee("Product Design - All", "product@kestrel.example", .{})]) == "none"
+}
+
+test "a shared calendar that organizes its events is nobody" {
+    let kinds: [CalendarEvent.Kind; 3] = [.Person, .Unknown, .Group]
+    for kind in kinds {
+        for host in ["group.calendar.google.com", "Group.Calendar.Google.com"] {
+            let shared = attendee("Design team", address_on(host), kind: kind)
+            assert invited([mira(), jonah(), shared.clone()]) == "Jonah Abernathy"
+            let one = context("Sync", [mira(), jonah(), shared])
+            assert one.people == ["Mira Castellanos", "Jonah Abernathy"]
+            assert one.invites.people == [InviteList.Person { name: "Jonah Abernathy" }]
+            assert one.invites.is_whole
+        }
+    }
+}
+
+test "the owner's own address under another name is the owner but a namesake is someone else" {
+    let alias = attendee("M. Castellanos", "MIRA@kestrel.example", .{})
+    assert invited([mira(), jonah(), alias]) == "Jonah Abernathy"
+    let namesake = attendee("Mira Castellanos", "mira@orbitlabs.example", .{})
+    assert invited([mira(), namesake.clone()]) == "Mira Castellanos"
+    assert invited([mira(), jonah(), namesake]) == "none"
+}
+
+test "only an event linking a call the recorded app can be names the invitee" {
+    let both = [mira(), jonah()]
+    let zoom_call = "https://zoom.us/j/4155550123"
+    assert invited(both) == "Jonah Abernathy"
+    assert invited_by(both, "", "us.zoom.xos", false) == "none"
+    assert invited_by(both, zoom_call, "com.microsoft.teams2", false) == "none"
+    assert invited_by(both, zoom_call, "", false) == "none"
+    assert invited_by(both, "https://meet.google.com/abc-defg-hij", "com.google.Chrome", true) == "Jonah Abernathy"
+    assert invited_by(both, "https://zoom.us/j/1", "", false) == "none"
+}

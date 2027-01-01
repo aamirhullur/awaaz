@@ -1,0 +1,30 @@
+namespace awaaz.core
+
+/// The person's UserDefaults. A dictionary goes in and out as JSON text: property lists and JSON hold the same settings, and the Mac layer converts between them.
+pub service Defaults {
+    /// The dictionary, array, string or number stored under `key`, as JSON.
+    fn json(key: str) -> Option<str>;
+    fn set_json(key: str, json: str);
+    /// The raw data stored under `key`.
+    fn data(key: str) -> Option<Vec<u8>>;
+    /// Takes away what is stored under `key`; nothing there is not an error.
+    fn remove(key: str);
+}
+
+/// What `Defaults.Memory` starts with.
+pub struct DefaultsStore { pub json: Map<str, str> = Map.new(), pub data: Map<str, Vec<u8>> = Map.new() }
+
+/// Defaults kept in memory, for tests.
+pub layer Defaults.Memory(move start: DefaultsStore): Defaults {
+    let store: std.sync.Mutex<DefaultsStore> = std.sync.Mutex.new(move start)
+
+    fn json(key: str) -> Option<str> { store.with { s => s.json.get_cloned_str(key) } }
+    fn set_json(key: str, json: str) { store.with { s => s.json.insert_str_view(key, json.clone()) } }
+    fn data(key: str) -> Option<Vec<u8>> { store.with { s => s.data.get_cloned_str(key) } }
+    fn remove(key: str) {
+        store.with { mut s =>
+            let _ = s.json.remove(key)
+            let _ = s.data.remove(key)
+        }
+    }
+}

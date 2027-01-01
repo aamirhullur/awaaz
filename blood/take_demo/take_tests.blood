@@ -1,0 +1,674 @@
+namespace awaaz.take.demo
+
+fn a_mac() -> FakeMac { FakeMac.new(plain_settings(), awaaz.take.TakeCoordinator.Waits {}) }
+
+fn carries_not() -> awaaz.core.Settings { awaaz.core.Settings { carries_to_click: false, ..plain_settings() } }
+
+fn is_error(m: FakeMac, caption: str) -> bool { m.c.preview.phase == .Error { message: caption.clone() } }
+
+const STUCK_CAPTION: str = "The speech engine is stuck. Quit and reopen Awaaz."
+
+// The main path.
+
+test "a take asks for each step in its order" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.front = .Some(tern_pad())
+        m.take()
+        let order: Vec<str> = [one.clone() for one in m.trace if one != "WatchKeys"]
+        assert order == [
+            "TakeWillStart", "DictationBegan", "ReadPress", "ReadScreen", "StartCapture", "StartRecognition"
+            "RecognizerReleased", "StopCapture", "DictationEnded", "FinishRecognition", "ReadField", "ReadAround", "Paste"
+            "WatchPaste", "LearnBox", "Save", "ReloadHistoryAfter", "RecordFirings", "LearningMayShow", "RemoveRecording", "Stored"
+        ]
+        assert m.texts == ["hello there "]
+        assert m.stored[0].duration_ms == 1000
+        assert m.stored[0].microphone == .Some("MacBook Pro Microphone")
+        assert m.stored[0].levels.len() == 10
+        assert m.stored[0].words is .Some(words) && words.len() == 2
+        assert m.c.preview.phase == .Inserted
+        assert !m.c.has_take_in_flight()
+        assert m.c.can_undo()
+        assert m.violations.is_empty()
+    }
+}
+
+// Deadlines.
+
+test "a take pressed while the models load is refused and the next one records" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.says = ["hello"]
+        m.refusals = 1
+        m.event(.Down)
+        assert is_error(m, "Preparing the English model. Try again in a moment.")
+        assert m.c.activity == .Error(awaaz.core.TakeFailure.EnginePreparing.description())
+        m.event(.Up)
+        m.take()
+        assert m.stored.len() == 1 && m.stored[0].final_text.contains("hello")
+        assert m.violations.is_empty()
+    }
+}
+
+test "a voiced take whose finish never comes fails at the live limit" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.says = ["", "hello"]
+        m.hold("FinishRecognition", 100)
+        m.take()
+        m.advance(awaaz.take.TakeCoordinator.LIVE_LIMIT_MS - 1)
+        assert m.c.has_take_in_flight()
+        m.advance(1)
+        assert is_error(m, "Recognition failed. Try again.")
+        assert m.stored.is_empty()
+    }
+}
+
+test "a voiced take settles on its live words when the finish is slow" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.hold("FinishRecognition", 1)
+        m.take()
+        m.advance(awaaz.take.TakeCoordinator.LIVE_BUDGET_MS - 1)
+        assert m.stored.is_empty()
+        m.advance(1)
+        assert m.stored.len() == 1 && m.stored[0].final_text == "hello there"
+        assert m.stored[0].words is .None
+    }
+}
+
+test "a take still running at the deadline is dropped and the next one records" {
+    provide { std.Log.Null } {
+        let m = FakeMac.new(plain_settings(), awaaz.take.TakeCoordinator.Waits { quiet_ms: 60_000, words_ms: 60_000, limit_ms: 60_000 })
+        m.says = ["", "hello"]
+        m.hold("FinishRecognition", 1)
+        m.take()
+        m.advance(awaaz.take.TakeCoordinator.STUCK_AFTER_MS - 1)
+        assert m.c.has_take_in_flight()
+        m.advance(1)
+        assert is_error(m, "The take did not finish. Try again.")
+        assert m.c.activity == .Error(awaaz.core.TakeFailure.Stuck.description())
+        m.take()
+        assert m.stored.len() == 1 && m.stored[0].final_text.contains("hello")
+    }
+}
+
+// ADR 0001 D63
+test "a press right after a quiet tap with a slow finish records" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.says = ["", "hello"]
+        m.loudest = -60.0
+        m.hold("FinishRecognition", 1)
+        m.take()
+        m.advance(awaaz.take.TakeCoordinator.QUIET_LIVE_BUDGET_MS)
+        assert !m.c.has_take_in_flight()
+        m.take()
+        assert m.stored.len() == 1 && m.stored[0].final_text.contains("hello")
+        assert m.violations.is_empty()
+    }
+}
+
+// ADR 0001 D65
+test "a press right after a quiet tap waits for the cancel" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.says = ["", "hello"]
+        m.loudest = -60.0
+        m.hold("FinishRecognition", 1)
+        m.hold("CancelRecognition", 1)
+        m.take()
+        m.advance(awaaz.take.TakeCoordinator.QUIET_LIVE_BUDGET_MS)
+        assert !m.c.has_take_in_flight()
+        assert m.is_held("CancelRecognition")
+        m.event(.Down)
+        assert m.c.has_take_in_flight()
+        assert m.sessions == 1
+        m.release("CancelRecognition")
+        assert m.sessions == 2
+        m.event(.Up)
+        assert m.stored.len() == 1 && m.stored[0].final_text.contains("hello")
+        assert m.violations.is_empty()
+    }
+}
+
+// The microphone.
+
+test "a pinned microphone that fails falls back once to the default one" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.capture_error = .Some(.EngineFailed { reason: "no input" })
+        m.capture_fails = 1
+        m.take()
+        assert m.defaults_used == 1
+        assert m.stored.len() == 1
+    }
+}
+
+test "a take with no microphone at all fails and frees the engine" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.capture_error = .Some(.EngineFailed { reason: "no input" })
+        m.capture_fails = 2
+        m.event(.Down)
+        assert is_error(m, "Microphone unavailable. Check the microphone in Settings.")
+        assert !m.c.has_take_in_flight()
+        m.take()
+        assert m.stored.len() == 1
+        assert m.violations.is_empty()
+    }
+}
+
+// The hotkey.
+
+const HELD_KEYS: [awaaz.core.Hotkey.ModifierKey; 1] = [.RightControl]
+
+fn with_key() -> FakeMac needs { std.Log } { with_key_in("en_US") }
+
+fn with_key_in(locale: str) -> FakeMac needs { std.Log } {
+    let hotkey: awaaz.core.Hotkey = .ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of(HELD_KEYS))
+    let m = FakeMac.new(awaaz.core.Settings { hotkey, locale: .Some(awaaz.core.Locale.new(locale)), ..plain_settings() }, awaaz.take.TakeCoordinator.Waits {})
+    m.says = ["hello there"]
+    m.start_hotkey()
+    m
+}
+
+fn shows_badge(m: FakeMac) -> bool { m.c.preview.is_shown && m.c.preview.shows_lock_badge() }
+fn shows_locked_take(m: FakeMac) -> bool { shows_badge(m) && m.watches_keys() }
+fn is_at_rest(m: FakeMac) -> bool { !m.c.has_take_in_flight() && !m.watches_keys() && !shows_badge(m) }
+
+test "a double tap locks and the next press stops and stores" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.read_keys()
+        assert shows_locked_take(m)
+        assert m.c.preview.lock_hint == "Tap Right Control to stop"
+        m.tap(5.0)
+        m.read_keys()
+        assert m.stored.len() == 1
+        assert is_at_rest(m)
+    }
+}
+
+// ADR 0008 D143
+test "a take is cleaned only in English" {
+    provide { std.Log.Null } {
+        for c in [("en_GB", "um the the plan is set", "the plan is set"), ("de_DE", "dass er er kommt", "dass er er kommt")] {
+            let m = with_key_in(c.0)
+            m.says = [c.1.clone()]
+            m.double_tap(0.0)
+            m.read_keys()
+            assert shows_locked_take(m)
+            m.tap(5.0)
+            m.read_keys()
+            assert m.stored.len() == 1
+            assert std.text.trim(m.texts[0]).lower() == c.2
+        }
+    }
+}
+
+// ADR 0004 D62
+test "a lock made before the app reads Escape still stops on the next press" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.read_keys()
+        assert shows_locked_take(m)
+        m.key(53, 5.0)
+        m.double_tap(5.05)
+        m.read_keys()
+        assert shows_locked_take(m) && m.c.has_take_in_flight()
+        m.tap(10.0)
+        m.read_keys()
+        assert m.stored.len() == 1
+        assert is_at_rest(m)
+    }
+}
+
+// ADR 0004 D63
+test "a lock made before the app reads an abandon still stops on the next press" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.tap(0.0)
+        m.press(0.1)
+        m.key(8, 0.12)
+        m.let_go(0.15)
+        m.double_tap(0.2)
+        m.read_keys()
+        assert shows_locked_take(m)
+        m.tap(5.0)
+        m.read_keys()
+        assert m.stored.len() == 1
+        assert is_at_rest(m)
+    }
+}
+
+test "Escape during a held take stores nothing" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.press(0.0)
+        m.read_keys()
+        assert m.fed == 10
+        m.key(53, 1.0)
+        m.let_go(1.1)
+        m.read_keys()
+        assert is_at_rest(m)
+        assert m.stored.is_empty()
+    }
+}
+
+// ADR 0004 D64
+test "the lock time limit ends a locked take and the next press starts a new one" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.read_keys()
+        m.advance(awaaz.take.TakeCoordinator.LOCK_LIMIT_MS - 1)
+        assert m.stored.is_empty()
+        m.advance(1)
+        assert m.stored.len() == 1
+        assert !m.watches_keys()
+        m.press(700.0)
+        m.read_keys()
+        assert m.c.has_take_in_flight()
+        assert !shows_badge(m)
+        m.let_go(702.0)
+        m.read_keys()
+        assert m.stored.len() == 2
+        assert is_at_rest(m)
+    }
+}
+
+// ADR 0004 D65
+test "a hotkey change during a locked take still stops on the next press" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.read_keys()
+        let both: awaaz.core.Hotkey = .ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.RightControl, .RightShift]))
+        let effects = m.c.set_settings(awaaz.core.Settings { hotkey: both, ..plain_settings() }, m.now_ms)
+        m.do_all(move effects)
+        assert m.count("RestartHotkey") == 1
+        assert shows_locked_take(m)
+        // The Swift fake keeps the key it was made with.
+        m.keep_key(.ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of(HELD_KEYS)))
+        m.tap(5.0)
+        m.read_keys()
+        assert m.stored.len() == 1
+    }
+}
+
+// ADR 0004 D66
+test "Escape ends a take locked through a burst" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.read_keys()
+        m.key(53, 5.0)
+        m.double_tap(5.05)
+        m.read_keys()
+        assert shows_locked_take(m)
+        m.key(53, 10.0)
+        m.read_keys()
+        assert is_at_rest(m)
+        assert m.stored.is_empty()
+    }
+}
+
+// ADR 0004 D48
+// ADR 0004 D67
+test "Escape right after a double tap the app has not read cancels the locked take" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.double_tap(0.0)
+        m.key(53, 0.3)
+        m.read_keys()
+        assert is_at_rest(m)
+        assert m.stored.is_empty()
+    }
+}
+
+// ADR 0004 D68
+test "toggling, a lock made before the app reads Escape still stops on the next press" {
+    provide { std.Log.Null } {
+        let m = with_key()
+        m.c.set_tap_toggles(true)
+        m.tap(0.0)
+        m.read_keys()
+        assert shows_locked_take(m)
+        m.key(53, 5.0)
+        m.tap(5.05)
+        m.read_keys()
+        assert shows_locked_take(m)
+        m.tap(10.0)
+        m.read_keys()
+        assert m.stored.len() == 1
+        assert is_at_rest(m)
+    }
+}
+
+// Other apps' audio.
+
+const SPEAKERS: awaaz.audio.OutputRoute = .Speakers
+const HEADPHONES: awaaz.audio.OutputRoute = .Headphones
+
+test "a take over playing audio mutes it until its capture ends" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(SPEAKERS)
+        m.event(.Down)
+        assert m.mutes.len() == 1 && m.unmutes == 0
+        assert m.pre_rolls == [false]
+        m.event(.Up)
+        assert m.stored.len() == 1
+        assert m.unmutes == 1
+    }
+}
+
+test "the never mute apps keep playing" {
+    provide { std.Log.Null } {
+        let zoom = awaaz.core.Settings.MuteException { bundle_id: "us.zoom.xos", name: "zoom.us" }
+        let m = FakeMac.new(awaaz.core.Settings { never_mute: [zoom], ..plain_settings() }, awaaz.take.TakeCoordinator.Waits {})
+        m.playing = .Some(SPEAKERS)
+        m.take()
+        assert m.unmutes == 1
+        assert m.mutes.len() == 1 && m.mutes[0].sparing == ["us.zoom.xos"]
+    }
+}
+
+test "an escaped take unmutes" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(SPEAKERS)
+        m.event(.Down)
+        m.event(.Escape)
+        assert m.unmutes == 1 && m.mutes.len() == 1
+    }
+}
+
+test "a take that hears nothing unmutes once" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(SPEAKERS)
+        m.says = [""]
+        m.take()
+        assert !m.c.has_take_in_flight()
+        assert m.c.preview.phase == .NothingHeard
+        assert m.unmutes == 1 && m.mutes.len() == 1
+        assert m.stored.is_empty()
+    }
+}
+
+test "a take refused while the models prepare unmutes once" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(SPEAKERS)
+        m.refusals = 1
+        m.event(.Down)
+        assert !m.c.has_take_in_flight()
+        m.event(.Up)
+        assert m.unmutes == 1 && m.mutes.len() == 1
+    }
+}
+
+// ADR 0003 D223
+test "a video in headphones is muted and the first word is kept" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(HEADPHONES)
+        m.take()
+        assert m.mutes.len() == 1 && m.unmutes == 1
+        assert m.pre_rolls == [true]
+        assert m.stored.len() == 1
+        assert m.mutes[0].calls.contains("us.zoom.xos")
+    }
+}
+
+// ADR 0003 D223
+test "the app of the meeting being recorded counts as a call" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.playing = .Some(HEADPHONES)
+        m.c.meeting_app = .Some("com.example.browser")
+        m.take()
+        assert m.unmutes == 1
+        assert m.mutes[0].calls.contains("com.example.browser")
+    }
+}
+
+test "nothing playing keeps the pre-roll and needs no unmute" {
+    provide { std.Log.Null } {
+        let m = a_mac()
+        m.take()
+        assert m.stored.len() == 1
+        assert m.unmutes == 0
+        assert m.pre_rolls == [true]
+    }
+}
+
+test "off never touches other audio" {
+    provide { std.Log.Null } {
+        let m = FakeMac.new(awaaz.core.Settings { mutes_other_audio: false, ..plain_settings() }, awaaz.take.TakeCoordinator.Waits {})
+        m.playing = .Some(SPEAKERS)
+        m.take()
+        assert m.stored.len() == 1
+        assert m.mutes.is_empty() && m.unmutes == 0 && m.prepared == 0
+        assert m.pre_rolls == [true]
+    }
+}
+
+// ADR 0003 D154
+test "turning muting on asks for the grant at once" {
+    provide { std.Log.Null } {
+        let off = awaaz.core.Settings { mutes_other_audio: false, ..plain_settings() }
+        let m = FakeMac.new(off, awaaz.take.TakeCoordinator.Waits {})
+        assert m.prepared == 0
+        let on = m.c.set_settings(plain_settings(), m.now_ms)
+        m.do_all(move on)
+        assert m.prepared == 1
+        let zoom = awaaz.core.Settings.MuteException { bundle_id: "us.zoom.xos", name: "zoom.us" }
+        let spared = m.c.set_settings(awaaz.core.Settings { never_mute: [zoom], ..plain_settings() }, m.now_ms)
+        m.do_all(move spared)
+        assert m.prepared == 1
+    }
+}
+
+// The engine that is slow to come back, or never does.
+
+/// A take that ended at the live limit, and whose engine is not put away.
+fn never_put_away() -> FakeMac needs { std.Log } {
+    let m = with_key()
+    m.says = ["hello there", "and again"]
+    m.hold("FinishRecognition", 1)
+    m.hold("CancelRecognition", 1)
+    m.press(0.0)
+    m.let_go(1.0)
+    m.read_keys()
+    // Its live words end it.
+    m.advance(awaaz.take.TakeCoordinator.LIVE_LIMIT_MS)
+    assert m.is_held("CancelRecognition")
+    assert m.c.line.holder() == .Nobody
+    m
+}
+
+fn stuck_mac() -> FakeMac needs { std.Log } {
+    let m = never_put_away()
+    m.advance(awaaz.take.TakeCoordinator.STUCK_AFTER_MS)
+    assert m.c.line.is_stuck()
+    m
+}
+
+/// A take typed and saved whose engine is still busy.
+fn busy_mac() -> FakeMac needs { std.Log } {
+    let m = with_key()
+    m.says = ["hello there", "and again"]
+    m.hold("PutAway", 1)
+    m.press(0.0)
+    m.let_go(1.0)
+    m.read_keys()
+    assert m.stored.len() == 1 && m.stored[0].final_text.contains("hello there")
+    assert m.is_held("PutAway")
+    assert m.c.line.holder() == .Nobody
+    m
+}
+
+// ADR 0002 D194
+test "a take is typed before its engine is free and the next one waits for it" {
+    provide { std.Log.Null } {
+        let m = busy_mac()
+        m.press(10.0)
+        m.read_keys()
+        assert m.c.has_take_in_flight()
+        assert m.sessions == 1
+        m.release("PutAway")
+        assert m.sessions == 2
+        m.let_go(11.0)
+        m.read_keys()
+        assert m.stored.len() == 2 && m.stored[1].final_text.contains("and again")
+        assert m.violations.is_empty()
+    }
+}
+
+// ADR 0002 D194
+test "an engine never free after its take is typed is found stuck" {
+    provide { std.Log.Null } {
+        let m = busy_mac()
+        m.advance(awaaz.take.TakeCoordinator.STUCK_AFTER_MS)
+        assert m.c.line.is_stuck()
+        m.press(10.0)
+        m.let_go(11.0)
+        m.read_keys()
+        assert is_error(m, STUCK_CAPTION)
+        assert m.sessions == 1
+        m.release("PutAway")
+        assert !m.c.line.is_stuck()
+        assert m.violations.is_empty()
+    }
+}
+
+// ADR 0001 D76
+test "a take while the recognizer is stuck says so at once" {
+    provide { std.Log.Null } {
+        let m = stuck_mac()
+        m.press(10.0)
+        m.let_go(11.0)
+        m.read_keys()
+        assert is_error(m, STUCK_CAPTION)
+        assert m.sessions == 1
+        m.release("CancelRecognition")
+        assert !m.c.line.is_stuck()
+        m.press(20.0)
+        m.read_keys()
+        assert m.sessions == 2
+        m.let_go(21.0)
+        m.read_keys()
+        assert m.stored[m.stored.len() - 1].final_text.contains("and again")
+        assert m.violations.is_empty()
+    }
+}
+
+// ADR 0001 D76
+test "a take waiting on a turn that gets stuck says so" {
+    provide { std.Log.Null } {
+        let m = never_put_away()
+        // The put-away began when the live words settled, before the live limit.
+        m.advance(awaaz.take.TakeCoordinator.STUCK_AFTER_MS - 5000 - (awaaz.take.TakeCoordinator.LIVE_LIMIT_MS - awaaz.take.TakeCoordinator.LIVE_BUDGET_MS))
+        m.press(10.0)
+        m.read_keys()
+        assert m.c.has_take_in_flight()
+        m.let_go(11.0)
+        m.read_keys()
+        m.advance(4999)
+        assert !m.c.line.is_stuck()
+        m.advance(1)
+        assert m.c.line.is_stuck()
+        assert is_error(m, STUCK_CAPTION)
+        assert m.sessions == 1
+        m.release("CancelRecognition")
+        assert !m.c.line.is_stuck()
+        assert m.violations.is_empty()
+    }
+}
+
+// The words cut, and the words on screen.
+
+const CORRECTION: str = "Let's meet on Thursday, no wait, on Friday"
+
+fn said_with_cutter(heard: str, cuts: [u64], is_installed: bool, locale: str) -> FakeMac needs { std.Log } {
+    let settings = awaaz.core.Settings { locale: .Some(awaaz.core.Locale.new(locale)), mutes_other_audio: false, uses_screen_words: false, ..plain_settings() }
+    let m = FakeMac.new(move settings, awaaz.take.TakeCoordinator.Waits {})
+    m.says = [heard.clone()]
+    m.cuts = cuts.to_vec()
+    m.c.cutter_is_installed = is_installed
+    m.take()
+    assert m.done.len() == 1 && !m.c.has_take_in_flight()
+    m
+}
+
+test "a correction is cut before the paste" {
+    provide { std.Log.Null } {
+        let m = said_with_cutter(CORRECTION, [2, 3, 4, 5], true, "en_US")
+        assert m.texts == ["Let's meet on Friday "]
+        assert m.stored[0].final_text == "Let's meet on Friday"
+        assert m.stored[0].raw_text == CORRECTION
+        assert m.cutter_saw == ["prepare", "cut $CORRECTION"]
+    }
+}
+
+test "with no model installed the take never reaches the cutter" {
+    provide { std.Log.Null } {
+        let m = said_with_cutter(CORRECTION, [2, 3, 4, 5], false, "en_US")
+        assert m.texts == ["$CORRECTION "]
+        assert m.stored[0].final_text == CORRECTION
+        assert m.cutter_saw.is_empty()
+    }
+}
+
+test "a take in another language never reaches the cutter" {
+    provide { std.Log.Null } {
+        let heard = "wir sehen uns am Freitag"
+        let m = said_with_cutter(heard, [0], true, "de_DE")
+        assert m.texts == ["$heard "]
+        assert m.cutter_saw.is_empty()
+    }
+}
+
+fn said_before(heard: str, screen: str, uses: bool) -> awaaz.store.TakeRecord needs { std.Log } {
+    let m = FakeMac.new(awaaz.core.Settings { mutes_other_audio: false, uses_screen_words: uses, ..plain_settings() }, awaaz.take.TakeCoordinator.Waits {})
+    m.says = [heard.clone()]
+    m.screen = screen.clone()
+    m.take()
+    assert !m.c.has_take_in_flight()
+    assert m.stored.len() == 1 && m.done == [m.stored[0].id]
+    m.stored[0].clone()
+}
+
+test "a name on screen fixes the word heard for it" {
+    provide { std.Log.Null } {
+        let record = said_before("open cloud code now", "I asked Claude to fix the bug and Claude did", true)
+        assert record.final_text.contains("Claude code")
+        assert record.raw_text.contains("cloud code")
+    }
+}
+
+// ADR 0008 D156
+test "a list of tasks on screen leaves an everyday word as heard" {
+    provide { std.Log.Null } {
+        let record = said_before("What time is it? I know what they asked for", "a task named Wait for the build, then Wait for the tests", true)
+        assert record.final_text == record.raw_text
+        assert !record.final_text.contains("Wait")
+    }
+}
+
+test "off leaves the heard word" {
+    provide { std.Log.Null } {
+        assert said_before("open cloud code now", "I asked Claude to fix the bug and Claude did", false).final_text.contains("cloud code")
+    }
+}
+
+test "a word after another name stays" {
+    provide { std.Log.Null } {
+        assert said_before("move it to Google's cloud", "I asked Claude about the cloud bill and Claude knew", true).final_text.contains("Google's cloud")
+    }
+}

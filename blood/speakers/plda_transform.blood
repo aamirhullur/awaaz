@@ -1,0 +1,27 @@
+namespace awaaz.speakers
+
+pub const EMBEDDING_DIMENSION: u64 = 256
+pub const RHO_DIMENSION: u64 = 128
+priv const MAX_PLDA_BATCH: u64 = 32
+
+/// Transform 256-dimensional embeddings, end to end, into 128-dimensional PLDA-space rho features
+/// using the Core ML model exported from Pyannote.
+pub fn PLDATransform.transform(nets: LoadedNets, embeddings: [f32]) -> Vec<f64> needs { SpeakerNets } fails { OfflineDiarizationError } {
+    if embeddings.len() % EMBEDDING_DIMENSION != 0 {
+        fail .InvalidConfiguration { message: "Expected $EMBEDDING_DIMENSION-dim embeddings, got ${embeddings.len()} values" }
+    }
+    let count = embeddings.len() / EMBEDDING_DIMENSION
+    let out: Vec<f64> = Vec.with_capacity(count * RHO_DIMENSION)
+    let start: u64 = 0
+    while start < count {
+        check_cancellation()?
+        let end = std.num.min(start + MAX_PLDA_BATCH, count)
+        let rho = SpeakerNets.plda(nets.id, embeddings[start * EMBEDDING_DIMENSION..end * EMBEDDING_DIMENSION], end - start)?
+        if rho.len() != (end - start) * RHO_DIMENSION {
+            fail .ProcessingFailed { message: "PldaRho batch size mismatch (expected ${end - start}, got ${rho.len()} values)" }
+        }
+        for x in rho { out.push(x.to_f64()) }
+        start = end
+    }
+    out
+}

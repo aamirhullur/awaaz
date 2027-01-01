@@ -1,0 +1,119 @@
+namespace awaaz.remote
+
+/// One connection to a running server: send requests, read the events it answers with. It belongs to one task and reads the socket only when asked for an event, so a caller that stops asking stops the server sending.
+pub struct RemoteClient {
+    socket: LineSocket
+    lines: Vec<Line> = []
+    next: u64 = 0
+    /// The server closed the connection, or sent what this program cannot read.
+    over: bool = false
+}
+
+/// No connection: it sends nothing and has no events, and waiting on it waits for the rest.
+pub fn RemoteClient.none() -> RemoteClient needs { Sockets } {
+    let socket = LineSocket.new(-1, 0, 0)
+    socket.shut()
+    RemoteClient { socket, over: true }
+}
+
+/// Connects to the socket at `path`; fails `NotRunning` when no server listens there.
+pub fn RemoteClient.connect(path: str) -> RemoteClient needs { Sockets } fails { RemoteError } { RemoteClient.connect_with(path, OUTBOX_LIMIT)? }
+
+pub fn RemoteClient.connect_with(path: str, outbox_limit: u64) -> RemoteClient needs { Sockets } fails { RemoteError } {
+    let fd = connect(path)?
+    RemoteClient { socket: LineSocket.new(std.os.into_raw(move fd), outbox_limit, EVENT_LINE_LIMIT) }
+}
+
+priv const F_DUPFD_CLOEXEC: i32 = if LINUX { 1030 } else { 67 }
+
+/// Sends one request, with an open file for a transcribe or `NO_FILE`; the caller may close its file once this returns.
+pub fn RemoteClient.send(mut c: RemoteClient, request: Request, file: i32) needs { Sockets, std.Log } { c.send_line(request_line(request), file) }
+
+pub fn RemoteClient.send_line(mut c: RemoteClient, move line: std.bytes.Bytes, file: i32) needs { Sockets, std.Log } {
+    let copy = NO_FILE
+    if file >= 0 && (try std.os.Libc.fcntl(file, F_DUPFD_CLOEXEC, 0)) is .Ok(fd) { copy = fd }
+    c.socket.put(move line, copy, .Event, false)
+}
+
+/// Sends one request unless the connection already holds too much unsent, then drops it; false when the connection is already closed.
+pub fn RemoteClient.offer(mut c: RemoteClient, request: Request) -> bool needs { Sockets, std.Log } {
+    if c.socket.closed || c.socket.finishing || c.over { return false }
+    c.socket.put(request_line(request), NO_FILE, .Event, true)
+    true
+}
+
+/// The next event, or none once the connection closed; fails once, and then ends, on a line this program cannot read.
+pub fn RemoteClient.next(mut c: RemoteClient) -> Option<Event> needs { Sockets, std.Log } fails { Rejection } {
+    while true {
+        if c.has_line() { return .Some(c.take()?) }
+        if c.over || c.socket.closed { return .None }
+        c.wait(NO_FILE, .None)
+    }
+    .None
+}
+
+/// Whether an event is here that `take` answers without waiting.
+pub fn RemoteClient.has_line(c: RemoteClient) -> bool { c.next < c.lines.len() }
+
+pub fn RemoteClient.is_over(c: RemoteClient) -> bool { (c.over || c.socket.closed) && !c.has_line() }
+
+/// The event that is here; ask `has_line` first.
+pub fn RemoteClient.take(mut c: RemoteClient) -> Event fails { Rejection } {
+    let read: Result<Event, Rejection> = match c.lines[c.next] {
+        .Text(bytes) => try read_event(bytes)
+        .TooLong => .Err(.LineTooLong)
+    }
+    c.next += 1
+    if c.next == c.lines.len() {
+        c.lines.clear()
+        c.next = 0
+    }
+    if read is .Err(rejection) {
+        c.over = true
+        c.lines.clear()
+        c.next = 0
+        fail rejection
+    }
+    read?
+}
+
+/// Waits until the server sent something, the socket takes more of what waits to go, `beside` can be read, a signal came or the time is up, and does the socket's part. True when `beside` can be read.
+pub fn RemoteClient.wait(mut c: RemoteClient, beside: i32, timeout_ns: Option<u64>) -> bool needs { Sockets, std.Log } {
+    let watched = !c.over && !c.socket.closed
+    let events: i16 = (if c.socket.finishing { 0i16 } else { std.os.POLLIN }) | (if c.socket.blocked { std.os.POLLOUT } else { 0i16 })
+    let batch = std.os.poll_batch(if watched { c.socket.fd } else { -1 }, events)
+    batch.items[1] = std.os.PollFd { fd: beside, events: std.os.POLLIN, revents: 0 }
+    let timeout_ms = if c.socket.more { 0i32 } else {
+        match timeout_ns { .Some(ns) => std.num.min(ns / 1_000_000 + 1, 1_000_000_000).to_i32(), .None => -1i32 }
+    }
+    let ready = (try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(2), timeout_ms)) is .Ok(_)
+    if c.socket.more || (ready && batch.items[0].revents & (std.os.POLLOUT | std.os.POLLHUP | std.os.POLLERR) != 0) { c.socket.flush() }
+    if ready && !c.socket.finishing && batch.items[0].revents != 0 { c.read() }
+    ready && batch.items[1].revents != 0
+}
+
+priv fn RemoteClient.read(mut c: RemoteClient) needs { Sockets, std.Log } {
+    let chunk: Vec<u8> = Vec.filled(CHUNK, 0u8)
+    let received: Vec<Received> = []
+    if !c.socket.drain(mut chunk, mut received) { c.over = true }
+    received.drain_with({ move r =>
+        close_files(r.files)
+        let Received { line, .. } = move r
+        c.lines.push(move line)
+    })
+}
+
+/// Stops reading and closes the connection once every request sent so far has gone out, or after `limit_ns`.
+pub fn RemoteClient.finish(mut c: RemoteClient, limit_ns: u64) needs { Sockets, std.sys.Clock, std.Log } {
+    let end = std.sys.Clock.now() + limit_ns
+    c.socket.finish()
+    while !c.socket.closed {
+        let now = std.sys.Clock.now()
+        if now >= end { break }
+        let _ = c.wait(NO_FILE, .Some(end - now))
+    }
+    c.close()
+}
+
+/// Closes the connection, which cancels a request still running; safe to call again.
+pub fn RemoteClient.close(mut c: RemoteClient) needs { Sockets } { c.socket.release() }

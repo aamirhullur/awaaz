@@ -1,0 +1,236 @@
+/// The ring around the text box under the pointer while a take is carried. Finding the box asks
+/// another app, so it is the caller's, on a worker: `awaaz.input.ring_frame(point, own pid)`.
+namespace awaaz.appkit
+
+/// What to do with the ring.
+@derive(Copy, Eq, Show)
+pub enum RingStep { Keep, Hide, Show(Rect) }
+
+// ADR 0005 D15
+/// When to look for a box and where the ring goes, without AppKit.
+@derive(Copy)
+pub struct RingLook {
+    priv is_carrying: bool = false
+    // ADR 0005 D16
+    priv shown: Option<Rect> = .None
+    // ADR 0005 D17
+    priv looking: bool = false
+    priv moved_while_looking: bool = false
+}
+
+/// How far the ring stands off the box.
+priv const RING_OUTSET: f64 = 3.0
+
+pub fn RingLook.start(mut l: RingLook) {
+    l.stop()
+    l.is_carrying = true
+}
+
+pub fn RingLook.stop(mut l: RingLook) {
+    l.is_carrying = false
+    l.moved_while_looking = false
+    l.shown = .None
+}
+
+// ADR 0005 D18
+/// Whether to read where the pointer is: not while an answer is awaited.
+pub fn RingLook.moved(mut l: RingLook) -> bool {
+    if !l.is_carrying { return false }
+    if l.looking { l.moved_while_looking = true }
+    !l.looking
+}
+
+// ADR 0005 D19
+/// The pointer is over a window of this app, or not: then look for the box under it.
+pub fn RingLook.pointed(mut l: RingLook, is_own_window: bool) -> RingStep {
+    if is_own_window { return l.place(.None) }
+    l.looking = true
+    .Keep
+}
+
+/// The answer to a look; `wants_look` then says whether to look again.
+pub fn RingLook.found(mut l: RingLook, frame: Option<Rect>) -> RingStep {
+    l.looking = false
+    if !l.is_carrying { return .Keep }
+    l.place(frame)
+}
+
+pub fn RingLook.wants_look(mut l: RingLook) -> bool { l.is_carrying && std.mem.take(mut l.moved_while_looking) }
+
+priv fn RingLook.place(mut l: RingLook, frame: Option<Rect>) -> RingStep {
+    let .Some(f) = frame else {
+        l.shown = .None
+        return .Hide
+    }
+    let box = Rect.new(f.origin.x - RING_OUTSET, f.origin.y - RING_OUTSET, f.size.width + 2.0 * RING_OUTSET, f.size.height + 2.0 * RING_OUTSET)
+    if l.shown == .Some(box) { return .Keep }
+    l.shown = .Some(box)
+    .Show(box)
+}
+
+pub extern service RingSys {
+    @objc_class("NSEvent") priv fn ns_event() -> Class
+    @objc_class("NSColor") priv fn ns_color() -> Class
+    @objc_class("NSPanel") priv fn ns_panel() -> Class
+    @objc("orderFrontRegardless") priv fn order_front(w: Obj)
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") priv fn add_global(c: Class, mask: u64, handler: objc.ObjcBlock<fn(u64) -> ()>) -> Option<Obj>
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") priv fn add_local(c: Class, mask: u64, handler: objc.ObjcBlock<fn(u64) -> u64>) -> Option<Obj>
+    @objc("removeMonitor:") priv fn remove(c: Class, monitor: Obj)
+    @objc_block("repeatable") priv fn global_handler(f: u64 -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
+    @objc_block("repeatable") priv fn local_handler(f: u64 -> u64) -> objc.ObjcBlock<fn(u64) -> u64>
+
+    priv fn pointer_event(source: u64) -> Option<Obj> = "CGEventCreate"
+    priv fn location(e: Obj) -> Point = "CGEventGetLocation"
+
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(o: Obj, move r: Rect, style: u64, backing: u64, defers: bool) -> Obj
+    @objc("setReleasedWhenClosed:") priv fn set_released(w: Obj, v: bool)
+    @objc("setOpaque:") priv fn set_opaque(w: Obj, v: bool)
+    @objc("setBackgroundColor:") priv fn set_background(w: Obj, color: Obj)
+    @objc("setHasShadow:") priv fn set_shadow(w: Obj, v: bool)
+    @objc("setIgnoresMouseEvents:") priv fn set_ignores_mouse(w: Obj, v: bool)
+    @objc("setLevel:") priv fn set_level(w: Obj, level: i64)
+    @objc("setCollectionBehavior:") priv fn set_behavior(w: Obj, flags: u64)
+    @objc("setSharingType:") priv fn set_sharing(w: Obj, kind: u64)
+    @objc("setFrame:display:") priv fn set_frame(w: Obj, move r: Rect, display: bool)
+    @objc("orderOut:") priv fn order_out(w: Obj, sender: Option<Obj>)
+    @objc("contentView") priv fn content(w: Obj) -> Option<Obj>
+    @objc("setWantsLayer:") priv fn set_wants_layer(v: Obj, on: bool)
+    @objc("layer") priv fn layer_of(v: Obj) -> Option<Obj>
+    @objc("setCornerRadius:") priv fn set_radius(l: Obj, r: f64)
+    @objc("setCornerCurve:") priv fn set_curve(l: Obj, name: Obj)
+    @objc("setBorderWidth:") priv fn set_border(l: Obj, w: f64)
+    @objc("setBorderColor:") priv fn set_border_color(l: Obj, color: Obj)
+    @objc("clearColor") priv fn clear_color(c: Class) -> Obj
+    @objc("controlAccentColor") priv fn accent(c: Class) -> Obj
+    @objc("CGColor") priv fn cg_color(c: Obj) -> Obj
+}
+
+// ADR 0005 D252
+/// Mouse moved, dragged with either button, scrolled.
+priv const MOVES: u64 = 0x40_00E0
+priv const NONACTIVATING_PANEL: u64 = 0x80
+priv const BUFFERED: u64 = 2
+priv const STATUS_BAR_LEVEL: i64 = 25
+/// Every space, full screen ones too, and it stays put.
+priv const EVERYWHERE: u64 = 0x111
+priv const SHARED_WITH_NOBODY: u64 = 0
+// Brand.Panel's numbers.
+priv const CARRY_RING_WIDTH: f64 = 2.0
+priv const CARRY_RING_RADIUS: f64 = 6.0
+
+/// Main thread only. Its monitors post `EVENT_POINTER_MOVED`; for one or many of them drained
+/// together call `moved`. A point it answers is one to look for a box at; give the answer to `found`.
+pub linear struct CarryOutline {
+    priv look: RingLook
+    priv pipe: EventPipe
+    priv monitors: Vec<Obj>
+    priv panel: Option<Obj>
+}
+
+pub fn CarryOutline.new(pipe: EventPipe) -> CarryOutline {
+    CarryOutline { look: RingLook {}, pipe, monitors: [], panel: .None }
+}
+
+pub fn CarryOutline.start(mut o: CarryOutline) -> Option<Point> needs { Objc, AppSys, WindowSys, PipeSys, RingSys, objc.BlockRuntime } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    o.stop()
+    o.look.start()
+    let fd = o.pipe.write_fd
+    let global = RingSys.global_handler({ _event => tell_moved(fd) })
+    if RingSys.add_global(RingSys.ns_event(), MOVES, global) is .Some(m) { o.monitors.push(Objc.retain(m)) }
+    objc.block_release(move global)
+    let local = RingSys.local_handler({ event => tell_moved(fd); event })
+    if RingSys.add_local(RingSys.ns_event(), MOVES, local) is .Some(m) { o.monitors.push(Objc.retain(m)) }
+    objc.block_release(move local)
+    o.moved()
+}
+
+priv fn tell_moved(fd: i32) needs { PipeSys } {
+    let _ = post_event(fd, Event { kind: EVENT_POINTER_MOVED, tag: 0, at: 0.0, seen_ns: uptime_ns(), extra: 0 })
+}
+
+pub fn CarryOutline.moved(mut o: CarryOutline) -> Option<Point> needs { Objc, AppSys, WindowSys, RingSys } {
+    if !o.look.moved() { return .None }
+    let .Some(point) = pointer_location() else { return .None }
+    let is_own_window = own_windows_cover(point)
+    o.draw(o.look.pointed(is_own_window))
+    if is_own_window { .None } else { .Some(point) }
+}
+
+/// `frame` is the box's, in AppKit's coordinates.
+pub fn CarryOutline.found(mut o: CarryOutline, frame: Option<Rect>) -> Option<Point> needs { Objc, AppSys, WindowSys, RingSys } {
+    o.draw(o.look.found(frame))
+    if o.look.wants_look() { o.moved() } else { .None }
+}
+
+pub fn CarryOutline.stop(mut o: CarryOutline) needs { Objc, RingSys } {
+    o.look.stop()
+    for m in o.monitors {
+        RingSys.remove(RingSys.ns_event(), m)
+        Objc.release(m)
+    }
+    o.monitors.clear()
+    o.draw(.Hide)
+}
+
+pub fn CarryOutline.close(move o: CarryOutline) needs { Objc, RingSys } {
+    o.stop()
+    let CarryOutline { panel, .. } = o
+    if panel is .Some(p) { Objc.release(p) }
+}
+
+/// Where the ring is on screen, none while it is hidden.
+pub fn CarryOutline.ring(o: CarryOutline) -> Option<Rect> needs { WindowSys } {
+    let .Some(p) = o.panel else { return .None }
+    if WindowSys.is_visible(p) { .Some(WindowSys.frame(p)) } else { .None }
+}
+
+/// Where the pointer is, in Accessibility's coordinates.
+pub fn pointer_location() -> Option<Point> needs { Objc, RingSys } {
+    let .Some(e) = RingSys.pointer_event(0) else { return .None }
+    let at = RingSys.location(e)
+    Objc.release(e)
+    .Some(at)
+}
+
+priv fn CarryOutline.draw(mut o: CarryOutline, step: RingStep) needs { Objc, RingSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    match step {
+        .Keep => {}
+        .Hide => if o.panel is .Some(p) { RingSys.order_out(p, .None) }
+        .Show(r) => {
+            let panel = o.panel ?? make_panel()
+            o.panel = .Some(panel)
+            // The accent color is the person's to change, so it is read each time.
+            if ring_layer(panel) is .Some(l) { RingSys.set_border_color(l, RingSys.cg_color(RingSys.accent(RingSys.ns_color()))) }
+            RingSys.set_frame(panel, move r, true)
+            RingSys.order_front(panel)
+        }
+    }
+}
+
+priv fn ring_layer(panel: Obj) -> Option<Obj> needs { RingSys } {
+    let .Some(view_) = RingSys.content(panel) else { return .None }
+    RingSys.layer_of(view_)
+}
+
+priv fn make_panel() -> Obj needs { Objc, RingSys } {
+    let panel = RingSys.init_window(Objc.alloc(RingSys.ns_panel()), move Rect.new(0.0, 0.0, 0.0, 0.0), NONACTIVATING_PANEL, BUFFERED, true)
+    RingSys.set_released(panel, false)
+    RingSys.set_opaque(panel, false)
+    RingSys.set_background(panel, RingSys.clear_color(RingSys.ns_color()))
+    RingSys.set_shadow(panel, false)
+    RingSys.set_ignores_mouse(panel, true)
+    RingSys.set_level(panel, STATUS_BAR_LEVEL)
+    RingSys.set_behavior(panel, EVERYWHERE)
+    RingSys.set_sharing(panel, SHARED_WITH_NOBODY)
+    if RingSys.content(panel) is .Some(v) { RingSys.set_wants_layer(v, true) }
+    if ring_layer(panel) is .Some(l) {
+        RingSys.set_radius(l, CARRY_RING_RADIUS)
+        RingSys.set_curve(l, ns("continuous"))
+        RingSys.set_border(l, CARRY_RING_WIDTH)
+    }
+    panel
+}

@@ -1,0 +1,40 @@
+namespace awaaz.screens
+
+/// Does what `msg` asks of the page, the takes and the words, and answers with what is left for the app.
+pub fn today_update(mut page: TodayPage, mut m: awaaz.models.HistoryModel, mut words: awaaz.models.VocabularyModel, store: Option<view awaaz.store.TakeStore>, move msg: TodayMsg, now_ms: i64) -> TodayWish needs { awaaz.store.StoreHost } {
+    match move msg {
+        .Pick(id) => {
+            if page.highlighted == .Some(id) {
+                page.highlighted = .None
+                return .None
+            }
+            page.highlighted = .Some(id)
+            page.rows.go(.Show(row_key(id)))
+            .ScrollTo(id)
+        }
+        .Select(id) => {
+            page.highlighted = .Some(id)
+            .None
+        }
+        // ADR 0011 D301
+        .Open(id) => {
+            m.set_query(store, "", now_ms)
+            m.set_filter(.All)
+            m.select(id, true)
+            .ShowPage(.Takes)
+        }
+        .AllTakes => .ShowPage(.Takes)
+        .Dictionary => .ShowPage(.Dictionary)
+        // ADR 0011 D308
+        .Copy(id) => {
+            let .Some(place) = m.place_of(id) else { return .None }
+            page.copied = .Some(id)
+            .CopyText(m.at(place).final_text.clone())
+        }
+        .PasteAgain(id) => if m.paste_again(id) { .PasteAgain(id) } else { .None }
+        .UndoLearned(heard) => {
+            words.apply(store, [awaaz.models.DictionaryEdit.RemoveLearned(move heard)], now_ms)
+            .None
+        }
+    }
+}

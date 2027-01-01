@@ -1,0 +1,15 @@
+/// How the app is hosted: one process with a menu bar item, a pill, a hidden main window and Settings.
+Package {
+    name: "awaaz.shell"
+    entry: "awaaz.shell.main"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.hotkey" }
+        Dep { name: "awaaz.appkit", allow_ffi: true }
+        Dep { name: "awaaz.input", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["getpid"] }
+}

@@ -1,0 +1,312 @@
+/// A whole take over a pretend Mac: a scripted key, a WAV file as the microphone, an engine that hears fixed words, the threads as the app starts them, and the real encrypted store.
+namespace awaaz.desk
+
+bundle Machine = {
+    awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live
+    std.sys.Threads.Live, awaaz.appkit.PipeSys, std.Log.Null, awaaz.insert.OwnWrites.None
+}
+
+/// 16-bit mono at 16 kHz: a tone a person's voice is as loud as.
+fn tone_wav(seconds: f64) -> Vec<u8> { tones_wav([(seconds, 9000.0)]) }
+
+/// Tones one after another, each so many seconds long and so loud of 32768.
+fn tones_wav(parts: [(f64, f64)]) -> Vec<u8> {
+    let seconds: f64 = 0.0
+    for (length, _) in parts { seconds += length }
+    let frames = (seconds * 16_000.0).to_u64()
+    let out: Vec<u8> = []
+    word(mut out, "RIFF", (36 + frames * 2).to_u32())
+    out.append_copy(std.bytes.of_str("WAVE"))
+    word(mut out, "fmt ", 16)
+    for half in [1u32, 1u32] { push_le(mut out, half, 2) }
+    push_le(mut out, 16_000, 4)
+    push_le(mut out, 32_000, 4)
+    push_le(mut out, 2, 2)
+    push_le(mut out, 16, 2)
+    word(mut out, "data", (frames * 2).to_u32())
+    let written: u64 = 0
+    let ends: f64 = 0.0
+    for (length, loudness) in parts {
+        ends += length
+        while written.to_f64() < ends * 16_000.0 && written < frames {
+            let level = (written.to_f64() * 0.0864).sin() * loudness
+            push_le(mut out, (level.to_i32() + 65536).to_u32() % 65536, 2)
+            written += 1
+        }
+    }
+    out
+}
+
+fn word(mut out: Vec<u8>, name: str, value: u32) {
+    out.append_copy(std.bytes.of_str(name))
+    push_le(mut out, value, 4)
+}
+
+fn push_le(mut out: Vec<u8>, value: u32, count: u32) { for i in 0..count { out.push((value >> (i * 8) & 255).to_u8()) } }
+
+fn a_start(root: str) -> DeskStart {
+    DeskStart {
+        app: awaaz.app.AppStart { flavor: .Dev, bundle_id: awaaz.app.E2E_BUNDLE_ID, is_e2e: true, calendar: awaaz.models.Calendar.utc() }
+        place: awaaz.app.StorePlace.new(.Dev, root, root, .Some(root.clone()), false)
+        icons: awaaz.screens.AppIcons.drawn()
+    }
+}
+
+/// Runs the loop's work until `is_done`, or says after 10 s that it never was.
+fn run_until(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs { DeskHost } {
+    let ends = std.sys.Clock.now() + 10_000_000_000
+    while std.sys.Clock.now() < ends {
+        let _ = d.hear_back(hands)
+        if is_done(d) { return true }
+        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    false
+}
+
+/// All the text of the main window's frame.
+fn drawn(d: Desk) -> str { drawn_in(.Main, ui.Size { w: MAIN_WIDTH, h: 640.0 }, d) }
+
+fn drawn_in(id: WinId, size: ui.Size, d: Desk) -> str {
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(1024, size.w, size.h)
+    for _ in 0..3 {
+        scene.invalidate()
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(id, d, mut v) }
+    }
+    std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+}
+
+/// A pretend Mac and its threads, as the app starts them.
+linear struct Rig {
+    pipe: awaaz.appkit.EventPipe
+    mac: std.sync.Shared<std.sync.Mutex<PretendMac>>
+    wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>
+    /// What the next take hears.
+    heard: std.sync.Shared<std.sync.Mutex<str>>
+    calendar: std.sync.Shared<std.sync.Mutex<PretendCalendar>>
+    hands: Hands
+    crew: Crew
+}
+
+fn Rig.new(root: str) -> Rig needs { Machine, awaaz.store.KeychainItems, awaaz.store.Enclave } fails { awaaz.appkit.NoPipe } { Rig.with_voices(root, start_no_voices)? }
+
+fn Rig.with_voices(root: str, start_voices: (move VoicesSeat, i32) -> Option<std.sys.Thread<()>>) -> Rig needs { Machine, awaaz.store.KeychainItems, awaaz.store.Enclave } fails { awaaz.appkit.NoPipe } {
+    let pipe = awaaz.appkit.EventPipe.open()?
+    let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
+    let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
+    let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
+    load_seat.release()
+    let (ear, ear_seat) = Ear.new(hearing.feed())
+    let (tracks, tracks_seat) = Tracks.new()
+    let (voices, voices_seat) = Voices.new()
+    let files = std.sync.Shared.new_mutex(WavTracks.new())
+    let (keeper, keep_seat) = Keeper.new(pipe.write_fd)
+    let crew = Crew.new()
+    crew.add(start_keeper(move keep_seat))
+    crew.add(start_wav_tracks(move tracks_seat, files.share(), pipe.write_fd))
+    crew.add(start_voices(move voices_seat, pipe.write_fd))
+    let heard = std.sync.Shared.new_mutex<str>("hello from the desk")
+    crew.add(start_scripted_engine(move hear_seat, heard.share(), pipe.write_fd))
+    crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
+    let hands = Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper, Aids.new(pipe.write_fd))
+    let calendar = std.sync.Shared.new_mutex(PretendCalendar.new())
+    crew.add(start_pretend_calendar(hands, calendar.share(), pipe.write_fd))
+    Rig { pipe, mac, wav, heard, calendar, hands, crew }
+}
+
+fn Rig.release(move r: Rig) needs { Machine } {
+    let Rig { pipe, mac, wav, heard, calendar, hands, crew } = move r
+    hands.close()
+    crew.join()
+    hands.release()
+    std.sync.Shared.release_mutex(move calendar)
+    std.sync.Shared.release_mutex(move heard)
+    std.sync.Shared.release_mutex(move wav)
+    std.sync.Shared.release_mutex(move mac)
+    pipe.close()
+}
+
+fn Rig.field(r: Rig) -> str { std.sync.Shared.with_mutex(r.mac, { mut m => m.field.clone() }) }
+
+/// What the pointer and the popover send for a word fixed with Always.
+fn always_steps(word: awaaz.core.Range, written: str) -> Vec<awaaz.screens.FixMsg> {
+    let place = awaaz.fixes.Rect { x: 300.0, y: 200.0, width: 400.0, height: 44.0 }
+    [.Press { at: word, clicks: 2, place }, .Release, .Open, .Written(written.clone()), .Always]
+}
+
+test "a key held while a file is heard pastes the words and the Takes page has the take" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.6))?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert say_file(rig.wav, speech)
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            assert d.app.hotkey_active
+
+            d.key(rig.hands, .Down)
+            assert run_until(mut d, rig.hands, { d => !d.takes.preview.text.is_empty() })
+            assert d.app.activity == .Listening
+            assert run_until(mut d, rig.hands, { d => d.takes.preview.levels.count > 0 })
+            std.sys.Clock.sleep(std.time.millis(500))
+            d.key(rig.hands, .Up)
+            assert run_until(mut d, rig.hands, { d => d.stored == 1 && d.app.activity == .Idle })
+
+            assert rig.field() == "hello from the desk "
+            assert (try std.sys.Fs.read_text(std.path.join(root, "landings.txt"))).ok() == .Some("hello from the desk \n")
+            assert (try std.sys.Fs.read_text(std.path.join(root, "stored-takes.txt"))).ok() == .Some("1")
+            assert d.app.history.count() == 1
+            assert d.app.history.at(0).final_text == "hello from the desk"
+
+            // Today draws it, and the Takes page does.
+            assert drawn(d).contains("hello from the desk")
+            d.open_page(rig.hands, .Takes)
+            assert d.window_open
+            assert drawn(d).contains("hello from the desk")
+
+            // Always, in Fix a word, changes the take and is a rule from then on.
+            let id = d.app.history.at(0).id
+            d.takes_did(rig.hands, .Select(id))
+            let word = awaaz.core.Range { lo: 15, hi: 19 }
+            for step in always_steps(word, "bench") { d.takes_did(rig.hands, .Fix(step.clone())) }
+            assert d.app.history.at(0).final_text == "hello from the bench"
+            assert d.app.vocabulary.vocabulary.typed_replacements().any({ r => r.spoken == "desk" && r.written == "bench" })
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "a script plays two takes and searches them" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let steps = read_steps("""
+            # Two takes.
+            say $speech
+            press
+            wait-for text hello within 3000
+            wait 400
+            release
+            wait-for stored 1
+            press
+            wait 600
+            release
+            wait-for stored 2
+            wait-for idle
+            open takes
+            wait-for window
+            see 2 takes
+            clipboard something else
+            press-keys ctrl+opt+shift+c
+            menu Copy
+            wait-for clipboard hello from the desk within 500
+            click Search everything you said
+            type nothing like it
+            unseen hello from the desk
+            screenshot /tmp/takes.png
+            key cmd+a
+            type desk
+            see hello from the desk
+            page today
+            menu Takes...
+            close
+            wait-for stored 3 within 20
+            quit
+            """)?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert s.is_over()
+            // A time that has passed and never goes away would keep the loop awake.
+            for _ in 0..200 {
+                let at = d.next_due() ?? break
+                if at <= wall_ms() { d.tick(rig.hands) }
+                std.sys.Clock.sleep(std.time.millis(20))
+            } else { assert (d.next_due() ?? std.i64.MAX) > wall_ms() + 1000 }
+            assert failures(s) == ["press-keys ctrl+opt+shift+c: no keyboard to press", "wait-for stored 3 within 20: still idle, 2 stored"]
+            assert s.lines.len() == 30
+            assert d.quits
+            assert d.app.history.count() == 2
+            assert rig.field() == "hello from the desk hello from the desk "
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "a line that is no step is named" {
+    assert (try read_steps("press\nhop\n")).err() == .Some(BadStep { line: "hop" })
+    assert (try read_steps("open nowhere")).is_err()
+    assert (try read_steps("wait-for stored")).is_err()
+    assert (try read_steps("press-keys ctrl+f5")).is_err()
+    assert read_steps("rest-for clipboard two words within 50")?[0].act == .WaitFor { what: .Clipboard("two words"), within_ms: 50, rests: true }
+}
+
+test "the loop rests through a step that waits at rest, and through no other" {
+    provide { std.sys.Clock.Live } {
+        let s = Script.new(read_steps("rest-for idle within 60000\nwait-for idle")?, 0)
+        assert s.rest() == .Working
+        s.began_ns = .Some(std.sys.Clock.now())
+        assert s.rest() is .Until(ms) && ms > 50_000 && ms <= 60_000
+        s.at = 1
+        assert s.rest() == .Working
+        s.at = 2
+        assert s.rest() == .Over
+    }
+}
+
+test "Undo Last Take in the menu takes back what was pasted, once the field shows it selected" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let undone: Vec<Vec<Step>> = []
+        for n in 1..4 { undone.push(read_steps("say $speech\npress\nwait 600\nrelease\nwait-for stored $n\nwait-for idle\nmenu Undo Last Take")?) }
+        let rig = Rig.new(root)?
+        std.sync.Shared.with_mutex(rig.mac, { mut m => m.front = .Some(awaaz.take.FrontApp { pid: 1, bundle_id: .Some("com.example.notes"), name: .Some("Notes") }) })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            for is_web in [false, true] {
+                std.sync.Shared.with_mutex(rig.mac, { mut m =>
+                    m.is_web = is_web
+                    m.shows_selection_after = 3
+                })
+                let s = Script.new(undone[d.stored].clone(), std.sys.Clock.now())
+                play(mut s, mut d, rig.hands, rig.wav)
+                assert failures(s) == []
+                assert d.undoing is .Some(_)
+                assert rig.field() == "hello from the desk "
+                assert run_until(mut d, rig.hands, { d => d.undoing is .None })
+                assert rig.field() == ""
+                assert d.takes.preview.phase is .Undone
+            }
+
+            // A field that never shows it keeps its text.
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.shows_selection_after = 1_000_000 })
+            let s = Script.new(undone[2].clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            assert run_until(mut d, rig.hands, { d => d.undoing is .None })
+            assert rig.field() == "hello from the desk "
+            assert d.takes.preview.phase == .Error(awaaz.models.PreviewPhase.UNDO_REFUSED_CAPTION)
+            d.release()
+        }
+        rig.release()
+    }
+}

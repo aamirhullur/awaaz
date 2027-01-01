@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.meetings"
+    caps: []
+    deps: [Dep { name: "awaaz.core" }]
+}

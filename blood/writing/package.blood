@@ -1,0 +1,6 @@
+Package {
+    name: "awaaz.writing"
+    caps: []
+    test_caps: [.Scheduler, .Random]
+    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.unicode" }, Dep { name: "awaaz.words" }]
+}

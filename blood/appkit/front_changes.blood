@@ -1,0 +1,35 @@
+/// `FrontChanges`: whether the app in front changed, for one waiter. The main loop makes it and
+/// starts it; a worker may wait on it. Many changes unread count as one.
+namespace awaaz.appkit
+
+// ADR 0006 D46
+/// Make one and keep it: its target, like every `EventTarget`, is never released.
+@derive(Copy)
+pub struct FrontChanges { priv pipe: EventPipe, priv target: EventTarget }
+
+pub fn FrontChanges.new() -> FrontChanges needs { Objc, TargetSys, PipeSys, std.Unsafe } fails { NoPipe } {
+    let pipe = EventPipe.open()?
+    FrontChanges { pipe, target: EventTarget.new(pipe) }
+}
+
+/// Hears changes from now on, and forgets the ones before.
+pub fn FrontChanges.start(f: FrontChanges) needs { Objc, AppSys, PipeSys } {
+    unwatch_system(f.target)
+    let _ = take_changes(f.pipe)
+    watch_system(f.target, SystemWatch { activated: true })
+}
+
+/// Waits at most `timeout_ms` for a change since `start` or the last wait. Not on the main thread,
+/// whose run loop brings the news; there, ask with 0.
+pub fn FrontChanges.wait(f: FrontChanges, timeout_ms: u32) -> bool needs { PipeSys } {
+    f.pipe.wait(timeout_ms) && take_changes(f.pipe)
+}
+
+pub fn FrontChanges.stop(f: FrontChanges) needs { Objc, AppSys } { unwatch_system(f.target) }
+
+/// Empties the pipe; true when an app came to the front.
+priv fn take_changes(pipe: EventPipe) -> bool needs { PipeSys } {
+    let events = Vec.new<Event>()
+    let _ = pipe.drain(mut events)
+    events.find_index({ e => e.kind == EVENT_APP_ACTIVATED }).is_some()
+}

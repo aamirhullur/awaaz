@@ -1,0 +1,182 @@
+namespace awaaz.audio
+
+priv struct FakePlayer { is_playing: bool, time: f64, time_reads: u64, is_released: bool }
+
+priv struct Shop { made: Vec<FakePlayer> = [], refuses_play: bool = false, broken: bool = false }
+
+priv service ShopControl {
+    fn count() -> u64;
+    fn time_reads(i: u64) -> u64;
+    fn is_released(i: u64) -> bool;
+    fn refuse_play(on: bool);
+    fn stop_by_itself(i: u64, rewinds: bool);
+    fn break_next();
+}
+
+/// Players four seconds long, numbered from 0.
+priv layer FakePlayers: Players, ShopControl {
+    let shop: std.sync.Mutex<Shop> = std.sync.Mutex.new(Shop {})
+
+    fn make(_audio: [u8]) -> u64 fails { PlayerError } {
+        if shop.with({ s => s.broken }) { fail PlayerError { reason: "not audio" } }
+        shop.with { mut s =>
+            s.made.push(FakePlayer { is_playing: false, time: 0.0, time_reads: 0, is_released: false })
+            s.made.len() - 1
+        }
+    }
+    fn current_time(p: u64) -> f64 { shop.with { mut s => s.made[p].time_reads += 1; s.made[p].time } }
+    fn set_current_time(p: u64, seconds: f64) { shop.with { mut s => s.made[p].time = seconds } }
+    fn duration(_p: u64) -> f64 { 4.0 }
+    fn is_playing(p: u64) -> bool { shop.with { s => s.made[p].is_playing } }
+    fn play(p: u64) { shop.with { mut s => s.made[p].is_playing = !s.refuses_play } }
+    fn pause(p: u64) { shop.with { mut s => s.made[p].is_playing = false } }
+    fn stop(p: u64) { shop.with { mut s => s.made[p].is_playing = false } }
+    fn release(p: u64) { shop.with { mut s => s.made[p].is_released = true } }
+
+    fn count() -> u64 { shop.with { s => s.made.len() } }
+    fn time_reads(i: u64) -> u64 { shop.with { s => s.made[i].time_reads } }
+    fn is_released(i: u64) -> bool { shop.with { s => s.made[i].is_released } }
+    fn refuse_play(on: bool) { shop.with { mut s => s.refuses_play = on } }
+    fn stop_by_itself(i: u64, rewinds: bool) {
+        shop.with { mut s =>
+            s.made[i].is_playing = false
+            if rewinds { s.made[i].time = 0.0 }
+        }
+    }
+    fn break_next() { shop.with { mut s => s.broken = true } }
+}
+
+priv const ONE: std.Uuid = std.Uuid { hi: 7, lo: 1 }
+priv const TWO: std.Uuid = std.Uuid { hi: 7, lo: 2 }
+
+/// The play button; false when the audio cannot be played.
+priv fn press(mut p: AudioPlayback, take: std.Uuid) -> bool needs { Players } {
+    (try p.toggle<PlayerError>(take, { => Vec.new<u8>() })).is_ok()
+}
+
+test "playing reads nothing from the player until asked" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert p.is_playing
+        assert ShopControl.time_reads(0) == 0
+        AudioPlayback.close(move p)
+    }
+}
+
+test "elapsed follows the player while playing and holds while paused" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        Players.set_current_time(0, 1.5)
+        assert p.elapsed() == 1.5
+        assert p.progress() == 1.5 / 4.0
+        assert press(mut p, ONE)
+        assert !p.is_playing
+        assert p.elapsed() == 1.5
+        p.seek(0.5)
+        assert p.elapsed() == 2.0
+        AudioPlayback.close(move p)
+    }
+}
+
+test "reaching the end stops and rewinds" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        Players.set_current_time(0, 3.0)
+        ShopControl.stop_by_itself(0, true)
+        p.finished(0)
+        assert !p.is_playing
+        assert p.elapsed() == 0.0
+        assert p.take_id == .Some(ONE)
+        assert press(mut p, ONE)
+        assert p.is_playing
+        assert ShopControl.count() == 1
+        AudioPlayback.close(move p)
+    }
+}
+
+test "an earlier take ending leaves the new one playing" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert press(mut p, TWO)
+        assert ShopControl.count() == 2
+        ShopControl.stop_by_itself(0, true)
+        p.finished(0)
+        assert p.is_playing
+        assert p.take_id == .Some(TWO)
+        AudioPlayback.close(move p)
+    }
+}
+
+test "a stopped player is released" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert !ShopControl.is_released(0)
+        p.stop()
+        assert ShopControl.is_released(0)
+        AudioPlayback.close(move p)
+    }
+}
+
+test "switching takes releases the earlier player" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert press(mut p, TWO)
+        assert ShopControl.is_released(0)
+        assert !ShopControl.is_released(1)
+        AudioPlayback.close(move p)
+    }
+}
+
+test "closing the playback releases its player" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert !ShopControl.is_released(0)
+        AudioPlayback.close(move p)
+        assert ShopControl.is_released(0)
+    }
+}
+
+test "a refused start stays stopped" {
+    provide { FakePlayers } {
+        ShopControl.refuse_play(true)
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        assert !p.is_playing
+        ShopControl.refuse_play(false)
+        assert press(mut p, ONE)
+        assert p.is_playing
+        AudioPlayback.close(move p)
+    }
+}
+
+test "a player the system cut off is noticed where it stopped" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        Players.set_current_time(0, 2.5)
+        ShopControl.stop_by_itself(0, false)
+        p.reconcile()
+        assert !p.is_playing
+        assert p.elapsed() == 2.5
+        AudioPlayback.close(move p)
+    }
+}
+
+test "audio that cannot be played leaves nothing playing" {
+    provide { FakePlayers } {
+        let p = AudioPlayback.new()
+        assert press(mut p, ONE)
+        ShopControl.break_next()
+        assert !press(mut p, TWO)
+        assert !p.is_playing && p.take_id is .None && p.elapsed() == 0.0
+        assert ShopControl.is_released(0)
+        AudioPlayback.close(move p)
+    }
+}

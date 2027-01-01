@@ -1,0 +1,131 @@
+namespace awaaz.meetings
+
+/// What the Meet extension has said about one call: who is on it, who spoke when, the person's mute, and whether they left.
+@derive(Eq, Show)
+pub struct MeetSignals {
+    /// The names on the call, sorted, the person included.
+    roster: Vec<str> = []
+    /// The meeting code from the address, when it has one.
+    code: Option<str> = .None
+    /// Whether the person's microphone is muted, or none before Meet said.
+    muted: Option<bool> = .None
+    /// Every speaking turn, in the order the turns began.
+    turns: Vec<MeetSignals.Turn> = []
+    /// When the person left the call, or none while they are on it.
+    left_at_ms: Option<i64> = .None
+    priv speakers: Vec<Speaking> = []
+}
+
+/// One stretch of time Meet showed someone speaking; the end is none while it goes on.
+@derive(Eq, Show)
+pub struct MeetSignals.Turn {
+    /// The display name Meet showed.
+    name: str
+    start_ms: i64
+    /// When they went quiet, or none while they still speak.
+    end_ms: Option<i64> = .None
+}
+
+/// Someone any roster or speaking mark gave, sorted by name, with the indices of their open turn and of the one that began last.
+@derive(Eq, Show)
+priv struct Speaking { name: str, open: Option<u64> = .None, latest: Option<u64> = .None }
+
+// ADR 0017 D36
+/// The most turns one call keeps; past it, new turns are dropped.
+pub const MeetSignals.TURN_LIMIT: u64 = 20_000
+
+/// Makes an empty record for a call just joined.
+pub fn MeetSignals.new() -> MeetSignals { MeetSignals {} }
+
+/// Every name any roster or speaking mark of the call gave, sorted.
+pub fn MeetSignals.everyone(m: MeetSignals) -> Vec<str> {
+    let names: Vec<str> = []
+    for one in m.speakers { names.push(one.name.clone()) }
+    names
+}
+
+/// The index of the one called `name`, noted if new.
+priv fn MeetSignals.seen(mut m: MeetSignals, name: str) -> u64 {
+    let at = m.speakers.view_of().partition_point { one => one.name < name }
+    if at == m.speakers.len() || m.speakers[at].name != name {
+        m.speakers.insert(at, Speaking { name: name.clone() }) ?? ()
+    }
+    at
+}
+
+/// Replaces the names on the call.
+pub fn MeetSignals.list(mut m: MeetSignals, names: [str], code: Option<str>) {
+    if m.left_at_ms is .Some(_) { return }
+    m.roster = names.to_vec()
+    m.roster.sort()
+    let kept: u64 = 0
+    for i in 0..m.roster.len() {
+        if i > 0 && m.roster[i] == m.roster[kept - 1] { continue }
+        if kept != i { m.roster.swap(kept, i) }
+        kept += 1
+    }
+    m.roster.truncate(kept)
+    for name in names { m.seen(name) }
+    if code is .Some(given) { m.code = .Some(given.clone()) }
+}
+
+/// Notes that someone began speaking; ignored while their last turn is still open or already covers that time.
+pub fn MeetSignals.speaking(mut m: MeetSignals, name: str, start_ms: i64) {
+    if m.left_at_ms is .Some(_) || m.turns.len() >= MeetSignals.TURN_LIMIT { return }
+    let who = m.seen(name)
+    if m.speakers[who].open is .Some(_) { return }
+    // ADR 0017 D38
+    if m.speakers[who].latest is .Some(last) {
+        if m.turns[last].end_ms is .Some(end) { if start_ms <= end { return } }
+    }
+    let index = m.turns.len()
+    if index > 0 && m.turns[index - 1].start_ms > start_ms {
+        index = m.turns.view_of().partition_point { turn => turn.start_ms <= start_ms }
+        for one in mut m.speakers {
+            if one.open is .Some(place) { if place >= index { one.open = .Some(place + 1) } }
+            if one.latest is .Some(place) { if place >= index { one.latest = .Some(place + 1) } }
+        }
+    }
+    m.turns.insert(index, MeetSignals.Turn { name: name.clone(), start_ms }) ?? ()
+    m.speakers[who].open = .Some(index)
+    let is_latest = if m.speakers[who].latest is .Some(last) { m.turns[last].start_ms <= start_ms } else { true }
+    if is_latest { m.speakers[who].latest = .Some(index) }
+}
+
+/// Takes in what another connection to the same call recorded before it was known to be the same call.
+pub fn MeetSignals.merge(mut m: MeetSignals, other: MeetSignals) {
+    for turn in other.turns {
+        m.speaking(turn.name, turn.start_ms)
+        if turn.end_ms is .Some(end) { m.stopped(turn.name, end) }
+    }
+    if other.muted is .Some(muted) { m.mute(muted) }
+    for one in other.speakers { m.seen(one.name) }
+}
+
+/// Ends that person's open turn; ignored without one, or with an end before its start.
+pub fn MeetSignals.stopped(mut m: MeetSignals, name: str, end_ms: i64) {
+    if m.left_at_ms is .Some(_) { return }
+    let at = m.speakers.view_of().partition_point { one => one.name < name }
+    if at == m.speakers.len() || m.speakers[at].name != name { return }
+    let .Some(index) = m.speakers[at].open else { return }
+    if end_ms < m.turns[index].start_ms { return }
+    m.turns[index].end_ms = .Some(end_ms)
+    m.speakers[at].open = .None
+}
+
+/// Notes the person's microphone.
+pub fn MeetSignals.mute(mut m: MeetSignals, value: bool) {
+    if m.left_at_ms is .None { m.muted = .Some(value) }
+}
+
+/// Notes that the person left, ending every open turn then; anything after is ignored.
+pub fn MeetSignals.leave(mut m: MeetSignals, time_ms: i64) {
+    if m.left_at_ms is .Some(_) { return }
+    m.left_at_ms = .Some(time_ms)
+    for i in 0..m.speakers.len() {
+        if m.speakers[i].open is .Some(index) {
+            m.turns[index].end_ms = .Some(std.num.max(time_ms, m.turns[index].start_ms))
+            m.speakers[i].open = .None
+        }
+    }
+}

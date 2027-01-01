@@ -1,0 +1,295 @@
+// ADR 0007 D123
+namespace awaaz.store
+
+fn odd_text(i: u64) -> str {
+    match i % 11 {
+        0 => ""
+        1 => "plim the vorrel"
+        2 => "a \"quoted\" word"
+        3 => "back\\slash and /slash/"
+        4 => "one\ntwo\r\n\tthree"
+        5 => "\u{2028}line\u{2029}"
+        6 => "caf\u{E9} \u{1F468}\u{200D}\u{1F4BB} \u{65E5}\u{672C}"
+        7 => "[\n  {\n"
+        8 => "\u{1}\u{1F}\u{7F}"
+        9 => "],\n  ["
+        _ => repeated("grask it twice", 400)
+    }
+}
+
+fn odd_take(i: u64, at_ms: i64) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let take = TakeRecord { id: std.Uuid.v4()?, started_at_ms: at_ms, duration_ms: (i * 137).to_i64(), raw_text: odd_text(i), final_text: odd_text(i + 1), mode: match i % 3 { 0 => .Dictate, 1 => .Raw, _ => .Rewrite { selection: odd_text(i + 2) } } }
+    if i % 2 == 0 {
+        take.app_bundle_id = .Some("com.example.notes")
+        take.app_name = .Some(odd_text(i + 3))
+        take.microphone = .Some("Desk Microphone")
+    }
+    if i % 5 == 0 { take.window_title = .Some(odd_text(i + 4)) }
+    if i % 4 == 0 { take.receipt = .Some(awaaz.core.Receipt { app_name: .Some("Notes"), bundle_id: .Some("com.example.notes"), text: odd_text(i), inserted_at_ms: at_ms + 125 }) }
+    if i % 3 == 0 { for n in 0..40u64 { take.levels.push((n * 6).to_u8()) } }
+    if i % 6 == 0 { take.live_text = .Some(odd_text(i + 5)) }
+    if i % 7 == 0 { take.bridged_ms = .Some(700) }
+    if i % 3 == 1 { take.words = .Some(heard_words(HEARD)) }
+    if i % 3 == 2 { take.words = .Some([]) }
+    take
+}
+
+fn odd_meeting(i: u64, at_ms: i64) -> StoredMeeting needs { std.sys.Random } fails { std.os.Errno } {
+    let speakers: Vec<MeetingSpeakerRecord> = []
+    for n in 0..i % 4 { speakers.push(if n == 0 { voice(1, odd_text(i + 1), .Person)? } else { stranger(n.to_i64() + 1)? }) }
+    let lines: Vec<MeetingLineRecord> = []
+    for n in 0..i % 5 * 3 {
+        let start = (n / 2).to_f64() * 0.1 + i.to_f64() / 3.0
+        let speaker_id: Option<std.Uuid> = if speakers.len() == 0 { .None } else { .Some(speakers[n % speakers.len()].id) }
+        let line = MeetingLineRecord { id: (i * 100 + n + 1).to_i64(), track: if n % 2 == 0 { .You } else { .Call }, speaker_id, start, end: start + 1e-7, heard: odd_text(n), text: odd_text(n + i), edited: n % 4 == 0 }
+        if n % 3 != 0 { line.words = [MeetingWord { text: odd_text(n), start: 1.5, end: 1.875 }] }
+        lines.push(line)
+    }
+    let even = i % 2 == 0
+    let meeting = MeetingRecord { id: std.Uuid.v4()?, started_at_ms: at_ms, ended_at_ms: if even { .Some(at_ms + 1_800_500) } else { .None }, title: if i % 3 == 0 { .None } else { .Some(odd_text(i)) }, app_name: if even { .Some("Call") } else { .None }, state: if even { .Ready } else { .Interrupted }, locale: "en-US", ending: if i % 4 == 0 { .Some(.Quiet) } else { .None } }
+    let out = StoredMeeting { meeting, speakers, lines, names: [], marks: [], bookmarks: [] }
+    if even { out.names.push(MeetingName { name: "Wendle", source: .Invite }) }
+    if i % 3 == 0 { out.marks.push(SpeakingMark { name: "Wendle", start: 0.1, end: 0.3 }) }
+    if i % 3 == 1 { out.bookmarks = [7.25, 62.0] }
+    out
+}
+
+test "an export of everything writes the bytes the whole array encodes to" {
+    provide { Machine } {
+        for count in [0u64, 1, 2, 47] {
+            let desk = Desk.new()?
+            defer desk.release()
+            for i in 0..count {
+                let at_ms = START + ((i / 2).to_f64() * 1_000_123.0).to_i64()
+                desk.store.save(odd_take(i, at_ms)?, if i % 4 == 1 { Option.Some([1u8, 2].to_vec()) } else { .None })?
+                desk.store.restore_meeting(odd_meeting(i, at_ms)?)?
+            }
+            let takes = JsonWriter.exporting()
+            takes.open(91)
+            let ids = ids_of(desk.store.takes(1000, .None)?)
+            for take in desk.store.takes_by_id(ids)? {
+                takes.item()
+                write_take(mut takes, take)
+            }
+            takes.close(93)
+            let meetings = JsonWriter.exporting()
+            meetings.open(91)
+            let calls = desk.store.meeting_ids()?
+            for id in calls {
+                meetings.item()
+                write_stored_meeting(mut meetings, desk.store.stored_meeting(id)?.get()?)
+            }
+            meetings.close(93)
+            assert ids.len() == count
+            assert calls.len() == count
+            let folder = desk.store.export_all(desk.key, desk.path("out"))?
+            assert exported_text(folder, "takes.json")? == takes.finish()
+            assert exported_text(folder, "meetings.json")? == meetings.finish()
+            assert ids_of(exported_takes(folder)?) == ids
+            let read: Vec<std.Uuid> = []
+            for one in exported_meetings(folder)? { read.push(one.meeting.id) }
+            assert read == calls
+            assert names_in(desk.path("store/tmp"))?.len() == 0
+        }
+    }
+}
+
+test "a moment holds still and keeps no write waiting" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let kept = odd_take(1, START)?
+        let gone_text = odd_take(2, START + 1000)?
+        let gone_audio = odd_take(3, START + 2000)?
+        desk.store.save(kept, .None)?
+        desk.store.save(gone_text, .None)?
+        desk.store.save(gone_audio, .Some([1]))?
+        let call = odd_meeting(4, START)?
+        desk.store.restore_meeting(call)?
+        desk.store.add_word("Vorrel", START)?
+        // The clone of a store with a write ahead log would miss what is in it.
+        assert desk.words("PRAGMA journal_mode")? == ["delete"]
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        let late = odd_take(5, START + 3000)?
+        desk.store.save(late, .Some([2]))?
+        desk.store.update_text(kept.id, "changed")?
+        desk.store.delete(gone_text.id)?
+        desk.store.delete(gone_audio.id)?
+        desk.store.delete_meeting(call.meeting.id)?
+        desk.store.add_word("Grask", START)?
+        let folder = desk.store.export_all_from(moment, desk.path("out"))?
+        let takes = exported_takes(folder)?
+        assert ids_of(takes) == [kept.id]
+        assert takes[0].final_text == kept.final_text
+        assert exported_meetings(folder)? == [move call]
+        assert exported_text(folder, "dictionary.json")?.contains("\"Vorrel\"")
+        assert !exported_text(folder, "dictionary.json")?.contains("Grask")
+        assert desk.store.take(late.id)? is .Some(_)
+        assert (try moment.add_word("Tarn", START)) is .Err(_)
+    }
+}
+
+/// Where an export stands, so a test acts once it has begun to read takes.
+@derive(Copy, Eq, Show)
+enum Gate { Waiting, Reached, Passed }
+
+/// Stops the first read of one take until the test has acted.
+layer Gated(gate: std.sync.Shared<std.sync.Mutex<Gate>>): awaaz.db.Db needs { awaaz.db.Db, std.sys.Clock } {
+    fn open(path: str, key: [u8], mode: awaaz.db.OpenMode) -> awaaz.db.Conn fails { awaaz.db.DbError } { awaaz.db.Db.open(path, key, mode)? }
+    fn close(mut conn: awaaz.db.Conn) fails { awaaz.db.DbError } { awaaz.db.Db.close(mut conn)? }
+    fn exec(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param]) -> i64 fails { awaaz.db.DbError } { awaaz.db.Db.exec(mut conn, sql, params)? }
+    fn script(mut conn: awaaz.db.Conn, sql: str) fails { awaaz.db.DbError } { awaaz.db.Db.script(mut conn, sql)? }
+    fn query(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param], mut rows: awaaz.db.Rows) fails { awaaz.db.DbError } {
+        if sql.ends_with("words FROM takes WHERE id = ?") && turn(gate, .Waiting, .Reached) {
+            while !turn(gate, .Passed, .Passed) { std.sys.Clock.sleep(std.time.nanos(100_000)) }
+        }
+        awaaz.db.Db.query(mut conn, sql, params, mut rows)?
+    }
+    fn last_insert_rowid(conn: awaaz.db.Conn) -> i64 { awaaz.db.Db.last_insert_rowid(conn) }
+    fn backup(mut from: awaaz.db.Conn, mut to: awaaz.db.Conn) fails { awaaz.db.DbError } { awaaz.db.Db.backup(mut from, mut to)? }
+    fn encrypts() -> bool { awaaz.db.Db.encrypts() }
+    fn watches() -> bool { awaaz.db.Db.watches() }
+    fn reads_unnamed() -> bool { awaaz.db.Db.reads_unnamed() }
+}
+
+/// Moves the gate from `from` to `to`, and says whether it stood there.
+fn turn(gate: std.sync.Shared<std.sync.Mutex<Gate>>, from: Gate, to: Gate) -> bool {
+    std.sync.Shared.with_mutex(gate, { mut g =>
+        let stood = g == from
+        if stood { g = to }
+        stood
+    })
+}
+
+/// Exports everything of `moment` and runs `act` once the first take is being read.
+fn export_while(store: TakeStore, moment: TakeStore, out: str, act: || -> bool from { act }) -> Result<str, TakeStoreError> needs { Hands, std.tasks.Tasks } {
+    let gate = std.sync.Shared.new_mutex<Gate>(Gate.Waiting)
+    defer std.sync.Shared.release_mutex(move gate)
+    let (done, acted): (Result<str, TakeStoreError>, bool) = (Result.Err(.Closed), false)
+    scope {
+        let export = fork { gated_export(gate, store, moment, out) }
+        while !turn(gate, .Reached, .Reached) { std.sys.Clock.sleep(std.time.nanos(100_000)) }
+        acted = act()
+        let _ = turn(gate, .Reached, .Passed)
+        done = std.tasks.Task.join_ok(move export)
+    }
+    assert acted
+    done
+}
+
+fn gated_export(gate: std.sync.Shared<std.sync.Mutex<Gate>>, store: TakeStore, moment: TakeStore, out: str) -> Result<str, TakeStoreError> needs { StoreHost } {
+    provide { Gated(gate) } { try store.export_all_from(moment, out) }
+}
+
+fn save_odd_takes(s: TakeStore, count: u64) -> Vec<std.Uuid> needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let ids: Vec<std.Uuid> = []
+    for i in 0..count {
+        let take = odd_take(i, START - i.to_i64() * 1000)?
+        s.save(take, if i == count - 1 { Option.Some([1u8].to_vec()) } else { .None })?
+        ids.push(take.id)
+    }
+    ids
+}
+
+test "deletes during the export leave out the take and keep the meeting" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = save_odd_takes(desk.store, 120)?
+        let call = odd_meeting(4, START)?
+        desk.store.restore_meeting(call)?
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        let out = desk.path("out")
+        let folder = export_while(desk.store, moment, out, { =>
+            let running = (try names_in(out)).unwrap_or([]).len() == 1
+            running && (try desk.store.delete(ids[119])) is .Ok(_) && (try desk.store.delete_meeting(call.meeting.id)) is .Ok(_)
+        })?
+        assert ids_of(exported_takes(folder)?) == ids[0..119].to_vec()
+        assert exported_meetings(folder)? == [move call]
+        assert desk.store.takes(1000, .None)?.len() == 119
+    }
+}
+
+test "closing the store during the export ends it and leaves nothing" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = save_odd_takes(desk.store, 120)?
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        let out = desk.path("out")
+        assert export_while(desk.store, moment, out, { => (try desk.store.close()) is .Ok(_) }) is .Err(.Closed)
+        assert names_in(out)?.len() == 0
+    }
+}
+
+test "a write that fails during the export leaves nothing" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = save_odd_takes(desk.store, 120)?
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        let out = desk.path("out")
+        assert export_while(desk.store, moment, out, { =>
+            let staging = (try names_in(out)).unwrap_or([])
+            staging.len() == 1 && (try obstruct(std.path.join(std.path.join(out, staging[0]), "${key_of(ids[119])}.m4a"))) is .Ok(_)
+        }) is .Err(.File { .. })
+        assert names_in(out)?.len() == 0
+    }
+}
+
+test "a meeting that cannot be read midway leaves no partial export" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let old = odd_meeting(4, START)?
+        desk.store.restore_meeting(odd_meeting(8, START + 10_000)?)?
+        desk.store.restore_meeting(old)?
+        desk.script("UPDATE meetings SET state = 'someday' WHERE id = '${key_of(old.meeting.id)}'")?
+        assert (try desk.store.export_all(desk.key, desk.path("out"))) is .Err(_)
+        assert names_in(desk.path("out"))?.len() == 0
+    }
+}
+
+test "a write the disk refuses fails" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        // A file open for reading refuses every write; macOS has no /dev/full.
+        let path = desk.path("read-only")
+        std.sys.write_text(path, "")?
+        let array = JsonArrayFile { path: path.clone(), file: std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Read, 0o600)?, writer: JsonWriter.exporting() }
+        defer array.release()
+        array.writer.open(91)
+        array.writer.item()
+        array.writer.int(1)
+        assert (try array.flush()) is .Err(.File { .. })
+        assert (try array.finish()) is .Err(.File { .. })
+    }
+}
+
+test "fixes of more takes than a query has variables keep their order" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids: Vec<std.Uuid> = []
+        for _ in 0..100_000u64 { ids.push(std.Uuid.v4()?) }
+        let outcomes: Vec<FixOutcome> = []
+        let fixes: Vec<awaaz.core.PendingFix> = []
+        let place: i64 = 0
+        for i in [99_999u64, 0, 33_000, 5, 20_000, 0] {
+            let at_ms = START + place / 2 * 1000
+            outcomes.push(FixOutcome { take_id: ids[i], kind: .Learned, pasted: "plim $place", typed: "Plym", at_ms })
+            fixes.push(pending("plim $place", "Plym", ids[i], at_ms))
+            place += 1
+        }
+        for outcome in outcomes { desk.store.record_fix_outcome(outcome)? }
+        for fix in fixes { desk.store.record_pending_fix(fix)? }
+        desk.store.record_fix_outcome(FixOutcome { take_id: std.Uuid.v4()?, kind: .Learned, pasted: "other", typed: "Other", at_ms: START })?
+        assert desk.store.fix_outcomes(ids)? == outcomes
+        assert desk.store.pending_fixes_of(ids)? == fixes
+    }
+}

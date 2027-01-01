@@ -1,0 +1,81 @@
+/// A thin binding of what the speech engines use of CoreML: `MLModel`, `MLModelConfiguration`,
+/// `MLMultiArray` and predictions over dictionary feature providers.
+///
+/// `Obj` is a plain address, neither retaining nor releasing. `Model`, `Tensor` and `Features`
+/// are handles on retained objects: whoever made one releases it once. Every public function opens its own autorelease pool.
+namespace awaaz.coreml
+
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Class { priv raw: u64 }
+
+/// `MLComputeUnits`. Int8 encoders must not route to the GPU: under `All` CoreML sends the
+/// quantized ops to MPSGraph, which fails its MLIR pass and aborts.
+@derive(Copy, Eq, Show)
+pub enum ComputeUnits { CpuOnly, CpuAndGpu, All, CpuAndNeuralEngine }
+
+/// `MLMultiArrayDataType`'s raw values.
+@derive(Copy, Eq, Show)
+pub enum DataType { Float32, Int32 }
+
+@derive(Eq, Show)
+pub struct CoreMlError {
+    /// What was being done, with the file or feature it was done to.
+    pub action: str
+    pub reason: str
+}
+
+pub shareable extern service CoreMl {
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    priv fn retain(o: Obj) -> Obj = "objc_retain"
+    priv fn release(o: Obj) = "objc_release"
+    priv fn autorelease(o: Obj) -> Obj = "objc_autorelease"
+
+    @objc_class("NSString") priv fn ns_string() -> Class
+    @objc_class("NSNumber") priv fn ns_number() -> Class
+    @objc_class("NSMutableArray") priv fn ns_array() -> Class
+    @objc_class("NSMutableDictionary") priv fn ns_dictionary() -> Class
+    @objc_class("NSURL") priv fn ns_url() -> Class
+    @objc_class("MLModel") priv fn ml_model() -> Class
+    @objc_class("MLModelConfiguration") priv fn ml_configuration() -> Class
+    @objc_class("MLMultiArray") priv fn ml_array() -> Class
+    @objc_class("MLDictionaryFeatureProvider") priv fn ml_features() -> Class
+
+    @objc("alloc") priv fn alloc(c: Class) -> Obj
+    @objc("new") priv fn new(c: Class) -> Obj
+    @objc("initWithBytes:length:encoding:") priv fn string_bytes(o: Obj, bytes: [u8], encoding: u64) -> Option<Obj>
+    @objc("lengthOfBytesUsingEncoding:") priv fn string_length(o: Obj, encoding: u64) -> u64
+    @objc("getCString:maxLength:encoding:") priv fn string_copy(o: Obj, mut out: [u8], encoding: u64) -> bool
+    @objc("localizedDescription") priv fn error_text(o: Obj) -> Option<Obj>
+    @objc("numberWithLongLong:") priv fn number(c: Class, v: i64) -> Obj
+    @objc("longLongValue") priv fn integer(o: Obj) -> i64
+    @objc("floatValue") priv fn float(o: Obj) -> f32
+    @objc("addObject:") priv fn add(o: Obj, item: Obj)
+    @objc("objectAtIndex:") priv fn at(o: Obj, i: u64) -> Obj
+    @objc("setObject:forKey:") priv fn put(o: Obj, value: Obj, key: Obj)
+    @objc("fileURLWithPath:") priv fn file_url(c: Class, path: Obj) -> Obj
+
+    @objc("setComputeUnits:") priv fn set_units(o: Obj, units: i64)
+    @objc("setAllowLowPrecisionAccumulationOnGPU:") priv fn set_low_precision(o: Obj, allows: bool)
+    @objc("setFunctionName:") priv fn set_function(o: Obj, name: Obj)
+    @objc("modelWithContentsOfURL:configuration:error:") priv fn load(c: Class, url: Obj, configuration: Obj, mut error: u64) -> Option<Obj>
+    @objc("predictionFromFeatures:error:") priv fn predict(model: Obj, features: Obj, mut error: u64) -> Option<Obj>
+
+    @objc("initWithShape:dataType:error:") priv fn array_init(o: Obj, shape: Obj, data_type: i64, mut error: u64) -> Option<Obj>
+    @objc("dataPointer") priv fn data(o: Obj) -> u64
+    @objc("dataType") priv fn data_type(o: Obj) -> i64
+    @objc("count") priv fn count(o: Obj) -> u64
+    @objc("shape") priv fn shape(o: Obj) -> Obj
+    @objc("strides") priv fn strides(o: Obj) -> Obj
+    @objc("objectAtIndexedSubscript:") priv fn subscript(o: Obj, i: i64) -> Obj
+
+    @objc("initWithDictionary:error:") priv fn features_init(o: Obj, dictionary: Obj, mut error: u64) -> Option<Obj>
+    @objc("featureValueForName:") priv fn feature(o: Obj, name: Obj) -> Option<Obj>
+    @objc("multiArrayValue") priv fn feature_array(o: Obj) -> Option<Obj>
+
+    // Two names for one copy: a symbol keeps one signature.
+    priv fn write(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
+    priv fn read(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memmove"
+}

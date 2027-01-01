@@ -1,0 +1,178 @@
+namespace awaaz.meetings
+
+// ADR 0017 D26
+/// How long in seconds after a recording starts an event may begin and still be the one recorded.
+pub const EventMatch.LEAD: f64 = 600.0
+/// How long before a recording starts an event may have begun and still be the one recorded.
+pub const EventMatch.LATE_JOIN: f64 = 900.0
+/// How little of a meeting may be left at the recording's start for the next one to be the call.
+pub const EventMatch.WRAP_UP: f64 = 300.0
+/// How long a meeting may run and still be a call rather than a block of time.
+pub const EventMatch.LONGEST: f64 = 14400.0
+/// How far apart two starts may be and still count as equally near the recording.
+pub const EventMatch.SAME_START: f64 = 120.0
+// ADR 0017 D54
+/// How long after a call is asked about an event may begin and still name the ask.
+pub const EventMatch.ASK_LEAD: f64 = 120.0
+
+@inline
+priv fn seconds(from_ms: i64, to_ms: i64) -> f64 { (to_ms - from_ms).to_f64() / 1000.0 }
+
+/// The app a call is held in, or any app.
+@derive(Copy)
+pub struct CallPlace { bundle_id: Option<view str>, is_browser: bool }
+
+/// The event recorded from `start_ms` in the call app `bundle_id`, a browser when `is_browser` says so, or any app when `bundle_id` is none, starting at most `lead` after it; none when none can be or it is not clear which one is.
+pub fn EventMatch.event(
+    start_ms: i64, bundle_id: Option<view str>, is_browser: bool, events: [CalendarEvent], lead: f64
+) -> Option<view CalendarEvent> {
+    let among: Vec<u64> = [i for i in 0..events.len()]
+    match picked(start_ms, CallPlace { bundle_id, is_browser }, events, among, lead) {
+        .Some(i) => .Some(events[i])
+        .None => .None
+    }
+}
+
+// ADR 0017 D54
+/// The event a call asked about at `now_ms` in the app `bundle_id` is: one under way or starting at most `ASK_LEAD` after, that carries a link to a call the app runs.
+pub fn EventMatch.asked_event(
+    now_ms: i64, bundle_id: view str, is_browser: bool, events: [CalendarEvent]
+) -> Option<view CalendarEvent> {
+    let among: Vec<u64> = [i for i in 0..events.len() if !events[i].services.is_empty()]
+    match picked(now_ms, CallPlace { bundle_id: .Some(bundle_id), is_browser }, events, among, EventMatch.ASK_LEAD) {
+        .Some(i) => .Some(events[i])
+        .None => .None
+    }
+}
+
+/// One event that can be the call, and how well it fits.
+@derive(Copy)
+priv struct Ranked { event: u64, is_linked: bool, is_accepted: bool, distance: f64 }
+
+priv fn picked(start_ms: i64, place: CallPlace, events: [CalendarEvent], among: [u64], lead: f64) -> Option<u64> {
+    let kept = kept_among(events, among)
+    let ranked: Vec<Ranked> = []
+    for i in kept {
+        let event = events[i]
+        if !can_be(event, start_ms, place, lead) { continue }
+        let distance = seconds(start_ms, event.start_ms).abs()
+        let is_accepted = event.you_accepted()
+        let is_hidden = false
+        if event.start_ms > start_ms {
+            for r in kept {
+                let running = events[r]
+                if !is_under_way(running, start_ms) || !(running.you_accepted() || !is_accepted) { continue }
+                if distance < seconds(running.start_ms, start_ms)
+                    || seconds(running.start_ms, event.start_ms) <= EventMatch.SAME_START
+                {
+                    return .None
+                }
+                is_hidden = true
+            }
+        }
+        if !is_hidden {
+            ranked.push(Ranked { event: i, is_linked: !event.services.is_empty(), is_accepted, distance })
+        }
+    }
+    let best: Option<Ranked> = .None
+    for one in ranked {
+        if best is .Some(so_far) { if !is_before(one, so_far) { continue } }
+        best = .Some(one)
+    }
+    let .Some(first) = best else { return .None }
+    let second: Option<Ranked> = .None
+    for one in ranked {
+        if is_same_occurrence(events, one.event, first.event) { continue }
+        if second is .Some(so_far) { if !is_before(one, so_far) { continue } }
+        second = .Some(one)
+    }
+    if second is .Some(next) { if ties(first, next) { return .None } }
+    .Some(first.event)
+}
+
+priv fn is_before(one: Ranked, other: Ranked) -> bool {
+    if one.is_linked != other.is_linked { return one.is_linked }
+    if one.is_accepted != other.is_accepted { return one.is_accepted }
+    one.distance < other.distance
+}
+
+priv fn ties(one: Ranked, other: Ranked) -> bool {
+    one.is_linked == other.is_linked && one.is_accepted == other.is_accepted
+        && (one.distance - other.distance).abs() <= EventMatch.SAME_START
+}
+
+// ADR 0017 D61
+/// The events starting before `end_ms` that a call recorded from their start, or from `now_ms` when they have begun, would be named from in whatever app it is held, soonest first.
+pub fn EventMatch.meetings(now_ms: i64, end_ms: i64, events: [CalendarEvent]) -> Vec<CalendarEvent> {
+    let ordered: Vec<u64> = []
+    for i in 0..events.len() {
+        let event = events[i]
+        if is_meeting(event) || event.is_canceled || event.you_declined() { ordered.push(i) }
+    }
+    ordered.sort_by { a, b => events[a].start_ms.cmp(events[b].start_ms) }
+    let meetings: Vec<CalendarEvent> = []
+    let around: Vec<u64> = []
+    for i in ordered {
+        let event = events[i]
+        if event.start_ms >= end_ms { break }
+        if !is_meeting(event) { continue }
+        let start_ms = std.num.max(now_ms, event.start_ms)
+        around.clear()
+        for j in ordered {
+            if seconds(start_ms, events[j].start_ms) > EventMatch.LEAD { break }
+            if start_ms < events[j].end_ms { around.push(j) }
+        }
+        let place = CallPlace { bundle_id: .None, is_browser: false }
+        if picked(start_ms, place, events, around, EventMatch.LEAD) is .Some(best) {
+            if best == i || events[best] == event { meetings.push(event.clone()) }
+        }
+    }
+    meetings
+}
+
+// ADR 0017 D61
+/// The meetings starting before `end_ms` that a call recorded at `now_ms` or later can be, also when another at the same time leaves it unclear which one the call is.
+pub fn EventMatch.ahead(now_ms: i64, end_ms: i64, events: [CalendarEvent]) -> Vec<CalendarEvent> {
+    let among: Vec<u64> = [i for i in 0..events.len()]
+    let ahead: Vec<CalendarEvent> = []
+    let place = CallPlace { bundle_id: .None, is_browser: false }
+    for i in kept_among(events, among) {
+        let event = events[i]
+        if event.start_ms < end_ms && can_be(event, std.num.max(now_ms, event.start_ms), place, EventMatch.LEAD) {
+            ahead.push(event.clone())
+        }
+    }
+    ahead
+}
+
+/// The events but for each whose copy on some calendar is canceled or declined.
+priv fn kept_among(events: [CalendarEvent], among: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in among if events[i].is_canceled || events[i].you_declined()]
+    let kept: Vec<u64> = Vec.with_capacity(among.len())
+    for i in among { if !out.any({ j => is_same_occurrence(events, i, j) }) { kept.push(i) } }
+    kept
+}
+
+/// Whether two events are one event on two calendars.
+priv fn is_same_occurrence(events: [CalendarEvent], one: u64, other: u64) -> bool {
+    one == other || (events[one].start_ms == events[other].start_ms && events[one].external_id is .Some(_)
+        && events[one].external_id == events[other].external_id)
+}
+
+pub fn is_meeting(event: CalendarEvent) -> bool {
+    !event.is_all_day && !event.is_canceled && !event.is_free
+        && seconds(event.start_ms, event.end_ms) < EventMatch.LONGEST
+        && !event.you_declined() && event.is_yours() && (event.invites_others() || !event.services.is_empty())
+}
+
+pub fn can_be(event: CalendarEvent, start_ms: i64, place: CallPlace, lead: f64) -> bool {
+    let offset = seconds(start_ms, event.start_ms)
+    if start_ms >= event.end_ms || offset > lead || offset < -EventMatch.LATE_JOIN || !is_meeting(event) { return false }
+    // ADR 0017 D50
+    let .Some(bundle_id) = place.bundle_id else { return true }
+    event.services.is_empty() || event.services.any_runs(bundle_id, place.is_browser)
+}
+
+pub fn is_under_way(event: CalendarEvent, start_ms: i64) -> bool {
+    event.start_ms <= start_ms && seconds(start_ms, event.end_ms) > EventMatch.WRAP_UP && is_meeting(event)
+}

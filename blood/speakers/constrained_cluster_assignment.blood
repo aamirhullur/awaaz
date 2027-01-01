@@ -1,0 +1,35 @@
+/// pyannote-parity constrained assignment (`constrained_argmax`): within a segmentation chunk,
+/// distinct local speakers must map to distinct clusters. Plain per-embedding argmax lets two
+/// speakers who share a chunk both snap to the same centroid, silently absorbing one speaker's
+/// turns into the other's.
+namespace awaaz.speakers
+
+/// Each embedding's cluster, maximizing total similarity per chunk under the
+/// one-cluster-per-local-speaker constraint, or `-2` when a chunk holds more local speakers than
+/// there are clusters and the slot is dropped (matching pyannote, which leaves such slots
+/// unassigned).
+///
+/// `scores` holds each embedding's similarity against each cluster centroid (higher is better;
+/// non-finite values rank below all finite ones), `chunk_indices` each embedding's chunk.
+pub fn ConstrainedClusterAssignment.assign(scores: Matrix, chunk_indices: [u64]) -> Vec<i64> requires scores.rows == chunk_indices.len() {
+    let out: Vec<i64> = Vec.filled(scores.rows, -2i64)
+    let order: Vec<u64> = Vec.from_fn(scores.rows, { i => i })
+    order.sort_by_key({ i => (chunk_indices[i], i) })
+    let chunk = Matrix { width: scores.width }
+    let start: u64 = 0
+    while start < order.len() {
+        let end = start
+        chunk.values.clear()
+        chunk.rows = 0
+        while end < order.len() && chunk_indices[order[end]] == chunk_indices[order[start]] {
+            chunk.push(scores.row(order[end]))
+            end += 1
+        }
+        let assigned = HungarianAssignment.max_score_assignment(chunk)
+        for local in 0..end - start {
+            if assigned[local] >= 0 { out[order[start + local]] = assigned[local] }
+        }
+        start = end
+    }
+    out
+}

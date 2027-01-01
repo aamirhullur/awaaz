@@ -1,0 +1,44 @@
+/// The line that says who is on the call, with as many names as fit.
+namespace awaaz.screens
+
+// ADR 0011 D397
+fn panel_people_line<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, people: [str], names: ShortNames) {
+    let shown: Vec<str> = [names.at(name) for name in people]
+    let t = awaaz.look.Meeting.PEOPLE
+    let room = awaaz.look.Meeting.WIDTH - 2.0 * awaaz.look.Meeting.PADDING
+    let text: Option<str> = .None
+    let most = std.num.min(shown.len(), PEOPLE_SHOWN)
+    for left in 0..most {
+        let line = with_names(shown, most - left)
+        if v.measure_text(line, t.font(0.0)) <= room {
+            text = .Some(line)
+            break
+        }
+    }
+    let line = if text is .Some(whole) { whole.clone() } else {
+        let rest = if others(shown.len() - 1) is .Some(more) { " and ${more}" } else { "" }
+        "${panel_fitted(mut v, "With ${shown[0]}", t, room - v.measure_text(rest, t.font(0.0)), false)}${rest}"
+    }
+    l.text(mut v, "text", line, t, l.text_secondary())
+    v.describe_label("With ${name_list(people)}")
+}
+
+const PEOPLE_SHOWN: u64 = 8
+
+/// "With Ash, Bea, and 3 others".
+fn with_names(names: [str], count: u64) -> str {
+    let listed: Vec<str> = [name.clone() for name in names[0..count]]
+    if others(names.len() - count) is .Some(more) { listed.push(more.clone()) }
+    "With ${name_list(listed)}"
+}
+
+fn others(more: u64) -> Option<str> { if more == 0 { .None } else if more == 1 { .Some("1 other") } else { .Some("${more} others") } }
+
+/// The names as an English sentence has them.
+fn name_list(names: [str]) -> str {
+    let count = names.len()
+    if count == 0 { return "" }
+    if count == 1 { return names[0].clone() }
+    if count == 2 { return "${names[0]} and ${names[1]}" }
+    "${std.text.join(names[0..count - 1].to_vec(), ", ")}, and ${names[count - 1]}"
+}

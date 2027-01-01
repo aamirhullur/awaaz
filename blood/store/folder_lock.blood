@@ -1,0 +1,71 @@
+namespace awaaz.store
+
+// ADR 0007 D84
+/// Owner only access to the store's folder: every folder under it 0700, every file in them 0600.
+/// The mode of the folder and every folder in it.
+pub const FolderLock.DIRECTORY_MODE: u32 = 0o700
+/// The mode of every file in them.
+pub const FolderLock.FILE_MODE: u32 = 0o600
+
+priv const FORMAT: u32 = 0o170000
+priv const FOLDER: u32 = 0o040000
+priv const REGULAR: u32 = 0o100000
+
+/// The host services a walk uses.
+pub bundle LockHost = { Files, std.os.Libc, std.sys.Fs }
+
+// ADR 0007 D122
+/// Tightens the folder and what is right in it, and returns how many items it changed.
+pub fn FolderLock.apply_to_top(directory: str) -> u64 needs { LockHost } {
+    walk(directory, false, { => true }, { (_: str, _: str) -> () => () })
+}
+
+// ADR 0007 D83
+/// Tightens the folder and everything under it, calling `file` with each regular file's folder, relative to `directory`, and name, for as long as `goes_on` says.
+pub fn FolderLock.apply(directory: str, goes_on: || -> bool from { goes_on }, file: |str, str| -> () from { file }) -> u64 needs { LockHost } {
+    walk(directory, true, goes_on, file)
+}
+
+priv fn walk(root: str, descends: bool, goes_on: || -> bool from { goes_on }, file: |str, str| -> () from { file }) -> u64 needs { LockHost } {
+    let changed: u64 = 0
+    let top = match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root)) {
+        .Ok(stat) => stat.mode.to_u32()
+        .Err(_) => return 0
+    }
+    if tighten(std.os.AT_FDCWD, root, top, 0, mut changed) is .None { return 0 }
+    let folders: Vec<str> = [""]
+    while (try folders.pop()) is .Ok(folder) {
+        if !goes_on() { break }
+        let path = if folder.len() == 0 { root.clone() } else { "$root/$folder" }
+        let opened = if folder.len() == 0 { try std.os.DirFd.open_dir(path) } else { try std.os.DirFd.open_dir_nofollow(path) }
+        let dir = match move opened {
+            .Ok(dir) => dir
+            .Err(_) => continue
+        }
+        defer std.os.DirFd.close_quiet(move dir)
+        let items = (try dir.list_dir()).unwrap_or([])
+        for item in items {
+            if !goes_on() { break }
+            let mode = match try dir.fstatat(item.name, std.os.AT_SYMLINK_NOFOLLOW) {
+                .Ok(stat) => std.sys.stat_mode(stat).to_u32()
+                .Err(_) => continue
+            }
+            let kind = tighten(dir.raw_fd(), item.name, mode, std.os.AT_SYMLINK_NOFOLLOW, mut changed) ?? 0
+            if kind == REGULAR {
+                file(folder, item.name)
+            } else if kind == FOLDER && descends {
+                folders.push(if folder.len() == 0 { item.name.clone() } else { "$folder/${item.name}" })
+            }
+        }
+    }
+    changed
+}
+
+/// Gives a folder or regular file its mode and returns which it is; `.None` for anything else, which is left alone.
+priv fn tighten(folder: i32, name: str, mode: u32, flags: i32, mut changed: u64) -> Option<u32> needs { Files } {
+    let kind = mode & FORMAT
+    if kind != FOLDER && kind != REGULAR { return .None }
+    let wanted = if kind == FOLDER { FolderLock.DIRECTORY_MODE } else { FolderLock.FILE_MODE }
+    if mode & 0o7777 != wanted && (try Files.set_mode(folder, name, wanted, flags)) is .Ok(_) { changed += 1 }
+    .Some(kind)
+}

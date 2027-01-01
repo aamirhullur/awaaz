@@ -1,0 +1,191 @@
+namespace awaaz.remote
+
+const KEEP: str = "keep me"
+
+/// What starting a server in `folder` comes to.
+fn start_in(folder: str) -> Result<(), RemoteError> needs { Sockets } {
+    let server = RemoteServer.new("$folder/$SOCKET_NAME", .None, ServerLimits {})
+    let out = started(server)
+    server.stop()
+    server.release()
+    out
+}
+
+fn content_of(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []) }
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn events_to_the_end(mut c: RemoteClient) -> Vec<Event> needs { Ground } {
+    let out: Vec<Event> = []
+    while next_event(mut c) is .Some(event) {
+        let ended = event is .Finished(_)
+        out.push(event.clone())
+        if ended { break }
+    }
+    out
+}
+
+test "a regular file in the way is kept and refused" {
+    provide { Machine } {
+        for name in ["remote.sock", "remote.sock.new"] {
+            let dir = make_folder()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let file = "${dir.path()}/$name"
+            std.sys.Fs.write(file, std.bytes.of_str(KEEP))?
+            assert start_in(dir.path()) == Result.Err(RemoteError.Occupied(file.clone()))
+            assert content_of(file) == KEEP
+        }
+    }
+}
+
+test "a symlink in the way is kept and refused" {
+    provide { Machine } {
+        let dir = make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let target = "${dir.path()}/target"
+        std.sys.Fs.write(target, std.bytes.of_str(KEEP))?
+        let link = "${dir.path()}/$SOCKET_NAME"
+        std.os.symlink(target, link)?
+        assert start_in(dir.path()) == Result.Err(RemoteError.Occupied(link.clone()))
+        assert content_of(link) == KEEP
+        assert std.sys.stat_mode(std.os.lstat(link)?).to_u32() & 0o170000 == 0o120000
+    }
+}
+
+test "a lock file that is a symlink is not followed" {
+    provide { Machine } {
+        let dir = make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let target = "${dir.path()}/target"
+        let lock = "${dir.path()}/$SOCKET_NAME.lock"
+        std.os.symlink(target, lock)?
+        assert start_in(dir.path()) == Result.Err(RemoteError.Occupied(lock.clone()))
+        assert !is_there(target)
+    }
+}
+
+test "a folder others can reach is refused" {
+    provide { Machine } {
+        for mode in [0o750u32, 0o705u32] {
+            let dir = make_folder()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            change_mode(dir.path(), mode)?
+            assert start_in(dir.path()) == Result.Err(RemoteError.UnsafeFolder(dir.path()))
+            assert !is_there("${dir.path()}/$SOCKET_NAME.lock")
+        }
+    }
+}
+
+test "a folder that is a symlink is refused" {
+    provide { Machine } {
+        let dir = make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let link = "${dir.path()}/link"
+        std.os.symlink(dir.path(), link)?
+        assert start_in(link) == Result.Err(RemoteError.UnsafeFolder(link.clone()))
+    }
+}
+
+test "a missing folder is refused" {
+    provide { Machine } {
+        let dir = make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let missing = "${dir.path()}/missing"
+        assert start_in(missing) == Result.Err(RemoteError.UnsafeFolder(missing.clone()))
+    }
+}
+
+test "a client that stops reading is closed and its request cancelled" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits { outbox: 16 * 1024 }, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest {})
+            let _ = next_call(fake)
+            c.send_line(bytes_line("\n".repeat(64 * 1024)), NO_FILE)
+            assert first(fake.endings) == Option.Some(Option.Some(TranscribeFailure.Cancelled))
+            c.close()
+        })?
+    }
+}
+
+test "a slow live reader gets few updates and the end" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits { outbox: 16 * 1024 }, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest { live: true })
+            let _ = next_call(fake)
+            for i in 0..200u64 { fake.step(.Update(update("${"word ".repeat(1000)}$i"))) }
+            let end = transcript("${"word ".repeat(1000)}199", 1_000_000_000, .Parakeet)
+            fake.step(.Finish(end.clone()))
+            assert first(fake.endings) == Option.Some(Option.None)
+            let events = events_to_the_end(mut c)
+            assert events[events.len() - 1] == Event.Finished(end)
+            for i in 0..events.len() - 1 { assert events[i] is .Update(_) }
+            assert events.len() < 100
+            c.close()
+        })?
+    }
+}
+
+test "the end fits behind a partly sent update and the newest one" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits { outbox: 256 * 1024 }, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest { live: true })
+            let _ = next_call(fake)
+            let text = "word ".repeat(20_000)
+            for _ in 0..100u64 { fake.step(.Update(update(text))) }
+            let end = transcript(text, 1_000_000_000, .Parakeet)
+            fake.step(.Finish(end.clone()))
+            assert first(fake.endings) == Option.Some(Option.None)
+            let events = events_to_the_end(mut c)
+            assert events[events.len() - 1] == Event.Finished(end)
+            c.close()
+        })?
+    }
+}
+
+test "a transcript longer than a request line reaches the client" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            for words in [30_000u64, 600_000u64] {
+                let c = rig.connect()
+                transcribe(mut c, TranscribeRequest {})
+                let _ = next_call(fake)
+                let long = transcript("word ".repeat(words), 7_200_000_000_000, .Parakeet)
+                fake.step(.Finish(long.clone()))
+                assert next_event(mut c) == Option.Some(Event.Finished(long))
+                c.close()
+            }
+        })?
+    }
+}
+
+test "a client that stops taking events holds its reads and loses none" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest { live: true })
+            let _ = next_call(fake)
+            for _ in 0..50u64 { fake.step(.Update(update("Hello"))) }
+            let end = transcript("Hello there.", 3_000_000_000, .Parakeet)
+            fake.step(.Finish(end.clone()))
+            assert first(fake.endings) == Option.Some(Option.None)
+            let events = events_to_the_end(mut c)
+            assert events[events.len() - 1] == Event.Finished(end)
+            assert events.len() >= 2
+            for i in 0..events.len() - 1 { assert events[i] == Event.Update(update("Hello")) }
+            c.close()
+        })?
+    }
+}

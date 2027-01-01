@@ -1,0 +1,34 @@
+namespace awaaz.screens
+
+/// The small pill at the sidebar's foot: what the app does now, and a click that pauses it, wakes it or asks for access.
+// ADR 0011 D225
+pub fn mini_pill(l: awaaz.look.Look, mut v: ui.View<FrameMsg>, side: Sidebar) {
+    let status = side.status
+    let click = status.click()
+    let ring = v.style(ui.Style {
+        bg: .Some(l.well()), corners: .Capsule
+        shadow_blur: awaaz.look.MiniPill.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.MiniPill.SHADOW_OFFSET, shadow_alpha: awaaz.look.MiniPill.SHADOW_OPACITY
+    })
+    let face = v.style(ui.Style {
+        bg: .Some(l.surface_elevated()), corners: .Capsule, border_w: awaaz.look.MiniPill.EDGE_WIDTH, border: .Some(l.separator())
+    })
+    v.row("pill", ui.Box { pad: ui.Insets.all(awaaz.look.MiniPill.RING_WIDTH), style: ring }) { mut v =>
+        v.row("face", ui.Box { gap: awaaz.look.MiniPill.GAP, align: .Center, pad: awaaz.look.MiniPill.PADDING, style: face }) { mut v =>
+            let style = status.trace_style()
+            let line = if style == .Live { l.listening() } else { l.text_tertiary() }
+            let caret = if style == .Draining { l.writing() } else { l.text_primary() }
+            let width = awaaz.look.MiniPill.TRACE_WIDTH
+            match status {
+                .Listening | .Writing => live_trace(mut v, side.points, width, line, if side.caret_on { .Some(caret) } else { .None })
+                .Ready | .Recording(_) => l.trace(mut v, "trace", awaaz.look.MiniPill.READY_LEVELS, width, line, caret)
+                .Paused | .NeedsPermissions => l.trace(mut v, "trace", [awaaz.look.SILENCE; 24], width, line, caret)
+            }
+            v.col("words", ui.Box {}) { mut v =>
+                l.text(mut v, "title", status.title(), awaaz.look.MiniPill.TITLE, l.text_primary())
+                l.text(mut v, "hint", status.hint(side.key_name, side.taps_to_toggle), awaaz.look.MiniPill.HINT, l.text_tertiary())
+            }
+        }
+    }
+    v.describe_label("awaaz, ${status.title()}")
+    if click != .None { v.on_click(.Pill(click)) }
+}

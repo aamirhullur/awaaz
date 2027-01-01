@@ -1,0 +1,67 @@
+namespace awaaz.app
+
+// ADR 0015 D14
+/// Answers what another app asked of the stored meetings, without changing them.
+pub fn meeting_reply(request: awaaz.remote.MeetingsRequest, store: awaaz.store.TakeStore, calendar: awaaz.models.Calendar) -> awaaz.remote.Reply needs { awaaz.db.Db } fails { awaaz.remote.TranscribeFailure } {
+    match request {
+        .List { limit } => match try store.meetings(limit, .None, .None) { .Ok(all) => list_meetings(all), .Err(_) => fail .Internal }
+        .Show { meeting, format } => {
+            let found = match try id_of(meeting, store) { .Ok(id) => id, .Err(_) => fail .Internal }
+            let id = found ?? fail .NotFound
+            let read = match try store.meeting(id, false) { .Ok(read) => read, .Err(_) => fail .Internal }
+            let transcript = read ?? fail .NotFound
+            let marks: Vec<f64> = []
+            if format == .Lines { match try store.bookmarks(id) { .Ok(all) => marks = all, .Err(_) => fail .Internal } }
+            show_meeting(move transcript, marks, format, calendar)
+        }
+    }
+}
+
+fn id_of(reference: awaaz.remote.MeetingReference, store: awaaz.store.TakeStore) -> Option<std.Uuid> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    match reference {
+        .Id(id) => .Some(id)
+        .Last => {
+            let newest = store.meetings(1, .None, .None)?
+            if newest.is_empty() { .None } else { .Some(newest[0].meeting.id) }
+        }
+    }
+}
+
+pub fn list_meetings(summaries: [awaaz.store.MeetingSummary]) -> awaaz.remote.Reply {
+    let reply = awaaz.remote.Reply {}
+    for one in summaries {
+        reply.events.push(.Meeting(meeting_info(one.meeting, one.duration, one.line_count, awaaz.models.listed_people(one.speakers, one.you), .None)))
+    }
+    reply
+}
+
+pub fn show_meeting(move transcript: awaaz.store.MeetingTranscript, marks: [f64], format: awaaz.remote.MeetingFormat, calendar: awaaz.models.Calendar) -> awaaz.remote.Reply {
+    let c = awaaz.models.MeetingConversation.new(move transcript, Set.new())
+    let reply = awaaz.remote.Reply {}
+    if format == .Markdown {
+        reply.append_text(c.markdown(calendar))
+        return reply
+    }
+    let you: Option<std.Uuid> = .None
+    for line in c.transcript.lines { if you is .None && line.track == .You { you = line.speaker_id } }
+    let people = awaaz.models.listed_people(c.transcript.speakers, you)
+    reply.events.push(.Meeting(meeting_info(c.transcript.meeting, c.duration(), c.transcript.lines.len().to_i64(), move people, .Some(marks.to_vec()))))
+    for turn in c.turns { for line in c.lines(turn) { reply.events.push(.MeetingLine(meeting_line(line, turn.speaker, marks))) } }
+    reply
+}
+
+fn meeting_info(m: awaaz.store.MeetingRecord, duration: f64, line_count: i64, move people: Vec<str>, move marks: Option<Vec<f64>>) -> awaaz.remote.MeetingInfo {
+    awaaz.remote.MeetingInfo {
+        id: m.id, started_ms: m.started_at_ms, ended_ms: m.ended_at_ms, title: awaaz.models.meeting_title(m), app: m.app_name.clone()
+        minutes: std.f64.round(duration / 60.0).to_i64()
+        state: match m.state { .Recording => .Recording, .Sorting => .Sorting, .Ready => .Ready, .Interrupted => .Interrupted }
+        line_count, people, marks
+    }
+}
+
+fn meeting_line(line: awaaz.store.MeetingLineRecord, speaker: str, marks: [f64]) -> awaaz.remote.MeetingLine {
+    awaaz.remote.MeetingLine {
+        start: line.start, end: line.end, track: if line.track == .You { .You } else { .Them }, speaker: speaker.clone(), speaker_id: line.speaker_id
+        text: line.text.clone(), marks: [mark for mark in marks if mark >= line.start && mark < line.end]
+    }
+}

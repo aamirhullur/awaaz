@@ -1,0 +1,367 @@
+/// The two threads as the app starts them, over a fake engine and then over the ported one with a fake CoreML.
+namespace awaaz.hear
+
+priv linear struct FakeJob {
+    seat: HearSeat
+    engine: std.sync.Shared<std.sync.Mutex<EngineState>>
+    wakes: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+priv linear struct LoadsJob {
+    seat: LoadSeat
+    failures: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+priv linear struct EnglishJob {
+    seat: HearSeat
+    wakes: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+priv fn hear_with_fake(move job: FakeJob) needs { std.sys.Clock, std.sys.Fs } {
+    let FakeJob { seat, engine, wakes } = move job
+    let board = seat.board()
+    provide { std.Log.Null, BoardStop(board), FakeEnglish(engine), WavFile, CountsWakes(wakes) } { run_hearing(seat) }
+    std.sync.Shared.release_mutex(move board)
+    std.sync.Shared.release_mutex(move engine)
+    std.sync.Shared.release_atomic(move wakes)
+    seat.release()
+}
+
+priv fn hear_english(move job: EnglishJob) needs { std.sys.Clock, std.sys.Fs } {
+    let EnglishJob { seat, wakes } = move job
+    let board = seat.board()
+    let whole = new_whole_slot()
+    let fresh = std.sync.Shared.new_atomic<bool>(false)
+    provide {
+        std.Log.Null, BoardStop(board), HearsA(fresh), WholeHearing(whole), NoApple, EnglishHearing(whole), RoutedRecognizer, WavFile, CountsWakes(wakes)
+    } { run_hearing(seat) }
+    std.sync.Shared.release_atomic(move fresh)
+    std.sync.Shared.release_mutex(move whole)
+    std.sync.Shared.release_mutex(move board)
+    std.sync.Shared.release_atomic(move wakes)
+    seat.release()
+}
+
+priv fn load_with_fake(move job: LoadsJob) needs { std.sys.Clock } {
+    let LoadsJob { seat, failures } = move job
+    provide { std.Log.Null, FakeLoading(failures) } { run_loads(seat, awaaz.parakeet.LoadRetry { waits: [0.001, 0.001] }) }
+    std.sync.Shared.release_atomic(move failures)
+    seat.release()
+}
+
+/// The hearing and its two threads.
+priv linear struct Running {
+    hearing: Hearing
+    hears: Option<std.sys.Thread<()>>
+    loads: Option<std.sys.Thread<()>>
+    wakes: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+priv fn spawned_or<A: ?Discard + std.Portable>(move spawned: std.Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<A>>, give_up: (move A) -> ()) -> Option<std.sys.Thread<()>> {
+    match move spawned {
+        .Ok(thread) => .Some(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            give_up(move arg)
+            .None
+        }
+    }
+}
+
+priv fn start_loads(move seat: LoadSeat, failures: u64) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock } {
+    spawned_or(std.sys.Thread.spawn(LoadsJob { seat, failures: std.sync.Shared.new_atomic<u64>(failures) }, { move j => load_with_fake(move j) }), { move j =>
+        let LoadsJob { seat, failures } = move j
+        seat.release()
+        std.sync.Shared.release_atomic(move failures)
+    })
+}
+
+priv fn run_fake(engine: std.sync.Shared<std.sync.Mutex<EngineState>>, failures: u64) -> Running needs { std.sys.Threads, std.sys.Clock, std.sys.Fs } {
+    let (hearing, seat, load_seat) = Hearing.new()
+    let wakes = std.sync.Shared.new_atomic<u64>(0)
+    let job = FakeJob { seat, engine: engine.share(), wakes: wakes.share() }
+    let hears = spawned_or(std.sys.Thread.spawn(move job, { move j => hear_with_fake(move j) }), { move j =>
+        let FakeJob { seat, engine, wakes } = move j
+        seat.release()
+        std.sync.Shared.release_mutex(move engine)
+        std.sync.Shared.release_atomic(move wakes)
+    })
+    Running { hearing, hears, loads: start_loads(move load_seat, failures), wakes }
+}
+
+priv fn run_english(failures: u64) -> Running needs { std.sys.Threads, std.sys.Clock, std.sys.Fs } {
+    let (hearing, seat, load_seat) = Hearing.new()
+    let wakes = std.sync.Shared.new_atomic<u64>(0)
+    let hears = spawned_or(std.sys.Thread.spawn(EnglishJob { seat, wakes: wakes.share() }, { move j => hear_english(move j) }), { move j =>
+        let EnglishJob { seat, wakes } = move j
+        seat.release()
+        std.sync.Shared.release_atomic(move wakes)
+    })
+    Running { hearing, hears, loads: start_loads(move load_seat, failures), wakes }
+}
+
+/// Closes the app's end and waits for both threads; returns how often the loop was woken.
+priv fn Running.stop(move r: Running) -> u64 {
+    let Running { hearing, hears, loads, wakes } = move r
+    hearing.close()
+    if move hears is .Some(thread) { std.sys.Thread.join(move thread) }
+    if move loads is .Some(thread) { std.sys.Thread.join(move thread) }
+    hearing.release()
+    let count = wakes.with({ w => w.load(.Relaxed) })
+    std.sync.Shared.release_atomic(move wakes)
+    count
+}
+
+const LONG: u64 = 20_000_000_000
+
+/// Every answer up to the first one `is_last` takes; ends early when none comes in 20 s.
+priv fn answers_until(r: Running, is_last: HearAnswer -> bool) -> Vec<HearAnswer> {
+    let out: Vec<HearAnswer> = []
+    loop {
+        let next = r.hearing.wait(LONG) ?? break
+        let is_end = is_last(next)
+        out.push(next)
+        if is_end { break }
+    }
+    out
+}
+
+test "a take answers partial and final text and wakes the loop for each answer" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["the end"])
+        defer std.sync.Shared.release_mutex(move engine)
+        let r = run_fake(engine, 0)
+        let _ = r.hearing.send(.Start { job: 7, locale: "en_US", vocabulary: [] })
+        let feed = r.hearing.feed()
+        for _ in 0..3 { let _ = feed.send(7, audio(0.3)) }
+        let _ = feed.send(6, audio(0.3))
+        feed.release()
+        let _ = r.hearing.send(.Released { job: 7 })
+        let _ = r.hearing.send(.Finish { job: 7 })
+        let got = answers_until(r, { a => a is .Finished { .. } })
+        let woken = r.stop()
+        assert got == [
+            HearAnswer.Readiness { state: .Ready }, .Started { job: 7 },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 1" } },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 2" } },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 3" } },
+            .Finished { job: 7, finished: awaaz.speech.Finished { text: "the end" } },
+        ] || got == [
+            HearAnswer.Started { job: 7 }, .Readiness { state: .Ready },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 1" } },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 2" } },
+            .Partial { job: 7, update: awaaz.speech.TranscriptUpdate { committed: "word 3" } },
+            .Finished { job: 7, finished: awaaz.speech.Finished { text: "the end" } },
+        ]
+        assert woken == 6
+        assert std.sync.Shared.with_mutex(engine, { mut s => (s.fed, s.released) }) == (3, 1)
+    }
+}
+
+// ADR 0002 D136
+test "a cancel during the finish stops it, and the next take is heard" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["given up", "bravo"])
+        defer std.sync.Shared.release_mutex(move engine)
+        std.sync.Shared.with_mutex(engine, { mut s => { s.holds_finish = true } })
+        let r = run_fake(engine, 0)
+        let _ = r.hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        let _ = r.hearing.send(.Finish { job: 1 })
+        wait_entered(engine)
+        let _ = r.hearing.cancel(1)
+        let _ = r.hearing.send(.Start { job: 2, locale: "en_US", vocabulary: [] })
+        let _ = r.hearing.send(.Finish { job: 2 })
+        open_gate(engine)
+        let got = answers_until(r, { a => a is .Finished { .. } })
+        let _ = r.stop()
+        let order: Vec<HearAnswer> = []
+        for a in got { if !(a is .Readiness { .. }) { order.push(a.clone()) } }
+        assert order == [HearAnswer.Started { job: 1 }, .Cancelled { job: 1 }, .Started { job: 2 }, .Finished { job: 2, finished: awaaz.speech.Finished { text: "bravo" } }]
+    }
+}
+
+test "a cancelled take is never fed again and a second take beside one is refused" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["x"])
+        defer std.sync.Shared.release_mutex(move engine)
+        let r = run_fake(engine, 0)
+        let _ = r.hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        let _ = r.hearing.send(.Start { job: 2, locale: "en_US", vocabulary: [] })
+        let _ = answers_until(r, { a => a is .Refused { .. } })
+        let _ = r.hearing.cancel(1)
+        let _ = r.hearing.send(.Feed { job: 1, captured: audio(0.3) })
+        let _ = r.hearing.send(.Finish { job: 1 })
+        let _ = r.hearing.cancel(9)
+        let got = answers_until(r, { a => a == .Cancelled { job: 9 } })
+        let _ = r.stop()
+        assert got == [HearAnswer.Cancelled { job: 1 }, .Failed { job: 1, error: .NotStarted }, .Cancelled { job: 9 }]
+        assert std.sync.Shared.with_mutex(engine, { mut s => (s.fed, s.cancels) }) == (0, 1)
+    }
+}
+
+test "whole-take windows run between requests" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["x"])
+        defer std.sync.Shared.release_mutex(move engine)
+        std.sync.Shared.with_mutex(engine, { mut s => { s.steps_left = 5 } })
+        let r = run_fake(engine, 0)
+        while std.sync.Shared.with_mutex(engine, { mut s => s.steps_run }) < 5 { std.sys.Clock.sleep(std.time.Duration { ns: 200_000 }) }
+        let _ = r.hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        assert answers_until(r, { a => a is .Started { .. } }).len() > 0
+        let _ = r.stop()
+    }
+}
+
+test "loads are tried again, and pieces wait for the whole-take engine" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["x"])
+        defer std.sync.Shared.release_mutex(move engine)
+        std.sync.Shared.with_mutex(engine, { mut s => { s.has_models = false } })
+        let r = run_fake(engine, 2)
+        let _ = r.hearing.send(.AskPieces { job: 1 })
+        let _ = r.hearing.send(.UseModels { directory: "/models" })
+        let _ = r.hearing.send(.AskPieces { job: 2 })
+        let _ = r.hearing.send(.Piece { job: 3, samples: [0.1] })
+        let ready: u64 = 0
+        let got = answers_until(r, { a =>
+            if a == (HearAnswer.Readiness { state: .Ready }) || a == (HearAnswer.PiecesReady { job: 2, is_ready: true }) { ready += 1 }
+            ready == 2
+        })
+        assert got[0] == .PiecesReady { job: 1, is_ready: false }
+        assert got[1] == .Readiness { state: .Preparing }
+        let _ = r.hearing.send(.Piece { job: 4, samples: [0.1] })
+        assert answers_until(r, { a => a is .PieceHeard { job: 4, .. } }).len() > 0
+        let _ = r.stop()
+    }
+}
+
+test "a load that keeps failing says why" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let engine = engine_saying(["x"])
+        defer std.sync.Shared.release_mutex(move engine)
+        let r = run_fake(engine, 3)
+        let _ = r.hearing.send(.UseModels { directory: "/models" })
+        let got = answers_until(r, { a => a is .Readiness { state: .Failed { .. } } })
+        let _ = r.stop()
+        assert got[got.len() - 1] is .Readiness { state: .Failed { reason } } && reason.contains("try 1")
+    }
+}
+
+priv fn ready_english() -> Running needs { std.sys.Threads, std.sys.Clock, std.sys.Fs } {
+    let r = run_english(0)
+    let _ = r.hearing.send(.UseModels { directory: "/models" })
+    let _ = r.hearing.send(.AskPieces { job: 100 })
+    let left: u64 = 2
+    let _ = answers_until(r, { a =>
+        if a == (HearAnswer.Readiness { state: .Ready }) || (a is .PiecesReady { .. }) { left -= 1 }
+        left == 0
+    })
+    r
+}
+
+test "the ported engine hears a take, a piece and a file on its thread" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        let file = "${place.path()}/a.wav"
+        std.sys.Fs.write(file, wav(16_000, tone(3.0, 0.3)))?
+        let r = ready_english()
+        let _ = r.hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        for _ in 0..12 { let _ = r.hearing.send(.Feed { job: 1, captured: audio(0.3) }) }
+        let _ = r.hearing.send(.Released { job: 1 })
+        let _ = r.hearing.send(.Finish { job: 1 })
+        let take = answers_until(r, { a => a is .Finished { .. } })
+        let _ = r.hearing.send(.Piece { job: 2, samples: tone(0.5, 0.3) })
+        let piece = answers_until(r, { a => a is .PieceHeard { .. } | .PieceFailed { .. } })
+        let _ = r.hearing.send(.File { job: 3, file: FileRequest { path: file, locale: "en_US" } })
+        let heard = answers_until(r, { a => a is .FileHeard { .. } | .FileFailed { .. } })
+        let _ = r.hearing.send(.Start { job: 4, locale: "de_DE", vocabulary: [] })
+        let german = answers_until(r, { a => a is .Refused { .. } })
+        let _ = r.stop()
+        assert take[0] == .Started { job: 1 }
+        let partials: u64 = 0
+        for a in take { if a is .Partial { .. } { partials += 1 } }
+        assert partials > 0
+        // The whole-take pass hears one word; the live words would be one for each window.
+        assert take[take.len() - 1] is .Finished { job: 1, finished } && finished.text == "a"
+        assert piece[piece.len() - 1] is .PieceHeard { job: 2, piece: words } && words.text() == "a"
+        assert heard[0] == .FileBegan { job: 3, seconds: 3.0 }
+        assert heard[heard.len() - 1] == .FileHeard { job: 3, heard: HeardFile { text: "a", seconds: 3.0 } }
+        assert german[german.len() - 1] == .Refused { job: 4, error: .LocaleUnsupported { locale: "de_DE" } }
+    }
+}
+
+priv linear struct HeldLoads {
+    seat: LoadSeat
+    gate: std.sync.Shared<std.sync.Mutex<EngineState>>
+}
+
+priv layer HeldWhole(gate: std.sync.Shared<std.sync.Mutex<EngineState>>): EngineLoading needs { std.sys.Clock } {
+    fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError } { awaaz.parakeet.LiveUnifiedEngine.new(latency.config(), a_vocabulary()) }
+    fn load_whole(directory: str) -> awaaz.parakeet.WholeUnifiedEngine fails { awaaz.parakeet.AsrError } {
+        wait_open(gate)
+        awaaz.parakeet.WholeUnifiedEngine.new(a_vocabulary())
+    }
+}
+
+priv fn load_held(move job: HeldLoads) needs { std.sys.Clock } {
+    let HeldLoads { seat, gate } = move job
+    provide { std.Log.Null, HeldWhole(gate) } { run_loads(seat, awaaz.parakeet.LoadRetry { waits: [] }) }
+    std.sync.Shared.release_mutex(move gate)
+    seat.release()
+}
+
+test "a take while the whole-take models still load is heard by the live engine" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let gate = engine_saying([])
+        defer std.sync.Shared.release_mutex(move gate)
+        let (hearing, seat, load_seat) = Hearing.new()
+        let wakes = std.sync.Shared.new_atomic<u64>(0)
+        let hears = spawned_or(std.sys.Thread.spawn(EnglishJob { seat, wakes: wakes.share() }, { move j => hear_english(move j) }), { move j =>
+            let EnglishJob { seat, wakes } = move j
+            seat.release()
+            std.sync.Shared.release_atomic(move wakes)
+        })
+        let loads = spawned_or(std.sys.Thread.spawn(HeldLoads { seat: load_seat, gate: gate.share() }, { move j => load_held(move j) }), { move j =>
+            let HeldLoads { seat, gate } = move j
+            seat.release()
+            std.sync.Shared.release_mutex(move gate)
+        })
+        let r = Running { hearing, hears, loads, wakes }
+        let _ = r.hearing.send(.UseModels { directory: "/models" })
+        let ready = answers_until(r, { a => a == (HearAnswer.Readiness { state: .Ready }) })
+        wait_entered(gate)
+        for job in 1..3u64 {
+            let _ = r.hearing.send(.Start { job, locale: "en_US", vocabulary: [] })
+            let feed = r.hearing.feed()
+            for _ in 0..6 { let _ = feed.send(job, audio(0.3)) }
+            let _ = feed.released(job)
+            let _ = feed.finish(job)
+            feed.release()
+            let take = answers_until(r, { a => a is .Finished { .. } })
+            // One word for each live window; the whole-take pass would hear one in all.
+            if job == 1 {
+                assert take[take.len() - 1] is .Finished { finished, .. } && finished.text.starts_with("a a")
+                open_gate(gate)
+                let _ = r.hearing.send(.AskPieces { job: 100 })
+                let _ = answers_until(r, { a => a is .PiecesReady { .. } })
+            } else {
+                assert take[take.len() - 1] is .Finished { finished, .. } && finished.text == "a"
+            }
+        }
+        let _ = r.stop()
+        assert ready.len() == 2
+    }
+}
+
+test "a take pressed before the models load is refused at once" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        // Three failures in a row, so the models are not there when the take starts.
+        let r = run_english(3)
+        let _ = r.hearing.send(.UseModels { directory: "/models" })
+        let _ = r.hearing.send(.Start { job: 1, locale: "en_US", vocabulary: [] })
+        let got = answers_until(r, { a => a is .Refused { .. } })
+        let _ = r.stop()
+        assert got[got.len() - 1] == .Refused { job: 1, error: .ModelsPreparing }
+    }
+}

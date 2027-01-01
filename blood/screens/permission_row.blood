@@ -1,0 +1,49 @@
+/// One permission, model or setting that has to be right: Sources/Awaaz/Permissions/PermissionRow.swift.
+namespace awaaz.screens
+
+pub struct PermissionRow {
+    pub symbol: str
+    pub title: str
+    pub detail: str
+    pub state: awaaz.models.PermissionRowState
+    /// How many spokes on the spinner is.
+    pub turn: u64 = 0
+}
+
+/// What Swift's Spacer keeps between the words and the state, with the gap at its other side.
+const SPACER: f32 = awaaz.look.Spacing.SM + awaaz.look.Spacing.MD
+
+/// The row over `on`; `send` gets what its button does.
+pub fn permission_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, row: PermissionRow, on: ui.Color, send: |awaaz.models.PermissionAction| -> Msg) {
+    let pad = ui.Insets.xy(awaaz.look.Spacing.MD, awaaz.look.Spacing.SM)
+    v.row(key, ui.Box { gap: awaaz.look.Spacing.MD, align: .Center, min_h: awaaz.look.Window.PERMISSION_ROW_HEIGHT, pad }) { mut v =>
+        l.symbol_in(mut v, "symbol", row.symbol, awaaz.look.Type { size: awaaz.look.Window.PERMISSION_SYMBOL_SIZE }, awaaz.look.Spacing.XL, l.text_secondary())
+        v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+            l.text(mut v, "title", row.title, awaaz.look.Font.SETTINGS_EMPHASIS, l.text_primary())
+            let ink = v.style(ui.Style { font: awaaz.look.Font.HISTORY_META.font(0.0), color: .Some(l.text_secondary()) })
+            awaaz.look.wrapped(mut v, "detail", row.detail, .Fill, ink)
+        }
+        v.row("state", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS, pad: ui.Insets { left: SPACER } }) { mut v =>
+            let meta = awaaz.look.Font.HISTORY_META
+            match row.state {
+                .Checking => l.spinner(mut v, "spinner", row.turn, on)
+                .Granted(label) => {
+                    l.symbol(mut v, "check", awaaz.look.Symbol.GRANTED, awaaz.look.Type { size: awaaz.look.Panel.INDICATOR_SYMBOL_SIZE }, l.success())
+                    l.text(mut v, "label", label, meta.weighing(.Medium), l.success())
+                }
+                .Action { title, is_prominent, action } =>
+                    l.button(mut v, "button", title, awaaz.look.ButtonSpec { kind: if is_prominent { .Primary } else { .Secondary }, small: true }, send(action))
+                .Downloading => {
+                    l.spinner(mut v, "spinner", row.turn, on)
+                    l.text(mut v, "label", "Downloading", meta, l.text_secondary())
+                }
+                .Progress(fraction) => l.download_progress(mut v, "progress", fraction, on)
+                .Preparing => {
+                    l.spinner(mut v, "spinner", row.turn, on)
+                    l.text(mut v, "label", "Preparing", meta, l.text_secondary())
+                }
+                .Unavailable(reason) => l.text(mut v, "label", reason, meta, l.text_tertiary())
+            }
+        }
+    }
+}

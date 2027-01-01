@@ -1,0 +1,7 @@
+awaaz.speech: the types of Sources/AwaazSpeech that every recognizer shares.
+
+Ported: HeardPiece, PieceHearing, RecognitionError, SpeechAssetStatus, SpeechAudio (the sample rate), SpeechRecognizing,
+TranscriptUpdate
+Added: Waking, how a thread tells the app's loop that answers wait. It has no live layer yet.
+Not ported: AppleSpeechRecognizer, SpeechAssets (the Speech framework is Swift only: SpeechAnalyzer has no C or
+Objective-C interface), Log

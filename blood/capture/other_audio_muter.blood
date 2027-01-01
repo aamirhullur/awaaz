@@ -1,0 +1,145 @@
+namespace awaaz.capture
+
+/// What the muter's thread is asked to do.
+enum MuterWork {
+    // ADR 0003 D171
+    Mute { route: awaaz.audio.OutputRoute, exceptions: Vec<str>, calls: Vec<str> }
+    Unmute
+    Prepare
+    Stop
+}
+
+/// A tap and the I/O procedure that keeps it running.
+@derive(Copy)
+priv struct Muting {
+    tapped: Tapped
+    proc: u64
+}
+
+// ADR 0003 D172
+/// Silences other apps through a Core Audio process tap whose mute behavior silences what it taps. Its own thread makes and ends the tap.
+pub linear struct OtherAudioMuter {
+    priv work: std.sync.Sink<MuterWork>
+    // ADR 0003 D100
+    priv holders: std.sync.Shared<std.sync.Mutex<u64>>
+    priv thread: std.sys.Thread<()>
+}
+
+priv linear struct MuterThread {
+    work: std.sync.Channel<MuterWork>
+    holders: std.sync.Shared<std.sync.Mutex<u64>>
+}
+
+pub fn OtherAudioMuter.start() -> std.Result<OtherAudioMuter, str> needs { CoreAudio, Objc, std.sys.Threads } {
+    let queue = std.sync.Channel.unbounded<MuterWork>()
+    let work = queue.sink()
+    let holders = std.sync.Shared.new_mutex<u64>(0)
+    let owned = MuterThread { work: queue, holders: holders.share() }
+    // ADR 0003 D101
+    match move std.sys.Thread.spawn(move owned, std.sys.Thread.Options { name: .Some("awaaz.other-audio") }, { move t => mute_until_closed(move t) }) {
+        .Ok(thread) => .Ok(OtherAudioMuter { work, holders, thread })
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            let MuterThread { work: theirs, holders: held } = move arg
+            std.sync.Channel.release(move theirs)
+            std.sync.Shared.release_mutex<u64>(move held)
+            std.sync.Sink.release(move work)
+            std.sync.Shared.release_mutex<u64>(move holders)
+            .Err("no thread to mute other audio")
+        }
+    }
+}
+
+// ADR 0003 D175
+/// Mutes the other apps' audio when some is playing, and says where it played, none when it muted none; the apps in `exceptions` keep playing, and in headphones the call apps `calls` too.
+// ADR 0003 D171
+/// Decides at the press from two quick reads, whether anything is using the output and its route; the per-process scan is left to the thread.
+pub fn OtherAudioMuter.mute_if_audible(m: OtherAudioMuter, exceptions: [str], calls: [str]) -> Option<awaaz.audio.OutputRoute> needs { CoreAudio } {
+    if !is_output_in_use() { return .None }
+    let route = output_route()
+    std.sync.Shared.with_mutex<u64, ()>(m.holders, |mut n: u64| -> () { n += 1 })
+    let _ = m.work.send(MuterWork.Mute { route, exceptions: exceptions.to_vec(), calls: calls.to_vec() })
+    .Some(route)
+}
+
+/// Ends one `mute_if_audible` that returned a route; the audio comes back once none is left.
+pub fn OtherAudioMuter.unmute(m: OtherAudioMuter) {
+    let was_last = std.sync.Shared.with_mutex<u64, bool>(m.holders, |mut n: u64| -> bool {
+        if n == 0 { return false }
+        n -= 1
+        n == 0
+    })
+    if was_last { let _ = m.work.send(MuterWork.Unmute) }
+}
+
+/// Asks for the system audio recording grant now, without muting, so its prompt comes when the person turns the feature on.
+pub fn OtherAudioMuter.prepare(m: OtherAudioMuter) { let _ = m.work.send(MuterWork.Prepare) }
+
+/// Unmutes and ends the thread.
+pub fn OtherAudioMuter.close(move m: OtherAudioMuter) {
+    let OtherAudioMuter { work, holders, thread } = move m
+    std.sync.Shared.with_mutex<u64, ()>(holders, |mut n: u64| -> () { n = 0 })
+    let _ = work.send(MuterWork.Stop)
+    std.sys.Thread.join(move thread)
+    std.sync.Sink.release(move work)
+    std.sync.Shared.release_mutex<u64>(move holders)
+}
+
+priv fn mute_until_closed(move t: MuterThread) needs { CoreAudio, Objc } {
+    let active: Option<Muting> = .None
+    loop {
+        match move try t.work.recv() {
+            .Err(_) | .Ok(.Stop) => break
+            .Ok(.Mute { route, exceptions, calls }) => {
+                if active is .Some(_) || !is_held(t.holders) { continue }
+                let decision = awaaz.audio.MuteDecision.decide(route, audio_processes(), CoreAudio.own_pid(), exceptions, calls)
+                // ADR 0003 D102
+                if decision is .Mute { sparing } {
+                    let made = start_muting(sparing, true) ?? continue
+                    if is_held(t.holders) { active = .Some(made) } else { made.stop() }
+                }
+            }
+            // ADR 0003 D103
+            .Ok(.Unmute) => {
+                if active is .Some(muting) { muting.stop() }
+                active = .None
+            }
+            // ADR 0003 D104
+            .Ok(.Prepare) => {
+                if start_muting([], false) is .Some(made) { made.stop() }
+            }
+        }
+    }
+    if active is .Some(muting) { muting.stop() }
+    let MuterThread { work, holders } = move t
+    std.sync.Channel.release(move work)
+    std.sync.Shared.release_mutex<u64>(move holders)
+}
+
+priv fn is_held(holders: std.sync.Shared<std.sync.Mutex<u64>>) -> bool {
+    std.sync.Shared.with_mutex<u64, bool>(holders, |mut n: u64| -> bool { n > 0 })
+}
+
+priv fn start_muting(sparing: [u32], is_muting: bool) -> Option<Muting> needs { CoreAudio, Objc } {
+    let tapped = match Tapped.make(.AllBut { processes: sparing.to_vec(), mutes: is_muting }, "Awaaz Other Audio", "awaaz-other-audio-") {
+        .Ok(made) => made
+        .Err(_) => return .None
+    }
+    let proc: u64 = 0
+    if CoreAudio.create_proc(tapped.device, CoreAudio.no_cycle(), 0, mut proc) != 0 {
+        tapped.close()
+        return .None
+    }
+    let muting = Muting { tapped, proc }
+    if CoreAudio.start_device(tapped.device, proc) != 0 {
+        muting.stop()
+        return .None
+    }
+    .Some(muting)
+}
+
+pub fn Muting.stop(m: Muting) needs { CoreAudio } {
+    let _ = CoreAudio.stop_device(m.tapped.device, m.proc)
+    let _ = CoreAudio.destroy_proc(m.tapped.device, m.proc)
+    m.tapped.close()
+}

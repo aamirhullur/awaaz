@@ -1,0 +1,432 @@
+namespace awaaz.cuts
+
+/// Why a tokenizer file cannot be used.
+@derive(Eq, Show)
+pub enum TokenizerError {
+    Unreadable(str)
+    Unsupported(str)
+    MissingByte
+    MissingSpecialToken(str)
+}
+
+/// A line of words as the model reads it, and the place of the token that decides each word.
+@derive(Eq, Show)
+pub struct TokenLine {
+    pub ids: Vec<i32>
+    pub first_tokens: Vec<Option<u64>>
+}
+
+/// The tokens of some words one after another, and where each word's tokens end.
+@derive(Eq, Show)
+pub struct WordTokens {
+    pub ids: Vec<i32>
+    pub ends: Vec<u64>
+}
+
+pub fn WordTokens.new() -> WordTokens { WordTokens { ids: [], ends: [] } }
+
+pub fn WordTokens.len(t: WordTokens) -> u64 { t.ends.len() }
+
+/// Where the tokens of word `i` start.
+@inline
+pub fn WordTokens.start(t: WordTokens, i: u64) -> u64 { if i == 0 { 0 } else { t.ends[i - 1] } }
+
+/// The tokens of word `i`.
+pub fn WordTokens.word(t: WordTokens, i: u64) -> [i32] { t.ids[t.start(i)..t.ends[i]] }
+
+/// Adds the first `room` of `ids` as one word.
+pub fn WordTokens.push(mut t: WordTokens, ids: [i32], room: u64) {
+    for i in 0..std.num.min(ids.len(), room) { t.ids.push(ids[i]) }
+    t.ends.push(t.ids.len())
+}
+
+/// The buffers an encoding works in, kept from one word to the next.
+pub struct TokenScratch {
+    priv text: std.bytes.Bytes
+    priv symbols: Vec<i32>
+    /// The merge of each symbol with the next one: its rank and id, `NO_MERGE` for none.
+    priv merges: Vec<u64>
+}
+
+pub fn TokenScratch.new() -> TokenScratch {
+    TokenScratch { text: std.bytes.Bytes.new(), symbols: [], merges: [] }
+}
+
+@derive(Eq, Show)
+pub struct AddedToken { pub content: str, pub id: i32, priv composed: str }
+
+/// Byte-level byte pair encoding as the model's training used it.
+// ADR 0019 D3
+pub struct CutTokenizer {
+    pairs: Pairs
+    byte_ids: [i32; 256]
+    space: i32
+    pub added_tokens: Vec<AddedToken>
+    added_starts: [bool; 256]
+    pub cls: i32
+    pub sep: i32
+}
+
+const NO_MERGE: u64 = std.u64.MAX
+
+/// The merges, two places a slot: both ids, then the rank and the id of what they become.
+priv struct Pairs { slots: Vec<u64>, mask: u64 }
+
+@inline
+@overflow(wrap)
+priv fn Pairs.slot(p: Pairs, key: u64) -> u64 {
+    let mixed = key * 0x9E3779B97F4A7C15
+    (mixed ^ (mixed >> 32)) & p.mask
+}
+
+@inline
+@overflow(wrap)
+priv fn Pairs.merged(p: Pairs, left: i32, right: i32) -> u64 {
+    let key = pair_key(left, right)
+    let slot = p.slot(key)
+    loop {
+        let found = p.slots[slot * 2]
+        if found == key { return p.slots[slot * 2 + 1] }
+        if found == NO_MERGE { return NO_MERGE }
+        slot = (slot + 1) & p.mask
+    }
+}
+
+@inline
+priv fn pair_key(left: i32, right: i32) -> u64 {
+    (left.cast_unsigned().to_u64() << 32) | right.cast_unsigned().to_u64()
+}
+
+/// The tokenizer of a Hugging Face `tokenizer.json`.
+pub fn CutTokenizer.from_json(json: [u8]) -> CutTokenizer fails { TokenizerError } {
+    let file = try { TokenizerFile.read(json)? } catch { bad => fail .Unreadable(bad.format()) }
+    if file.model_type != "BPE" { fail .Unsupported("model") }
+    if file.normalizer is .Some(normalizer) && normalizer != "NFC" { fail .Unsupported("normalizer") }
+    if !file.is_byte_level { fail .Unsupported("pre-tokenizer") }
+    // ADR 0019 D3
+    let byte_ids: [i32; 256] = [NO_ID; 256]
+    let name = std.bytes.Bytes.new()
+    for byte in 0..256 {
+        name.clear()
+        awaaz.unicode.push_scalar(mut name, BYTE_CHARACTERS[byte])
+        byte_ids[byte] = file.vocabulary.id_of(name)
+        if byte_ids[byte] == NO_ID && is_in_utf8(byte) { fail .MissingByte }
+    }
+    let cls = special(file.added, "[CLS]")?
+    let sep = special(file.added, "[SEP]")?
+    // ADR 0019 D3
+    let added_tokens: Vec<AddedToken> = []
+    let added_starts: [bool; 256] = [false; 256]
+    for token in file.added {
+        if awaaz.core.is_blank(token.content) { continue }
+        added_starts[token.composed.byte(0)] = true
+        added_tokens.push(token.clone())
+    }
+    std.slice.sort_by(mut added_tokens.view_of_mut()) { a, b => std.Ord.cmp(b.content.len(), a.content.len()) }
+    let pairs = read_merges(json, file)?
+    CutTokenizer { pairs, byte_ids, space: byte_ids[32], added_tokens, added_starts, cls, sep }
+}
+
+priv struct TokenizerFile {
+    model_type: str
+    normalizer: Option<str>
+    is_byte_level: bool
+    vocabulary: Vocabulary
+    added: Vec<AddedToken>
+    /// Where the list of merges starts in the file.
+    merges_at: u64
+}
+
+priv fn TokenizerFile.read(json: [u8]) -> TokenizerFile fails { std.json.Bad } {
+    let root = std.json.Cursor.new(json)
+    let model = root.field("model")?
+    let added: Vec<AddedToken> = []
+    if root.opt_field("added_tokens")? is .Some(list) {
+        let tokens = list
+        while tokens.next_elem()? is .Some(token) {
+            let content = token.field("content")?.as_str()?
+            let composed = std.bytes.Bytes.new()
+            awaaz.unicode.push_nfc(mut composed, content)
+            added.push(AddedToken { content, id: token.field("id")?.decode<i32>()?, composed: awaaz.unicode.text_of(composed) })
+        }
+    }
+    let normalizer: Option<str> = .None
+    if root.opt_field("normalizer")? is .Some(found) { normalizer = .Some(found.field("type")?.as_str()?) }
+    let is_byte_level = false
+    if root.opt_field("pre_tokenizer")? is .Some(pre) {
+        is_byte_level = pre.field("type")?.as_str()? == "ByteLevel"
+            && !(pre.opt_bool("add_prefix_space")? ?? false) && (pre.opt_bool("use_regex")? ?? true)
+    }
+    TokenizerFile {
+        model_type: model.field("type")?.as_str()?, normalizer, is_byte_level,
+        vocabulary: Vocabulary.read(model.field("vocab")?)?, added, merges_at: model.field("merges")?.offset(),
+    }
+}
+
+priv fn special(added: Vec<AddedToken>, name: str) -> i32 fails { TokenizerError } {
+    for token in added { if token.content == name { return token.id } }
+    fail .MissingSpecialToken(name.clone())
+}
+
+priv fn read_merges(json: [u8], file: TokenizerFile) -> Pairs fails { TokenizerError } {
+    try { merges_of(json, file)? } catch { bad => fail .Unreadable(bad.format()) }
+}
+
+@overflow(wrap)
+priv fn merges_of(json: [u8], file: TokenizerFile) -> Pairs fails { std.json.Bad } {
+    let found: Vec<u64> = []
+    let rank: u64 = 0
+    let joined = std.bytes.Bytes.new()
+    let merges = std.json.Cursor.new(json[file.merges_at..json.len()])
+    while merges.next_elem()? is .Some(entry) {
+        let merge = entry
+        joined.clear()
+        let split: u64 = 0
+        let is_split = false
+        if merge.kind()? == .Array {
+            let count: u64 = 0
+            while merge.next_elem()? is .Some(side) {
+                if count == 1 { split = joined.len(); is_split = true }
+                push_text(mut joined, side.as_str_raw()?)?
+                count += 1
+            }
+            if count != 2 { fail std.json.Bad { at: merge.offset(), expected: "a pair", found: .OpenList } }
+        } else {
+            push_text(mut joined, merge.as_str_raw()?)?
+            while split < joined.len() && joined.byte(split) != ' ' { split += 1 }
+            is_split = split < joined.len()
+            if is_split {
+                let right = joined.view_of()[split + 1..joined.len()].to_vec()
+                joined.truncate(split)
+                joined.push_bytes(right)
+            }
+        }
+        if is_split {
+            let whole = joined.view_of()
+            let left = file.vocabulary.id_of(whole[0..split])
+            let right = file.vocabulary.id_of(whole[split..whole.len()])
+            let id = file.vocabulary.id_of(whole)
+            if left != NO_ID && right != NO_ID && id != NO_ID {
+                found.push(pair_key(left, right))
+                found.push((rank << 32) | id.cast_unsigned().to_u64())
+            }
+        }
+        rank += 1
+    }
+    let size = table_size(found.len() / 2)
+    let pairs = Pairs { slots: std.Vec.filled(size * 2, NO_MERGE), mask: size - 1 }
+    let at: u64 = 0
+    while at < found.len() {
+        let slot = pairs.slot(found[at])
+        while pairs.slots[slot * 2] != NO_MERGE && pairs.slots[slot * 2] != found[at] { slot = (slot + 1) & pairs.mask }
+        // The first of two merges of one pair is the one that counts.
+        if pairs.slots[slot * 2] == NO_MERGE {
+            pairs.slots[slot * 2] = found[at]
+            pairs.slots[slot * 2 + 1] = found[at + 1]
+        }
+        at += 2
+    }
+    pairs
+}
+
+// ADR 0019 D4
+/// The words as one line, a space before each but the first.
+pub fn CutTokenizer.line(t: CutTokenizer, words: [str]) -> TokenLine {
+    let tokens = WordTokens.new()
+    let scratch = TokenScratch.new()
+    for i in 0..words.len() {
+        t.encode_into(words[i], i > 0, mut tokens.ids, mut scratch)
+        tokens.ends.push(tokens.ids.len())
+    }
+    t.line_of(tokens)
+}
+
+pub fn CutTokenizer.line_of(t: CutTokenizer, words: WordTokens) -> TokenLine {
+    let ids: Vec<i32> = Vec.with_capacity(words.ids.len() + 2)
+    let first_tokens: Vec<Option<u64>> = Vec.with_capacity(words.len())
+    ids.push(t.cls)
+    for i in 0..words.len() {
+        let first = words.start(i)
+        while first < words.ends[i] && words.ids[first] == t.space { first += 1 }
+        first_tokens.push(if first < words.ends[i] { .Some(first + 1) } else { Option<u64>.None })
+    }
+    for id in words.ids { ids.push(id) }
+    ids.push(t.sep)
+    TokenLine { ids, first_tokens }
+}
+
+// ADR 0019 D3
+pub fn CutTokenizer.encode(t: CutTokenizer, word: str, is_spaced: bool) -> Vec<i32> {
+    let ids: Vec<i32> = []
+    let scratch = TokenScratch.new()
+    t.encode_into(word, is_spaced, mut ids, mut scratch)
+    ids
+}
+
+/// Adds the tokens of `word`, after a space when `is_spaced`, to `ids`.
+pub fn CutTokenizer.encode_into(t: CutTokenizer, word: str, is_spaced: bool, mut ids: Vec<i32>, mut scratch: TokenScratch) {
+    scratch.text.clear()
+    if is_spaced { scratch.text.push_byte(' ') }
+    awaaz.unicode.push_nfc(mut scratch.text, word)
+    let b = scratch.text.view_of()
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        if t.added_starts[b[at]] && t.added_at(b, start, at) is .Some(token) {
+            t.encode_text(b[start..at], mut ids, mut scratch.symbols, mut scratch.merges)
+            ids.push(token.id)
+            at += token.composed.len()
+            start = at
+        } else {
+            at += 1
+        }
+    }
+    t.encode_text(b[start..b.len()], mut ids, mut scratch.symbols, mut scratch.merges)
+}
+
+/// The longest added token at `at` whose characters are whole ones in the text from `start`.
+priv fn CutTokenizer.added_at(t: CutTokenizer, b: [u8], start: u64, at: u64) -> Option<view AddedToken> {
+    for token in t.added_tokens {
+        let content: [u8] = token.composed
+        let end = at + content.len()
+        if end <= b.len() && b[at..end] == content && splits(b, start, at) && splits(b, at, end) { return .Some(token) }
+    }
+    .None
+}
+
+/// Whether a character of the text from `start` ends at `at`.
+priv fn splits(b: [u8], start: u64, at: u64) -> bool {
+    if at == start || at == b.len() { return true }
+    if b[at] < 128 && b[at - 1] < 128 { return !(b[at] == '\n' && b[at - 1] == '\r') }
+    let rest = b[start..b.len()]
+    awaaz.unicode.char_end(rest, awaaz.unicode.char_start(rest, at - start)) == at - start
+}
+
+priv fn CutTokenizer.encode_text(t: CutTokenizer, text: [u8], mut ids: Vec<i32>, mut symbols: Vec<i32>, mut merges: Vec<u64>) {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = piece_end(text, at)
+        t.encode_piece(text[at..end], mut ids, mut symbols, mut merges)
+        at = end
+    }
+}
+
+/// Adds the tokens of a piece: again and again the leftmost pair of the lowest rank becomes one.
+@overflow(wrap)
+pub fn CutTokenizer.encode_piece(t: CutTokenizer, piece: [u8], mut ids: Vec<i32>, mut symbols: Vec<i32>, mut merges: Vec<u64>) {
+    symbols.clear()
+    merges.clear()
+    for byte in piece { if t.byte_ids[byte] != NO_ID { symbols.push(t.byte_ids[byte]) } }
+    let count = symbols.len()
+    if count > 1 { for i in 0..count - 1 { merges.push(t.pairs.merged(symbols[i], symbols[i + 1])) } }
+    while count > 1 {
+        let best: u64 = 0
+        let lowest = NO_MERGE
+        for i in 0..count - 1 {
+            let rank = merges[i] >> 32
+            if rank < lowest && merges[i] != NO_MERGE { lowest = rank; best = i }
+        }
+        if lowest == NO_MERGE { break }
+        symbols[best] = (merges[best] & 0xFFFF_FFFF).to_u32().cast_signed()
+        count -= 1
+        for i in best + 1..count {
+            symbols[i] = symbols[i + 1]
+            if i < count - 1 { merges[i] = merges[i + 1] }
+        }
+        if best > 0 { merges[best - 1] = t.pairs.merged(symbols[best - 1], symbols[best]) }
+        if best + 1 < count { merges[best] = t.pairs.merged(symbols[best], symbols[best + 1]) }
+    }
+    for i in 0..count { ids.push(symbols[i]) }
+}
+
+const BLANK: u8 = 0
+const LETTER: u8 = 1
+const NUMBER: u8 = 2
+const OTHER: u8 = 3
+
+priv fn build_ascii_kinds() -> [u8; 128] {
+    let out: [u8; 128] = [OTHER; 128]
+    for i in 0..128 {
+        let b = i.to_u8()
+        if b == 32 || (b >= 9 && b <= 13) { out[i] = BLANK }
+        else if std.text.is_ascii_digit(b) { out[i] = NUMBER }
+        else if std.text.is_ascii_alnum(b) { out[i] = LETTER }
+    }
+    out
+}
+
+const ASCII_KINDS: [u8; 128] = build_ascii_kinds()
+
+/// The kind of the scalar at `at`, and where it ends.
+@inline
+priv fn kind_at(b: [u8], at: u64) -> (u8, u64) {
+    if b[at] < 128 { return (ASCII_KINDS[b[at]], at + 1) }
+    let scalar = awaaz.unicode.scalar_at(b, at)
+    let kind = if awaaz.unicode.is_space(scalar.c) { BLANK }
+        else if awaaz.unicode.is_letter_category(scalar.c) { LETTER }
+        else if awaaz.unicode.is_number_category(scalar.c) { NUMBER }
+        else { OTHER }
+    (kind, at + scalar.len)
+}
+
+/// The pieces of `text`: a contraction's ending, or a run of letters, numbers, other marks or white
+/// space, with the one space before it.
+// ADR 0019 D3
+pub fn CutTokenizer.pieces(text: view str) -> Vec<view str> {
+    let pieces: Vec<view str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = piece_end(text, at)
+        let piece: view str = text[at..end]
+        pieces.push(piece)
+        at = end
+    }
+    pieces
+}
+
+priv fn piece_end(b: [u8], start: u64) -> u64 {
+    let (kind, second) = kind_at(b, start)
+    if b[start] == '\'' {
+        let length = contraction_length(b, second)
+        if length > 0 { return second + length }
+    }
+    let end = second
+    if b[start] == ' ' && second < b.len() {
+        let (next, after) = kind_at(b, second)
+        if next != BLANK { kind = next; end = after }
+    }
+    let last = start
+    while end < b.len() {
+        let (next, after) = kind_at(b, end)
+        if next != kind { break }
+        last = end
+        end = after
+    }
+    // A run of white space leaves its last one to what follows.
+    if kind == BLANK && end < b.len() && end > second { last } else { end }
+}
+
+/// How many letters after an apostrophe make a contraction: s, t, re, ve, m, ll, d.
+priv fn contraction_length(b: [u8], at: u64) -> u64 {
+    if at >= b.len() { return 0 }
+    let first = b[at]
+    if first == 's' || first == 't' || first == 'm' || first == 'd' { return 1 }
+    if at + 1 >= b.len() { return 0 }
+    let second = b[at + 1]
+    if ((first == 'r' || first == 'v') && second == 'e') || (first == 'l' && second == 'l') { 2 } else { 0 }
+}
+
+/// The character that stands for each byte in a symbol's name.
+priv fn build_byte_characters() -> [u32; 256] {
+    let out: [u32; 256] = [0; 256]
+    let next: u32 = 256
+    for byte in 0..256 {
+        let is_printable = (byte >= 0x21 && byte <= 0x7E) || (byte >= 0xA1 && byte <= 0xAC) || byte >= 0xAE
+        if is_printable { out[byte] = byte.to_u32() } else { out[byte] = next; next += 1 }
+    }
+    out
+}
+
+const BYTE_CHARACTERS: [u32; 256] = build_byte_characters()
+
+priv fn is_in_utf8(byte: u64) -> bool { !(byte >= 0xC0 && byte <= 0xC1) && byte < 0xF5 }

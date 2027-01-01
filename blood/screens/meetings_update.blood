@@ -1,0 +1,96 @@
+namespace awaaz.screens
+
+/// Does what `msg` asks of the page and the meetings, and answers with what is left for the app. After any message the app looks at
+/// `MeetingsModel.suggesting`, for voiceprints to read, and at `scroll_request`.
+pub fn meetings_update(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, store: Option<view awaaz.store.TakeStore>, move msg: MeetingsMsg, now_ms: i64) -> MeetingsWish needs { awaaz.store.StoreHost } {
+    let wish = meetings_did(mut page, mut m, store, move msg, now_ms)
+    page.notice(m)
+    wish
+}
+
+fn meetings_did(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, store: Option<view awaaz.store.TakeStore>, move msg: MeetingsMsg, now_ms: i64) -> MeetingsWish needs { awaaz.store.StoreHost } {
+    match move msg {
+        .Open(id) => {
+            turned(mut page)
+            m.open(store, id, now_ms)
+            .None
+        }
+        .LoadOlder => if m.load_older() { .Refresh } else { .None }
+        .Start(press) => .Start(move press)
+        .MicrophoneSettings => .OpenMicrophoneSettings
+        .Back => {
+            turned(mut page)
+            m.close()
+            .None
+        }
+        .Escape => {
+            if page.renaming is .Some(_) { page.renaming = .None } else if page.search_focused { m.set_query("") } else {
+                turned(mut page)
+                m.close()
+            }
+            .None
+        }
+        .FocusSearch => .FocusSearch
+        .Query(text) => {
+            page.renaming = .None
+            m.set_query(text)
+            .None
+        }
+        .Copy => {
+            let .Some(text) = m.markdown() else { return .None }
+            page.copied = true
+            .CopyText(text)
+        }
+        .Delete => {
+            if !m.can_change_open() { return .None }
+            let removed = m.delete_open(store, now_ms)
+            if m.open_id is .None { turned(mut page) }
+            if removed is .Some(meeting) { .Deleted(meeting.clone()) } else { .None }
+        }
+        .Calendar => .OpenCalendarSettings
+        .Reveal(line) => {
+            page.renaming = .None
+            m.reveal(line)
+            .None
+        }
+        .AskName { voice, place } => {
+            if !m.can_change_open() { return .None }
+            let .Some(open) = m.conversation else { return .None }
+            let .Some(draft) = open.name(voice) else { return .None }
+            page.renaming = .Some(Renaming { voice, place, draft, lines: open.line_counts().get(voice) ?? 0 })
+            .FocusName
+        }
+        .Draft(text) => {
+            if page.renaming is .Some(open) { page.renaming = .Some(Renaming { voice: open.voice, place: open.place, draft: text, lines: open.lines }) }
+            .None
+        }
+        .Rename => renamed(mut page, mut m, store, now_ms)
+        .RenameCancelled => {
+            page.renaming = .None
+            .None
+        }
+        // ADR 0011 D402
+        .Accept(speaker) => {
+            page.renaming = .None
+            let (was, spoken) = m.accept(store, speaker, now_ms)
+            if was is .Some(names) { .Renamed { was: names.clone(), spoken } } else { .None }
+        }
+    }
+}
+
+/// Another meeting, or none, is open.
+fn turned(mut page: MeetingsPage) {
+    page.copied = false
+    page.renaming = .None
+    page.search_focused = false
+}
+
+/// The name as it was closes the popover, and no name leaves it open.
+fn renamed(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) -> MeetingsWish needs { awaaz.store.StoreHost } {
+    let asked = page.renaming.clone()
+    let .Some(open) = asked else { return .None }
+    if awaaz.models.typed_name(open.draft).is_empty() { return .None }
+    page.renaming = .None
+    let was = m.rename(store, open.voice, open.draft, now_ms)
+    if was is .Some(names) { .Renamed { was: names.clone(), spoken: .None } } else { .None }
+}

@@ -1,0 +1,316 @@
+/// `awaaz.audio.Inputs` over Core Audio. One task owns a `LiveInputs`: it reads `next` and hands
+/// each event to whoever asked for the input.
+namespace awaaz.capture
+
+priv linear struct OpenInput {
+    id: u64
+    input: DeviceInput
+    tapped: Option<Tapped>
+}
+
+priv linear struct InputTable {
+    /// The inputs a thread is opening, less those closed meanwhile.
+    opening: Vec<u64>
+    open: Vec<OpenInput>
+    next_id: u64
+    dropped: u64
+    /// Threads that opened an input and are about to end.
+    done: Vec<u64>
+}
+
+priv linear struct Opener {
+    id: u64
+    thread: std.sys.Thread<()>
+}
+
+pub linear struct LiveInputs {
+    priv events: std.sync.Channel<awaaz.audio.FromInput>
+    priv sink: std.sync.Sink<awaaz.audio.FromInput>
+    priv table: std.sync.Shared<std.sync.Mutex<InputTable>>
+    /// What `close` took off the channel for other inputs, to be read first.
+    priv waiting: std.sync.Mutex<Vec<awaaz.audio.FromInput>>
+    priv requests: std.sync.Sink<OpenRequest>
+    /// What the opening of the one input `open` waits for came to.
+    priv answers: std.sync.Channel<Option<awaaz.audio.CaptureError>>
+    priv opener: std.sys.Thread<()>
+}
+
+/// Threads start from here: one started inside a layer could not use the layer's services.
+enum OpenRequest {
+    /// A caller that waits reads `answers`; otherwise the input's events say how it went.
+    Open { id: u64, target: awaaz.audio.InputTarget, waits: bool }
+    Stop
+}
+
+priv linear struct OpenerThread {
+    requests: std.sync.Channel<OpenRequest>
+    out: std.sync.Sink<awaaz.audio.FromInput>
+    answers: std.sync.Sink<Option<awaaz.audio.CaptureError>>
+    table: std.sync.Shared<std.sync.Mutex<InputTable>>
+}
+
+pub fn LiveInputs.new() -> std.Result<LiveInputs, str> needs { CoreAudio, Memory, Objc, std.sys.Threads } {
+    let events = std.sync.Channel.unbounded<awaaz.audio.FromInput>()
+    let sink = events.sink()
+    let answers = std.sync.Channel.unbounded<Option<awaaz.audio.CaptureError>>()
+    let queue = std.sync.Channel.unbounded<OpenRequest>()
+    let requests = queue.sink()
+    let table = std.sync.Shared.new_mutex<InputTable>(InputTable { opening: [], open: Vec.new_linear<OpenInput>(), next_id: 0, dropped: 0, done: [] })
+    let owned = OpenerThread { requests: queue, out: sink.share(), answers: answers.sink(), table: table.share() }
+    let waiting = std.sync.Mutex.new(Vec.new<awaaz.audio.FromInput>())
+    match move std.sys.Thread.spawn(move owned, std.sys.Thread.Options { name: .Some("com.razah.awaaz.audio.opener") }, { move t => open_until_stopped(move t) }) {
+        .Ok(opener) => .Ok(LiveInputs { events, sink, table, waiting, requests, answers, opener })
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            end_opener(move arg)
+            std.sync.Shared.release_mutex_with<InputTable>(move table, { move t => drop_table(move t) })
+            let _ = std.sync.Mutex.into_inner(move waiting)
+            std.sync.Sink.release(move requests)
+            std.sync.Channel.release(move answers)
+            std.sync.Sink.release(move sink)
+            std.sync.Channel.release(move events)
+            .Err("no thread to open inputs")
+        }
+    }
+}
+
+priv fn open_until_stopped(move t: OpenerThread) needs { CoreAudio, Memory, Objc, std.sys.Threads } {
+    let openers = Vec.new_linear<Opener>()
+    loop {
+        match move try t.requests.recv() {
+            .Err(_) | .Ok(.Stop) => break
+            .Ok(.Open { id, target, waits }) => {
+                join_done(t.table, mut openers)
+                let answer = if waits { Option.Some(t.answers.share()) } else { Option<std.sync.Sink<Option<awaaz.audio.CaptureError>>>.None }
+                let opening = Opening { id, target: target.clone(), out: t.out.share(), answer, table: t.table.share() }
+                match move std.sys.Thread.spawn(move opening, std.sys.Thread.Options { name: .Some("com.razah.awaaz.audio.open") }, { move o => open_on_thread(move o) }) {
+                    .Ok(thread) => openers.push_linear(Opener { id, thread })
+                    .Err(refused) => {
+                        let std.sys.Thread.SpawnError { arg, .. } = move refused
+                        let _ = std.sync.Shared.with_mutex<InputTable, bool>(arg.table, |mut t: InputTable| -> bool { t.forget_opening(id) })
+                        arg.refuse(failed("no thread to open an input"))
+                        end_opening(move arg)
+                    }
+                }
+            }
+        }
+    }
+    Vec.drain_with(move openers, { move o => join_opener(move o) })
+    end_opener(move t)
+}
+
+priv fn end_opener(move t: OpenerThread) needs { CoreAudio } {
+    let OpenerThread { requests, out, answers, table } = move t
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move out)
+    std.sync.Sink.release(move answers)
+    std.sync.Shared.release_mutex_with<InputTable>(move table, { move t => drop_table(move t) })
+}
+
+/// Joins the threads that finished opening.
+priv fn join_done(table: std.sync.Shared<std.sync.Mutex<InputTable>>, mut openers: Vec<Opener>) {
+    let done = std.sync.Shared.with_mutex<InputTable, Vec<u64>>(table, |mut t: InputTable| -> Vec<u64> { std.mem.take(mut t.done) })
+    for id in done {
+        for i in 0..openers.len() {
+            if openers[i].id == id {
+                join_opener(openers.swap_remove(i) ?? break)
+                break
+            }
+        }
+    }
+}
+
+/// The next event, waiting at most `timeout_ns` for one.
+pub fn LiveInputs.next(l: LiveInputs, timeout_ns: u64) -> Option<awaaz.audio.FromInput> {
+    match move l.waiting.with({ mut w => if w.is_empty() { Option<awaaz.audio.FromInput>.None } else { (try w.remove(0)).ok() } }) {
+        .Some(event) => .Some(event)
+        .None => (l.events.recv_timeout(timeout_ns)).ok()
+    }
+}
+
+/// How many I/O cycles the closed inputs dropped because their thread fell behind.
+pub fn LiveInputs.dropped(l: LiveInputs) -> u64 { std.sync.Shared.with_mutex<InputTable, u64>(l.table, |mut t: InputTable| -> u64 { t.dropped }) }
+
+priv fn open_target(id: u64, target: awaaz.audio.InputTarget, out: std.sync.Sink<awaaz.audio.FromInput>) -> OpenInput
+    needs { CoreAudio, Memory, Objc, std.sys.Threads } fails { awaaz.audio.CaptureError }
+{
+    match target {
+        .Device { id: device, .. } => {
+            let input = DeviceInput.start(id, device, target.splits_on_clock_break(), out)?
+            OpenInput { id, input, tapped: .None }
+        }
+        .Processes { objects } => {
+            let tapped = match Tapped.make(.MonoOf { processes: objects.clone() }, "Awaaz Call", "awaaz-call-") {
+                .Ok(made) => made
+                .Err(reason) => fail failed("call: $reason")
+            }
+            match move try DeviceInput.start(id, tapped.device, target.splits_on_clock_break(), out) {
+                .Ok(input) => OpenInput { id, input, tapped: .Some(tapped) }
+                .Err(error) => {
+                    tapped.close()
+                    fail move error
+                }
+            }
+        }
+    }
+}
+
+priv fn close_input(move o: OpenInput) -> u64 needs { CoreAudio } {
+    let OpenInput { id: _, input, tapped } = move o
+    let dropped = input.close()
+    if tapped is .Some(t) { t.close() }
+    dropped
+}
+
+/// What a thread that opens an input owns.
+priv linear struct Opening {
+    id: u64
+    target: awaaz.audio.InputTarget
+    out: std.sync.Sink<awaaz.audio.FromInput>
+    answer: Option<std.sync.Sink<Option<awaaz.audio.CaptureError>>>
+    table: std.sync.Shared<std.sync.Mutex<InputTable>>
+}
+
+pub fn Opening.refuse(o: Opening, error: awaaz.audio.CaptureError) {
+    if o.answer is .Some(answer) {
+        let _ = answer.send(Option.Some(error.clone()))
+    } else {
+        let _ = o.out.send(awaaz.audio.FromInput { input: o.id, event: .Refused { error: error.clone() } })
+    }
+}
+
+priv fn end_opening(move o: Opening) needs { CoreAudio } {
+    let Opening { id: _, target: _, out, answer, table } = move o
+    if move answer is .Some(sink) { std.sync.Sink.release(move sink) }
+    std.sync.Sink.release(move out)
+    std.sync.Shared.release_mutex_with<InputTable>(move table, { move t => drop_table(move t) })
+}
+
+/// The table's last holder: `LiveInputs.close` has emptied it by then.
+priv fn drop_table(move t: InputTable) needs { CoreAudio } {
+    let InputTable { open, .. } = move t
+    Vec.drain_with(move open, { move o => { let _ = close_input(move o) } })
+}
+
+priv fn open_on_thread(move o: Opening) needs { CoreAudio, Memory, Objc, std.sys.Threads } {
+    let id = o.id
+    match move try open_target(id, o.target, o.out) {
+        .Err(error) => {
+            let was_wanted = std.sync.Shared.with_mutex<InputTable, bool>(o.table, |mut t: InputTable| -> bool { t.forget_opening(id) })
+            if was_wanted { o.refuse(error) }
+        }
+        .Ok(made) => {
+            let held = Option.Some(move made)
+            std.sync.Shared.with_mutex<InputTable, ()>(o.table, |mut t: InputTable| -> () {
+                if t.forget_opening(id) && std.mem.replace(mut held, .None) is .Some(open) { t.open.push(move open) }
+            })
+            // Closed while it opened.
+            if move held is .Some(unwanted) { let _ = close_input(move unwanted) }
+            if o.answer is .Some(answer) { let _ = answer.send(Option<awaaz.audio.CaptureError>.None) }
+        }
+    }
+    std.sync.Shared.with_mutex<InputTable, ()>(o.table, |mut t: InputTable| -> () { t.done.push(id) })
+    end_opening(move o)
+}
+
+pub fn InputTable.forget_opening(mut t: InputTable, id: u64) -> bool {
+    for i in 0..t.opening.len() {
+        if t.opening[i] == id {
+            let _ = (try t.opening.swap_remove(i)).ok()
+            return true
+        }
+    }
+    false
+}
+
+pub fn InputTable.take(mut t: InputTable, id: u64) -> Option<OpenInput> {
+    for i in 0..t.open.len() { if t.open[i].id == id { return (try t.open.swap_remove(i)).ok() } }
+    .None
+}
+
+pub fn InputTable.new_id(mut t: InputTable) -> u64 {
+    t.next_id += 1
+    t.next_id
+}
+
+pub layer LiveInputLayer(l: view LiveInputs): awaaz.audio.Inputs needs { CoreAudio } {
+    fn open(target: awaaz.audio.InputTarget) -> u64 fails { awaaz.audio.CaptureError } {
+        let id = l.begin(target, true)
+        let answer = match move try l.answers.recv() {
+            .Ok(said) => said
+            .Err(_) => Option.Some(failed("the input's thread ended"))
+        }
+        if answer is .Some(error) { fail error.clone() }
+        id
+    }
+    fn open_later(target: awaaz.audio.InputTarget) -> u64 { l.begin(target, false) }
+    // ADR 0003 D72
+    fn close(input: u64, mut last: Vec<awaaz.audio.CapturedBuffer>) {
+        let found = std.sync.Shared.with_mutex<InputTable, Option<OpenInput>>(l.table, |mut t: InputTable| -> Option<OpenInput> {
+            let _ = t.forget_opening(input)
+            t.take(input)
+        })
+        if move found is .Some(open) {
+            let dropped = close_input(move open)
+            std.sync.Shared.with_mutex<InputTable, ()>(l.table, |mut t: InputTable| -> () { t.dropped += dropped })
+        }
+        l.sort_out(input, mut last)
+    }
+}
+
+/// Moves what is queued into `last` when `input` heard it, drops its other events, and keeps those of the other inputs in order.
+pub fn LiveInputs.sort_out(l: LiveInputs, input: u64, mut last: Vec<awaaz.audio.CapturedBuffer>) {
+    l.waiting.with({ mut waiting => {
+        let queued = std.mem.take(mut waiting)
+        while move l.events.try_recv() is .Ok(event) { queued.push(move event) }
+        for one in move queued {
+            if one.input != input {
+                waiting.push(move one)
+                continue
+            }
+            match move one.event {
+                .Heard { captured } => last.push(move captured)
+                _ => ()
+            }
+        }
+    } })
+}
+
+priv fn join_opener(move o: Opener) {
+    let Opener { id: _, thread } = move o
+    std.sys.Thread.join(move thread)
+}
+
+pub fn LiveInputs.begin(l: LiveInputs, target: awaaz.audio.InputTarget, waits: bool) -> u64 {
+    let id = std.sync.Shared.with_mutex<InputTable, u64>(l.table, |mut t: InputTable| -> u64 {
+        let id = t.new_id()
+        t.opening.push(id)
+        id
+    })
+    let _ = l.requests.send(OpenRequest.Open { id, target: target.clone(), waits })
+    id
+}
+
+/// Closes every input and the queue.
+pub fn LiveInputs.close(move l: LiveInputs) needs { CoreAudio } {
+    let LiveInputs { events, sink, table, waiting, requests, answers, opener } = move l
+    std.sync.Shared.with_mutex<InputTable, ()>(table, |mut t: InputTable| -> () { t.opening = [] })
+    let _ = requests.send(OpenRequest.Stop)
+    std.sys.Thread.join(move opener)
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+    loop {
+        let found = std.sync.Shared.with_mutex<InputTable, Option<OpenInput>>(table, |mut t: InputTable| -> Option<OpenInput> {
+            t.opening = []
+            if t.open.is_empty() { .None } else { (try t.open.swap_remove(0)).ok() }
+        })
+        match move found {
+            .Some(open) => { let _ = close_input(move open) }
+            .None => break
+        }
+    }
+    std.sync.Shared.release_mutex_with<InputTable>(move table, { move t => drop_table(move t) })
+    let _ = std.sync.Mutex.into_inner(move waiting)
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move events)
+}

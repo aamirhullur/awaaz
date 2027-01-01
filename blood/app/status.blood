@@ -1,0 +1,93 @@
+namespace awaaz.app
+
+/// What the take coordinator is doing, as the menu bar and the menu show it.
+@derive(Eq, Show)
+pub enum Activity {
+    Idle
+    Listening
+    Writing
+    Error(str)
+}
+
+/// What the menu bar icon says.
+@derive(Copy, Eq, Hash, Show)
+pub enum AppStatus { Idle, Listening, Writing, Paused, Attention, Error }
+
+pub const AppStatus.ALL: [AppStatus; 6] = [.Idle, .Listening, .Writing, .Paused, .Attention, .Error]
+
+// ADR 0010 D22
+/// A missing permission comes first, then the take, then the pause.
+pub fn AppStatus.of(permissions_missing: bool, activity: Activity, is_paused: bool) -> AppStatus {
+    if permissions_missing { return .Attention }
+    match activity {
+        .Listening => .Listening
+        .Writing => .Writing
+        .Error(_) => .Error
+        .Idle => if is_paused { .Paused } else { .Idle }
+    }
+}
+
+/// The image `awaaz.appkit.StatusItem` draws for it.
+pub fn AppStatus.icon(s: AppStatus) -> awaaz.appkit.StatusIcon {
+    match s {
+        .Idle => .Idle
+        .Listening => .Listening
+        .Writing => .Writing
+        .Paused => .Paused
+        .Attention => .Attention
+        .Error => .Error
+    }
+}
+
+/// The app's own drawing for the first four, a system symbol for the last two.
+pub fn AppStatus.image_name(s: AppStatus) -> str {
+    match s {
+        .Idle => "menubar"
+        .Listening => "menubar-listening"
+        .Writing => "menubar-writing"
+        .Paused => "menubar-paused"
+        .Attention => "exclamationmark.circle"
+        .Error => "exclamationmark.triangle"
+    }
+}
+
+pub fn AppStatus.accessibility_label(s: AppStatus) -> str {
+    match s {
+        .Idle => "awaaz, idle"
+        .Listening => "awaaz, listening"
+        .Writing => "awaaz, writing"
+        .Paused => "awaaz, paused"
+        .Attention => "awaaz, needs permissions"
+        .Error => "awaaz, error"
+    }
+}
+
+pub fn AppStatus.label(s: AppStatus) -> str {
+    match s {
+        .Idle => "Idle"
+        .Listening => "Listening"
+        .Writing => "Writing"
+        .Paused => "Paused"
+        .Attention => "Permissions needed"
+        .Error => "Error"
+    }
+}
+
+// ADR 0011 D375
+/// What the menu bar item shows: the icon, or in a call its minutes, and whether it is there at all.
+@derive(Copy, Eq, Show)
+pub struct StatusLook {
+    pub status: AppStatus
+    pub meeting: Option<awaaz.appkit.MeetingLabel>
+    pub is_visible: bool
+}
+
+/// `is_open` says that the live panel is open. A call keeps the item in the menu bar though the person took it out.
+pub fn StatusLook.of(status: AppStatus, meeting: awaaz.models.MeetingSession, shows_in_menu_bar: bool, is_open: bool) -> StatusLook {
+    let label: Option<awaaz.appkit.MeetingLabel> = if meeting.is_recording() {
+        .Some(awaaz.appkit.MeetingLabel { minute: meeting.minute, is_paused: meeting.is_paused, is_open })
+    } else {
+        .None
+    }
+    StatusLook { status, meeting: label, is_visible: shows_in_menu_bar || label is .Some(_) }
+}

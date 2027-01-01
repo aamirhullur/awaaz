@@ -1,0 +1,38 @@
+awaaz.remote: Sources/AwaazRemote in Blood
+
+Ported, every file of Sources/AwaazRemote: Ask, Event, LineBuffer, LineSocket, MeetSignal, MeetingInfo,
+MeetingLine, MeetingsRequest, Posix, RemoteClient, RemoteError, RemoteHearing, RemoteServer, Reply,
+Request, SocketPlace, Wire. The wire is the same bytes, so a Swift client and a Blood server
+understand each other.
+
+How it runs
+  RemoteServer.serve is one task that owns every connection and does nothing but read, write and
+  decide (std.sys.Poll: epoll or kqueue), and WORKERS (8) more that call the app through the service
+  RemoteHearing. The app forks serve(), and calls stop() to end it; after a stop, join the task before
+  starting again. RemoteClient belongs to one task and reads only when it is asked for an event.
+
+Different from Swift
+  - RemoteClient has no heldEvents: it reads when asked, so a caller that stops asking stops the server.
+  - Swift starts one task for each call into the app; here at most 8 run at once and the rest wait.
+  - The names of a roster are sorted and compared by their bytes, not by canonical equivalence.
+  - The bundle id is read from an XML Info.plist only, not from a binary one.
+  - The home folder is given by the caller (the command takes HOME); Swift asks the system.
+  - Linux joins the lines that came before a file with the line the file was sent with in one read, and
+    macOS does not. On Linux a file therefore belongs to the last line of the read that brought it.
+  - A process's name and parent come from /proc on Linux and from proc_pidinfo on macOS.
+
+macOS
+  The macOS branches (the message header's layout, LOCAL_PEERPID, proc_pidinfo, kqueue) are compiled
+  for macos-arm64 to LLVM IR, the client in awaaz.command.main and the server in a small program made for
+  that, and have not been run.
+
+Tests: Tests/AwaazRemoteTests
+  RemoteServerTests, ReplyTests, OneRequestTests, TurnLimitTests, CancelAnswerTests, MeetFloodTests,
+  MeetSignalTests, MeetSwitchTests, ServerSafetyTests, FileDescriptorTests, WireTests, SocketPlaceTests:
+  every case, with the same inputs and expected values. The cases of MeetSwitchTests, MeetSignalTests and
+  AccessKindsTests that run the command are in awaaz.command.
+  - The Swift tests stop an answer on its way to the socket with the server's `handing` hook. Here the
+    fake app holds its answer back instead.
+  - "A flush writes at most one turn" and "a read takes at most one turn" call the socket directly: the
+    queue that the Swift tests hold up does not exist.
+  - The tests of the caller's name have Perl ask under another name, instead of a copy of the command.

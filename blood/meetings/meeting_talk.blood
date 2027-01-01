@@ -1,0 +1,73 @@
+namespace awaaz.meetings
+
+// ADR 0017 D57
+/// What was said in a meeting and by which voice, read for the names the talk itself gives the voices that have none.
+pub struct MeetingTalk { priv clues: TalkClues }
+
+/// Whose voice said a line.
+@derive(Copy, Eq, Hash, Show)
+pub enum MeetingTalk.Voice {
+    /// The person, on their own microphone.
+    You
+    /// A voice of the call, as the speaker pass sorted it.
+    Speaker { id: std.Uuid }
+}
+
+/// One line of the meeting.
+@derive(Eq, Show)
+pub struct MeetingTalk.Line {
+    id: i64
+    /// None when no voice covers the line.
+    voice: Option<MeetingTalk.Voice>
+    /// Seconds from the meeting's start.
+    start: f64
+    end: f64
+    text: str
+}
+
+/// A name a voice may have, and why.
+@derive(Eq, Show)
+pub struct NameSuggestion {
+    /// The name as the calendar gives it.
+    name: str
+    clue: NameClue
+}
+
+/// The words of a meeting that say who a voice is.
+@derive(Eq, Show)
+pub struct NameClue {
+    kind: NameClue.Kind
+    /// The line the words are in.
+    line: i64
+    /// The words as the line has them, the name among them, with "..." where a long sentence was cut.
+    words: str
+    speaker: MeetingTalk.Voice
+}
+
+/// How the words say it.
+@derive(Copy, Eq, Show)
+pub enum NameClue.Kind {
+    /// The voice said its own name.
+    Introduced
+    /// Someone asked for the person by name and the voice answered.
+    Asked
+    /// Someone greeted the person by name and the voice spoke next.
+    Greeted
+    /// Someone thanked or agreed with the person by name as the voice stopped.
+    Thanked
+    /// Everyone else invited has a named voice, and this voice and person are the only ones left; the words are another voice's, and show the invite fits the call.
+    Last
+}
+
+/// Reads `lines` for the names of the people `invited`; `named` are the voices that have a name, and `dictionary` the person's spellings.
+pub fn MeetingTalk.new(
+    lines: [MeetingTalk.Line], invited: InviteList, named: Map<std.Uuid, str>,
+    dictionary: [awaaz.core.Replacement]
+) -> MeetingTalk {
+    MeetingTalk { clues: TalkClues.read(lines, InvitedNames.new(invited, named, dictionary)) }
+}
+
+/// A name for each unnamed voice the talk points at clearly, or two when it is one of two people; a voice in doubt is left out.
+pub fn MeetingTalk.suggestions(talk: MeetingTalk) -> Map<std.Uuid, Vec<NameSuggestion>> {
+    talk.clues.suggestions()
+}

@@ -1,0 +1,143 @@
+namespace awaaz.app
+
+fn write_in(directory: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(directory)?
+    std.sys.Fs.write(std.path.join(directory, name), [1, 2, 3])?
+}
+
+fn recording(before: str) -> str needs { std.sys.Random } fails { std.os.Errno } { "$before${std.Uuid.v4()?}.m4a" }
+
+test "preparing makes the store's folder the owner's only" {
+    provide { Machine } {
+        for existing in [false, true] {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let store = std.path.join(dir.path(), "Awaaz")
+            if existing {
+                std.sys.Fs.make_dir_all(store)?
+                awaaz.store.Files.set_mode(std.os.AT_FDCWD, store, 0o755, 0)?
+                assert mode_bits(store)? == 0o755
+            }
+            let _ = prepare_store(store, true)?
+            assert mode_bits(store)? == 0o700
+        }
+    }
+}
+
+test "preparing empties leftovers from a crash" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = std.path.join(dir.path(), "Awaaz")
+        let scratch = scratch_directory(store)
+        write_in(scratch, recording("")?)?
+        write_in(scratch, recording("replay-")?)?
+        write_in(store, "awaaz.sqlite")?
+        assert prepare_store(store, true)? == 2
+        assert names_in(scratch)?.is_empty()
+        assert mode_bits(scratch)? == 0o700
+        assert names_in(store)? == ["awaaz.sqlite", "tmp"]
+    }
+}
+
+test "preparing without emptying keeps a recording in flight" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = std.path.join(dir.path(), "Awaaz")
+        let scratch = scratch_directory(store)
+        let one = recording("")?
+        write_in(scratch, one)?
+        assert prepare_store(store, false)? == 0
+        assert names_in(scratch)? == [one]
+        assert mode_bits(scratch)? == 0o700
+    }
+}
+
+test "the legacy sweep removes only old recordings" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for before in ["awaaz-", "awaaz-replay-", "awaaz-restore-"] { write_in(dir.path(), recording(before)?)? }
+        for kept in ["other.m4a", "awaaz-notes.txt", "awaaz-store-tests"] { write_in(dir.path(), kept)? }
+        assert sweep_legacy_recordings(dir.path()) == 3
+        assert names_in(dir.path())? == ["awaaz-notes.txt", "awaaz-store-tests", "other.m4a"]
+        assert sweep_legacy_recordings(dir.path()) == 0
+    }
+}
+
+test "the legacy sweep tolerates a missing folder" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert sweep_legacy_recordings(std.path.join(dir.path(), "missing")) == 0
+    }
+}
+
+test "a store that does not open says why in the history" {
+    let state = StoreState.failed(.Closed)
+    assert !state.is_open()
+    if state is .Failed { message } { assert message.starts_with("History is unavailable: ") } else { assert false }
+}
+
+test "an end to end run opens a store of its own and opens it again" {
+    provide { Machine, NoCustody, awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = StorePlace.new(.Dev, "/nowhere", "/nowhere", .Some(dir.path()), false)
+        assert place.directory == std.path.join(dir.path(), "store")
+        let take = said("kept")?
+        {
+            let opened = place.open(true)?
+            defer opened.release()
+            assert opened.custody == .Ephemeral
+            opened.store.save(take, .None)?
+        }
+        let again = place.open(true)?
+        defer again.release()
+        assert again.store.takes(10, .None)?.len() == 1
+    }
+}
+
+test "a Mac that refuses an enclave key still keeps a history, and opens it again" {
+    provide { Machine, NoCustody, awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = StorePlace.new(.Dev, dir.path(), "/nowhere", .None, false)
+        let take = said("kept")?
+        {
+            let opened = place.open(true)?
+            defer opened.release()
+            assert opened.custody == .File
+            opened.store.save(take, .None)?
+        }
+        let opened = place.open(true)?
+        defer opened.release()
+        assert opened.custody == .File
+        assert opened.store.takes(10, .None)?.len() == 1
+    }
+}
+
+test "a history sealed by the enclave gets no other key" {
+    provide { Machine, NoCustody, awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = StorePlace.new(.Dev, dir.path(), "/nowhere", .None, false)
+        let _ = prepare_store(place.directory, true)?
+        write_in(place.directory, awaaz.store.SEALED_KEY_NAME)?
+        match move (try place.open(true)) {
+            .Ok(opened) => {
+                opened.release()
+                assert false
+            }
+            .Err(why) => assert why == .Custody { why: .EnclaveUnavailable }
+        }
+    }
+}
+
+test "what a person is told holds no name from the code" {
+    for why in [awaaz.store.TakeStoreError.Closed, .Custody { why: .EnclaveUnavailable }, .Database { code: 5, message: "busy" }, .UnreadableDatabase { path: "/a" }] {
+        let words = why.in_words()
+        assert words.ends_with(".") && !words.contains("{") && !words.contains("Error")
+    }
+}

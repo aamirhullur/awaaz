@@ -1,0 +1,223 @@
+namespace awaaz.models
+
+/// How far the English model's download is.
+@derive(Eq, Show)
+pub enum EnglishPhase {
+    NotNeeded
+    Waiting
+    Downloading { fraction: f64 }
+    Preparing
+    Ready
+    Failed { reason: str }
+}
+
+// ADR 0011 D184
+/// The welcome window: the flow, and what macOS allows as the app last read it.
+@derive(Eq, Show)
+pub struct OnboardingModel {
+    flow: OnboardingFlow
+    permissions: Permissions = Permissions {}
+    hotkey: awaaz.core.Hotkey
+    language_name: str = "English"
+    english: EnglishPhase = .NotNeeded
+    /// Whether this Mac downloads the English model at all.
+    downloads_english: bool = false
+    /// The English download's size as macOS writes a file's size.
+    english_size: str = ""
+    /// What the app has yet to do, oldest first.
+    wants: Vec<OnboardingWant> = []
+    priv has_started_speech: bool = false
+    priv take_baseline: Option<std.Uuid> = .None
+    priv arrived_at_ms: i64 = std.i64.MAX
+}
+
+@derive(Copy, Eq, Show)
+pub enum OnboardingWant { ReadPermissions, InstallSpeech, DownloadEnglish, MarkCompleted, OpenTakes, Close }
+
+pub fn OnboardingModel.new(hotkey: awaaz.core.Hotkey) -> OnboardingModel {
+    OnboardingModel { flow: OnboardingFlow.new(.FirstLaunch, .Welcome, false), hotkey: hotkey.clone() }
+}
+
+/// Opens the window's flow. `newest` is the newest take in the history.
+pub fn OnboardingModel.begin(mut m: OnboardingModel, launch: Option<OnboardingLaunch>, is_completed: bool, newest: Option<std.Uuid>, now_ms: i64) {
+    m.flow = OnboardingFlow.start(launch, is_completed)
+    m.has_started_speech = false
+    // ADR 0011 D185
+    if !m.flow.is_sample { m.wants.push(.DownloadEnglish) }
+    m.arrived(newest, now_ms)
+}
+
+pub fn OnboardingModel.grants(m: OnboardingModel) -> OnboardingGrants {
+    OnboardingGrants {
+        microphone: m.flow.is_sample || m.permissions.microphone == .Granted
+        accessibility: m.flow.is_sample || m.permissions.accessibility == .Granted
+        hotkey: m.hotkey.clone(), globe_key: m.permissions.globe_key, speech: m.permissions.speech
+        hears_with_apple: m.permissions.hears_with_apple
+    }
+}
+
+pub fn OnboardingModel.can_continue(m: OnboardingModel) -> bool { m.flow.can_continue(m.grants()) }
+
+// ADR 0010 D61
+/// Takes what macOS allows as read again.
+pub fn OnboardingModel.refreshed(mut m: OnboardingModel, move permissions: Permissions) {
+    m.permissions = permissions
+    let grants = m.grants()
+    m.flow.note(grants)
+    if m.flow.step == .Permissions { m.start_speech() }
+}
+
+pub fn OnboardingModel.advance(mut m: OnboardingModel, newest: Option<std.Uuid>, now_ms: i64) {
+    let grants = m.grants()
+    if m.flow.advance(grants) { m.arrived(newest, now_ms) }
+}
+
+pub fn OnboardingModel.back(mut m: OnboardingModel, newest: Option<std.Uuid>, now_ms: i64) {
+    m.flow.back()
+    m.arrived(newest, now_ms)
+}
+
+pub fn OnboardingModel.skip(mut m: OnboardingModel) { m.flow.skip() }
+
+pub fn OnboardingModel.finish(mut m: OnboardingModel) {
+    if m.flow.marks_completed() { m.wants.push(.MarkCompleted) }
+    m.wants.push(.Close)
+}
+
+// ADR 0010 D62
+pub fn OnboardingModel.open_takes(mut m: OnboardingModel) {
+    m.wants.push(.OpenTakes)
+    m.finish()
+}
+
+/// Takes the history's newest take, which ends the try-it step when it came after the step was reached.
+pub fn OnboardingModel.history_changed(mut m: OnboardingModel, newest: Option<std.Uuid>, started_at_ms: Option<i64>, final_text: Option<str>) {
+    if m.flow.step != .TryIt { return }
+    if OnboardingFlow.is_new_take(m.take_baseline, newest, started_at_ms, m.arrived_at_ms) { m.flow.land(final_text) }
+}
+
+// ADR 0010 D63
+/// Takes the text box's change: with no history to watch, its first text ends the try-it step.
+pub fn OnboardingModel.text_changed(mut m: OnboardingModel, move text: str, keeps_history: bool) {
+    let is_first = OnboardingFlow.is_first_text(m.flow.text, text)
+    m.flow.text = text
+    if m.flow.step == .TryIt && !keeps_history && is_first { m.flow.land(.None) }
+}
+
+/// Runs a row's button, for what the model itself does; the app does the rest.
+pub fn OnboardingModel.pressed(mut m: OnboardingModel, action: PermissionAction) {
+    match action {
+        .DownloadSpeech => {
+            m.has_started_speech = false
+            m.start_speech()
+        }
+        .DownloadEnglish => m.wants.push(.DownloadEnglish)
+        _ => {}
+    }
+}
+
+pub fn OnboardingModel.microphone_row(m: OnboardingModel) -> PermissionRowState {
+    if m.flow.is_sample { return .Granted("Granted") }
+    match m.permissions.microphone {
+        .Unknown => .Checking
+        .Granted => .Granted("Granted")
+        .NotDetermined => .Action { title: "Allow", is_prominent: true, action: .RequestMicrophone }
+        .Denied => .Action { title: "Open System Settings", is_prominent: false, action: .OpenMicrophoneSettings }
+    }
+}
+
+pub fn OnboardingModel.accessibility_row(m: OnboardingModel) -> PermissionRowState {
+    if m.flow.is_sample { return .Granted("Granted") }
+    match m.permissions.accessibility {
+        .Unknown => .Checking
+        .Granted => .Granted("Granted")
+        .NotDetermined | .Denied => if m.permissions.is_accessibility_prompted {
+            .Action { title: "Open System Settings", is_prominent: false, action: .OpenAccessibilitySettings }
+        } else {
+            .Action { title: "Allow", is_prominent: true, action: .RequestAccessibility }
+        }
+    }
+}
+
+pub fn OnboardingModel.globe_key_row(m: OnboardingModel) -> PermissionRowState {
+    if m.permissions.globe_key is .Some(usage) { usage.row_state() } else { .Checking }
+}
+
+pub fn OnboardingModel.speech_row(m: OnboardingModel) -> PermissionRowState {
+    let .Some(speech) = m.permissions.speech else { return .Checking }
+    match speech {
+        .Installed => .Granted("Installed")
+        .Downloading => .Downloading
+        .Unsupported => .Unavailable("Not supported")
+        .NotInstalled => if !m.has_started_speech {
+            .Checking
+        } else if !m.has_speech_failed() {
+            .Downloading
+        } else {
+            .Action { title: "Download", is_prominent: false, action: .DownloadSpeech }
+        }
+    }
+}
+
+pub fn OnboardingModel.speech_row_title(m: OnboardingModel) -> str { if m.permissions.has_apple_speech { "Speech model, ${m.language_name}" } else { "Speech model, other languages" } }
+
+pub fn OnboardingModel.speech_row_detail(m: OnboardingModel) -> str { if m.permissions.has_apple_speech { speech_detail(m.permissions.speech, m.has_speech_failed()) } else { NO_APPLE_SPEECH.clone() } }
+
+pub const NO_APPLE_SPEECH: str = "Apple's recogniser is not in this build, so only English is heard."
+
+/// What hears English while its own model is not here.
+pub fn until_english(has_apple_speech: bool) -> str { if has_apple_speech { "English uses Apple's recogniser until then." } else { "Nothing is heard until then." } }
+
+pub fn speech_detail(speech: Option<SpeechAssetStatus>, has_failed: bool) -> str {
+    match speech {
+        .Some(.Installed) => "On-device, downloaded once from Apple. No audio is sent anywhere."
+        .Some(.Unsupported) => "This language has no on-device model."
+        .Some(.NotInstalled) => if has_failed { "The download did not finish. Download to try again." } else { "Downloading from Apple in the background." }
+        .None | .Some(.Downloading) => "Downloading from Apple in the background."
+    }
+}
+
+pub fn OnboardingModel.shows_english_row(m: OnboardingModel) -> bool {
+    m.downloads_english && m.flow.step == .Permissions && (m.flow.mode == .FirstLaunch || !(m.english is .Ready))
+}
+
+pub fn OnboardingModel.english_row(m: OnboardingModel) -> PermissionRowState {
+    match m.english {
+        .NotNeeded | .Ready => .Granted("Ready")
+        .Waiting => .Checking
+        .Downloading(fraction) => .Progress(fraction)
+        .Preparing => .Preparing
+        .Failed(_) => .Action { title: "Retry", is_prominent: false, action: .DownloadEnglish }
+    }
+}
+
+pub fn OnboardingModel.english_row_detail(m: OnboardingModel) -> str {
+    let meanwhile = until_english(m.permissions.has_apple_speech)
+    match m.english {
+        .NotNeeded | .Ready => "On this Mac. Nothing you say leaves it."
+        .Failed(reason) => "$reason $meanwhile"
+        .Waiting | .Downloading(_) | .Preparing => "Downloading once, ${m.english_size}. $meanwhile"
+    }
+}
+
+priv fn OnboardingModel.has_speech_failed(m: OnboardingModel) -> bool { m.has_started_speech && m.permissions.last_error is .Some(_) }
+
+priv fn OnboardingModel.arrived(mut m: OnboardingModel, newest: Option<std.Uuid>, now_ms: i64) {
+    match m.flow.step {
+        .Permissions => m.start_speech()
+        .TryIt => {
+            m.take_baseline = newest
+            m.arrived_at_ms = now_ms
+            m.wants.push(.ReadPermissions)
+        }
+        .Welcome | .Key | .Done => {}
+    }
+}
+
+// ADR 0011 D186
+priv fn OnboardingModel.start_speech(mut m: OnboardingModel) {
+    if m.flow.is_sample || m.has_started_speech || m.permissions.speech != Option.Some(SpeechAssetStatus.NotInstalled) { return }
+    if m.flow.mode != .FirstLaunch && !m.permissions.hears_with_apple { return }
+    m.has_started_speech = true
+    m.wants.push(.InstallSpeech)
+}

@@ -1,0 +1,180 @@
+/// The Swift tests' `NestedReconstruction`: the segments as upstream makes them, with an array per
+/// frame and ids as text. ADR 0016 D33
+namespace awaaz.speakers
+
+struct NestedSegment { id: str, embedding: Vec<f32>, start: f32, end: f32, quality: f32 }
+
+struct NestedOpen { cluster: u64, start: f64, end: f64, score_sum: f64, frame_count: u64 }
+
+fn nested_before(a: NestedSegment, b: NestedSegment) -> Ordering {
+    if a.start < b.start { return .Less }
+    if a.start > b.start { return .Greater }
+    if a.end < b.end { return .Less }
+    if a.end > b.end { return .Greater }
+    a.id.cmp(b.id)
+}
+
+fn nested_segments(segmentation: SegmentationOutput, hard_clusters: [i64], centroids: Vec<Vec<f64>>, config: OfflineDiarizerConfig, embed_span: (f64, f64) -> Option<Vec<f32>>) -> Vec<NestedSegment> {
+    if segmentation.num_chunks == 0 || segmentation.num_frames == 0 { return [] }
+    let duration = segmentation.frame_duration
+    if duration <= 0.0 { return [] }
+    let cluster_count = std.num.max(centroids.len(), 1)
+    let speakers = segmentation.num_speakers
+    let max_time: f64 = 0.0
+    for offset in segmentation.chunk_offsets { max_time = std.f64.max(max_time, offset + segmentation.num_frames.to_f64() * duration) }
+    let total = std.num.max(1, (max_time / duration).ceil().to_u64())
+    let sums: Vec<Vec<f64>> = Vec.from_fn(total, { _ => Vec.filled(cluster_count, 0.0f64) })
+    let counts: Vec<Vec<f64>> = Vec.from_fn(total, { _ => Vec.filled(cluster_count, 0.0f64) })
+    let expected_sums: Vec<f64> = Vec.filled(total, 0.0)
+    let expected_weights: Vec<f64> = Vec.filled(total, 0.0)
+    for chunk in 0..segmentation.num_chunks {
+        let weights = segmentation.window_weights(chunk)
+        if weights.len() == 0 { continue }
+        let given: Vec<i64> = Vec.filled(speakers, -2i64)
+        if (chunk + 1) * speakers <= hard_clusters.len() { for s in 0..speakers { given[s] = hard_clusters[chunk * speakers + s] } }
+        for frame in 0..segmentation.num_frames {
+            let start = segmentation.chunk_offsets[chunk] + frame.to_f64() * duration
+            let global = (start / duration).round().to_i64()
+            if global < 0 { global = 0 }
+            if global >= total.to_i64() { global = total.to_i64() - 1 }
+            let g = global.to_u64()
+            let activations: Vec<f64> = Vec.filled(cluster_count, 0.0)
+            let expected: f64 = 0.0
+            for s in 0..speakers {
+                let value = weights[frame * speakers + s].to_f64()
+                expected += value
+                if given[s] < 0 || given[s] >= cluster_count.to_i64() { continue }
+                let c = given[s].to_u64()
+                if value > activations[c] { activations[c] = value }
+            }
+            expected_sums[g] = expected_sums[g] + expected
+            expected_weights[g] = expected_weights[g] + 1.0
+            for c in 0..cluster_count {
+                if activations[c] > 0.0 {
+                    sums[g][c] = sums[g][c] + activations[c]
+                    counts[g][c] = counts[g][c] + 1.0
+                }
+            }
+        }
+    }
+
+    let speaker_counts: Vec<u64> = Vec.filled(total, 0u64)
+    let chosen: Vec<Vec<u64>> = []
+    for frame in 0..total {
+        if expected_weights[frame] > 0.0 {
+            let rounded = (expected_sums[frame] / expected_weights[frame]).round_ties_even().to_u64()
+            speaker_counts[frame] = std.num.min(rounded, std.num.min(cluster_count, speakers))
+        }
+        let ranked: Vec<u64> = Vec.from_fn(cluster_count, { i => i })
+        let votes = sums[frame].clone()
+        ranked.sort_by({ a, b => if votes[a] > votes[b] { .Less } else if votes[a] < votes[b] { .Greater } else { a.cmp(b) } })
+        ranked.truncate(speaker_counts[frame])
+        chosen.push(move ranked)
+    }
+
+    if config.zero_vote_reembed.enabled && centroids.len() > 0 {
+        let first: u64 = 0
+        while first < total {
+            let end = first
+            while end < total && speaker_counts[end] == 1 && sums[end].all({ v => v == 0.0 }) { end += 1 }
+            if end > first && (end - first).to_f64() * duration >= config.zero_vote_reembed.min_duration_seconds {
+                if embed_span(first.to_f64() * duration, end.to_f64() * duration) is .Some(embedding) {
+                    let best: u64 = 0
+                    let best_cosine = -std.f64.INFINITY
+                    for c in 0..centroids.len() {
+                        let dot: f64 = 0.0
+                        let aa: f64 = 0.0
+                        let bb: f64 = 0.0
+                        for k in 0..embedding.len() {
+                            let x = embedding[k].to_f64()
+                            dot += x * centroids[c][k]
+                            aa += x * x
+                            bb += centroids[c][k] * centroids[c][k]
+                        }
+                        let cosine = dot / (aa * bb).sqrt()
+                        if cosine > best_cosine {
+                            best_cosine = cosine
+                            best = c
+                        }
+                    }
+                    for frame in first..end { chosen[frame] = [best] }
+                }
+            }
+            first = if end > first { end } else { first + 1 }
+        }
+    }
+
+    let raw: Vec<NestedSegment> = []
+    let open: Vec<NestedOpen> = []
+    for frame in 0..total {
+        let start = frame.to_f64() * duration
+        let still: Vec<NestedOpen> = []
+        for o in open {
+            if chosen[frame].contains(o.cluster) { still.push(o.clone()) } else { nested_append(o, start, centroids, mut raw) }
+        }
+        for c in chosen[frame] {
+            let score = if counts[frame][c] == 0.0 { 0.0 } else { sums[frame][c] / counts[frame][c] }
+            let known = false
+            for i in 0..still.len() {
+                if still[i].cluster == c {
+                    still[i].end = start + duration
+                    still[i].score_sum += score
+                    still[i].frame_count += 1
+                    known = true
+                }
+            }
+            if !known { still.push(NestedOpen { cluster: c, start, end: start + duration, score_sum: score, frame_count: 1 }) }
+        }
+        open = still
+    }
+    for o in open { nested_append(o, o.end, centroids, mut raw) }
+
+    raw.sort_by({ a, b => nested_before(a, b) })
+    let gap = std.f64.max(config.post_processing.min_gap_duration_seconds, config.segmentation.min_duration_off)
+    let merged: Vec<NestedSegment> = []
+    for s in raw {
+        let n = merged.len()
+        if n > 0 && merged[n - 1].id == s.id && s.start.to_f64() - merged[n - 1].end.to_f64() <= gap {
+            let a = (merged[n - 1].end - merged[n - 1].start).to_f64()
+            let b = (s.end - s.start).to_f64()
+            merged[n - 1].quality = if a + b > 0.0 {
+                std.f64.min(std.f64.max((merged[n - 1].quality.to_f64() * a + s.quality.to_f64() * b) / (a + b), 0.0), 1.0).to_f32()
+            } else {
+                std.f32.min(std.f32.max((merged[n - 1].quality + s.quality) / 2.0, 0.0), 1.0)
+            }
+            merged[n - 1].end = std.f32.max(merged[n - 1].end, s.end)
+        } else {
+            merged.push(s.clone())
+        }
+    }
+    merged.sort_by({ a, b => nested_before(a, b) })
+    let least = std.f32.max(config.embedding.min_segment_duration_seconds.to_f32(), config.segmentation.min_duration_on.to_f32())
+    let out: Vec<NestedSegment> = []
+    for s in merged {
+        if s.end - s.start < least { continue }
+        if !config.post_processing.exclusive_segments {
+            out.push(s.clone())
+            continue
+        }
+        let start = s.start
+        if out.len() > 0 && start < out[out.len() - 1].end { start = out[out.len() - 1].end }
+        if start >= s.end || s.end - start < config.embedding.min_segment_duration_seconds.to_f32() { continue }
+        let whole = s.end - s.start
+        let scale = if whole > 0.0 { (s.end - start) / whole } else { 1.0 }
+        let kept = s.clone()
+        kept.start = start
+        kept.quality = std.f32.max(0.0, std.f32.min(1.0, s.quality * scale))
+        out.push(move kept)
+    }
+    out
+}
+
+fn nested_append(o: NestedOpen, end: f64, centroids: Vec<Vec<f64>>, mut out: Vec<NestedSegment>) {
+    if end <= o.start { return }
+    let embedding: Vec<f32> = []
+    if o.cluster < centroids.len() { for x in centroids[o.cluster] { embedding.push(x.to_f32()) } }
+    out.push(NestedSegment {
+        id: "S${o.cluster + 1}", embedding, start: o.start.to_f32(), end: end.to_f32(),
+        quality: std.f64.min(std.f64.max(o.score_sum / o.frame_count.to_f64(), 0.0), 1.0).to_f32()
+    })
+}

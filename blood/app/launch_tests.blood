@@ -1,0 +1,20 @@
+namespace awaaz.app
+
+test "the command line names one job, and its options" {
+    assert headless_job(["awaaz"]) is .None
+    assert !is_headless_launch(["awaaz", "--replay"])
+    assert is_headless_launch(["awaaz", "--prewarm"])
+    assert headless_job(["awaaz", "--prewarm"]) is .Some(.Prewarm)
+    let said = headless_job(["awaaz", "--transcribe", "/a.m4a", "--accurate", "--vocabulary", "Kestrel, Parley,", "--locale", "en_GB"])
+    assert said == Option.Some(HeadlessJob.Transcribe { file: "/a.m4a", engine: .AppleAccurate, locale: .Some("en_GB"), vocabulary: ["Kestrel", "Parley"], realtime: false, latency: .None, updates: .None })
+    assert headless_job(["--listen", "2.5", "--listen-takes", "3"]) == Option.Some(HeadlessJob.Listen { seconds: 2.5, takes: 3, save_to: .None })
+    assert headless_job(["--listen", "soon"]) is .None
+    assert headless_job(["--replay", "/a.m4a", "--replay-app", "com.apple.mail"]) == Option.Some(HeadlessJob.Replay { file: "/a.m4a", app: .Some("com.apple.mail"), screen_file: .None })
+}
+
+test "the window opens at launch when asked for" {
+    assert opens_window_at_launch(["--open", "takes"])
+    assert !opens_window_at_launch(["--open"]) && !opens_window_at_launch(["--open", "today"])
+    assert history_day_offset(["--history-day", "2"]) == .Some(2)
+    assert history_day_offset(["--history-day", "two"]) is .None
+}

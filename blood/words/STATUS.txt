@@ -1,0 +1,61 @@
+awaaz.words: the dictionary half of Sources/AwaazWriting. No macOS-only code, so nothing here
+needs a macOS build and none was made. Tests: 92 cases, all pass (blood test words/).
+
+Swift file                        State
+CommonWords.swift                 ported (common_words, common_words_list, word_table)
+EverydayWords.swift               ported (everyday_words_list)
+SmallWords.swift                  ported (common_words)
+SaidWords.swift                   ported
+TextToken.swift                   ported
+PhoneticKey.swift                 ported
+WordCutting.swift                 ported, as a service
+CutWords.swift                    partly. CutWords.from_atoms takes the atoms and the untouched
+                                  characters. CutWords(text) needs SpokenCleanup and SpokenCommands,
+                                  which are in awaaz.writing above this package, and must be written
+                                  there. ShapedText.cutting(words:) is SpokenCleanup's, there too.
+NumberSpeller.swift               ported by hand-written spelling; Swift uses NumberFormatter
+SpellChecking.swift               partly. The service is here. SystemSpellChecker (NSSpellChecker) is
+                                  in awaaz.appkit; awaaz.live's LiveSpelling joins the two.
+DictionaryMatcher.swift           ported (dictionary_matcher, _take, _term, _correct, slice_index)
+DictionaryMatcher+Keeping.swift   ported (same files)
+ScreenWords.swift                 ported
+ShapedPiece.swift                 ported here, since the matcher needs it below awaaz.writing
+ProtectedTokens (WriteRule.swift) ported here for the same reason
+FixAlignment, FixDecision, FixLearner   in awaaz.fixes: FixLearner needs the shaper
+
+Swift tests
+DictionaryMatcherTests            all but realTranscripts, which is opt-in and reads the
+                                  maintainer's own transcripts
+ScreenWordsTests                  all 37
+NumberSpellerTests                1 of 2. aTextFullOfNumbersBuildsOneFormatter counts formatters, and
+                                  there is no formatter here.
+ChunkTests, CommandBoundaryTests  the four CutWords segment cases, but with the command's place given
+                                  by hand, so they do not test that the commands are found. The rest
+                                  need the tagger (AwaazCuts).
+The other cases are the port's own: properties over all 29,665 common words and random strings.
+
+Where this differs from Swift
+- Ranges are UTF-8 byte offsets, not UTF-16 or String.Index.
+- Swift's == on strings is canonical equivalence; the matcher and SaidWords compare letters in form
+  C. ScreenWords still compares bytes.
+- An ideograph with a numeric value counts as a letter.
+- Uppercasing does not expand Greek iota subscripts and double accents.
+- Unicode tables are std's 18.0; Swift's are the system's.
+- Screen words with the same sound are tried in a fixed order (sound, folded, loose). Swift walked a
+  Set, whose order changes between runs.
+- NumberSpeller gives "" from 10^18 up. That is what I recall ICU doing; it was not run in Swift,
+  and the case for 9223372036854775807 in number_speller_tests rests on it.
+- Locale is an identifier string.
+
+Speed: blood bench, -O3, medians on a shared 4-core cloud x86-64 machine, so read them as rough.
+Before is commit c8d70266 on the same input. Swift was not measured.
+                                                    before     after
+long take, 9,000 words, 500-word dictionary        1.70 ms   0.70 ms
+the same with screen words                         2.44 ms   1.13 ms   (another before run: 4.29)
+short take, 60 words, 50-word dictionary           4.08 us   1.14 us
+build a 500-word matcher                            393 us    447 us   slower: it builds the filters
+tokenize the long take                              189 us     85 us
+1,000 common-word lookups                           5.8 us    3.8 us
+screen words of 2,000 words                         166 us    133 us
+SaidWords, 300 words                                 63 us     63 us   not tuned
+The word tables are constants in .rodata and cost nothing at start.

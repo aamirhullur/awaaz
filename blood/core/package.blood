@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.core"
+    caps: []
+    test_caps: [.Fs, .Env]
+}

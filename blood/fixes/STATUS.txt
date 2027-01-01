@@ -1,0 +1,40 @@
+awaaz.fixes: learning from the person's fixes, without the views. No macOS-only code, so nothing
+here needs a macOS build and none was made. Tests: 92 cases, all pass (blood test fixes/).
+
+Swift file                              State
+AwaazWriting/FixAlignment.swift         ported
+AwaazWriting/FixDecision.swift          ported; all 35 log codes compared with the Swift source
+AwaazWriting/FixLearner.swift           ported
+Awaaz/FixAWord/FixAWord.swift           ported
+Awaaz/FixAWord/FixBarPlacement.swift    ported
+Awaaz/FixAWord/WordSnap.swift           ported
+Awaaz/FixAWord/FixLearning.swift        partly. Ported: which takes can teach, the rule's record, its
+                                        description and origin, when a record goes, the caret of a put
+                                        back, and the notice queue as a state machine (fix_notices).
+                                        act, undo, putBack and recordFirings are in
+                                        awaaz.desk (fix_learning.blood), over the store, the paster and
+                                        the preview.
+Awaaz/FixAWord/FixAWordView.swift       in awaaz.screens (fix_bar)
+Awaaz/FixAWord/FixBarHost.swift         in awaaz.screens (fix_bar), partly
+Awaaz/FixAWord/FixBarView.swift         in awaaz.screens (fix_bar)
+Awaaz/FixAWord/FixableTextView.swift    in awaaz.screens (fix_text), partly
+
+Swift tests
+FixLearnerTests                 all 45
+FixAWordTests                   all 9
+FixBarPlacementTests            all 7
+WordSnapTests                   all 11, one renamed because offsets are bytes
+FixTranscriptsTests             all 3, but against a filter in memory in place of the store's query,
+                                and without its decomposed, accent-folded and full-width variants
+TakeCoordinatorLearningTests    the three rule-naming cases, one naming half, and the queue half of
+                                several. The others need the coordinator, store and pasteboard, and
+                                are not ported.
+
+Where this differs from Swift
+- Ranges are UTF-8 byte offsets; FixAWord.selected converts a UTF-16 selection.
+- Words are compared after NFC, in place of Swift's canonical equivalence.
+- Dates in a rule's origin are always the en_GB "d MMM" form, with "Sept" for September. That is
+  from memory of CLDR and was not checked against a Mac.
+
+Speed: FixLearner.decide over 1,000 past takes of 60 words: 1.35 ms (blood bench, shared cloud
+machine). Not tuned, and Swift was not measured.

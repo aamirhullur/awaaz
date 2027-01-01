@@ -1,0 +1,99 @@
+namespace awaaz.models
+
+/// How words fade: how long one takes, and how far behind the one before the next begins.
+@derive(Copy, Eq, Show)
+pub struct WordMotion {
+    // ADR 0011 D65
+    pub duration_ms: i64
+    // ADR 0011 D66
+    pub stagger_ms: i64
+    /// Whether the curve eases at both ends, or only as it ends.
+    pub eases_in: bool
+}
+
+// ADR 0011 D72
+pub const WordMotion.FIRM: WordMotion = WordMotion { duration_ms: 120, stagger_ms: 18, eases_in: false }
+// ADR 0011 D73
+pub const WordMotion.ARRIVE: WordMotion = WordMotion { duration_ms: 140, stagger_ms: 20, eases_in: false }
+// ADR 0011 D74
+pub const WordMotion.SETTLE_OUT: WordMotion = WordMotion { duration_ms: 150, stagger_ms: 22, eases_in: true }
+// ADR 0011 D75
+pub const WordMotion.SETTLE_IN: WordMotion = WordMotion { duration_ms: 150, stagger_ms: 28, eases_in: true }
+/// Every one of them under Reduce Motion.
+pub const WordMotion.REDUCED: WordMotion = WordMotion { duration_ms: 150, stagger_ms: 0, eases_in: true }
+
+/// How long things wait and hold, in milliseconds.
+pub struct Timing {}
+
+// ADR 0011 D83
+pub const Timing.ARMED_SHOW_DELAY: i64 = 150
+pub const Timing.INSERTED_HOLD: i64 = 420
+// ADR 0011 D392
+pub const Timing.DISPATCH_HOLD: i64 = 350
+// ADR 0011 D391
+pub const Timing.DISPATCH_LEAD: i64 = 70
+pub const Timing.DISPATCH: i64 = 240
+pub const Timing.CLIPBOARD_HOLD: i64 = 2500
+pub const Timing.ERROR_HOLD: i64 = 3000
+pub const Timing.NOTHING_HEARD_HOLD: i64 = 600
+// ADR 0011 D144
+pub const Timing.SEARCH_IS_SLOW: i64 = 400
+pub const Timing.PASTE_AGAIN_NOTE_HOLD: i64 = 3000
+
+/// The preview card's sizes, in points.
+pub struct Panel {}
+
+pub const Panel.CARD_WIDTH: f64 = 480.0
+pub const Panel.BOTTOM_INSET: f64 = 24.0
+pub const Panel.EDGE_MARGIN: f64 = 8.0
+pub const Panel.PADDING_HORIZONTAL: f64 = 14.0
+pub const Panel.MAX_VISIBLE_LINES: u64 = 5
+pub const Panel.DISPATCH_SCALE: f64 = 0.12
+pub const Panel.TRACE_HEIGHT: f64 = 12.0
+pub const Panel.TRACE_MIN_POINT_HEIGHT: f64 = 2.0
+pub const Panel.TRACE_BUCKETS: u64 = 40
+pub const Panel.TRACE_SLOT_MIN_WIDTH: f64 = 4.0
+// ADR 0011 D91
+pub const Panel.TRACE_SLOT_MAX_WIDTH: f64 = 40.0
+pub const Panel.TRACE_FLOOR_DECIBELS: f64 = -50.0
+pub const Panel.TRACE_CEILING_DECIBELS: f64 = -10.0
+
+// ADR 0011 D92
+pub fn Panel.trace_point(rms: f64) -> f64 {
+    let decibels = 20.0 * rms.max(1e-6).log10()
+    let unit = ((decibels - Panel.TRACE_FLOOR_DECIBELS) / (Panel.TRACE_CEILING_DECIBELS - Panel.TRACE_FLOOR_DECIBELS)).max(0.0).min(1.0)
+    (Panel.TRACE_MIN_POINT_HEIGHT + (Panel.TRACE_HEIGHT - Panel.TRACE_MIN_POINT_HEIGHT) * unit) / Panel.TRACE_HEIGHT
+}
+
+/// A spring as SwiftUI's `Spring(response:dampingRatio:)` has it, from 0 to a target, damped at most critically.
+@derive(Copy, Eq, Show)
+pub struct Spring { pub response: f64, pub damping: f64 }
+
+// ADR 0011 D71
+pub const Spring.TRACE_LEVEL: Spring = Spring { response: 0.10, damping: 0.90 }
+// ADR 0011 D76
+pub const Spring.DISPATCH: Spring = Spring { response: 0.24, damping: 1.0 }
+// ADR 0011 D391
+pub const Spring.CONTENT_OUT: Spring = Spring { response: 0.09, damping: 1.0 }
+pub const Spring.STATE_SWAP: Spring = Spring { response: 0.22, damping: 1.0 }
+
+/// Where the spring is after `time` seconds, and how fast it moves.
+pub fn Spring.at(s: Spring, target: f64, velocity: f64, time: f64) -> (f64, f64) {
+    let omega = std.f64.TAU / s.response
+    let decay = s.damping * omega
+    let from = -target
+    let fade = (-decay * time).exp()
+    if s.damping >= 1.0 {
+        let slope = velocity + omega * from
+        let y = (from + slope * time) * fade
+        return (target + y, slope * fade - omega * y)
+    }
+    let turn = omega * (1.0 - s.damping * s.damping).sqrt()
+    let side = (velocity + decay * from) / turn
+    let cosine = (turn * time).cos()
+    let sine = (turn * time).sin()
+    let y = (from * cosine + side * sine) * fade
+    (target + y, (side * cosine - from * sine) * turn * fade - decay * y)
+}
+
+pub fn Spring.value(s: Spring, target: f64, time: f64) -> f64 { s.at(target, 0.0, time).0 }

@@ -1,0 +1,262 @@
+namespace awaaz.take.demo
+
+fn missed() -> awaaz.take.StoredText { awaaz.take.StoredText { text: "Hello, world.", mode: .Dictate } }
+fn a_stored() -> std.Uuid { std.Uuid.v7_from(99, 0, 0) }
+
+fn again_mac() -> FakeMac { FakeMac.new(plain_settings(), awaaz.take.TakeCoordinator.Waits {}) }
+
+fn paste_again(mut m: FakeMac) needs { std.Log } {
+    let effects = m.c.paste_again(a_stored(), .Ok(.Some(missed())), m.now_ms)
+    m.do_all(move effects)
+}
+
+fn not_copied() -> awaaz.models.PasteAgainOutcome { .Failed(awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone()) }
+
+test "paste again pastes into the returned focus and stores the receipt" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        paste_again(mut m)
+        assert m.focus_returns == 1
+        assert m.texts == ["Hello, world. "] && m.strokes == 1
+        assert m.count("UpdateReceipt") == 1 && m.count("ReloadHistory") == 1
+        assert m.c.last_receipt is .Some(receipt) && receipt.text == "Hello, world. " && receipt.app_name == .Some("Notes")
+        assert m.c.can_undo()
+        assert m.c.preview.phase == .Inserted
+        assert m.outcomes == [.Pasted]
+    }
+}
+
+test "without the focus back the text goes on the clipboard" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.returns_focus = false
+        paste_again(mut m)
+        assert m.outcomes == [.Copied { focus_returned: false }]
+        assert m.texts == ["Hello, world."] && m.strokes == 0
+        assert m.count("UpdateReceipt") == 0
+    }
+}
+
+test "a password field gets nothing" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.focus = .Some(awaaz.core.FocusSnapshot { pid: 42, role: "AXTextField", is_editable: true, is_secure: true, caret: .Some(0) })
+        paste_again(mut m)
+        assert m.outcomes == [.Refused]
+        assert m.texts.is_empty() && m.strokes == 0
+        assert m.c.preview.phase == .Error { message: awaaz.models.PreviewPhase.PASSWORD_FIELD_CAPTION.clone() }
+    }
+}
+
+// ADR 0001 D61
+test "a take started while the focus returned keeps the pill" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.press_while_returning = true
+        paste_again(mut m)
+        assert m.outcomes == [.Copied { focus_returned: true }]
+        assert m.texts == ["Hello, world."]
+        assert m.c.preview.phase is .Armed | .Listening
+        m.event(.Escape)
+    }
+}
+
+// ADR 0005 D199
+test "a rejected paste again says it failed and copies nothing" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.rejects_next_write = true
+        paste_again(mut m)
+        assert m.outcomes == [not_copied()]
+        assert m.texts.is_empty() && m.strokes == 0
+        assert m.c.preview.phase != .ClipboardFallback
+        assert m.count("UpdateReceipt") == 0
+    }
+}
+
+// ADR 0005 D200
+test "a rejected paste again copy says it failed" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.returns_focus = false
+        m.rejects_next_write = true
+        paste_again(mut m)
+        assert m.outcomes == [not_copied()]
+        assert m.texts.is_empty()
+        assert m.c.preview.phase != .ClipboardFallback
+    }
+}
+
+// ADR 0005 D201
+test "copy last take copies, and a refused one says so" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        let effects = m.c.copy_last_take(.Some("Hello, world."), m.now_ms)
+        m.do_all(move effects)
+        assert m.clipboard == "Hello, world."
+        assert m.c.preview.phase == .Copied
+        m.rejects_next_write = true
+        let refused = m.c.copy_last_take(.Some("Hello, world."), m.now_ms)
+        m.do_all(move refused)
+        assert m.texts.len() == 1
+        assert m.c.preview.phase == .Error { message: awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone() }
+    }
+}
+
+// ADR 0005 D202
+test "a rejected paste ends the take on a failure" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.rejects_next_write = true
+        m.take()
+        assert m.stored.len() == 1
+        assert m.c.preview.phase == .Error { message: awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone() }
+        assert m.texts.is_empty() && m.strokes == 0
+    }
+}
+
+test "an unknown take fails" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        let effects = m.c.paste_again(a_stored(), .Ok(.None), m.now_ms)
+        m.do_all(move effects)
+        assert m.outcomes == [.Failed("The take could not be found")]
+        assert m.focus_returns == 0
+    }
+}
+
+// Undo.
+
+fn undo(mut m: FakeMac) needs { std.Log } {
+    let effects = m.c.undo_last_take(m.now_ms)
+    m.do_all(move effects)
+}
+
+// ADR 0009 D138
+test "a stale undo leaves a newer take's pill alone" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.take()
+        m.hold("Undo", 1)
+        undo(mut m)
+        m.event(.Down)
+        m.release("Undo")
+        assert m.c.preview.phase == .Listening
+        m.event(.Up)
+        assert m.stored.len() == 2
+    }
+}
+
+// ADR 0005 D253
+test "undo pressed as the paste lands undoes it" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.hold("Save", 1)
+        m.take()
+        assert m.c.has_take_in_flight()
+        undo(mut m)
+        assert m.c.preview.phase == .Undone
+        assert m.undone.len() == 1 && m.undone[0] is .Some(_)
+        assert !m.c.can_undo()
+        m.release("Save")
+        assert m.stored.len() == 1
+    }
+}
+
+// ADR 0001 D78
+test "undo pressed while a take is on its way says so and keeps the text" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.take()
+        m.event(.Down)
+        undo(mut m)
+        assert m.c.preview.phase == .Error { message: "Not undone. A take is still running." }
+        assert m.undone.is_empty() && m.c.can_undo()
+        m.event(.Up)
+        assert m.stored.len() == 2 && m.texts[1].contains("and again")
+        undo(mut m)
+        assert m.undone.len() == 1
+        assert m.c.preview.phase == .Undone
+    }
+}
+
+// What is kept of a take.
+
+const ETME: str = "log into Etme and check the claim status"
+
+fn with_rules(heard: str, words: [str], replacements: [awaaz.core.Replacement], snippets: [awaaz.core.Snippet]) -> FakeMac needs { std.Log } {
+    let m = again_mac()
+    m.says = [heard.clone()]
+    m.c.rules = awaaz.take.TextRules.new(awaaz.store.Vocabulary { words: words.to_vec(), replacements: replacements.to_vec(), snippets: snippets.to_vec() }, Set.new())
+    m.take()
+    assert m.stored.len() == 1
+    m
+}
+
+test "a take the fallback heard is not from the engine, and stores no words" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        m.says = [ETME.clone()]
+        m.used_fallback = true
+        m.hold("WatchPaste", 1)
+        m.take()
+        assert m.texts == ["$ETME "]
+        assert m.held[0].effect is .WatchPaste { from_fallback, .. } && from_fallback
+        assert m.stored[0].raw_text == ETME && m.stored[0].words is .None
+    }
+}
+
+// ADR 0002 D192
+test "a take stores the words it was heard as in order, or none that do not match its text" {
+    provide { std.Log.Null } {
+        let m = with_rules(ETME, [], [], [])
+        let .Some(words) = m.stored[0].words else { assert false; return }
+        assert std.text.join([word.text.clone() for word in words], " ") == m.stored[0].raw_text
+        let other = again_mac()
+        other.says = [ETME.clone()]
+        other.heard = .Some("log into Etme")
+        other.take()
+        assert other.stored[0].raw_text == ETME && other.stored[0].words is .None
+    }
+}
+
+// ADR 0009 D145
+test "a stored take keeps what the dictionary changed" {
+    provide { std.Log.Null } {
+        let m = with_rules(ETME, [], [awaaz.core.Replacement { spoken: "etme", written: "Aetme" }], [])
+        assert m.stored[0].final_text == "log into Aetme and check the claim status"
+        assert m.stored[0].dictionary_changes.len() == 1
+        let change = m.stored[0].dictionary_changes[0].clone()
+        assert change.heard == "Etme" && change.written == "Aetme"
+        assert change.range.lo == 9 && change.range.hi == 14
+    }
+}
+
+test "a snippet trigger holds its letters" {
+    provide { std.Log.Null } {
+        let m = with_rules("open RVA now", ["Arvia"], [], [awaaz.core.Snippet { trigger: "RVA", text: "Regional Vendor Audit" }])
+        assert m.texts == ["open Regional Vendor Audit now "]
+    }
+}
+
+// A remote request, as its side of the line sees it.
+
+test "a press during a remote request cancels it and the take goes ahead" {
+    provide { std.Log.Null } {
+        let m = again_mac()
+        let request = std.Uuid.v7_from(500, 0, 0)
+        let .Ok(turn) = try m.c.line.begin_remote(request) else { assert false; return }
+        assert m.c.line.holder() == .Remote
+        m.event(.Down)
+        assert m.count("CancelRemote") == 1
+        assert m.sessions == 0
+        let effects = m.c.remote_ended(request, turn, m.now_ms)
+        m.do_all(move effects)
+        assert m.sessions == 1
+        assert (try m.c.line.begin_remote(std.Uuid.v7_from(501, 0, 0))) is .Err(.Busy)
+        m.event(.Up)
+        assert m.stored.len() == 1 && m.stored[0].raw_text == "hello there"
+        assert m.violations.is_empty()
+        assert m.c.line.holder() == .Nobody
+    }
+}

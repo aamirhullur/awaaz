@@ -1,0 +1,70 @@
+/// `blood bench` over the hot paths, each on the made-up call of 150 windows (five minutes).
+namespace awaaz.speakers
+
+priv struct BenchCall { rho: Matrix, embeddings: Matrix, psi: Vec<f64>, voices: Vec<u64>, prepared: PreparedDiarization }
+
+priv fn bench_call() -> BenchCall {
+    let call = SyntheticCall.of_windows(150, 7)
+    let embeddings = Matrix { width: SYNTHETIC_DIMENSION, rows: call.count }
+    for x in call.embeddings { embeddings.values.push(x.to_f64()) }
+    BenchCall {
+        prepared: call.prepared(), embeddings, psi: move call.psi, voices: move call.voices,
+        rho: Matrix { values: move call.rho, rows: call.count, width: SYNTHETIC_RHO_DIMENSION }
+    }
+}
+
+/// 300 embeddings, six speakers, to convergence.
+pub fn bench_vbx(mut b: std.perf.Bencher) -> u64 {
+    let call = bench_call()
+    let config = OfflineDiarizerConfig {}
+    let sum: u64 = 0
+    while b.step() { sum = sum.wrapping_add(VBxClustering.refine(call.rho, call.psi, call.voices, config).elbos.len()) }
+    sum
+}
+
+pub fn bench_kmeans(mut b: std.perf.Bencher) -> u64 {
+    let call = bench_call()
+    let sum: u64 = 0
+    while b.step() { sum = sum.wrapping_add(KMeansClustering.cluster_n_init(call.embeddings, 6, 100, 10, 0).clusters[7]) }
+    sum
+}
+
+pub fn bench_reconstruction(mut b: std.perf.Bencher) -> u64 {
+    let call = bench_call()
+    let clusters: Vec<i64> = []
+    for w in 0..call.voices.len() / 2 {
+        clusters.push(call.voices[2 * w].to_i64())
+        clusters.push(call.voices[2 * w + 1].to_i64())
+        clusters.push(-2)
+    }
+    let centroids = Matrix.zeros(6, 256)
+    let config = OfflineDiarizerConfig {}
+    let sum: u64 = 0
+    while b.step() {
+        sum = sum.wrapping_add(OfflineReconstruction.build_segments(call.prepared.segmentation, clusters, centroids, config, { _: f64, _: f64 => .None }).len())
+    }
+    sum
+}
+
+/// Every window of the five minutes given to the voices heard so far.
+pub fn bench_live_voices(mut b: std.perf.Bencher) -> u64 {
+    let call = bench_call()
+    let analysis = WindowAnalysis.of_segmentation(call.prepared.segmentation, move call.prepared.timed_embeddings)
+    let sum: u64 = 0
+    while b.step() {
+        let live = LiveVoices.new()
+        live.take(analysis)
+        sum = sum.wrapping_add(live.voices.len())
+    }
+    sum
+}
+
+pub fn bench_window_masks(mut b: std.perf.Bencher) -> u64 {
+    let call = bench_call()
+    let sum: u64 = 0
+    while b.step() {
+        let analysis = WindowAnalysis.of_segmentation(call.prepared.segmentation, [])
+        sum = sum.wrapping_add(analysis.masks[17].to_u64())
+    }
+    sum
+}

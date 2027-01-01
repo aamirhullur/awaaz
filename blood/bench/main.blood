@@ -1,0 +1,36 @@
+/// `awaaz.bench.main RUNS`: the mel spectrogram of 60 s of audio, as `swift-bench mel RUNS`.
+namespace awaaz.bench
+
+priv fn speechlike(count: u64) -> Vec<f32> {
+    let seed: u32 = 7
+    let out = Vec.with_capacity<f32>(count)
+    for i in 0..count {
+        seed = seed.wrapping_mul(1_664_525u32).wrapping_add(1_013_904_223u32)
+        let noise = seed.to_f64() / 4_294_967_295.0 * 2.0 - 1.0
+        let t = i.to_f64() / 16_000.0
+        let tone = 0.2 * std.f64.sin(2.0 * std.f64.PI * 220.0 * t)
+            + 0.1 * std.f64.sin(2.0 * std.f64.PI * (300.0 + 400.0 * t) * t)
+        out.push((tone + 0.01 * noise).to_f32())
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let runs: u64 = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 15 } else { 15 }
+    let audio = speechlike(960_000)
+    let mel = awaaz.parakeet.AudioMelSpectrogram.new(awaaz.parakeet.MelOptions {})
+    let times: Vec<u64> = []
+    let sum: f64 = 0.0
+    for _ in 0..runs {
+        let began = std.perf.now_ns()
+        let out = mel.compute_flat_transposed(audio, 0.0, .Center, .None)
+        sum = 0.0
+        for x in out.mel { sum += x.to_f64() }
+        times.push(std.perf.now_ns() - began)
+    }
+    times.sort()
+    let least = times[0].to_f64() / 1e6
+    let middle = times[times.len() / 2].to_f64() / 1e6
+    std.sys.Stdio.write_out("mel of 60 s | least $least ms | middle $middle ms | check $sum\n")?
+}

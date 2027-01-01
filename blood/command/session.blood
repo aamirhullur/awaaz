@@ -1,0 +1,132 @@
+/// One request to the app, from the connection to the exit code.
+namespace awaaz.command
+
+pub const NOT_REACHABLE: str = "Awaaz is not running, or every switch in its Settings, General, Other apps is off."
+
+/// Control-C, held back while a file is heard so that it cancels the request first.
+pub service Interrupts {
+    /// Holds control-C back; the descriptor can be read once it was pressed, and is below zero when it cannot be watched.
+    fn watch() -> i32
+    /// Lets control-C end the program again.
+    fn rest()
+}
+
+priv const CLEAR_ROW: str = "\r\u{1B}[2K"
+
+/// Asks the app at `socket` and prints what it answers.
+pub fn run_session(i: Invocation, socket: str, mut out: Streams) -> Outcome needs { awaaz.remote.Sockets, Interrupts, std.sys.Clock, std.Log } {
+    let audio = awaaz.remote.NO_FILE
+    if i.action is .Transcribe { file, .. } {
+        match move (try std.os.open(file, std.os.O_RDONLY | std.os.O_CLOEXEC, 0)) {
+            .Ok(fd) => audio = std.os.into_raw(move fd)
+            .Err(e) => {
+                let reason = if e.code == std.os.ENOENT { "it does not exist" } else { std.text.lower(e.message()) }
+                if i.json { out.write(json_line(awaaz.remote.event_line(.Failed(.FileUnreadable)))) }
+                return out.complain("awaaz could not open $file: $reason.", .Failed)
+            }
+        }
+    }
+    defer { if audio >= 0 { awaaz.remote.close_files([audio]) } }
+    let client = match try awaaz.remote.RemoteClient.connect(socket) {
+        .Ok(client) => client
+        .Err(e) => return if e == .NotRunning { out.complain(NOT_REACHABLE, .NotRunning) } else { out.complain("Could not reach Awaaz at $socket: ${error_text(e)}.", .Failed) }
+    }
+    defer client.close()
+    converse(i, mut client, audio, mut out)
+}
+
+/// An error as Swift prints the case.
+priv fn error_text(e: awaaz.remote.RemoteError) -> str {
+    match e {
+        .PathTooLong => "pathTooLong"
+        .AlreadyRunning => "alreadyRunning"
+        .NotRunning => "notRunning"
+        .Occupied(path) => "occupied(\"$path\")"
+        .UnsafeFolder(path) => "unsafeFolder(\"$path\")"
+        .System { call, errno } => "system(call: \"$call\", errno: $errno)"
+    }
+}
+
+priv fn converse(i: Invocation, mut client: awaaz.remote.RemoteClient, audio: i32, mut out: Streams) -> Outcome needs { awaaz.remote.Sockets, Interrupts, std.sys.Clock, std.Log } {
+    let interrupts = awaaz.remote.NO_FILE
+    match i.action {
+        .Status => client.send(.Status, awaaz.remote.NO_FILE)
+        .MeetManifest => return out.complain(USAGE, .Usage)
+        .Transcribe { request, .. } => {
+            interrupts = Interrupts.watch()
+            client.send(.Transcribe(request.clone()), audio)
+        }
+        .Meetings(request) => client.send(.Meetings(request.clone()), awaaz.remote.NO_FILE)
+    }
+    defer Interrupts.rest()
+    let terminal = out.is_terminal()
+    let (interrupted, redrawn) = (false, false)
+    let answer = Answer {}
+    while !out.broken {
+        while !client.has_line() && !client.is_over() {
+            if client.wait(interrupts, .None) {
+                interrupted = true
+                client.send(.Cancel, awaaz.remote.NO_FILE)
+                Interrupts.rest()
+                interrupts = awaaz.remote.NO_FILE
+            }
+        }
+        if !client.has_line() { return out.complain("Awaaz closed the connection.", .Failed) }
+        let event = match try client.take() {
+            .Ok(event) => event
+            .Err(rejection) => return out.complain(unread_message(rejection), .Failed)
+        }
+        if i.json && !i.reads() { out.write(json_line(awaaz.remote.event_line(event))) }
+        match event {
+            .Status(status) => {
+                if !i.json { out.say(status_text(status)) }
+                return .Done
+            }
+            .Update(update) => {
+                if i.json || !terminal { continue }
+                out.write("$CLEAR_ROW${live_line(awaaz.core.Printable.cleaned(update.text, false), out.columns())}")
+                redrawn = true
+            }
+            .Finished(transcript) => {
+                if redrawn { out.write(CLEAR_ROW) }
+                if !i.json { out.say(if terminal { awaaz.core.Printable.cleaned(transcript.text, true) } else { transcript.text }) }
+                return .Done
+            }
+            .Failed(failure) => {
+                if redrawn { out.write("\n") }
+                // ADR 0015 D13
+                if failure == .Cancelled && !interrupted { return out.complain(TAKEN_BACK, .Busy) }
+                let text = if i.action is .Meetings(request) { read_failure_message(failure, request) } else { failure_message(failure, i.locale()) }
+                return out.complain(text, Outcome.from_failure(failure))
+            }
+            .Rejected(rejection) => return out.complain(refusal_message(rejection, i.reads()), .Failed)
+            .Text(piece) => out.write(if terminal { awaaz.core.Printable.cleaned(piece, true) } else { piece })
+            .Meeting(meeting) => answer.meetings.push(meeting)
+            .MeetingLine(line) => answer.lines.push(line)
+            .Done => return show(i, answer, mut out)
+        }
+    }
+    .Failed
+}
+
+priv fn show(i: Invocation, answer: Answer, mut out: Streams) -> Outcome needs { std.os.Libc, std.sys.Clock } {
+    if i.action is .Meetings(.List { .. }) {
+        if i.json {
+            out.write(json_line(meetings_json(answer.meetings)))
+        } else if answer.meetings.is_empty() {
+            return out.complain("Awaaz has no meetings yet.", .Done)
+        } else {
+            for meeting in answer.meetings { out.say(row(meeting)) }
+        }
+    } else if i.json {
+        if answer.meetings.is_empty() { return out.complain("Awaaz sent no meeting.", .Failed) }
+        out.write(json_line(shown_json(answer.meetings[0], answer.lines)))
+    }
+    .Done
+}
+
+pub fn status_text(s: awaaz.remote.RemoteStatus) -> str {
+    let english = match s.english { .Ready => "English models ready", .Preparing => "English models preparing", .Missing => "English models missing" }
+    let take = if s.take_running { "busy with a take, a request or the end of a meeting" } else { "idle" }
+    "Awaaz ${s.app_version}, protocol ${awaaz.remote.REMOTE_PROTOCOL_VERSION}: $english, $take"
+}

@@ -1,0 +1,43 @@
+/// SidebarTests.swift, and where HistoryHeaderLayout puts its parts.
+namespace awaaz.screens
+
+const ALL: [Page; 6] = [.Today, .Takes, .Meetings, .Dictionary, .Privacy, .Settings]
+
+test "the sidebar lists the four pages, then Privacy and Settings" {
+    let top: Vec<str> = []
+    for p in Page.TOP { top.push(p.title()) }
+    assert top == ["Today", "Takes", "Meetings", "Dictionary"]
+    let bottom: Vec<str> = []
+    for p in Page.BOTTOM { bottom.push(p.title()) }
+    assert bottom == ["Privacy", "Settings"]
+}
+
+test "every page has exactly one row" {
+    for page in ALL {
+        let rows: u64 = 0
+        for p in Page.TOP { if p == page { rows += 1 } }
+        for p in Page.BOTTOM { if p == page { rows += 1 } }
+        assert rows == 1
+        assert Page.of_key(page.key()) == page
+    }
+}
+
+test "Today counts the takes that did not land" {
+    let today: Page = .Today
+    assert today.badge(0) == .None
+    assert today.badge(1) == .Some(1)
+    assert today.badge(3) == .Some(3)
+}
+
+test "no other row has a badge" { for page in ALL { if page != .Today { assert page.badge(2) == .None } } }
+
+test "a page no longer known opens Today" { assert Page.of_key("vocabulary") == .Today }
+
+test "the header narrows the search, then moves it to a line of its own" {
+    // The day, 16, the filter, 8 and the search.
+    assert HeaderFit.of(300.0 + 16.0 + 92.0 + 8.0 + 210.0, 300.0, 92.0) == HeaderFit { is_stacked: false, search_width: 210.0 }
+    assert HeaderFit.of(300.0 + 16.0 + 92.0 + 8.0 + 209.0, 300.0, 92.0) == HeaderFit { is_stacked: false, search_width: 150.0 }
+    assert HeaderFit.of(300.0 + 16.0 + 92.0 + 8.0 + 150.0, 300.0, 92.0) == HeaderFit { is_stacked: false, search_width: 150.0 }
+    assert HeaderFit.of(300.0 + 16.0 + 92.0 + 8.0 + 149.0, 300.0, 92.0) == HeaderFit { is_stacked: true, search_width: 465.0 }
+    assert HeaderFit.of(50.0, 300.0, 92.0) == HeaderFit { is_stacked: true, search_width: 0.0 }
+}

@@ -1,0 +1,181 @@
+/// The cards under the menu bar item over a pretend Mac: a call is asked about, kept, stopped, saved and opened, with the threads and the store as the app has them.
+namespace awaaz.desk
+
+/// Under the item, where a pointer of `AWAY` is not.
+const ITEM: awaaz.screens.CardSpot = awaaz.screens.CardSpot {
+    item: .Some(awaaz.screens.CardRect { x: 700.0, y: 876.0, w: 40.0, h: 24.0 }), visible: awaaz.screens.CardRect { x: 0.0, y: 0.0, w: 1440.0, h: 875.0 }, display: 1
+}
+const AWAY: awaaz.core.Point = awaaz.core.Point { x: 5.0, y: 5.0 }
+
+/// Runs the loop's work with the cards in it until `is_done`, for 25 s at most.
+fn run_cards(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs { DeskHost } {
+    let ends = std.sys.Clock.now() + 25_000_000_000
+    while std.sys.Clock.now() < ends {
+        let _ = d.hear_back(hands)
+        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
+        if d.wants_cards() { let _ = d.follow_cards(hands, ITEM, AWAY) }
+        if is_done(d) { return true }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    false
+}
+
+fn Desk.on_microphone(mut d: Desk, hands: Hands, apps: [str]) needs { DeskHost } {
+    d.track_told(.Uses { found: awaaz.audio.AudioUse { recording: apps.to_vec(), playing: apps.to_vec() } })
+    d.settle(hands)
+}
+
+fn card_text(d: Desk) -> str { drawn_in(.Card, ui.Size { w: 372.0, h: TALLEST_CARD }, d) }
+fn is_asking(d: Desk) -> bool { if d.cards.up is .Some(up) { up.content is .Ask { .. } } else { false } }
+fn is_keeping(d: Desk) -> bool { if d.cards.up is .Some(up) { up.content is .Keeping { .. } } else { false } }
+fn is_saved(d: Desk) -> bool { if d.cards.up is .Some(up) { up.content is .Saved(_) } else { false } }
+fn rule_of(d: Desk, key: str) -> Option<awaaz.core.CallRule> { d.app.stored.main.call_rules.get_cloned(key) }
+fn Rig.said(r: Rig) -> Vec<str> { std.sync.Shared.with_mutex(r.mac, { mut m => m.said.clone() }) }
+
+const PARLEY: str = "com.example.parley"
+const ZOOM: str = "us.zoom.xos"
+
+test "Keep on the card records the call and every later one, whose card stops it; Saved opens it" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let call = std.path.join(root, "call.wav")
+        std.sys.Fs.write(call, tones_wav([(0.3, 0.0), (0.9, 30.0 * LEVEL), (1.2, 0.0)]))?
+        let rig = Rig.new(root)?
+        if rig.hands.meeting.files is .Some(files) { assert say_track(files, .Call, call) }
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert run_cards(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            d.on_microphone(rig.hands, [PARLEY])
+            assert !d.wants_cards()
+            assert run_cards(mut d, rig.hands, { d => is_asking(d) })
+            assert d.cards.is_lit
+            assert rig.said() == ["Keep this Parley call as text? Awaaz asks from the menu bar."]
+            let text = card_text(d)
+            assert text.contains("Keep this Parley")
+            assert text.contains("Not now") || text.contains("Keep")
+            assert !d.app.meetings.is_recording()
+
+            d.did(rig.hands, .Card(.Keep))
+            assert run_cards(mut d, rig.hands, { d => d.app.meetings.is_recording() })
+            assert d.cards.up is .None && !d.cards.is_lit
+            assert rule_of(d, PARLEY) == .Some(awaaz.core.CallRule.Always)
+            assert run_cards(mut d, rig.hands, { d => d.app.meetings.lines_stored == 1 })
+
+            d.app.stop_recording()
+            d.settle(rig.hands)
+            assert run_cards(mut d, rig.hands, { d => is_saved(d) })
+            assert card_text(d).contains("Saved")
+            let id = d.meeting.saved[0].id
+            d.did(rig.hands, .Card(.Open))
+            assert run_cards(mut d, rig.hands, { d => d.window_open })
+            assert d.cards.up is .None
+            assert d.app.stored.page == .Meetings
+            assert d.app.transcripts.open_id == .Some(id)
+            d.window_open = false
+
+            // The next call of the app is kept by its rule, and the card says so.
+            d.on_microphone(rig.hands, [])
+            d.app_quit(rig.hands, PARLEY)
+            d.on_microphone(rig.hands, [PARLEY])
+            assert run_cards(mut d, rig.hands, { d => is_keeping(d) })
+            assert card_text(d).contains("Keeping Parley call as text")
+            assert d.app.meetings.is_recording()
+            d.did(rig.hands, .Card(.Stop))
+            assert run_cards(mut d, rig.hands, { d => d.meeting.ended == 2 })
+            assert rule_of(d, PARLEY) == .Some(awaaz.core.CallRule.Ask)
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+/// The app quits, which ends its call at once.
+fn Desk.app_quit(mut d: Desk, hands: Hands, id: str) needs { DeskHost } {
+    d.app.call_watcher.quit(id, wall_ms())
+    d.settle(hands)
+}
+
+test "Not now keeps nothing, the menu answers for the card, and a card goes when its call does" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert run_cards(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            d.on_microphone(rig.hands, [ZOOM])
+            assert run_cards(mut d, rig.hands, { d => is_asking(d) })
+            d.did(rig.hands, .Card(.NotNow))
+            assert run_cards(mut d, rig.hands, { d => d.cards.up is .None })
+            assert d.app.call_watcher.asking is .None
+            assert !d.app.meetings.is_recording()
+            assert d.app.stored.main.call_rules.len() == 1
+
+            d.app_quit(rig.hands, ZOOM)
+            d.on_microphone(rig.hands, [])
+            d.on_microphone(rig.hands, [PARLEY])
+            assert run_cards(mut d, rig.hands, { d => is_asking(d) })
+            let opens = awaaz.appkit.Event { kind: awaaz.appkit.EVENT_MENU_OPENS, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }
+            assert d.told(rig.hands, opens)
+            assert run_cards(mut d, rig.hands, { d => d.cards.up is .None })
+            assert d.app.call_watcher.asking is .None
+            // One asked while the menu is open waits for it to close.
+            d.on_microphone(rig.hands, [PARLEY, ZOOM])
+            assert run_cards(mut d, rig.hands, { d => d.app.call_watcher.asking is .Some(_) })
+            let _ = d.follow_cards(rig.hands, ITEM, AWAY)
+            assert d.cards.up is .None
+            assert d.told(rig.hands, awaaz.appkit.Event { kind: awaaz.appkit.EVENT_MENU_CLOSES, ..opens })
+            assert d.follow_cards(rig.hands, ITEM, AWAY)
+            assert is_asking(d)
+
+            d.app_quit(rig.hands, ZOOM)
+            assert d.follow_cards(rig.hands, ITEM, AWAY)
+            assert d.cards.up is .None
+            assert rig.said().len() == 3
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "the card hangs under the item, moves with it, and stays while the pointer is on it" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let meeting = awaaz.models.SavedMeeting { id: std.Uuid { hi: 1, lo: 9 }, duration: 2760.0, marks: 3 }
+            d.call_saved(meeting)
+            assert d.wants_cards()
+            assert d.follow_cards(rig.hands, ITEM, AWAY)
+            assert d.card_measured(56.0)
+            assert !d.card_measured(56.0)
+            let .Some(up) = d.cards.up.clone() else { assert false }
+            assert up.rect() == awaaz.screens.CardRect { x: 552.0, y: 813.0, w: 336.0, h: 56.0 }
+            assert rig.said() == [meeting.announcement()]
+
+            let moved = awaaz.screens.CardSpot { item: .Some(awaaz.screens.CardRect { x: 800.0, y: 876.0, w: 40.0, h: 24.0 }), ..ITEM }
+            assert !d.follow_cards(rig.hands, moved, awaaz.core.Point { x: 800.0, y: 830.0 })
+            let .Some(there) = d.cards.up.clone() else { assert false }
+            assert there.rect().x == 652.0 && there.height == 56.0
+            // Its time stands still, and only the look at the pointer is due.
+            assert d.cards.menu.next_due() is .None
+            assert d.cards_due() is .Some(_)
+            assert !d.follow_cards(rig.hands, moved, AWAY)
+            assert d.cards.menu.next_due() is .Some(_)
+            // On another screen it goes.
+            assert d.follow_cards(rig.hands, awaaz.screens.CardSpot { display: 2, ..moved }, AWAY)
+            assert d.cards.up is .None && d.cards_due() is .None
+            d.release()
+        }
+        rig.release()
+    }
+}

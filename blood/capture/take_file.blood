@@ -1,0 +1,105 @@
+namespace awaaz.capture
+
+/// `AudioBufferList` with one buffer.
+@derive(Copy) @repr(C)
+priv struct OneBuffer {
+    count: u32 = 1
+    reserved: u32 = 0
+    channels: u32 = 1
+    bytes: u32
+    data: u64
+}
+
+pub shareable extern service AudioFiles {
+    priv fn create(url: Obj, kind: u32, format: StreamDescription, layout: u64, flags: u32, mut file: u64) -> i32 = "ExtAudioFileCreateWithURL"
+    // Properties are passed as 32-bit words: a symbol keeps one signature.
+    priv fn set(file: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "ExtAudioFileSetProperty"
+    priv fn get(file: u64, property: u32, mut bytes: u32, @ptr mut value: [u32]) -> i32 = "ExtAudioFileGetProperty"
+    priv fn set_converter(converter: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "AudioConverterSetProperty"
+    priv fn set_audio_file(file: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "AudioFileSetProperty"
+    priv fn write(file: u64, frames: u32, buffers: OneBuffer) -> i32 = "ExtAudioFileWrite"
+    priv fn open(url: Obj, mut file: u64) -> i32 = "ExtAudioFileOpenURL"
+    priv fn read(file: u64, mut frames: u32, mut buffers: OneBuffer) -> i32 = "ExtAudioFileRead"
+    priv fn seek(fd: i32, to: i64, from: i32) -> i64 = "lseek"
+    priv fn dispose(file: u64) -> i32 = "ExtAudioFileDispose"
+    priv fn copy_samples(@ptr from: [i16], to: u64, bytes: u64) = "bcopy"
+}
+
+const M4A: u32 = 0x6D346166
+const AAC: u32 = 0x61616320
+const ERASES_FILE: u32 = 1
+const CLIENT_FORMAT: u32 = 0x63666D74
+const ENCODER: u32 = 0x61636E76
+const ENCODER_CONFIG: u32 = 0x61636667
+const AUDIO_FILE: u32 = 0x6166696C
+const ENCODE_BIT_RATE: u32 = 0x62726174
+const RESERVE_DURATION: u32 = 0x72737276
+const INTEGER_PACKED: u32 = 12
+const WRITE_FRAMES: u64 = 4_096
+
+/// `TakeFile` through ExtAudioFile: AAC 32 kbps mono at 16 kHz.
+pub layer LiveTakeFile: awaaz.audio.TakeFile needs { AudioFiles, Memory, Objc } {
+    fn create(path: str) -> u64 fails { awaaz.audio.TakeFileError } {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let rate = awaaz.audio.RECORDER_FORMAT.sample_rate
+        let format = StreamDescription {
+            sample_rate: rate, format_id: AAC, format_flags: 0, bytes_per_packet: 0, frames_per_packet: 0, bytes_per_frame: 0, channels: 1, bits: 0,
+        }
+        let file: u64 = 0
+        let status = AudioFiles.create(Objc.file_url(Objc.ns_url(), ns(path)), M4A, format, 0, ERASES_FILE, mut file)
+        if status != 0 || file == 0 { fail awaaz.audio.TakeFileError { reason: "ExtAudioFileCreateWithURL $status" } }
+        if configure_encoder(file, rate) is .Some(reason) {
+            let _ = AudioFiles.dispose(file)
+            fail awaaz.audio.TakeFileError { reason: reason.clone() }
+        }
+        file
+    }
+    fn write(file: u64, samples: [i16]) fails { awaaz.audio.TakeFileError } {
+        let native = Memory.calloc(WRITE_FRAMES, 2)
+        if native == 0 { fail awaaz.audio.TakeFileError { reason: "no memory for the encoder" } }
+        defer Memory.free(native)
+        let at: u64 = 0
+        while at < samples.len() {
+            let left = samples.len() - at
+            let count = if left < WRITE_FRAMES { left } else { WRITE_FRAMES }
+            AudioFiles.copy_samples(samples[at..at + count], native, count * 2)
+            let status = AudioFiles.write(file, count.to_u32(), OneBuffer { bytes: (count * 2).to_u32(), data: native })
+            if status != 0 { fail awaaz.audio.TakeFileError { reason: "ExtAudioFileWrite $status" } }
+            at += count
+        }
+    }
+    fn close(file: u64) { let _ = AudioFiles.dispose(file) }
+}
+
+/// A 64-bit property from the two words it was read as.
+priv fn wide(words: [u32]) -> u64 { words[0].to_u64() | (words[1].to_u64() << 32) }
+
+/// Why the encoder refused its settings.
+priv fn configure_encoder(file: u64, rate: f64) -> Option<str> needs { AudioFiles } {
+    let client = rate.to_bits()
+    // An AudioStreamBasicDescription of packed Int16 mono.
+    let words = [(client & 0xFFFF_FFFF).to_u32(), (client >> 32).to_u32(), LINEAR_PCM, INTEGER_PACKED, 2, 1, 2, 1, 16, 0]
+    let status = AudioFiles.set(file, CLIENT_FORMAT, 40, words)
+    if status != 0 { return .Some("client format failed: $status") }
+    let word = [0u32, 0u32]
+    let bytes: u32 = 8
+    status = AudioFiles.get(file, ENCODER, mut bytes, mut word)
+    let encoder = wide(word)
+    if status != 0 { return .Some("encoder failed: $status") }
+    if encoder == 0 { return .Some("no encoder") }
+    status = AudioFiles.set_converter(encoder, ENCODE_BIT_RATE, 4, [awaaz.audio.RECORDER_BIT_RATE])
+    if status != 0 { return .Some("bit rate ${awaaz.audio.RECORDER_BIT_RATE} failed: $status") }
+    // ADR 0003 D119
+    status = AudioFiles.set(file, ENCODER_CONFIG, 8, [0u32, 0u32])
+    if status != 0 { return .Some("encoder config failed: $status") }
+    bytes = 8
+    status = AudioFiles.get(file, AUDIO_FILE, mut bytes, mut word)
+    let audio_file = wide(word)
+    if status != 0 { return .Some("audio file failed: $status") }
+    if audio_file == 0 { return .Some("no audio file") }
+    let reserved = awaaz.audio.RECORDER_RESERVED_SECONDS.to_bits()
+    status = AudioFiles.set_audio_file(audio_file, RESERVE_DURATION, 8, [(reserved & 0xFFFF_FFFF).to_u32(), (reserved >> 32).to_u32()])
+    if status != 0 { return .Some("header reservation failed: $status") }
+    .None
+}

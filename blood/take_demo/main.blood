@@ -1,0 +1,58 @@
+/// Plays takes on the pretend Mac and prints each phase and what it asked the Mac for.
+namespace awaaz.take.demo
+
+fn show(mut m: FakeMac, step: str, mut seen: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let asked: Vec<str> = [one.clone() for one in m.trace[seen..m.trace.len()] if one != "WatchKeys"]
+    seen = m.trace.len()
+    let phases = m.c.take_phases()
+    std.sys.Stdio.write_out("$step\n    take ${if phases.is_empty() { "none" } else { std.text.join(phases, ", ") }}, card ${m.c.preview.phase}\n")?
+    if !asked.is_empty() { std.sys.Stdio.write_out("    asked for ${std.text.join(asked, ", ")}\n")? }
+}
+
+/// The steps of one take, each where the Mac has yet to answer.
+const STEPS: [(str, str); 7] = [
+    ("StartCapture", "the microphone opened")
+    ("StartRecognition", "the recognizer started, and hears the words")
+    ("StopCapture", "the microphone closed")
+    ("FinishRecognition", "the whole transcript came")
+    ("ReadField", "the field was read")
+    ("ReadAround", "the text around the caret was read, and the paste done")
+    ("Save", "the take was saved")
+]
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Log.Null } {
+        let m = FakeMac.new(plain_settings(), awaaz.take.TakeCoordinator.Waits {})
+        m.front = .Some(tern_pad())
+        m.says = ["um the the plan is set", "and nowhere to go", "never mind"]
+        let seen: u64 = 0
+        for step in STEPS { m.hold(step.0, 1) }
+        m.event(.Down)
+        show(mut m, "key down", mut seen)?
+        for step in STEPS[0..2] {
+            m.release(step.0)
+            show(mut m, step.1, mut seen)?
+        }
+        m.advance(1000)
+        m.event(.Up)
+        show(mut m, "key up", mut seen)?
+        for step in STEPS[2..STEPS.len()] {
+            m.release(step.0)
+            show(mut m, step.1, mut seen)?
+        }
+        std.sys.Stdio.write_out("    pasted \"${m.texts[0]}\" into ${m.stored[0].app_name ?? "no app"}\n\n")?
+        m.advance(5000)
+        m.focus = .None
+        m.take()
+        show(mut m, "a take with nothing focused", mut seen)?
+        m.focus = .Some(a_field())
+        m.click(m.pointer)
+        m.advance(200)
+        show(mut m, "a click into a field", mut seen)?
+        m.advance(5000)
+        m.event(.Down)
+        m.event(.Escape)
+        show(mut m, "a take, then Escape", mut seen)?
+        std.sys.Stdio.write_out("${m.stored.len()} takes stored, ${m.strokes} pastes\n")?
+    }
+}

@@ -1,0 +1,76 @@
+/// `GlobalCarryEvents` of Carrier.swift: the clicks and keys other apps get while a take is
+/// carried, through NSEvent's global monitor, which needs the Accessibility grant. Main thread only.
+namespace awaaz.input
+
+/// `extra` is where the pointer was, in Accessibility's coordinates: see `carry_point`.
+pub const EVENT_CARRY_DOWN: u32 = 120
+pub const EVENT_CARRY_UP: u32 = 121
+/// `tag` is the key code and `extra` AppKit's modifier flags.
+pub const EVENT_CARRY_KEY: u32 = 122
+
+pub extern service CarrySys {
+    @objc_class("NSEvent") priv fn ns_event() -> awaaz.appkit.Class
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") priv fn add(c: awaaz.appkit.Class, mask: u64, handler: objc.ObjcBlock<fn(u64) -> ()>) -> Option<awaaz.appkit.Obj>
+    @objc("removeMonitor:") priv fn remove(c: awaaz.appkit.Class, monitor: awaaz.appkit.Obj)
+    @objc_block("repeatable") priv fn handler(f: u64 -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
+}
+
+pub shareable extern service CarryEvent {
+    @objc("type") priv fn kind(e: awaaz.appkit.Obj) -> u64
+    @objc("keyCode") priv fn key_code(e: awaaz.appkit.Obj) -> u16
+    @objc("modifierFlags") priv fn flags(e: awaaz.appkit.Obj) -> u64
+    @objc("CGEvent") priv fn cg_event(e: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    priv fn location(e: awaaz.appkit.Obj) -> awaaz.appkit.Point = "CGEventGetLocation"
+}
+
+priv const LEFT_DOWN: u64 = 1
+priv const LEFT_UP: u64 = 2
+priv const KEY_DOWN: u64 = 10
+
+@derive(Copy)
+pub struct CarryMonitor { priv monitor: awaaz.appkit.Obj }
+
+/// None when the system refuses the monitor.
+pub fn CarryMonitor.start(pipe: awaaz.appkit.EventPipe) -> Option<CarryMonitor> needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, CarrySys, CarryEvent, objc.BlockRuntime } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let fd = pipe.write_fd
+    let handler = CarrySys.handler({ raw => hear(raw, fd) })
+    let mask = 1u64 << LEFT_DOWN | 1u64 << LEFT_UP | 1u64 << KEY_DOWN
+    let monitor = CarrySys.add(CarrySys.ns_event(), mask, handler)
+    objc.block_release(move handler)
+    let .Some(m) = monitor else { return .None }
+    .Some(CarryMonitor { monitor: awaaz.appkit.Objc.retain(m) })
+}
+
+pub fn CarryMonitor.stop(m: CarryMonitor) needs { awaaz.appkit.Objc, CarrySys } {
+    CarrySys.remove(CarrySys.ns_event(), m.monitor)
+    awaaz.appkit.Objc.release(m.monitor)
+}
+
+priv fn hear(raw: u64, fd: i32) needs { awaaz.appkit.PipeSys, Ax, CarryEvent } {
+    let .Some(e) = Ax.borrow(raw) else { return }
+    let kind = CarryEvent.kind(e)
+    let now = awaaz.appkit.uptime_ns()
+    let told = awaaz.appkit.Event { kind: EVENT_CARRY_KEY, tag: 0, at: now.to_f64() / 1e9, seen_ns: now, extra: 0 }
+    if kind == KEY_DOWN {
+        told.tag = CarryEvent.key_code(e).to_i32()
+        told.extra = CarryEvent.flags(e)
+    } else {
+        let .Some(cg) = CarryEvent.cg_event(e) else { return }
+        told.kind = if kind == LEFT_DOWN { EVENT_CARRY_DOWN } else { EVENT_CARRY_UP }
+        told.extra = pack_point(CarryEvent.location(cg))
+    }
+    let _ = awaaz.appkit.post_event(fd, told)
+}
+
+priv fn pack_point(p: awaaz.appkit.Point) -> u64 {
+    p.x.to_f32().to_bits().to_u64() << 32 | p.y.to_f32().to_bits().to_u64()
+}
+
+/// Where a carry's click was. Halves of a point and finer survive the packing.
+pub fn carry_point(e: awaaz.appkit.Event) -> awaaz.core.Point {
+    awaaz.core.Point {
+        x: std.f32.from_bits((e.extra >> 32).to_u32()).to_f64(), y: std.f32.from_bits(e.extra.to_u32()).to_f64(),
+    }
+}

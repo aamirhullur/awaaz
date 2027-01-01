@@ -1,0 +1,22 @@
+namespace awaaz.core
+
+/// What was on screen when the hotkey went down, captured once per take.
+@derive(Eq, Show)
+pub struct TakeContext {
+    /// The frontmost app's bundle identifier.
+    pub app_bundle_id: Option<str> = .None
+    /// The frontmost app's display name.
+    pub app_name: Option<str> = .None
+    /// The frontmost window's title.
+    pub window_title: Option<str> = .None
+    /// The focused element, copied from awaaz.insert as a value.
+    pub focus: Option<FocusSnapshot> = .None
+    /// The selected text, when there is one.
+    pub selection: Option<str> = .None
+    /// The focused field's text, when it could be read.
+    pub field_text: Option<str> = .None
+    /// The clipboard text, only when it changed within the window before the take.
+    pub clipboard: Option<str> = .None
+    /// When the hotkey went down.
+    pub started_at_ms: i64
+}

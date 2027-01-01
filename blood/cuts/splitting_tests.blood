@@ -1,0 +1,228 @@
+/// The splitter against the pattern it stands for, tried branch by branch as a regular expression
+/// engine would:
+/// `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
+// ADR 0019 D3
+namespace awaaz.cuts
+
+/// The kind of each scalar of a text, where each starts, and the end of the text.
+struct PatternText { kinds: Vec<u8>, starts: Vec<u64> }
+
+fn PatternText.of(b: [u8]) -> PatternText {
+    let kinds: Vec<u8> = []
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let scalar = awaaz.unicode.scalar_at(b, at)
+        let is_space = scalar.c == 0x20 || (scalar.c >= 0x09 && scalar.c <= 0x0D) || scalar.c == 0x85 || scalar.c == 0xA0
+            || scalar.c == 0x1680 || (scalar.c >= 0x2000 && scalar.c <= 0x200A) || scalar.c == 0x2028 || scalar.c == 0x2029
+            || scalar.c == 0x202F || scalar.c == 0x205F || scalar.c == 0x3000
+        kinds.push(if is_space { 0u8 } else if awaaz.unicode.is_letter_category(scalar.c) { 1u8 }
+            else if awaaz.unicode.is_number_category(scalar.c) { 2u8 } else { 3u8 })
+        starts.push(at)
+        at += scalar.len
+    }
+    starts.push(at)
+    PatternText { kinds, starts }
+}
+
+/// The run of `kind` from scalar `i`.
+fn PatternText.run(t: PatternText, i: u64, kind: u8) -> u64 {
+    let end = i
+    while end < t.kinds.len() && t.kinds[end] == kind { end += 1 }
+    end
+}
+
+/// The pattern's match at scalar `i`: the scalar it ends before.
+fn PatternText.matched(t: PatternText, b: [u8], i: u64) -> u64 {
+    let rest = b[t.starts[i]..b.len()]
+    let endings: [str; 7] = ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"]
+    for ending in endings {
+        let bytes: [u8] = ending
+        if rest.len() >= bytes.len() && rest[0..bytes.len()] == bytes { return i + bytes.len() }
+    }
+    for kind in 1u8..4u8 {
+        if b[t.starts[i]] == ' ' && t.run(i + 1, kind) > i + 1 { return t.run(i + 1, kind) }
+        if t.run(i, kind) > i { return t.run(i, kind) }
+    }
+    let end = t.run(i, 0)
+    // `\s+(?!\S)` backs off one scalar when something follows, which it can only with two or more.
+    if end < t.kinds.len() && end - i > 1 { end - 1 } else { end }
+}
+
+/// The places the pattern splits a text at, its end included.
+fn pattern_ends(b: [u8]) -> Vec<u64> {
+    let t = PatternText.of(b)
+    let ends: Vec<u64> = []
+    let i: u64 = 0
+    while i < t.kinds.len() {
+        i = t.matched(b, i)
+        ends.push(t.starts[i])
+    }
+    ends
+}
+
+fn splitter_ends(b: [u8]) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    while at < b.len() {
+        at = piece_end(b, at)
+        ends.push(at)
+    }
+    ends
+}
+
+/// The tokens of a word, added tokens found by looking for each in turn as the Swift test does.
+fn pattern_encoded(t: CutTokenizer, word: str, is_spaced: bool) -> Vec<i32> {
+    let text = std.bytes.Bytes.new()
+    if is_spaced { text.push_byte(' ') }
+    awaaz.unicode.push_nfc(mut text, word)
+    let b = text.view_of()
+    let ids: Vec<i32> = []
+    let symbols: Vec<i32> = []
+    let merges: Vec<u64> = []
+    let start: u64 = 0
+    while start < b.len() {
+        let best = b.len()
+        let length: u64 = 0
+        let id: i32 = 0i32
+        for token in t.added_tokens {
+            let content: [u8] = token.composed
+            for at in start..b.len() {
+                if at >= best || at + content.len() > b.len() { break }
+                if b[at..at + content.len()] == content && splits(b, start, at) && splits(b, at, at + content.len()) {
+                    best = at
+                    length = content.len()
+                    id = token.id
+                    break
+                }
+            }
+        }
+        let from = start
+        for end in pattern_ends(b[start..best]) {
+            t.encode_piece(b[from..start + end], mut ids, mut symbols, mut merges)
+            from = start + end
+        }
+        if length > 0 { ids.push(id) }
+        start = best + length
+    }
+    ids
+}
+
+/// The Swift test's texts: the same generator with the same seed over the same parts.
+struct OddTexts { state: u64, parts: Vec<str> }
+
+const COMMON: [str; 19] = [
+    "a", "Z", "plan", "the", "s", "t", "re", "ve", "ll", "d", "m", "7", "2026", "'", ".", ",",
+    "-", "?", " ",
+]
+
+const ODD: [str; 89] = [
+    "'s", "'t", "'re", "'ve", "'m", "'ll", "'d", "'S", "\u{2019}s", "''", "\"", "...",
+    "caf\u{E9}", "cafe\u{301}", "\u{F1}", "\u{DF}", "\u{130}", "\u{1C5}", "\u{2B0}",
+    "\u{301}", "\u{338}", "\u{327}\u{301}", "\u{20E3}", "\u{FE0F}", "\u{200D}", "\u{200B}",
+    "\u{AD}", "\u{FEFF}", "\u{0}", "\u{1C}", "\u{7F}",
+    "\u{43F}\u{43B}\u{430}\u{43D}", "\u{3C0}\u{3BB}", "\u{6771}\u{4EAC}", "\u{306F}\u{3099}",
+    "\u{1112}\u{1161}\u{11AB}", "\u{D55C}", "\u{5E9}\u{5B8}\u{5DC}", "\u{633}\u{644}\u{627}",
+    "\u{915}\u{94D}\u{937}\u{93F}", "\u{E01}\u{E33}", "\u{212A}", "\u{212B}", "\u{10400}",
+    "\u{663}", "\u{969}", "\u{BD}", "\u{2167}", "\u{B2}", "\u{1D7D8}",
+    "\u{1F600}", "\u{1F44D}\u{1F3FD}", "\u{1F469}\u{200D}\u{1F4BB}", "\u{1F1EF}\u{1F1F5}",
+    "1\u{FE0F}\u{20E3}", "\u{20AC}", "\u{A9}", "\u{E000}", "\u{378}",
+    "  ", "   ", "\t", "\n", "\r", "\r\n", "\r\n\r\n", "\u{B}", "\u{85}", "\u{A0}",
+    "\u{2003}", "\u{2028}", "\u{202F}", "\u{3000}", "\u{1680}",
+    "[", "]", "<", ">", "|", "|||", "<|", "[MASK", "MASK]", "[[MASK]]", "[mask]",
+    "[MASK]\u{301}", "\u{226E}|padding|>", "\u{FF3B}MASK]", "[M\u{200B}ASK]",
+]
+
+fn OddTexts.new(seed: u64, added: Vec<AddedToken>) -> OddTexts {
+    let parts: Vec<str> = []
+    for part in COMMON { parts.push(part.clone()) }
+    for part in ODD { parts.push(part.clone()) }
+    for token in added { if !token.content.contains("unused") { parts.push(token.content.clone()) } }
+    parts.push("[unused0]")
+    parts.push("[unused12]")
+    OddTexts { state: seed, parts }
+}
+
+@overflow(wrap)
+fn OddTexts.next(mut t: OddTexts) -> u64 {
+    t.state += 0x9E37_79B9_7F4A_7C15
+    let mixed = t.state
+    mixed = (mixed ^ (mixed >> 30)) * 0xBF58_476D_1CE4_E5B9
+    mixed = (mixed ^ (mixed >> 27)) * 0x94D0_49BB_1331_11EB
+    mixed ^ (mixed >> 31)
+}
+
+fn OddTexts.text(mut t: OddTexts) -> str {
+    let text = ""
+    // `Int.random(in: 1...8)`: the top three bits of one number.
+    for _ in 0..(t.next() >> 61) + 1 {
+        let index = t.next() % t.parts.len()
+        text.push(t.parts[index])
+    }
+    text
+}
+
+@timeout(ms: 120000)
+test "CutSplittingTests: randomTextsGetTheIDsTheRegexGave" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        let texts = OddTexts.new(19, tokenizer.added_tokens)
+        let with_added: u64 = 0
+        for _ in 0..10_000 {
+            let text = texts.text()
+            assert splitter_ends(text) == pattern_ends(text)
+            for is_spaced in [true, false] {
+                let expected = pattern_encoded(tokenizer, text, is_spaced)
+                assert tokenizer.encode(text, is_spaced) == expected
+                let has_added = false
+                for token in tokenizer.added_tokens { if expected.contains(token.id) { has_added = true; break } }
+                if has_added { with_added += 1 }
+            }
+        }
+        assert with_added > 500
+    }
+}
+
+@timeout(ms: 120000)
+test "CutSplittingTests: everyAssignedCharacterIsSplitAsTheRegexSplitsIt" {
+    let text = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    // Every scalar, the unassigned and the private ones the Swift test leaves out included.
+    for c in 0u32..0x110000u32 {
+        if c >= 0xD800 && c <= 0xDFFF { continue }
+        seen += 1
+        for lead in ["a", " 1", " .", " "] {
+            text.push_str(lead)
+            awaaz.unicode.push_scalar(mut text, c)
+        }
+        if seen % 500 == 0 || c == 0x10FFFF {
+            assert splitter_ends(text) == pattern_ends(text)
+            text.clear()
+        }
+    }
+    assert seen > 100_000
+}
+
+fn is_split(text: str, expected: [str]) -> bool {
+    let pieces = CutTokenizer.pieces(text)
+    if pieces.len() != expected.len() || splitter_ends(text) != pattern_ends(text) { return false }
+    for i in 0..expected.len() { if pieces[i] != expected[i] { return false } }
+    true
+}
+
+test "CutSplittingTests: edgesSplitAsTheRegexSplitsThem" {
+    assert is_split("", [])
+    assert is_split("'", ["'"])
+    assert is_split(" ", [" "])
+    assert is_split("   ", ["   "])
+    assert is_split("  a", [" ", " a"])
+    assert is_split("\t\ta", ["\t", "\t", "a"])
+    assert is_split("\ta", ["\t", "a"])
+    assert is_split(" 's", [" '", "s"])
+    assert is_split("it's", ["it", "'s"])
+    assert is_split("'start", ["'s", "tart"])
+    assert is_split("'rex", ["'re", "x"])
+    assert is_split("'r", ["'", "r"])
+    assert is_split("a1.b", ["a", "1", ".", "b"])
+    assert is_split("\r\n", ["\r\n"])
+}

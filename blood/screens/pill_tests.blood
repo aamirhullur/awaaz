@@ -1,0 +1,358 @@
+/// The pill's sizes, lines, motion, buttons and window, with letters all seven points wide. PillEdgeTests.swift, PreviewSettlingTests.swift, the label of
+/// PreviewTailTests.swift, and the numbers of PreviewView and PreviewPanel.
+namespace awaaz.screens
+
+priv layer SevenPoints: TextWidth { fn width(text: view str, _t: awaaz.look.Type) -> f32 { text.len().to_f32() * 7.0 } }
+
+const PILL_T0: i64 = 1_000_000
+const BIG: PillScreen = PillScreen { name: "one", visible: awaaz.core.Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } }
+
+priv struct Stage { m: awaaz.models.PreviewModel, p: Pill, w: PillPanel, now: i64, sent: Vec<PillMsg> = [] }
+
+priv fn staged() -> Stage {
+    let m = awaaz.models.PreviewModel.new()
+    m.auto_hides = false
+    Stage { m, p: Pill.new(), w: PillPanel.new(), now: PILL_T0 }
+}
+
+priv fn Stage.frame(mut s: Stage) {
+    s.m.tick(s.now)
+    s.w.step(s.p, mut s.m, BIG, s.now)
+    provide { SevenPoints } { s.p.follow(mut s.m, s.now) }
+}
+
+/// Lets `ms` pass, a frame every 8.
+priv fn Stage.pass(mut s: Stage, ms: i64) {
+    let end = s.now + ms
+    s.frame()
+    while s.now < end {
+        s.now = std.num.min(s.now + 8, end)
+        s.frame()
+    }
+}
+
+priv fn Stage.says(mut s: Stage, committed: str, volatile: str) { s.m.set_transcript(committed, volatile, s.now) }
+
+priv fn listening(committed: str, volatile: str) -> Stage {
+    let s = staged()
+    s.m.set_phase(.Listening, s.now)
+    s.says(committed, volatile)
+    s.pass(1500)
+    s
+}
+
+priv fn pill_words_of(n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push(if i == 0 { "words" } else { " words" }) }
+    out
+}
+
+test "the window holds the tallest card and its shadow" {
+    assert INSET == 56.0
+    assert MAX_CARD_HEIGHT == 144.0
+    assert window_size(480.0) == ui.Size { w: 592.0, h: 256.0 }
+}
+
+test "a take opens as a pill and grows to the card with its first words" {
+    let s = staged()
+    s.m.set_phase(.Armed, s.now)
+    s.pass(1000)
+    assert s.p.size().h == awaaz.look.Panel.PILL_HEIGHT
+    assert s.p.size().w < 480.0
+    assert s.p.opacity(s.m) == 1.0
+    s.m.set_phase(.Listening, s.now)
+    s.says("Can we", "")
+    s.pass(1500)
+    assert s.p.size() == ui.Size { w: 480.0, h: 63.0 }
+    assert s.p.line_count() == 1
+}
+
+test "each line makes the card twenty points taller, up to five" {
+    // 452 points hold ten words of five letters and nine spaces, and one word more.
+    let expected: [(u64, u64, f32); 6] = [(10, 1, 63.0), (11, 2, 83.0), (22, 3, 103.0), (33, 4, 123.0), (44, 5, 143.0), (55, 6, 144.0)]
+    for (words, lines, height) in expected {
+        let s = listening(pill_words_of(words), "")
+        assert s.p.line_count() == lines
+        assert s.p.resting_size().h == height
+        assert s.p.size().h == height
+    }
+}
+
+test "the words' block never grows past what shows" {
+    let s = listening(pill_words_of(900), "")
+    assert s.p.line_count() == 90
+    assert s.p.size() == ui.Size { w: 480.0, h: 144.0 }
+    assert s.p.words.ends.len() < 40
+}
+
+test "the label holds the whole take" {
+    let s = listening(pill_words_of(600), "")
+    assert s.p.spoken == pill_words_of(600)
+}
+
+test "the card's edges only move outward while it opens" {
+    for calm in [false, true] {
+        let s = staged()
+        s.m.reduces_motion = calm
+        s.m.set_phase(.Armed, s.now)
+        s.pass(1000)
+        s.m.set_phase(.Listening, s.now)
+        s.says(pill_words_of(12), "")
+        let before = s.p.size()
+        let steps: u64 = 0
+        for _ in 0..200 {
+            s.pass(8)
+            let size = s.p.size()
+            assert size.w >= before.w && size.h >= before.h
+            assert size.w == size.w.round() && size.h == size.h.round()
+            if size != before { steps += 1 }
+            before = size
+        }
+        assert before == ui.Size { w: 480.0, h: 83.0 }
+        assert steps > 3
+    }
+}
+
+test "the card grows by itself while a line is added, without a step back" {
+    let s = listening(pill_words_of(10), "")
+    s.says(pill_words_of(11), "")
+    let before = s.p.size()
+    for _ in 0..100 {
+        s.pass(8)
+        assert s.p.size().h >= before.h
+        before = s.p.size()
+    }
+    assert before.h == 83.0
+}
+
+test "the first line stays where it was while a second comes" {
+    let s = listening(pill_words_of(10), "")
+    s.says(pill_words_of(11), "")
+    for _ in 0..60 {
+        s.pass(8)
+        assert s.p.above.at(s.now) == 0.0
+    }
+    let long = listening(pill_words_of(50), "")
+    assert long.p.above.at(long.now) == 0.0
+    long.says(pill_words_of(51), "")
+    long.pass(60)
+    let moved = long.p.above.at(long.now)
+    assert moved > 0.0 && moved < 19.0
+    long.pass(1000)
+    assert long.p.above.at(long.now) == 19.0
+}
+
+test "words that rested move again and end whole" {
+    let s = listening("please move", "")
+    s.says("please move the garden", "")
+    s.frame()
+    let word = s.p.words.words[3]
+    assert seen(word, false, s.now) < 0.05
+    assert seen(s.p.words.words[0], false, s.now) == 1.0
+    assert s.p.next_frame_ms(s.m) == .Some(s.now)
+    s.pass(60)
+    let half = seen(s.p.words.words[3], false, s.now)
+    assert half > 0.0 && half < 1.0
+    s.pass(1000)
+    assert seen(s.p.words.words[3], false, s.now) == 1.0
+}
+
+test "a word that firms ends firm, by steps" {
+    let s = listening("please", " move")
+    let paint = Paint { look: awaaz.look.Look { dark: false }, contrast: false }
+    let open = word_color(paint, s.p.words.words[1], false, s.now, 1.0)
+    s.says("please move", "")
+    s.pass(40)
+    let between = word_color(paint, s.p.words.words[1], false, s.now, 1.0)
+    s.pass(1000)
+    let firm = word_color(paint, s.p.words.words[1], false, s.now, 1.0)
+    assert firm == awaaz.look.Look { dark: false }.text_primary()
+    assert between != firm && between != open
+}
+
+test "a word changed in place shows at once" {
+    let s = listening("please", " mo")
+    s.says("please", " move")
+    s.frame()
+    assert s.p.words.text == "please move"
+    assert seen(s.p.words.words[1], false, s.now) == 1.0
+}
+
+test "a rewrite ends as its words" {
+    let s = listening("please move it", "")
+    s.m.set_phase(.Writing, s.now)
+    s.m.write("Please move", true, s.now)
+    s.pass(16)
+    assert s.p.shows_leaving
+    assert s.p.leaving.text == "please move it"
+    s.pass(2000)
+    assert !s.p.shows_leaving
+    assert s.p.words.text == "Please move"
+    for word in s.p.words.words { assert seen(word, false, s.now) == 1.0 }
+}
+
+test "at rest nothing asks for a frame, and a hidden card never does" {
+    let s = listening("please move", "")
+    s.m.set_phase(.Inserted, s.now)
+    s.pass(1500)
+    assert s.p.next_frame_ms(s.m) == .None
+    s.m.set_phase(.Idle, s.now)
+    s.frame()
+    assert s.p.next_frame_ms(s.m) == .Some(s.now)
+    s.pass(1500)
+    assert s.p.is_hidden()
+    assert s.p.next_frame_ms(s.m) == .None
+    assert !s.w.is_visible
+}
+
+test "the caret blinks only while the take drains, and never under Reduce Motion" {
+    for at in [0i64, 499, 500, 999, 1000] {
+        assert is_caret_on(.Live, false, at)
+        assert is_caret_on(.Draining, true, at)
+        assert is_caret_on(.Draining, false, at) == (at / awaaz.look.Timing.CARET_BLINK_MS % 2 == 0)
+    }
+}
+
+test "the card flies to the text, and comes home out of sight" {
+    let s = listening("please move", "")
+    let home = s.w.origin
+    s.m.leaves_by_dispatch = true
+    s.m.dispatch_target = .Some(awaaz.core.Point { x: 300.0, y: 700.0 })
+    s.m.set_phase(.Idle, s.now)
+    s.pass(80)
+    assert s.w.flies() && s.w.is_visible
+    assert s.w.origin.y > home.y && s.w.origin.x < home.x
+    s.pass(1000)
+    assert !s.w.flies() && !s.w.is_visible
+    assert s.w.origin == home
+}
+
+test "under Reduce Motion the card fades where it is" {
+    let s = listening("please move", "")
+    let home = s.w.origin
+    s.m.reduces_motion = true
+    s.m.leaves_by_dispatch = true
+    s.m.dispatch_target = .Some(awaaz.core.Point { x: 300.0, y: 700.0 })
+    s.m.set_phase(.Idle, s.now)
+    s.pass(40)
+    assert !s.w.flies()
+    assert s.w.origin == home
+    s.pass(1000)
+    assert s.p.is_hidden()
+}
+
+test "a dragged card stays on the screen and opens there again" {
+    let s = listening("please move", "")
+    s.w.grab(awaaz.core.Point { x: 700.0, y: 100.0 })
+    s.w.drag(s.m, awaaz.core.Point { x: 9000.0, y: 300.0 })
+    s.w.drop()
+    let card = s.w.card(s.p, s.m)
+    assert card.max_x() == 1440.0 - awaaz.look.Panel.EDGE_MARGIN.to_f64()
+    let kept = s.w.origin
+    s.m.set_phase(.Idle, s.now)
+    s.pass(1500)
+    s.m.set_phase(.Armed, s.now)
+    s.pass(100)
+    assert s.w.origin == kept
+}
+
+test "a carried text steps aside under the pointer, but not at its button" {
+    let s = listening("please move", "")
+    s.m.set_phase(.Carrying, s.now)
+    s.pass(1000)
+    let card = s.w.card(s.p, s.m)
+    assert s.w.point(s.p, mut s.m, awaaz.core.Point { x: card.x + 40.0, y: card.y + 40.0 }, s.now)
+    s.pass(1000)
+    assert s.p.opacity(s.m) == awaaz.look.Panel.ASIDE_OPACITY
+    assert !s.w.point(s.p, mut s.m, awaaz.core.Point { x: card.max_x() - 40.0, y: card.y + 16.0 }, s.now)
+    s.pass(1000)
+    assert s.p.opacity(s.m) == 1.0
+    assert !s.w.point(s.p, mut s.m, awaaz.core.Point { x: 5.0, y: 5.0 }, s.now)
+}
+
+priv fn draw_stage(s: Stage, mut v: ui.View<PillMsg>) { pill_view(awaaz.look.Look { dark: false }, mut v, s.p, s.m) }
+
+priv fn take_msg(mut s: Stage, move msg: PillMsg, move cmds: ui.Cmds<PillMsg>) -> ui.Cmds<PillMsg> {
+    s.sent.push(msg)
+    cmds
+}
+
+/// What a click in the middle of `at` sends.
+priv fn clicked(mut s: Stage, x: f32, y: f32) -> Vec<PillMsg> {
+    let size = window_size(s.m.card_width)
+    let scene = ui.Scene.open<PillMsg>(256, size.w, size.h)
+    let shell = ui.FakeShell {}
+    for _ in 0..3 {
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_stage)
+    }
+    s.sent.clear()
+    let tape = ui.Tape { steps: [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] }
+    let _ = tape.run_with(mut scene, mut s, mut shell, ui.OutlineText {}, draw_stage, take_msg)
+    s.sent.clone()
+}
+
+priv fn middle(r: awaaz.core.Rect) -> (f32, f32) { ((r.x + r.width / 2.0).to_f32(), (r.y + r.height / 2.0).to_f32()) }
+
+test "Done sends CarryDone from where the model believes it is" {
+    let s = listening("please move", "")
+    s.m.set_phase(.Carrying, s.now)
+    s.pass(1000)
+    let .Some(at) = s.m.carry_done_frame else {
+        assert false
+        return
+    }
+    let (x, y) = middle(at)
+    assert clicked(mut s, x, y) == [PillMsg.CarryDone]
+    // Elsewhere on the card the pointer takes hold of it.
+    assert clicked(mut s, 100.0, y) == [PillMsg.Drag { kind: .Start }, PillMsg.Drag { kind: .End }]
+    // Its shadow is not the card.
+    assert clicked(mut s, 20.0, y).is_empty()
+}
+
+test "a notice's button sends NoticeAction" {
+    let s = staged()
+    s.m.set_phase(.Notice(awaaz.models.PreviewNotice.added([awaaz.models.PreviewNotice.Change { old: "a etme", new: "Aetme" }], true, true)), s.now)
+    s.pass(1000)
+    let .Some(at) = s.m.notice_action_frame else {
+        assert false
+        return
+    }
+    let (x, y) = middle(at)
+    assert clicked(mut s, x, y) == [PillMsg.NoticeAction]
+    assert s.m.carry_done_frame.is_none()
+}
+
+test "a card without a button has no button's place" {
+    let s = listening("please move", "")
+    assert s.m.carry_done_frame.is_none() && s.m.notice_action_frame.is_none()
+}
+
+/// The heap allocations of each of `frames` frames, 16 ms apart, while a level comes every fifth.
+priv fn count_frames(mut s: Stage, frames: u64) -> (u64, u64) {
+    let size = window_size(s.m.card_width)
+    let scene = ui.Scene.open<PillMsg>(256, size.w, size.h)
+    let shell = ui.FakeShell {}
+    let (follows, draws): (u64, u64) = (0, 0)
+    for i in 0..frames + 40 {
+        s.now += 16
+        if i % 5 == 0 { s.m.push_levels([0.17 + 0.1 * (i % 7).to_f64()], s.now) }
+        let a = std.perf.heap_allocs()
+        s.frame()
+        let b = std.perf.heap_allocs()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_stage)
+        let c = std.perf.heap_allocs()
+        // The first frames find room for what every later one reuses.
+        if i >= 40 {
+            follows += b - a
+            draws += c - b
+        }
+    }
+    (follows, draws)
+}
+
+test "a frame while the person speaks allocates nothing" {
+    let s = listening(pill_words_of(30), " and more")
+    assert count_frames(mut s, 100) == (0, 0)
+}

@@ -1,0 +1,9 @@
+/// Core Audio from Blood: microphones, process taps, muting other audio, and the take's m4a.
+Package {
+    name: "awaaz.capture"
+    deps: [Dep { name: "awaaz.audio" }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["CoreAudio", "AudioToolbox", "AppKit", "Foundation", "IOKit"] }
+    }
+}

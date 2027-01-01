@@ -1,0 +1,320 @@
+/// What the take coordinator asks for, done.
+namespace awaaz.desk
+
+/// Does the effects in order, and then what their answers ask for.
+pub fn Desk.carry_out(mut d: Desk, hands: Hands, move effects: Vec<awaaz.take.TakeCoordinator.Effect>) needs { DeskHost } {
+    let at: u64 = 0
+    while at < effects.len() {
+        let effect = effects[at].clone()
+        at += 1
+        for more in d.do_take(hands, move effect) { effects.push(more.clone()) }
+    }
+}
+
+/// The ones that say nothing back.
+fn Desk.tell_ear(d: Desk, hands: Hands, move request: EarRequest) { let _ = hands.ear.send(move request) }
+
+fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinator.Effect) -> Vec<awaaz.take.TakeCoordinator.Effect> needs { DeskHost } {
+    let now = wall_ms()
+    match effect {
+        .ReadPress { take, mute } => {
+            let gives_way = Outside.gives_way(!(d.app.meetings.phase is .Idle))
+            let context = if gives_way { awaaz.core.TakeContext { started_at_ms: now } } else { the_context() }
+            let muted: Option<awaaz.audio.OutputRoute> = if mute is .Some(which) { Outside.mute(which) } else { .None }
+            d.takes.cutter_is_installed = d.cut_model() is .Some(_)
+            d.takes.press_read(take, awaaz.take.PressRead { context, gives_way, raw_shortcut_held: d.raw_key_held(), muted }, now)
+        }
+        .ReadPressLater { take } => d.takes.context_read(take, the_context(), now)
+        .ReadScreen { take } => {
+            d.slow.push(.ReadScreen(take))
+            []
+        }
+        .StopReads { take } => {
+            d.slow.retain({ one => !(one is .ReadScreen(whose) && whose == take) })
+            []
+        }
+        .StartCapture { take, pressed_ms, pre_roll, uses_default, records } => {
+            let priority: Vec<str> = if uses_default { [] } else { d.takes.settings.microphone_priority.clone() }
+            let recording: Option<str> = if records { .Some(std.path.join(awaaz.app.scratch_directory(d.place.directory), "$take.m4a")) } else { .None }
+            d.tell_ear(hands, .Start { take, priority, age_ms: now - pressed_ms, pre_roll, recording })
+            []
+        }
+        .StopCapture { take } => {
+            d.tell_ear(hands, .Stop { take })
+            []
+        }
+        .UnmuteOthers => {
+            Outside.unmute()
+            []
+        }
+        .PrepareMuting => {
+            Outside.prepare_muting()
+            []
+        }
+        .KeepMicrophoneReady { is_on } => {
+            d.tell_ear(hands, .KeepReady { is_on, priority: d.takes.settings.microphone_priority.clone() })
+            []
+        }
+        .StartRecognition { take, locale, words } => {
+            d.last_job += 1
+            let job = d.last_job
+            d.jobs.push(Job { id: job, take })
+            let _ = hands.hearing.send(.Start { job, locale, vocabulary: words })
+            d.tell_ear(hands, .Feed { take, job })
+            []
+        }
+        .RecognizerReleased { take } => {
+            // Through the ear too: straight to the engine it could overtake audio from before it.
+            if d.job_of(take) is .Some(job) { d.tell_ear(hands, .Released { take, job }) }
+            []
+        }
+        .FinishRecognition { take } => {
+            // Through the ear, so that it follows the last of the take's audio.
+            if d.job_of(take) is .Some(job) { d.tell_ear(hands, .Finish { take, job }) }
+            []
+        }
+        .CancelRecognition { take } => {
+            d.tell_ear(hands, .Drop { take })
+            let job = d.job_of(take) ?? return d.takes.engine_freed(take, now)
+            let _ = hands.hearing.cancel(job)
+            []
+        }
+        .DropTake { take } => {
+            d.tell_ear(hands, .Drop { take })
+            []
+        }
+        .ReadField { take } => d.takes.field_read(take, awaaz.take.FieldRead { front: Outside.front(), focus: awaaz.insert.FocusReading.snapshot(false) }, now)
+        .ReadLanding { take, front, remembers, points } => {
+            let memory: Option<awaaz.take.AppMemory> = if remembers { memory_of(front) } else { .None }
+            let pointer: Option<awaaz.core.Point> = if points { Outside.pointer() } else { .None }
+            let covers = pointer is .Some(at) && Outside.own_window_covers(at)
+            d.takes.landing_read(take, awaaz.take.LandingRead { memory, pointer, own_window_covers: covers }, now)
+        }
+        .FindBox { take, pid, search } => {
+            d.found = match search {
+                .At(point) => awaaz.insert.LandingFinding.field_at(point, pid)
+                .Matching(prints) => awaaz.insert.LandingFinding.field_matching(prints, pid)
+            }
+            let found: Option<awaaz.take.FoundBox> = .None
+            if d.found is .Some(f) && f.is_landable() { found = .Some(awaaz.take.FoundBox { role: f.print.role.clone(), is_secure: f.is_secure }) }
+            d.takes.box_found(take, move found, now)
+        }
+        .FocusBox { take, pid, within_ms } => {
+            let asked = if d.found is .Some(f) { awaaz.insert.LandingFinding.focus(f) } else { false }
+            if !asked { return d.takes.box_focused(take, .None, now) }
+            d.waiting.push(Waiting { take, pid, until_ms: now + within_ms, is_return: false })
+            []
+        }
+        .ReadAround { take, class_names, .. } => d.takes.around_read(take, awaaz.take.AroundRead { around: awaaz.insert.FocusReading.surroundings(), class_names: names_when(class_names), front: Outside.front() }, now)
+        .Paste { take, text, context } => {
+            let result = try d.paster.paste(text, context)
+            d.takes.pasted(take, move result, now)
+        }
+        .Copy { take, text } => {
+            let is_copied = (try awaaz.insert.copy_take(text)).is_ok()
+            d.takes.copied(take, is_copied, now)
+        }
+        .LearnBox { front } => {
+            let .Some(print) = awaaz.insert.LandingFinding.focused_print() else { return [] }
+            let .Some(memory) = memory_of(front) else { return [] }
+            d.takes.box_learned(memory, print, now)
+        }
+        .SaveBoxes { key } => {
+            d.with_store(hands) { s, mut d => d.takes.boxes.save(s, key) }
+            []
+        }
+        .Save { record, recording } => {
+            if hands.keeper.send(.Save { record: record.clone(), recording }) { return [] }
+            d.takes.saved(record.id, .Err("the store is not open"), now)
+        }
+        .UpdateReceipt { take, receipt, landing } => {
+            let _ = hands.keeper.send(.Receipt { take, receipt, landing })
+            []
+        }
+        .ReloadHistory => {
+            d.with_store(hands, { s, mut d => reload_takes(s, mut d.app.history, now) })
+            d.today_is_stale = true
+            []
+        }
+        .ReloadHistoryAfter { take } => {
+            d.with_store(hands, { s, mut d => reload_after(s, mut d.app.history, take, now) })
+            d.today_is_stale = true
+            []
+        }
+        .Stored { take } => {
+            d.stored += 1
+            Outside.stored(d.stored)
+            d.app.take_stored(take)
+            []
+        }
+        .RemoveRecording { take } => {
+            let _ = try std.sys.Fs.remove(std.path.join(awaaz.app.scratch_directory(d.place.directory), "$take.m4a"))
+            []
+        }
+        .StartCarry => {
+            d.clicks = awaaz.insert.ClickTracker.new()
+            Outside.start_carry()
+            []
+        }
+        .StopCarry => {
+            Outside.stop_carry()
+            []
+        }
+        .ReadClick { attempt } => {
+            let hit = !Outside.own_window_covers(attempt.point) && awaaz.insert.LandingFinding.click_focused_field(attempt.point)
+            d.takes.click_read(attempt, if hit { .Some(the_target()) } else { .None }, now)
+        }
+        .Drop { attempt, text, context } => {
+            let result = try d.paster.paste(text, context)
+            d.takes.dropped(attempt, move result, now)
+        }
+        .UndoLearned { ticket } => {
+            let is_the_notices = d.undo_learned(hands, now)
+            d.takes.learned_undone(ticket, is_the_notices, now)
+        }
+        .Undo { ticket, receipt } => match awaaz.insert.begin_undo(receipt) {
+            .Over(outcome) => d.takes.undone(ticket, outcome, now)
+            .Selected(undo) => {
+                d.undoing = .Some((ticket, undo))
+                d.look_at_undo(now)
+            }
+        }
+        .CopyAsText { text } => {
+            let is_copied = (try awaaz.insert.copy_as_text(text)).is_ok()
+            d.takes.last_copied(is_copied, now)
+        }
+        .ReturnFocus { take } => {
+            let .Some(pid) = Outside.return_focus() else { return d.takes.focus_returned(take, .None, now) }
+            d.waiting.push(Waiting { take, pid, until_ms: now + RETURN_BUDGET_MS, is_return: true })
+            []
+        }
+        .PasteAgain { take, text, context } => {
+            let result = try d.paster.paste(text, context)
+            d.takes.pasted_again(take, move result, now)
+        }
+        .CopyAgain { take, text } => {
+            let is_copied = (try awaaz.insert.copy_take(text)).is_ok()
+            d.takes.copied_again(take, is_copied, now)
+        }
+        .PasteAgainEnded { outcome, .. } => {
+            d.with_store(hands, { s, mut d => pasted_again(s, mut d.app.history, outcome, now) })
+            []
+        }
+        .WatchKeys { watched, read } => {
+            Outside.watch_keys(watched, read)
+            []
+        }
+        .RestartHotkey => {
+            if d.key_waits() { return [] }
+            d.app.hotkey_active = Outside.start_key(d.takes.settings.hotkey)
+            if d.app.hotkey_active { d.takes.hotkey_started(now) } else { [] }
+        }
+        .CutWords { take, text, due_ms } => {
+            d.cut_words(hands, take, text, due_ms, now)
+            []
+        }
+        .TakeWillStart => {
+            d.meeting.panel.is_open = false
+            d.learning_yields(hands)
+            []
+        }
+        .DictationBegan { at_ms } => {
+            d.with_recorder({ mut r, now => r.dictation_began(at_ms, now) })
+            []
+        }
+        .DictationEnded { at_ms } => {
+            d.with_recorder({ mut r, now => r.dictation_ended(at_ms, now) })
+            []
+        }
+        .CancelRemote { request } => {
+            d.cancel_outsider(hands, request)
+            []
+        }
+        .PrepareCutter => {
+            d.prepare_cutter(hands)
+            []
+        }
+        .WatchPaste { take, receipt, shaped, locale, from_fallback, from_writing_mode } => {
+            d.watch_paste(hands, receipt, PastedTake { id: take, shaped, locale, from_fallback, from_writing_mode })
+            []
+        }
+        .LearningMayShow => {
+            if !d.learning.notices.is_empty() { d.learning.wants_to_show = true }
+            []
+        }
+        .RecordFirings { shaped } => {
+            d.record_firings(hands, shaped)
+            []
+        }
+    }
+}
+
+fn pasted_again(store: awaaz.store.TakeStore, mut history: awaaz.models.HistoryModel, outcome: awaaz.models.PasteAgainOutcome, now_ms: i64) needs { DeskHost } {
+    history.pasted_again(.Some(store), outcome, now_ms)
+}
+
+fn reload_after(store: awaaz.store.TakeStore, mut history: awaaz.models.HistoryModel, take: std.Uuid, now_ms: i64) needs { DeskHost } {
+    history.reload_after_take(.Some(store), take, now_ms)
+}
+
+fn the_context() -> awaaz.core.TakeContext needs { DeskHost } { awaaz.context.capture_context(awaaz.insert.FocusReading.snapshot(true), .None) }
+
+fn names_when(wanted: bool) -> Option<Vec<str>> needs { awaaz.insert.FocusReading } { if wanted { awaaz.insert.FocusReading.class_names() } else { .None } }
+
+/// Ends the undo under way once the field shows the text it selects.
+fn Desk.look_at_undo(mut d: Desk, now_ms: i64) -> Vec<awaaz.take.TakeCoordinator.Effect> needs { DeskHost } {
+    let .Some((ticket, undo)) = d.undoing.clone() else { return [] }
+    let .Some(outcome) = undo.look() else { return [] }
+    d.undoing = .None
+    d.takes.undone(ticket, outcome, now_ms)
+}
+
+/// The field in front as a drop or a paste again needs it.
+fn the_target() -> awaaz.take.TargetRead needs { DeskHost } {
+    let front = Outside.front()
+    let context = the_context()
+    let around = awaaz.insert.FocusReading.surroundings()
+    let class_names = awaaz.insert.FocusReading.class_names()
+    let still = match (front.clone(), Outside.front()) { (.Some(a), .Some(b)) => a.pid == b.pid, (.None, .None) => true, _ => false }
+    awaaz.take.TargetRead { front, focus: context.focus.clone(), around, class_names, context, still_in_front: still }
+}
+
+// ADR 0005 D35
+/// What the app's boxes are remembered under: the site when the app shows a page.
+fn memory_of(front: awaaz.take.FrontApp) -> Option<awaaz.take.AppMemory> needs { awaaz.insert.LandingFinding } {
+    let bundle_id = front.bundle_id.clone() ?? return .None
+    if awaaz.insert.LandingFinding.site(front.pid) is .Some(host) {
+        let site = awaaz.take.BoxesModel.site_name(host).clone()
+        return .Some(awaaz.take.AppMemory { key: awaaz.take.BoxesModel.key(bundle_id, site), name: site })
+    }
+    .Some(awaaz.take.AppMemory { key: bundle_id.clone(), name: front.name.clone() ?? bundle_id })
+}
+
+/// Reads again what was asked to take the focus.
+fn Desk.look_at_the_waiting(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let now = wall_ms()
+    for one in std.mem.take(mut d.waiting) {
+        let w = one
+        if w.is_return {
+            if Outside.is_front(w.pid) {
+                let since = w.front_since_ms ?? now
+                if now - since >= RETURN_SETTLE_MS {
+                    d.carry_out(hands, d.takes.focus_returned(w.take, .Some(the_target()), now))
+                    continue
+                }
+                w.front_since_ms = .Some(since)
+            } else if now >= w.until_ms {
+                d.carry_out(hands, d.takes.focus_returned(w.take, .None, now))
+                continue
+            }
+        } else {
+            let focus = awaaz.insert.FocusReading.snapshot(false)
+            let is_there = focus is .Some(f) && f.is_editable && f.pid == w.pid
+            if is_there || now >= w.until_ms {
+                d.carry_out(hands, d.takes.box_focused(w.take, move focus, now))
+                continue
+            }
+        }
+        d.waiting.push(w)
+    }
+}

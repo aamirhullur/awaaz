@@ -1,0 +1,173 @@
+namespace awaaz.db
+
+/// Why a database call failed: SQLite's result code and its message.
+@derive(Eq, Show)
+pub struct DbError {
+    pub code: i32
+    pub message: str
+}
+
+pub const BUSY: i32 = 5
+pub const NOTADB: i32 = 26
+pub const CONSTRAINT: i32 = 19
+pub const MISUSE: i32 = 21
+/// A call this engine has no way to do.
+pub const UNSUPPORTED: i32 = 1000
+
+/// One bound value; text and bytes are borrowed for the length of the call.
+pub enum Param {
+    Null
+    Int(i64)
+    Real(f64)
+    Text(view str)
+    Blob([u8])
+}
+
+/// `text` up to its first zero byte, which is where the Swift app's binding ends it too.
+pub fn until_nul(text: str) -> view str from { text } { text[0..std.bytes.find_byte(text, 0, text.len(), 0)] }
+
+pub fn Param.of_opt_text(value: Option<str>) -> Param from { value } {
+    match value {
+        .Some(text) => .Text(text)
+        .None => .Null
+    }
+}
+
+pub fn Param.of_opt_real(value: Option<f64>) -> Param {
+    if value is .Some(real) { .Real(real) } else { .Null }
+}
+
+pub fn Param.of_opt_int(value: Option<i64>) -> Param {
+    if value is .Some(int) { .Int(int) } else { .Null }
+}
+
+pub fn Param.of_bool(value: bool) -> Param { .Int(if value { 1 } else { 0 }) }
+
+@derive(Copy, Eq, Show)
+pub enum Cell {
+    Null
+    Int(i64)
+    Real(f64)
+    Text { at: u64, len: u64 }
+    Blob { at: u64, len: u64 }
+}
+
+/// Every row a query gave, in one block of cells and one of bytes, so a row costs no allocation of its own.
+pub struct Rows {
+    pub cells: Vec<Cell>
+    /// Text and blobs, of which the first `used` bytes are this query's; the rest is room already zeroed once.
+    pub bytes: Vec<u8>
+    pub used: u64
+    pub width: u64
+}
+
+pub fn Rows.new() -> Rows { Rows { cells: [], bytes: [], used: 0, width: 0 } }
+
+pub fn Rows.len(r: Rows) -> u64 { if r.width == 0 { 0 } else { r.cells.len() / r.width } }
+
+pub fn Rows.clear(mut r: Rows) {
+    r.cells.clear()
+    r.used = 0
+}
+
+/// Makes room for `len` more bytes and returns where they start; the caller fills them and moves `used`.
+pub fn Rows.room(mut r: Rows, len: u64) -> u64 {
+    let needed = r.used + len
+    if needed > r.bytes.len() {
+        r.bytes.resize_u8(std.num.max(needed, std.num.max(r.bytes.len() * 2, 4096)), 0)
+    }
+    r.used
+}
+
+@inline pub fn Rows.cell(r: Rows, row: u64, column: u64) -> Cell { r.cells[row * r.width + column] }
+
+pub fn Rows.is_null(r: Rows, row: u64, column: u64) -> bool { r.cell(row, column) is .Null }
+
+/// An integer as SQLite converts a cell to one.
+pub fn Rows.int(r: Rows, row: u64, column: u64) -> i64 {
+    match r.cell(row, column) {
+        .Int(value) => value
+        .Real(value) => value.to_i64()
+        .Text { at, len } => leading_int(r.bytes[at..at + len])
+        _ => 0
+    }
+}
+
+/// The number text begins with, 0 without one; SQLCipher answers some pragmas with text.
+priv fn leading_int(text: [u8]) -> i64 {
+    let negative = text.len > 0 && text[0] == 45
+    let out: i64 = 0
+    for i in (if negative { 1u64 } else { 0 })..text.len {
+        let digit = text[i].to_i64() - 48
+        if digit < 0 || digit > 9 { break }
+        out = out.saturating_mul(10).saturating_add(digit)
+    }
+    if negative { -out } else { out }
+}
+
+pub fn Rows.real(r: Rows, row: u64, column: u64) -> f64 {
+    match r.cell(row, column) {
+        .Real(value) => value
+        .Int(value) => value.to_f64()
+        _ => 0.0
+    }
+}
+
+pub fn Rows.bool(r: Rows, row: u64, column: u64) -> bool { r.int(row, column) != 0 }
+
+pub fn Rows.data(r: Rows, row: u64, column: u64) -> [u8] from { r } {
+    match r.cell(row, column) {
+        .Text { at, len } | .Blob { at, len } => r.bytes[at..at + len]
+        _ => r.bytes[0..0]
+    }
+}
+
+/// The text of a cell, empty for one that holds none; bytes that are not UTF-8 are repaired as Swift's String does.
+pub fn Rows.text(r: Rows, row: u64, column: u64) -> str {
+    let data = r.data(row, column)
+    std.bytes.to_str(data) ?? std.text.from_utf8_lossy(data)
+}
+
+pub fn Rows.opt_text(r: Rows, row: u64, column: u64) -> Option<str> {
+    if r.is_null(row, column) { .None } else { .Some(r.text(row, column)) }
+}
+
+pub fn Rows.opt_real(r: Rows, row: u64, column: u64) -> Option<f64> {
+    if r.is_null(row, column) { .None } else { .Some(r.real(row, column)) }
+}
+
+pub fn Rows.opt_int(r: Rows, row: u64, column: u64) -> Option<i64> {
+    if r.is_null(row, column) { .None } else { .Some(r.int(row, column)) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum OpenMode { ReadWrite, ReadOnly }
+
+/// An open connection. The layer that opened it owns what the number stands for.
+pub struct Conn {
+    pub raw: u64
+    /// Compiled statements kept by their SQL, for a layer that caches them here.
+    pub statements: Map<str, u64>
+}
+
+/// A SQLite database. Every call names its connection, so one layer serves the store, an export's copy and the in-memory database a cleared history is built in.
+pub shareable service Db {
+    /// Opens or creates the file at `path`, or a private in-memory database for an empty path, reading and writing it with the 32-byte `key`; an empty key means no encryption.
+    fn open(path: str, key: [u8], mode: OpenMode) -> Conn fails { DbError };
+    fn close(mut conn: Conn) fails { DbError };
+    /// Runs one statement and returns how many rows it changed.
+    fn exec(mut conn: Conn, sql: str, params: [Param]) -> i64 fails { DbError };
+    /// Runs statements separated by semicolons, with nothing bound.
+    fn script(mut conn: Conn, sql: str) fails { DbError };
+    /// Runs one query into `rows`, whose old rows go but whose buffers are kept.
+    fn query(mut conn: Conn, sql: str, params: [Param], mut rows: Rows) fails { DbError };
+    fn last_insert_rowid(conn: Conn) -> i64;
+    /// Makes `to` hold exactly what `from` holds, in one commit.
+    fn backup(mut from: Conn, mut to: Conn) fails { DbError };
+    /// Whether files this layer writes are encrypted with the key.
+    fn encrypts() -> bool;
+    /// Whether a temporary trigger may watch the file's own tables.
+    fn watches() -> bool;
+    /// Whether an open file is read on after its name is removed.
+    fn reads_unnamed() -> bool;
+}

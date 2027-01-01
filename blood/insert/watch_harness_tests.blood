@@ -1,0 +1,126 @@
+namespace awaaz.insert
+
+/// A watch engine and the person and app around it.
+pub struct WatchHarness {
+    engine: FieldWatchEngine = FieldWatchEngine {}
+    take: std.Uuid
+    results: Vec<FieldWatchResult> = []
+}
+
+priv const FIELD: FieldRef = FieldRef { pid: 42, id: 0 }
+
+priv fn new_take() -> std.Uuid needs { std.sys.Random } { std.Uuid.v4() ?? std.Uuid.nil() }
+
+pub fn WatchHarness.new() -> WatchHarness needs { std.sys.Random } { WatchHarness { take: new_take() } }
+
+priv fn slack_receipt(text: str, at: u64) -> awaaz.core.Receipt {
+    awaaz.core.Receipt {
+        app_name: .Some("Slack")
+        bundle_id: .Some("com.tinyspeck.slackmacgap")
+        text: text.clone()
+        inserted_at_ms: 100_000
+        anchor_caret: .Some((at + awaaz.core.utf16_len(text)).to_i64())
+        pid: .Some(42)
+    }
+}
+
+priv fn field_text() -> str needs { DeskControl } { DeskControl.read().fields[0].text() }
+priv fn field_len() -> u64 needs { DeskControl } { DeskControl.read().fields[0].units.len() }
+priv fn where_is(text: str) -> awaaz.core.Range needs { DeskControl } { DeskControl.read().fields[0].range_of(text) }
+priv fn put_in(r: awaaz.core.Range, text: str) needs { DeskControl } { change({ mut d => d.fields[0].replace(r, text) }) }
+priv fn pass(seconds: f64) needs { DeskControl } { change({ mut d => d.now = d.now + seconds }) }
+priv fn press() needs { DeskControl } {
+    change({ mut d =>
+        d.key_downs += 1
+        d.last_down = d.now
+    })
+}
+
+/// Pastes at `at`, or at the field's end, as `take`, or the harness's own.
+pub fn WatchHarness.paste_as(mut w: WatchHarness, move receipt: awaaz.core.Receipt, at: u64, take: std.Uuid) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    let text = receipt.text.clone()
+    w.engine.own_write(.Some(42), InputClock.now())
+    put_in(awaaz.core.Range { lo: at, hi: at }, text)
+    w.engine.begin(receipt, take, InputClock.now())
+    w.notify()
+}
+
+// ADR 0013 D203
+pub fn WatchHarness.paste(mut w: WatchHarness, text: str) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    let at = field_len()
+    let take = w.take
+    w.paste_as(slack_receipt(text, at), at, take)
+}
+
+pub fn WatchHarness.paste_next(mut w: WatchHarness, text: str, take: std.Uuid) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    let at = field_len()
+    w.paste_as(slack_receipt(text, at), at, take)
+}
+
+pub fn WatchHarness.collect(mut w: WatchHarness) { w.results.append_move(w.engine.take_results()) }
+
+// ADR 0005 D183
+pub fn WatchHarness.take_starts_elsewhere(mut w: WatchHarness) needs { WatchedFields, InputClock, DeskControl, std.Log } {
+    change({ mut d =>
+        d.fields.push(a_field(""))
+        d.focused = .Some(d.fields.len() - 1)
+    })
+    w.engine.take_will_start()
+    w.collect()
+}
+
+// ADR 0013 D204
+pub fn WatchHarness.send(mut w: WatchHarness) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    press()
+    put_in(awaaz.core.Range { lo: 0, hi: field_len() }, "")
+    w.notify()
+}
+
+pub fn WatchHarness.notify(mut w: WatchHarness) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    if DeskControl.read().notifies { w.event(.ValueChanged(FIELD)) }
+}
+
+pub fn WatchHarness.event(mut w: WatchHarness, e: FieldEvent) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    w.engine.handle(e)
+    w.collect()
+}
+
+pub fn WatchHarness.user_replaces(mut w: WatchHarness, r: awaaz.core.Range, with: str) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    pass(0.1)
+    press()
+    put_in(r, with)
+    w.notify()
+}
+
+pub fn WatchHarness.user_types(mut w: WatchHarness, text: str, at: u64) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    for i in 0..text.len() {
+        let lo = at + i
+        w.user_replaces(awaaz.core.Range { lo, hi: lo }, text[i..i + 1].clone())
+    }
+}
+
+pub fn WatchHarness.user_deletes(mut w: WatchHarness, lo: u64, hi: u64) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    w.user_replaces(awaaz.core.Range { lo, hi }, "")
+}
+
+// ADR 0013 D205
+pub fn WatchHarness.app_replaces(mut w: WatchHarness, r: awaaz.core.Range, with: str) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    put_in(r, with)
+    w.notify()
+}
+
+pub fn WatchHarness.wait(mut w: WatchHarness, seconds: f64) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    let left = seconds
+    while left > 0.0001 {
+        let step = std.num.min(0.25, left)
+        pass(step)
+        w.engine.tick()
+        left -= step
+    }
+    w.collect()
+}
+
+pub fn WatchHarness.finals(w: WatchHarness) -> Vec<str> { [r.final_text.clone() for r in w.results] }
+
+/// A desk whose app sends no notification.
+priv fn silent_desk(text: str) -> Desk { Desk { notifies: false, ..desk_with(text) } }

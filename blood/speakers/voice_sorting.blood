@@ -1,0 +1,24 @@
+namespace awaaz.speakers
+
+/// Sorts one call's voices from its audio as it arrives: the speaker pass in the app, fakes in tests.
+pub service VoiceSorting {
+    /// Adds 16 kHz mono samples that start `start` seconds into the call; once its task is cancelled it
+    /// fails `.Cancelled`, and the same samples can be added again.
+    fn add(samples: [f32], start: f64) fails { OfflineDiarizationError };
+    /// Sorts the call's voices from everything added, and lets go of what sorting them needed.
+    fn finish() -> SpeakerSorting fails { OfflineDiarizationError };
+    /// The voices heard so far, before the call ends; none when the sorter tells none. ADR 0016 D22
+    fn voices_so_far() -> Option<LiveVoices>;
+}
+
+/// One speaker pass over the models in `directory`. The lock is held through a call's model work, so a
+/// second caller waits its turn as it did for the Swift actor.
+pub layer PassSorting(directory: str): VoiceSorting needs { SpeakerNets, std.sys.Fs, std.tasks.Tasks } {
+    let pass: std.sync.Mutex<SpeakerPass> = held_pass(directory)
+
+    fn add(samples: [f32], start: f64) fails { OfflineDiarizationError } { pass.with { p => try p.add(samples, start) }? }
+    fn finish() -> SpeakerSorting fails { OfflineDiarizationError } { pass.with { p => try p.finish() }? }
+    fn voices_so_far() -> Option<LiveVoices> { pass.with { p => p.voices_so_far() } }
+}
+
+priv fn held_pass(directory: str) -> std.sync.Mutex<SpeakerPass> { std.sync.Mutex.new(SpeakerPass.new(directory)) }

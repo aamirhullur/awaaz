@@ -1,0 +1,108 @@
+/// The menu bar item as a picture. The item itself is drawn by awaaz.appkit's `StatusItem`; this shows what it looks like where there is no menu bar.
+namespace awaaz.screens
+
+@derive(Copy, Eq, Show)
+pub enum ItemMark { Idle, Listening, Writing, Paused }
+
+/// The images of Sources/Awaaz/Resources as strokes on their square of 18: the wave of the mark and what stands after it.
+pub fn item_mark<Msg>(mut v: ui.View<Msg>, key: str, mark: ItemMark, ink: ui.Color, on: ui.Color) {
+    let side = awaaz.look.MenuBar.ICON_SIZE
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c => paint_item_mark(mut c, mark, ink, on) }
+    v.decorative()
+}
+
+/// A call's time and the mark in a capsule; while it is paused, dimmed and with no capsule.
+// ADR 0011 D377
+pub fn meeting_item<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, minute: i64, is_paused: bool, is_open: bool, is_dev: bool) {
+    let ground = l.background()
+    let on = if is_open { l.meeting_highlight(ground) } else { ground }
+    let ink = if is_paused { l.pick(0x262524, 0xDDDDDC) } else { l.meeting_reverse_ink() }
+    let ring = awaaz.look.Meeting.RING
+    let shade = v.style(ui.Style { bg: if is_open { .Some(on) } else { .None }, corners: .Capsule })
+    let pad = ui.Insets { left: ring, right: if is_dev { awaaz.look.Meeting.DEV_GAP } else { ring } }
+    v.row("item", ui.Box { w: .Hug, h: .Fixed(awaaz.look.Meeting.HIGHLIGHT_HEIGHT), align: .Center, gap: awaaz.look.Meeting.DEV_GAP, pad, style: shade }) { mut v =>
+        let face = v.style(ui.Style { bg: if is_paused { .None } else { .Some(l.meeting_ink()) }, corners: .Capsule })
+        v.row("face", ui.Box { w: .Hug, h: .Fixed(awaaz.look.Meeting.CAPSULE_HEIGHT), align: .Center, gap: awaaz.look.Meeting.ITEM_GAP, pad: ui.Insets.xy(awaaz.look.Meeting.ITEM_PADDING, 0.0), style: face }) { mut v =>
+            l.text(mut v, "minute", "${minute}m", awaaz.look.Meeting.MINUTES, if is_paused { awaaz.look.wash(ink, awaaz.look.Meeting.DIMMED, on) } else { ink })
+            item_mark(mut v, "mark", if is_paused { .Paused } else { .Idle }, ink, if is_paused { on } else { l.meeting_ink() })
+        }
+        if is_dev { l.text(mut v, "dev", "DEV", awaaz.look.Meeting.DEV, l.pick(0x262524, 0xDDDDDC)) }
+    }
+}
+
+/// The points are read off the images at twice their size.
+priv fn paint_item_mark(mut c: ui.canvas.Ctx, mark: ItemMark, ink: ui.Color, on: ui.Color) {
+    match mark {
+        .Idle => {
+            paint_wave(mut c, 2.0, 2.5, 2.2, ink)
+            paint_bar(mut c, 15.2, 5.6, 12.9, 2.0, ink)
+        }
+        .Listening => {
+            let r: f32 = 3.5
+            for (x, y) in [(0.5 + r, 1.0 + r), (17.5 - r, 1.0 + r), (0.5 + r, 17.5 - r), (17.5 - r, 17.5 - r)] { awaaz.look.disc(mut c, ui.canvas.Pt.new(x, y), r, ink) }
+            c.line(ui.canvas.Pt.new(9.0, 1.0), ui.canvas.Pt.new(9.0, 17.5), ui.canvas.StrokeStyle { width: 17.0 - 2.0 * r, ink })
+            c.line(ui.canvas.Pt.new(0.5, 9.25), ui.canvas.Pt.new(17.5, 9.25), ui.canvas.StrokeStyle { width: 16.5 - 2.0 * r, ink })
+            paint_wave(mut c, 2.9, 1.95, 2.2, on)
+            paint_bar(mut c, 14.0, 5.8, 12.7, 2.4, on)
+        }
+        .Writing => {
+            for x in [3.3f32, 7.0, 10.5] { awaaz.look.disc(mut c, ui.canvas.Pt.new(x, 9.2), 1.25, ink) }
+            paint_bar(mut c, 15.0, 5.6, 12.9, 2.0, ink)
+        }
+        .Paused => {
+            paint_wave(mut c, 1.9, 1.72, 2.1, awaaz.look.wash(ink, 0.4, on))
+            for x in [11.75f32, 15.2] { paint_bar(mut c, x, 6.8, 11.9, 2.0, ink) }
+        }
+    }
+}
+
+/// Four quarters of the mark's wave, each `quarter` wide.
+priv fn paint_wave(mut c: ui.canvas.Ctx, from: f32, quarter: f32, height: f32, ink: ui.Color) {
+    let pen = ui.canvas.StrokeStyle { width: 2.0, ink, caps: ui.CAP_ROUND }
+    let middle: f32 = 9.2
+    for half in 0u64..2 {
+        let rise = if half == 0 { -height } else { height }
+        let x = from + half.to_f32() * 2.0 * quarter
+        let top = middle + rise
+        let near = middle + rise * 0.524
+        let third = quarter / 3.0
+        c.cubic_bezier(ui.canvas.Pt.new(x, middle), ui.canvas.Pt.new(x + third, near), ui.canvas.Pt.new(x + 2.0 * third, top), ui.canvas.Pt.new(x + quarter, top), pen)
+        c.cubic_bezier(ui.canvas.Pt.new(x + quarter, top), ui.canvas.Pt.new(x + 4.0 * third, top), ui.canvas.Pt.new(x + 5.0 * third, near), ui.canvas.Pt.new(x + 2.0 * quarter, middle), pen)
+    }
+}
+
+priv fn paint_bar(mut c: ui.canvas.Ctx, x: f32, from: f32, to: f32, width: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x, from), ui.canvas.Pt.new(x, to), ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND })
+}
+
+fn draw_bar(name: str, w: World, mut v: ui.View<SnapMsg>) {
+    let l = w.look
+    let ink = l.pick(0x262524, 0xDDDDDC)
+    let symbol = awaaz.look.Type { size: 13.0 }
+    if name == "meeting-statuses" {
+        v.row("bar", ui.Box { h: .Fill, align: .Center, gap: 14.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            for (key, mark) in [("idle", ItemMark.Idle), ("listening", .Listening), ("writing", .Writing), ("paused", .Paused)] { item_mark(mut v, key, mark, ink, l.background()) }
+            l.symbol_in(mut v, "attention", awaaz.look.Symbol.MENU_BAR_ATTENTION, awaaz.look.Type { size: awaaz.look.MenuBar.SYMBOL_SIZE }, 18.0, ink)
+            l.symbol_in(mut v, "error", awaaz.look.Symbol.MENU_BAR_ERROR, awaaz.look.Type { size: awaaz.look.MenuBar.SYMBOL_SIZE }, 18.0, ink)
+            v.row("dev", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                item_mark(mut v, "mark", .Paused, ink, l.background())
+                l.text(mut v, "text", "DEV", symbol, ink)
+            }
+        }
+        return
+    }
+    v.row("bar", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        l.symbol(mut v, "wifi", "wifi", symbol, ink)
+        match name {
+            "meeting-item-ended" => item_mark(mut v, "mark", .Idle, ink, l.background())
+            "meeting-item-paused" => meeting_item(l, mut v, 31, true, false, false)
+            "meeting-item-starting" => meeting_item(l, mut v, 0, false, false, false)
+            "meeting-item-long" => meeting_item(l, mut v, 128, false, false, false)
+            "meeting-item-dev" => meeting_item(l, mut v, 31, false, false, true)
+            "meeting-item-open" => meeting_item(l, mut v, 31, false, true, true)
+            "meeting-item-open-paused" => meeting_item(l, mut v, 31, true, true, false)
+            _ => meeting_item(l, mut v, 31, false, false, false)
+        }
+        l.symbol(mut v, "battery", "battery.100percent", symbol, ink)
+    }
+}

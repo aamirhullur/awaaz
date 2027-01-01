@@ -1,0 +1,139 @@
+namespace awaaz.words
+
+/// A run of word characters, or of everything between two of them: bytes `lo..hi` of the text.
+// ADR 0008 D92
+@derive(Copy, Eq, Show)
+pub struct TextToken {
+    pub lo: u64
+    pub hi: u64
+    pub is_word: bool
+}
+
+const CLASS_OTHER: u8 = 0
+const CLASS_WORD: u8 = 1
+const CLASS_QUOTE: u8 = 2
+const CLASS_WIDE: u8 = 3
+
+/// What a byte says of the character it starts: outside a word, in one, an apostrophe, or not ASCII.
+priv const BYTE_CLASS: [u8; 256] = build_byte_class()
+
+priv fn build_byte_class() -> [u8; 256] {
+    let out: [u8; 256] = [0; 256]
+    for i in 0..256 {
+        let c = i.to_u32()
+        if c >= 128 { out[i] = CLASS_WIDE }
+        else if is_letter_or_number(c) { out[i] = CLASS_WORD }
+        else if c == 39 { out[i] = CLASS_QUOTE }
+    }
+    out
+}
+
+const EACH: u64 = 0x0101010101010101
+
+/// The high bit of each byte of `x` that is no ASCII letter.
+@inline
+@overflow(wrap)
+fn not_letters(x: u64) -> u64 {
+    let seven = (x | (EACH * 32)) & (EACH * 127)
+    ~((seven + EACH * 31) & ~(seven + EACH * 5) & ~x) & (EACH * 128)
+}
+
+/// The end of the word that has a character before `at`, or `at` when the word stops there.
+@inline
+@overflow(wrap)
+priv fn word_end(s: str, b: [u8], from: u64) -> u64 {
+    let n = b.len()
+    let at = from
+    while at + 8 <= n {
+        let others = not_letters(std.bytes.load_u64_le(b, at))
+        at += if others == 0 { 8 } else { std.u64.trailing_zeros(others) >> 3 }
+        if others != 0 { break }
+    }
+    // A mark on the last letter is part of it.
+    if at > from && at < n && b[at] >= 128 { at -= 1 }
+    while at < n {
+        let class = BYTE_CLASS[b[at]]
+        if class == CLASS_WORD {
+            if at + 1 < n && b[at + 1] >= 128 { at = std.text.next_grapheme(s, at) } else { at += 1 }
+        } else if class == CLASS_OTHER {
+            break
+        } else if class == CLASS_QUOTE {
+            if !joins_words(s, b, at) { break }
+            at += 1
+        } else {
+            let g = glyph_at(s, at)
+            if !is_letter_or_number(g.c) { break }
+            at = g.end
+        }
+    }
+    at
+}
+
+/// Whether the apostrophe at `at`, after a letter or number, has one after it too.
+// ADR 0008 D93
+@inline
+@overflow(wrap)
+priv fn joins_words(s: str, b: [u8], at: u64) -> bool {
+    if at + 1 >= b.len() { return false }
+    let class = BYTE_CLASS[b[at + 1]]
+    if class == CLASS_WORD { return true }
+    if class != CLASS_WIDE || glyph_at(s, at).end != at + 1 { return false }
+    is_letter_or_number(glyph_at(s, at + 1).c)
+}
+
+/// The start of the first word at or after `from`, which is no word's middle, or the end of the text.
+@inline
+@overflow(wrap)
+priv fn word_start(s: str, b: [u8], from: u64) -> u64 {
+    let n = b.len()
+    let at = from
+    while at < n {
+        let class = BYTE_CLASS[b[at]]
+        if class == CLASS_WORD { break }
+        if class == CLASS_WIDE {
+            let g = glyph_at(s, at)
+            if is_letter_or_number(g.c) { break }
+            at = g.end
+        } else if at + 1 < n && b[at + 1] >= 128 {
+            at = glyph_at(s, at).end
+        } else {
+            at += 1
+        }
+    }
+    at
+}
+
+/// The words of `text` and what lies between them, in order; together they cover it.
+pub fn TextToken.tokenize(text: str) -> Vec<TextToken> {
+    let out: Vec<TextToken> = []
+    TextToken.tokenize_into(text, mut out)
+    out
+}
+
+/// [[TextToken.tokenize]] into a buffer the caller keeps.
+pub fn TextToken.tokenize_into(text: str, mut out: Vec<TextToken>) {
+    out.clear()
+    let b: [u8] = text
+    let n = b.len()
+    out.reserve(n / 3 + 1)
+    let at: u64 = 0
+    while at < n {
+        let start = word_start(text, b, at)
+        if start > at { out.push(TextToken { lo: at, hi: start, is_word: false }) }
+        if start >= n { break }
+        let end = word_end(text, b, start)
+        out.push(TextToken { lo: start, hi: end, is_word: true })
+        at = end
+    }
+}
+
+/// The token's part of `source`, the text it was cut from.
+@inline
+pub fn TextToken.text(t: TextToken, source: str) -> view str from { source } {
+    source[t.lo..t.hi]
+}
+
+/// What a separator says: one space for any white space, else the marks without the space around them.
+pub fn TextToken.normalize(separator: str) -> str {
+    if awaaz.core.is_blank(separator) { " " } else { awaaz.core.trimmed(separator).to_owned() }
+}

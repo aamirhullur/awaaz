@@ -1,0 +1,141 @@
+/// A frame of the pages with long lists, from the model to the engine's list of what to draw; the GPU is not in it.
+namespace awaaz.screens
+
+/// The pages' states beside their models, and the page that shows.
+struct ListsShown {
+    page: Page
+    today: TodayPage = TodayPage {}
+    history: awaaz.models.HistoryModel
+    summary: awaaz.models.TodaySummary
+    dictionary: DictionaryPage = DictionaryPage {}
+    words: awaaz.models.VocabularyModel = awaaz.models.VocabularyModel {}
+    meetings: MeetingsPage = MeetingsPage {}
+    transcripts: awaaz.models.MeetingsModel
+    icons: AppIcons
+    width: f32 = 773.0
+}
+
+struct ListBench { shown: ListsShown, scene: ui.Scene<SnapMsg>, shell: ui.FakeShell, height: f32 }
+
+fn some_text(i: u64) -> str {
+    let s = "Line $i of the talk."
+    for _ in 0..i % 6 { s.push(" We went over the plan for the week and who takes which part of it.") }
+    s
+}
+
+fn many_today(count: u64) -> awaaz.models.HistoryModel {
+    let m = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
+    for i in 0..count {
+        let one = take(1, Sample.NOW_MS - i.to_i64() * 20_000, 5, Sample.notes(), true, some_text(i))
+        one.id = std.Uuid.v7_from(1, 0, i)
+        m.rows.push(awaaz.models.HistoryRow.new(move one))
+    }
+    m.set_filter(.Missed)
+    m.set_filter(.All)
+    m
+}
+
+fn many_words(count: u64) -> awaaz.models.VocabularyModel {
+    let m = awaaz.models.VocabularyModel {}
+    for i in 0..count {
+        let row = awaaz.models.DictionaryRow.new("heard word $i", if i % 4 == 0 { "heard word $i" } else { "Written $i" })
+        row.history = .Some(awaaz.models.DictionaryRow.History { origin: if i % 3 == 0 { .Learned } else { .Typed }, created_at_ms: .Some(Sample.NOW_MS - i.to_i64() * 3_600_000) })
+        m.replacement_rows.push(move row)
+    }
+    m.set_query(" ")
+    m.set_query("")
+    m
+}
+
+fn many_meetings(count: u64) -> awaaz.models.MeetingsModel {
+    let m = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    for i in 0..count {
+        let meeting = meeting_record(1, Sample.NOW_MS - i.to_i64() * 5 * 3_600_000, .Some(20), Sample.safari(), .Ready)
+        meeting.id = std.Uuid.v7_from(1, 0, i)
+        if i % 4 == 0 { meeting.title = .Some("Weekly plan $i") }
+        m.rows.push(awaaz.models.MeetingListRow.new(awaaz.store.MeetingSummary { meeting, duration: 1200.0, line_count: 3, speakers: [], first_line: .Some(some_text(i)) }))
+    }
+    m.sections = awaaz.models.meeting_sections(m.rows, m.calendar, Sample.NOW_MS)
+    m
+}
+
+/// A meeting of so many lines, each a paragraph.
+fn long_meeting(lines: u64, state: awaaz.store.MeetingRecord.State) -> awaaz.models.MeetingConversation {
+    let out: Vec<awaaz.store.MeetingLineRecord> = []
+    for i in 0..lines { say_line(mut out, 1, if i % 2 == 0 { .You } else { .Call }, 0, (i * 10).to_f64(), some_text(i)) }
+    awaaz.models.MeetingConversation.new(awaaz.store.MeetingTranscript { meeting: meeting_record(1, Sample.NOW_MS - 36_000_000, .Some(600), Sample.safari(), state), speakers: [], lines: out }, Set.new())
+}
+
+fn with_open(move conversation: awaaz.models.MeetingConversation) -> awaaz.models.MeetingsModel {
+    let m = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    m.open_id = .Some(Sample.meeting_id(1))
+    m.conversation = .Some(move conversation)
+    m
+}
+
+fn lists(page: Page) -> ListsShown {
+    let history = many_today(if page == .Today { 300 } else { 0 })
+    let summary = today_summary(history, awaaz.models.VocabularyModel {}, Sample.NOW_MS)
+    ListsShown { page, history, summary, transcripts: awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc()), icons: AppIcons.drawn() }
+}
+
+fn ListBench.new(move shown: ListsShown) -> ListBench { ListBench { shown, scene: ui.Scene.open<SnapMsg>(1024, 773.0, 640.0), shell: ui.FakeShell {}, height: 640.0 } }
+
+fn ListBench.frame(mut b: ListBench) {
+    b.scene.invalidate()
+    let _ = b.scene.step_with(b.shown, mut b.shell, ui.OutlineText {}, draw_list)
+}
+
+priv fn draw_list(s: ListsShown, mut v: ui.View<SnapMsg>) { v.col("window", ui.Box.fill()) { mut v => draw_list_page(s, mut v) } }
+
+priv fn draw_list_page(s: ListsShown, mut v: ui.View<SnapMsg>) {
+    let l = awaaz.look.Look.LIGHT
+    match s.page {
+        .Today => v.scope("today", |move _: TodayMsg| -> SnapMsg { .Ignored }) { mut v => today_page(l, mut v, s.today, s.history, s.summary, s.icons, s.width) }
+        .Dictionary => v.scope("dictionary", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_page(l, mut v, s.dictionary, s.words, s.history.calendar, Sample.NOW_MS, s.width) }
+        _ => v.scope("meetings", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => meetings_page(l, mut v, s.meetings, s.transcripts, awaaz.models.MeetingStartControl.new(.Idle, [], .EveryApp, .None, 0), s.icons, s.width, Sample.NOW_MS) }
+    }
+}
+
+fn ListBench.look(mut b: ListBench) -> ListLook {
+    let look = match b.shown.page {
+        .Today => today_list_seen(mut b.shown.today, b.shown.history, b.shown.summary, b.scene)
+        .Dictionary => dictionary_list_seen(mut b.shown.dictionary, b.shown.words, b.scene)
+        _ => meetings_list_seen(mut b.shown.meetings, mut b.shown.transcripts, b.scene)
+    }
+    if look.turn is .Some(turn) { let _ = b.scene.eph.scroll_by(turn.list, turn.by, turn.most, 0) }
+    look
+}
+
+priv fn frames_of(mut b: std.perf.Bencher, move shown: ListsShown) -> u64 {
+    let s = ListBench.new(move shown)
+    for _ in 0..5 {
+        s.frame()
+        let _ = s.look()
+    }
+    let i: u64 = 0
+    while b.step() {
+        i += 1
+        let _ = s.look()
+        s.frame()
+    }
+    i
+}
+
+pub fn bench_lists_today_300(mut b: std.perf.Bencher) -> u64 { frames_of(mut b, lists(.Today)) }
+pub fn bench_lists_dictionary_2000(mut b: std.perf.Bencher) -> u64 { frames_of(mut b, ListsShown { words: many_words(2000), ..lists(.Dictionary) }) }
+pub fn bench_lists_meetings_500(mut b: std.perf.Bencher) -> u64 { frames_of(mut b, ListsShown { transcripts: many_meetings(500), ..lists(.Meetings) }) }
+pub fn bench_lists_transcript_3000(mut b: std.perf.Bencher) -> u64 { frames_of(mut b, ListsShown { transcripts: with_open(long_meeting(3000, .Ready)), ..lists(.Meetings) }) }
+
+/// The first frame of a long meeting, which is what opening it waits for.
+pub fn bench_lists_transcript_3000_opened(mut b: std.perf.Bencher) -> u64 {
+    let shown = ListsShown { transcripts: with_open(long_meeting(3000, .Ready)), ..lists(.Meetings) }
+    let s = ListBench.new(move shown)
+    let i: u64 = 0
+    while b.step() {
+        i += 1
+        s.shown.meetings = MeetingsPage {}
+        s.frame()
+    }
+    i
+}

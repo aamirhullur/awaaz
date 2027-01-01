@@ -1,0 +1,39 @@
+namespace awaaz.appkit
+
+test "one export panel at a time, and none for everything while that export runs" {
+    provide { PipeSys } {
+        let pipe = EventPipe.open()?
+        let panel = ExportPanel.new()
+        assert panel.answered(.Some("/tmp/nobody-asked")) is .None
+        assert panel.ask(.All, pipe)
+        assert !panel.ask(.All, pipe)
+        assert !panel.ask(.Takes, pipe)
+        let events = Vec.new<Event>()
+        assert pipe.drain(mut events) == 1
+        assert events[0].kind == EVENT_FOLDER_ASKED
+        assert panel.answered(.Some("/tmp/all")) == .Some(ExportFolder { kind: .All, path: "/tmp/all" })
+        assert !panel.ask(.All, pipe)
+        assert panel.ask(.Takes, pipe)
+        assert panel.answered(.None) is .None
+        panel.finished_all()
+        assert panel.ask(.All, pipe)
+        assert panel.answered(.None) is .None
+        assert panel.ask(.All, pipe)
+        pipe.close()
+    }
+}
+
+test "changes of the front app nobody read count as one" {
+    provide { PipeSys } {
+        let pipe = EventPipe.open()?
+        assert !take_changes(pipe)
+        for kind in [EVENT_APP_ACTIVATED, EVENT_APP_ACTIVATED, EVENT_WILL_SLEEP] {
+            assert post_event(pipe.write_fd, Event { kind, tag: 5, at: 0.0, seen_ns: 0, extra: 0 })
+        }
+        assert take_changes(pipe)
+        assert !take_changes(pipe)
+        assert post_event(pipe.write_fd, Event { kind: EVENT_WILL_SLEEP, tag: 0, at: 0.0, seen_ns: 0, extra: 0 })
+        assert !take_changes(pipe)
+        pipe.close()
+    }
+}

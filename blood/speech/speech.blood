@@ -1,0 +1,140 @@
+namespace awaaz.speech
+
+/// The rate speech is heard at, the history recording's: mono samples at 16 kHz.
+pub const SPEECH_SAMPLE_RATE: f64 = 16_000.0
+
+/// What an engine heard in one piece of audio: each word with when it was heard and how sure the engine was.
+@derive(Eq, Show)
+pub struct HeardPiece {
+    /// The words, in order.
+    pub words: Vec<awaaz.core.HeardWord> = []
+}
+
+/// The piece's text: its words with a space between each.
+pub fn HeardPiece.text(p: HeardPiece) -> str {
+    let out = ""
+    for i in 0..p.words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(p.words[i].text)
+    }
+    out
+}
+
+/// The transcript so far: `committed` only grows, `tentative` is the tail that may still change.
+@derive(Eq, Show)
+pub struct TranscriptUpdate {
+    pub committed: str = ""
+    pub tentative: str = ""
+    // ADR 0002 D176
+    /// For each word of `tentative`, the engine's lowest token confidence in it, 0 to 1, or empty when the engine reports none.
+    pub tentative_confidence: Vec<f32> = []
+}
+
+/// Committed and tentative text joined, for display.
+pub fn TranscriptUpdate.text(u: TranscriptUpdate) -> str { "${u.committed}${u.tentative}" }
+
+/// Whether the on-device speech model for a locale is present.
+@derive(Copy, Eq, Show)
+pub enum SpeechAssetStatus {
+    Unsupported
+    NotInstalled
+    Downloading
+    Installed
+}
+
+/// Why a recognition session could not start or failed.
+@derive(Eq, Show)
+pub enum RecognitionError {
+    /// No installed or downloadable speech model matches the locale.
+    LocaleUnsupported { locale: str }
+    /// The locale is supported but its model is not installed.
+    AssetsMissing { locale: str, status: SpeechAssetStatus }
+    /// The analyzer offered no audio format for the transcriber.
+    FormatUnavailable
+    /// The analyzer or transcriber failed, with the underlying description.
+    AnalyzerFailed { reason: str }
+    /// A session was started, or a piece handed over to be heard, while a session was running.
+    AlreadyRunning
+    /// The end was asked for without a session.
+    NotStarted
+    /// The audio file could not be opened for transcription.
+    FileUnreadable { path: str, reason: str }
+    /// The asset download or install failed.
+    InstallFailed { locale: str, reason: str }
+    // ADR 0002 D173
+    /// The engine's models are still loading or compiling, so the take is refused and the next press tries again.
+    ModelsPreparing
+    // ADR 0002 D181
+    /// A piece handed over to be heard, `seconds` long, was longer than one run of the engine.
+    PieceTooLong { seconds: f64 }
+    /// Swift's `CancellationError`.
+    Cancelled
+}
+
+pub fn RecognitionError.description(e: RecognitionError) -> str {
+    match e {
+        .LocaleUnsupported { locale } => "speech is not supported for $locale"
+        .AssetsMissing { locale, status } => {
+            let is = match status {
+                .Unsupported => "unsupported"
+                .NotInstalled => "notInstalled"
+                .Downloading => "downloading"
+                .Installed => "installed"
+            }
+            "speech assets for $locale are $is"
+        }
+        .FormatUnavailable => "no analyzer audio format available"
+        .AnalyzerFailed { reason } => "speech analyzer failed: $reason"
+        .AlreadyRunning => "recognition already running"
+        .NotStarted => "recognition not started"
+        .FileUnreadable { path, reason } => {
+            let name = match try path.rfind("/") { .Ok(slash) => path[slash + 1..].clone(), .Err(_) => path.clone() }
+            "cannot read $name: $reason"
+        }
+        .InstallFailed { locale, reason } => "installing speech assets for $locale failed: $reason"
+        .ModelsPreparing => "the speech models are still being prepared"
+        .PieceTooLong { seconds } => {
+            let tenths = (seconds * 10.0 + 0.5).to_u64()
+            "a piece of ${tenths / 10}.${tenths % 10} s is longer than one run of the engine"
+        }
+        .Cancelled => "cancelled"
+    }
+}
+
+/// A streaming recognizer: the English engine or Apple's in the app, fakes in tests. What Swift's stream sent comes back as the updates each call returns.
+pub service SpeechRecognizing {
+    /// Starts a session for `locale`, biased toward `vocabulary`.
+    fn start(locale: str, vocabulary: [str]) fails { RecognitionError }
+    /// Feeds one captured buffer to the session, and returns the transcript when it changed; buffers fed before `start` or after `finish` are dropped.
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<TranscriptUpdate>
+    // ADR 0002 D175
+    /// Tells the session the key was let go, so a recognizer may begin its last work; `finish` still follows.
+    fn released()
+    /// Ends the input, waits for the recognizer to flush, and returns the full committed transcript.
+    fn finish() -> Finished fails { RecognitionError }
+    // ADR 0002 D194
+    /// Returns once the engine the last `finish` used is free again; `finish` may give its text before that.
+    fn until_put_away()
+    /// Abandons the session without waiting for results.
+    fn cancel()
+}
+
+@derive(Eq, Show)
+pub struct Finished {
+    pub text: str
+    // ADR 0009 D175
+    /// Whether these are words another engine heard, because this one heard none.
+    pub used_fallback: bool = false
+    // ADR 0002 D192
+    /// The words as the engine heard them, or none when the engine keeps no word evidence.
+    pub words: Option<Vec<awaaz.core.HeardWord>> = .None
+}
+
+// ADR 0002 D183
+/// Hears one piece of a meeting's audio with each word's time: the English engine in the app, fakes in tests.
+pub service PieceHearing {
+    /// Hears `samples`, 16 kHz mono and at most one run of the engine long, refusing at once with `AlreadyRunning` while a take runs and with `ModelsPreparing` before the engine is loaded.
+    fn hear_piece(samples: [f32]) -> HeardPiece fails { RecognitionError }
+    /// Waits for a load of the engine already running, never starting one, and returns whether a piece can be heard: false at once when the engine is not loaded and no load runs.
+    fn pieces_ready() -> bool
+}

@@ -1,0 +1,134 @@
+/// Text laid out by measuring: cut to a width, or wrapped with parts of it marked. The engine does neither.
+namespace awaaz.screens
+
+/// How wide one line is; a part of a text is as wide as the text up to its end less the text up to its start.
+fn wide<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type) -> f32 { v.measure_text(text, t.font(0.0)) }
+
+fn span<Msg>(mut v: ui.View<Msg>, text: str, lo: u64, hi: u64, t: awaaz.look.Type) -> f32 {
+    if hi <= lo { return 0.0 }
+    let before = if lo == 0 { 0.0 } else { wide(mut v, text[0..lo], t) }
+    wide(mut v, text[0..hi], t) - before
+}
+
+/// The longest start of a text that is looked at for a line.
+const LINE_BYTES: u64 = 400
+
+/// `text` on one line, its end cut for "..." where it is wider than `width`.
+fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, tracking: f32, width: f32) -> str {
+    if awaaz.look.tracked_width(mut v, text, t, tracking) <= width { return text.clone() }
+    let room = width - awaaz.look.tracked_width(mut v, "\u{2026}", t, tracking)
+    // The engine remembers about a thousand widths: the letters', which repeat, say about where the cut is, and only the starts near it are measured.
+    let ends: Vec<u64> = [0]
+    let near: u64 = 0
+    let used: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() && at < LINE_BYTES {
+        let next = at + std.text.decode_char(text, at).len
+        used += wide(mut v, text[at..next], t) + tracking
+        at = next
+        ends.push(at)
+        if used <= room { near = ends.len() - 1 }
+    }
+    let kept: u64 = 0
+    for i in near.saturating_sub(CUT_REACH)..std.num.min(near + CUT_REACH + 1, ends.len()) {
+        if awaaz.look.tracked_width(mut v, text[0..ends[i]], t, tracking) <= room { kept = ends[i] }
+    }
+    "${awaaz.core.trimmed(text[0..kept])}\u{2026}"
+}
+
+/// How many letters kerning may move a cut by.
+const CUT_REACH: u64 = 3
+
+/// The same, cut in the middle.
+fn fitted_middle<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32) -> str {
+    let whole = wide(mut v, text, t)
+    if whole <= width { return text.clone() }
+    let half = (width - wide(mut v, "\u{2026}", t)) / 2.0
+    let head: u64 = 0
+    let tail = text.len()
+    let at: u64 = 0
+    while at < text.len() {
+        if tail == text.len() && whole - span(mut v, text, 0, at, t) <= half { tail = at }
+        at += std.text.decode_char(text, at).len
+        if wide(mut v, text[0..at], t) <= half { head = at }
+    }
+    "${text[0..head]}\u{2026}${text[tail..text.len()]}"
+}
+
+/// `text` cut into lines no wider than `width`, after a space or a hyphen. The lines are places in `text`.
+fn wrapped<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32) -> Vec<awaaz.models.TextPart> {
+    let out: Vec<awaaz.models.TextPart> = []
+    let space = wide(mut v, " ", t)
+    let lo: u64 = 0
+    // Where the line can end, and where the next then starts.
+    let (end, next) = (0u64, 0u64)
+    // The line up to `end`, and what stands between that and `next`. Words are added up, as they repeat and the line's starts do not.
+    let (used, gap) = (0.0f32, 0.0f32)
+    for i in 0..text.len() + 1 {
+        let is_last = i == text.len()
+        let is_hyphen = !is_last && text.byte(i) == '-'
+        if !is_last && !is_hyphen && text.byte(i) != ' ' { continue }
+        let hi = if is_hyphen { i + 1 } else { i }
+        let word = if hi > next { wide(mut v, text[next..hi], t) } else { 0.0 }
+        if end > lo && used + gap + word > width {
+            out.push(awaaz.models.TextPart { lo, hi: end })
+            lo = next
+            used = word
+        } else { used += gap + word }
+        gap = if is_hyphen { 0.0 } else { space }
+        end = hi
+        next = i + 1
+    }
+    out.push(awaaz.models.TextPart { lo: std.num.min(lo, text.len()), hi: text.len() })
+    out
+}
+
+/// How marked parts look.
+@derive(Copy)
+struct MarkLook {
+    ink: ui.Color
+    /// Behind the words.
+    ground: Option<ui.Color> = .None
+}
+
+/// Text that wraps at `width`, `marks` of it in their own look. `spacing` goes between the lines only.
+fn marked_text<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, text: str, marks: [awaaz.models.TextPart], t: awaaz.look.Type, spacing: f32, width: f32, ink: ui.Color, mark: MarkLook) {
+    let lines = wrapped(mut v, text, t, width)
+    v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            let h = t.line() + if i + 1 < lines.len() { spacing } else { 0.0 }
+            v.stack_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(h) }) { mut v => marked_line(l, mut v, text, line, marks, t, ink, mark) }
+        }
+    }
+    v.describe_label(text)
+}
+
+fn marked_line<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, text: str, line: awaaz.models.TextPart, marks: [awaaz.models.TextPart], t: awaaz.look.Type, ink: ui.Color, mark: MarkLook) {
+    let at = line.lo
+    let index: u64 = 0
+    while at < line.hi {
+        let hi = line.hi
+        let is_marked = false
+        for one in marks {
+            if one.lo <= at && at < one.hi {
+                is_marked = true
+                hi = std.num.min(one.hi, line.hi)
+                break
+            }
+            if one.lo > at {
+                hi = std.num.min(one.lo, line.hi)
+                break
+            }
+        }
+        let left = span(mut v, text, line.lo, at, t)
+        if is_marked { if mark.ground is .Some(ground) {
+            let style = v.style(ui.Style { bg: .Some(ground) })
+            let w = span(mut v, text, at, hi, t)
+            v.row_at("ground", index, ui.Box { w: .Hug, pad: ui.Insets { left } }) { mut v => v.rect("fill", ui.Box { style, ..ui.Box.fixed(w, t.line() - 1.0) }) }
+        } }
+        v.row_ix(index, ui.Box { w: .Hug, pad: ui.Insets { left } }) { mut v => l.text(mut v, "text", text[at..hi], t, if is_marked { mark.ink } else { ink }) }
+        at = hi
+        index += 1
+    }
+}

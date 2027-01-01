@@ -1,0 +1,43 @@
+/// The model calls behind one service: CoreML in the app (`awaaz.coreml.LiveModels`), fakes in tests.
+namespace awaaz.parakeet
+
+@derive(Copy, Eq, Show)
+pub enum EncoderKind {
+    /// The offline encoder of the whole-take pass.
+    Whole
+    /// The streaming encoder of the live words.
+    Live
+}
+
+@derive(Copy, Eq, Show)
+pub struct EncoderInput {
+    pub encoder: EncoderKind
+    /// The mel's rows and their length.
+    pub n_mels: u64
+    pub frames: u64
+    /// How many frames of each row hold audio.
+    pub valid_frames: u64
+}
+
+/// What the joint decided at one step, with its own top-k: what `UnifiedRnntDecoder` reads of it.
+@derive(Copy)
+pub struct JointDecision {
+    pub token: i32
+    /// The token's softmax probability.
+    pub prob: f32
+    /// How many of `ids` and `logits` are filled, best first.
+    pub ranked: u64
+    pub ids: [i32; 8]
+    pub logits: [f32; 8]
+}
+
+pub service Models {
+    /// Runs an encoder over one mel window and writes its frames into `out`, one after the other,
+    /// each `UnifiedConfig.encoder_dim` values. Returns how many of them hold audio.
+    fn encode(input: EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { AsrError }
+    /// One step of the prediction network: `token` after the state `h`, `c`, giving the decoder's
+    /// output and the state after it.
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { AsrError }
+    /// The token for one encoder frame and one decoder output.
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError }
+}

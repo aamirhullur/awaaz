@@ -1,0 +1,13 @@
+awaaz.cli: programs to compare Swift with Blood. There is no Swift file behind them and no tests.
+
+awaaz.cli.main FILE.json|FILE.jsonl      prints the shaped text of each input as one line of JSON, as
+                                         JSONEncoder with .sortedKeys and .withoutEscapingSlashes writes
+                                         a ShapedText, ranges in UTF-16 units
+awaaz.cli.main --repeat N FILE           times it
+awaaz.cli.cuts.main TOKENIZER.json CASES.jsonl N    times the cut tokenizer on a real file
+
+../cases/shaping.jsonl holds 300 made-up inputs. Blood gives an output for all 300 whose spans cover
+the text and whose heard spans equal the transcript. No Swift output has been compared with it.
+
+On the shared cloud machine: 6.1 us a case with the rules built once, 20 us with the rules and the
+dictionary built each time, over cases of 168 bytes on average. The program is 1.4 MB.

@@ -1,0 +1,9 @@
+/// `awaaz.defaults.mac`: NSUserDefaults behind `awaaz.core.Defaults`. Only for macOS.
+Package {
+    name: "awaaz.defaults.mac"
+    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.appkit", allow_ffi: true }, Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["NS*", "standardUserDefaults", "initWithSuiteName:", "objectForKey:", "setObject:forKey:", "removeObjectForKey:", "isValidJSONObject:", "dataWithJSONObject:options:error:", "JSONObjectWithData:options:error:"]
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

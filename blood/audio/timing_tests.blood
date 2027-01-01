@@ -1,0 +1,255 @@
+namespace awaaz.audio
+
+// ReleaseTailTests.swift
+
+const RELEASED: u64 = 2_400_000_000
+
+priv fn after_release(ms: f64) -> u64 { RELEASED + host_time(ms / 1000.0) }
+
+const TAIL: ReleaseTail = ReleaseTail { minimum_ns: 80_000_000, quiet_ns: .Some(100_000_000), maximum_ns: 300_000_000 }
+
+test "a fixed tail ends at its length whatever it hears" {
+    assert RELEASED == host_time(100.0)
+    let fixed = ReleaseTail.fixed(450_000_000)
+    assert !fixed.is_complete(RELEASED, after_release(440.0), 0)
+    assert fixed.is_complete(RELEASED, after_release(450.0), after_release(450.0))
+}
+
+test "a voice that stopped before the release waits only the minimum" {
+    let voice = RELEASED - host_time(0.5)
+    assert !TAIL.is_complete(RELEASED, after_release(60.0), voice)
+    assert TAIL.is_complete(RELEASED, after_release(80.0), voice)
+}
+
+test "a voice still going at the release is heard out and then quiet" {
+    assert !TAIL.is_complete(RELEASED, after_release(120.0), after_release(120.0))
+    assert !TAIL.is_complete(RELEASED, after_release(200.0), after_release(120.0))
+    assert TAIL.is_complete(RELEASED, after_release(220.0), after_release(120.0))
+}
+
+test "a voice settled before the release needs no tail" {
+    let settling = ReleaseTail { settled_ns: .Some(300_000_000), ..TAIL }
+    let long_quiet = RELEASED - host_time(0.3)
+    let before = RELEASED - host_time(0.02)
+    assert !settling.is_complete(RELEASED, before, long_quiet)
+    assert settling.is_complete(RELEASED, after_release(0.0), long_quiet)
+    let just_quiet = RELEASED - host_time(0.25)
+    assert !settling.is_complete(RELEASED, after_release(60.0), just_quiet)
+    assert settling.is_complete(RELEASED, after_release(80.0), just_quiet)
+    assert settling.is_complete(RELEASED, after_release(0.0), 0)
+}
+
+test "a voice that never stops ends at the maximum" {
+    assert !TAIL.is_complete(RELEASED, after_release(290.0), after_release(290.0))
+    assert TAIL.is_complete(RELEASED, after_release(300.0), after_release(300.0))
+}
+
+test "the floor is assumed until a fifth of a second is heard" {
+    let noise = NoiseFloor { }
+    for _ in 0..NoiseFloor.MEASURED_AFTER - 1 { noise.add(-70.0) }
+    assert noise.floor() == NoiseFloor.ASSUMED
+    noise.add(-70.0)
+    assert noise.floor() == -70.0
+}
+
+test "the floor is what a fifth of the take is under and ignores a waking microphone" {
+    let noise = NoiseFloor { }
+    for _ in 0..50u64 { noise.add(-100.0) }
+    for _ in 0..20u64 { noise.add(-47.5) }
+    for _ in 0..80u64 { noise.add(-30.0) }
+    assert noise.floor() == -48.0
+    assert noise.voice_threshold() == -40.0
+}
+
+test "the voice threshold stays in its range" {
+    let silent = NoiseFloor { }
+    for _ in 0..20u64 { silent.add(-85.0) }
+    assert silent.voice_threshold() == NoiseFloor.VOICE_LOWEST
+    let loud = NoiseFloor { }
+    for _ in 0..20u64 { loud.add(-25.0) }
+    assert loud.voice_threshold() == NoiseFloor.VOICE_HIGHEST
+}
+
+// CaptureRetryTests.swift
+
+fn continuity() -> AudioDevice {
+    AudioDevice { id: 7, uid: "continuity", name: "iPhone Microphone", is_default: false }
+}
+
+fn built_in() -> AudioDevice {
+    AudioDevice { id: 1, uid: "builtin", name: "MacBook Pro Microphone", is_default: true }
+}
+
+test "a pinned device that is gone or will not start falls back to the default" {
+    assert falls_back_to_default(.Some(.DeviceGone { device: continuity() }), true)
+    let reason = "Error Domain=com.apple.coreaudio.avfaudio Code=-10868"
+    assert falls_back_to_default(.Some(.EngineFailed { reason }), true)
+}
+
+test "the default input never falls back to itself" {
+    assert !falls_back_to_default(.Some(.DeviceGone { device: built_in() }), false)
+    assert !falls_back_to_default(.Some(.EngineFailed { reason: "no input device" }), false)
+}
+
+test "a missing grant, a running capture or a configuration change never retries" {
+    let errors: Vec<CaptureError> = [
+        .MicrophoneNotAuthorized { status: .Denied }, .AlreadyRunning, .ConfigurationChanged,
+    ]
+    for error in errors {
+        assert !falls_back_to_default(.Some(error.clone()), true)
+        assert !falls_back_to_default(.Some(error.clone()), false)
+    }
+}
+
+test "an error from outside capture never retries" { assert !falls_back_to_default(.None, true) }
+
+test "only a device other than the default is pinned" {
+    assert is_pinned(.Some(continuity()))
+    assert !is_pinned(.Some(built_in()))
+    assert !is_pinned(.None)
+}
+
+// ZeroRunTests.swift
+
+priv fn zeros(seconds: f64, value: f32, rate: f64) -> PcmBuffer {
+    let pcm = PcmBuffer.mono(Vec.filled(rounded(seconds * rate).to_u64(), 0.0f32), rate)
+    pcm.floats[pcm.frame_length / 2] = value
+    pcm
+}
+
+priv fn feed_zeros(mut run: ZeroRun, seconds: f64) -> Vec<ZeroChange> {
+    let changes: Vec<ZeroChange> = []
+    for _ in 0..rounded(seconds / 0.02).to_u64() {
+        if run.add(zeros(0.02, 0.0, 16000.0)) is .Some(change) { changes.push(change) }
+    }
+    changes
+}
+
+test "once silent it counts no more zeros however long they last" {
+    let run = ZeroRun { }
+    assert feed_zeros(mut run, ZeroRun.WINDOW) == [.Silent]
+    let counted = run.zeros
+    assert feed_zeros(mut run, 30.0).is_empty()
+    assert run.zeros == counted
+    assert run.add(zeros(0.02, 0.01, 16000.0)) == .Some(.Sounding)
+    assert run.zeros == 0
+}
+
+test "one sample of sound is sound even far below hearing" {
+    let run = ZeroRun { }
+    assert run.add(zeros(0.02, 1e-9, 16000.0)) == .Some(.Sounding)
+    assert run.add(zeros(0.02, 0.3, 16000.0)) == .None
+}
+
+test "sound after silence says so and starts the window over" {
+    let run = ZeroRun { }
+    assert feed_zeros(mut run, ZeroRun.WINDOW) == [.Silent]
+    assert run.add(zeros(0.02, 0.01, 16000.0)) == .Some(.Sounding)
+    assert feed_zeros(mut run, ZeroRun.WINDOW - 0.1).is_empty()
+    assert feed_zeros(mut run, 0.1) == [.Silent]
+}
+
+test "short pauses between sound never turn silent" {
+    let run = ZeroRun { }
+    let changes: Vec<ZeroChange> = []
+    for _ in 0..20u64 {
+        if run.add(zeros(0.02, 0.2, 16000.0)) is .Some(change) { changes.push(change) }
+        changes.append_copy(feed_zeros(mut run, ZeroRun.WINDOW - 0.5))
+    }
+    assert changes == [.Sounding]
+}
+
+test "the window is counted in seconds whatever the rate" {
+    let run = ZeroRun { }
+    assert run.add(zeros(ZeroRun.WINDOW - 0.01, 0.0, 48000.0)) == .None
+    assert run.add(zeros(0.01, 0.0, 48000.0)) == .Some(.Silent)
+}
+
+// ChunkAssemblerTests.swift
+
+const DEVICE_RATE: f64 = 48_000.0
+
+priv fn append_cycle(
+    mut a: ChunkAssembler, frames: u64, channels: u64, sample_time: u64, stamp: Option<u64>,
+    mut chunks: Vec<Chunk>
+) {
+    let samples: Vec<f32> = []
+    for i in 0..frames * channels { samples.push((sample_time * channels + i).to_f32()) }
+    a.append(samples, frames, channels, sample_time.to_f64(), stamp, mut chunks)
+}
+
+test "ten millisecond cycles become twenty millisecond buffers" {
+    let a = ChunkAssembler.new(AudioFormat { sample_rate: DEVICE_RATE }, false)
+    let chunks: Vec<Chunk> = []
+    for index in 0..5u64 { append_cycle(mut a, 480, 1, index * 480, .None, mut chunks) }
+    assert chunks.len() == 2
+    for c in chunks { assert c.buffer.frame_length == 960 }
+    assert chunks[1].buffer.floats[0] == 960.0
+    assert chunks[1].buffer.floats[959] == 1919.0
+    let rest = a.take().get()?
+    assert rest.buffer.frame_length == 480
+    assert rest.buffer.floats.len() == 480
+    assert a.take().is_none()
+}
+
+// ADR 0003 D127
+test "a buffer starting mid cycle is stamped at its first frame" {
+    for splits in [false, true] {
+        let a = ChunkAssembler.new(AudioFormat { sample_rate: DEVICE_RATE }, splits)
+        let origin = host_time(100.0)
+        let chunks: Vec<Chunk> = []
+        for index in 0..3u64 {
+            let start = index * 700
+            append_cycle(mut a, 700, 1, start, .Some(origin + host_time(start.to_f64() / DEVICE_RATE)), mut chunks)
+        }
+        assert chunks.len() == 2
+        assert (host_seconds(chunks[1].host_time.get()? - origin) - 0.02).abs() < 0.00001
+    }
+}
+
+test "a skipped cycle ends the buffer filling so it never spans the gap" {
+    let a = ChunkAssembler.new(AudioFormat { sample_rate: DEVICE_RATE }, false)
+    let chunks: Vec<Chunk> = []
+    append_cycle(mut a, 240, 1, 0, .None, mut chunks)
+    append_cycle(mut a, 240, 1, 240, .None, mut chunks)
+    append_cycle(mut a, 240, 1, 720, .None, mut chunks)
+    assert chunks.len() == 1
+    assert chunks[0].buffer.frame_length == 480
+    assert a.take().get()?.buffer.frame_length == 240
+}
+
+test "a meeting chunk ends at a host clock break" {
+    let cases: Vec<(Option<f64>, Option<f64>)> = [
+        (.Some(0.0), .None), (.None, .Some(0.01)), (.Some(0.01), .Some(0.0)), (.Some(0.0), .Some(0.03)),
+    ]
+    for (first, second) in cases {
+        let a = ChunkAssembler.new(AudioFormat { sample_rate: DEVICE_RATE }, true)
+        let first_time = first.map { move s => host_time(100.0 + s) }
+        let second_time = second.map { move s => host_time(100.0 + s) }
+        let chunks: Vec<Chunk> = []
+        append_cycle(mut a, 480, 1, 0, first_time, mut chunks)
+        assert chunks.is_empty()
+        append_cycle(mut a, 480, 1, 480, second_time, mut chunks)
+        assert chunks.len() == 1
+        assert chunks[0].buffer.frame_length == 480
+        assert chunks[0].host_time == first_time
+        let later = a.take().get()?
+        assert later.buffer.frame_length == 480
+        assert later.host_time == second_time
+    }
+}
+
+test "interleaved stereo is deinterleaved" {
+    let a = ChunkAssembler.new(AudioFormat { sample_rate: DEVICE_RATE, channel_count: 2 }, false)
+    let chunks: Vec<Chunk> = []
+    append_cycle(mut a, 4, 2, 0, .None, mut chunks)
+    let chunk = a.take().get()?
+    assert chunk.buffer.floats == [0.0, 2.0, 4.0, 6.0, 1.0, 3.0, 5.0, 7.0]
+}
+
+// ADR 0003 D86
+// ADR 0003 D189
+test "a reader may fall as far behind as in Swift" {
+    assert (STREAM_CAPACITY.to_f64() * ChunkAssembler.BUFFER_SECONDS - 6.4).abs() < 1e-9
+    assert (TRACK_CAPACITY.to_f64() * ChunkAssembler.BUFFER_SECONDS - 30.0).abs() < 1e-9
+}

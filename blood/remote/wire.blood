@@ -1,0 +1,432 @@
+/// Requests and events as JSON lines and back, their keys sorted and slashes as they are, as Swift's encoder wrote them.
+namespace awaaz.remote
+
+/// The version of the line protocol every message carries as `v`.
+pub const REMOTE_PROTOCOL_VERSION: i64 = 1
+
+const MODEL_STATES: [(ModelState, str); 3] = [(.Ready, "ready"), (.Preparing, "preparing"), (.Missing, "missing")]
+const ENGINES: [(Engine, str); 2] = [(.Parakeet, "parakeet"), (.Apple, "apple")]
+const FAILURES: [(TranscribeFailure, str); 11] = [
+    (.Busy, "busy"), (.ModelsPreparing, "modelsPreparing"), (.FileUnreadable, "fileUnreadable"),
+    (.UnsupportedAudio, "unsupportedAudio"), (.UnsupportedLocale, "unsupportedLocale"), (.TooLong, "tooLong"),
+    (.Off, "off"), (.NotFound, "notFound"), (.Cancelled, "cancelled"), (.Stuck, "stuck"), (.Internal, "internal"),
+]
+const REJECTIONS: [(Rejection, str); 4] = [
+    (.UnreadableLine, "unreadableLine"), (.NewerProtocol, "newerProtocol"), (.LineTooLong, "lineTooLong"), (.NoFile, "noFile"),
+]
+const MEETING_STATES: [(MeetingState, str); 4] = [
+    (.Recording, "recording"), (.Sorting, "sorting"), (.Ready, "ready"), (.Interrupted, "interrupted"),
+]
+const TRACKS: [(LineTrack, str); 2] = [(.You, "you"), (.Them, "them")]
+const FORMATS: [(MeetingFormat, str); 2] = [(.Markdown, "markdown"), (.Lines, "lines")]
+
+priv fn name_in<T: Copy + Eq>(table: [(T, str)], x: T) -> str {
+    for i in 0..table.len() { if table[i].0 == x { return table[i].1.clone() } }
+    ""
+}
+
+priv fn case_in<T: Copy + Eq>(table: [(T, str)], text: str) -> Option<T> {
+    for (value, name) in table { if name == text { return .Some(value) } }
+    .None
+}
+
+pub fn MeetingState.name(s: MeetingState) -> str { name_in(MEETING_STATES, s) }
+
+/// One JSON object being written, its keys given in order.
+priv fn put_key(mut out: std.bytes.Bytes, name: str) {
+    if out.byte(out.len() - 1) != '{' { out.push_byte(',') }
+    out.push_byte('"')
+    out.push_str(name)
+    out.push_str("\":")
+}
+
+priv fn put_text(mut out: std.bytes.Bytes, name: str, text: str) {
+    put_key(mut out, name)
+    std.json.push_str_with(mut out, text, .{})
+}
+
+priv fn put_int(mut out: std.bytes.Bytes, name: str, x: i64) {
+    put_key(mut out, name)
+    out.push_i64(x)
+}
+
+priv fn put_bool(mut out: std.bytes.Bytes, name: str, x: bool) {
+    put_key(mut out, name)
+    out.push_str(if x { "true" } else { "false" })
+}
+
+priv fn push_real(mut out: std.bytes.Bytes, x: f64) {
+    let digits: [u8; 40] = [0; 40]
+    let at: u64 = 0
+    awaaz.core.put_swift_f64(mut digits, mut at, x)
+    out.push_bytes(digits[0..at])
+}
+
+priv fn put_real(mut out: std.bytes.Bytes, name: str, x: f64) {
+    put_key(mut out, name)
+    push_real(mut out, x)
+}
+
+priv fn put_reals(mut out: std.bytes.Bytes, name: str, xs: [f64]) {
+    put_key(mut out, name)
+    out.push_byte('[')
+    for i in 0..xs.len() {
+        if i > 0 { out.push_byte(',') }
+        push_real(mut out, xs[i])
+    }
+    out.push_byte(']')
+}
+
+priv fn put_texts(mut out: std.bytes.Bytes, name: str, xs: [str]) {
+    put_key(mut out, name)
+    out.push_byte('[')
+    for i in 0..xs.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str_with(mut out, xs[i], .{})
+    }
+    out.push_byte(']')
+}
+
+priv fn put_id(mut out: std.bytes.Bytes, name: str, id: std.Uuid) {
+    put_key(mut out, name)
+    out.push_byte('"')
+    out.push_str(awaaz.core.uuid_text(id))
+    out.push_byte('"')
+}
+
+/// Writes `type` and `v`, which sort last in every message, and ends the line.
+priv fn put_type(mut out: std.bytes.Bytes, name: str) {
+    put_text(mut out, "type", name)
+    put_int(mut out, "v", REMOTE_PROTOCOL_VERSION)
+}
+
+priv fn end_line(mut out: std.bytes.Bytes) { out.push_str("}\n") }
+
+/// One request as a JSON line, newline included.
+pub fn request_line(request: Request) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_byte('{')
+    match request {
+        .Status => put_type(mut out, "status")
+        .Cancel => put_type(mut out, "cancel")
+        .Meet(signal) => {
+            match signal {
+                .Roster { names, code } => {
+                    if code is .Some(c) { put_text(mut out, "code", c) }
+                    put_texts(mut out, "names", names)
+                }
+                .Speaking { name, start_ms } => {
+                    put_text(mut out, "name", name)
+                    put_text(mut out, "signal", signal.kind())
+                    put_int(mut out, "start", start_ms)
+                }
+                .Stopped { name, end_ms } => {
+                    put_int(mut out, "end", end_ms)
+                    put_text(mut out, "name", name)
+                }
+                .Muted(_) | .Left => ()
+            }
+            if !(signal is .Speaking { .. }) { put_text(mut out, "signal", signal.kind()) }
+            put_type(mut out, "meet")
+            if signal is .Muted(value) { put_bool(mut out, "value", value) }
+        }
+        .Transcribe(t) => {
+            put_bool(mut out, "live", t.live)
+            if t.locale is .Some(locale) { put_text(mut out, "locale", locale) }
+            put_bool(mut out, "shaped", t.shaped)
+            put_type(mut out, "transcribe")
+        }
+        .Meetings(.List { limit }) => {
+            put_int(mut out, "limit", limit)
+            put_type(mut out, "meetings.list")
+        }
+        .Meetings(.Show { meeting, format }) => {
+            put_text(mut out, "format", name_in(FORMATS, format))
+            put_text(mut out, "id", meeting.text())
+            put_type(mut out, "meetings.show")
+        }
+    }
+    end_line(mut out)
+    out
+}
+
+/// One event as a JSON line, newline included.
+pub fn event_line(event: Event) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_byte('{')
+    match event {
+        .Status(status) => {
+            put_text(mut out, "app", status.app_version)
+            put_text(mut out, "english", name_in(MODEL_STATES, status.english))
+            put_bool(mut out, "take", status.take_running)
+            put_type(mut out, "status")
+        }
+        .Update(update) => {
+            put_text(mut out, "text", update.text)
+            put_type(mut out, "update")
+        }
+        .Finished(transcript) => {
+            put_text(mut out, "engine", name_in(ENGINES, transcript.engine))
+            put_real(mut out, "heard", transcript.heard_ns.to_f64() / 1e9)
+            put_text(mut out, "text", transcript.text)
+            put_type(mut out, "finished")
+        }
+        .Failed(failure) => {
+            put_text(mut out, "reason", name_in(FAILURES, failure))
+            put_type(mut out, "failed")
+        }
+        .Rejected(rejection) => {
+            put_text(mut out, "reason", name_in(REJECTIONS, rejection))
+            put_type(mut out, "rejected")
+        }
+        .Meeting(meeting) => {
+            put_meeting(mut out, meeting, .None)
+            put_type(mut out, "meeting")
+        }
+        .MeetingLine(line) => {
+            put_line(mut out, line)
+            put_type(mut out, "line")
+        }
+        .Text(text) => {
+            put_text(mut out, "text", text)
+            put_type(mut out, "text")
+        }
+        .Done => put_type(mut out, "done")
+    }
+    end_line(mut out)
+    out
+}
+
+/// A meeting's fields, with its lines among them when they are given, into an object the caller opened.
+pub fn put_meeting(mut out: std.bytes.Bytes, m: MeetingInfo, lines: Option<[MeetingLine]>) {
+    if m.app is .Some(app) { put_text(mut out, "app", app) }
+    if m.ended_ms is .Some(ended) { put_text(mut out, "ended", iso_text(ended)) }
+    put_id(mut out, "id", m.id)
+    put_int(mut out, "lineCount", m.line_count)
+    if lines is .Some(lines) {
+        put_key(mut out, "lines")
+        out.push_byte('[')
+        for i in 0..lines.len() {
+            if i > 0 { out.push_byte(',') }
+            out.push_byte('{')
+            put_line(mut out, lines[i])
+            out.push_byte('}')
+        }
+        out.push_byte(']')
+    }
+    if m.marks is .Some(marks) { put_reals(mut out, "marks", marks) }
+    put_int(mut out, "minutes", m.minutes)
+    put_texts(mut out, "people", m.people)
+    put_text(mut out, "started", iso_text(m.started_ms))
+    put_text(mut out, "state", m.state.name())
+    put_text(mut out, "title", m.title)
+}
+
+pub fn put_line(mut out: std.bytes.Bytes, line: MeetingLine) {
+    put_real(mut out, "end", line.end)
+    put_reals(mut out, "marks", line.marks)
+    put_text(mut out, "speaker", line.speaker)
+    if line.speaker_id is .Some(id) { put_id(mut out, "speakerID", id) }
+    put_real(mut out, "start", line.start)
+    put_text(mut out, "text", line.text)
+    put_text(mut out, "track", name_in(TRACKS, line.track))
+}
+
+/// ISO 8601 in UTC with milliseconds, such as `2026-10-03T03:20:00.000Z`.
+pub fn iso_text(ms: i64) -> str {
+    let days = ms.div_floor(86_400_000)
+    let left = ms - days * 86_400_000
+    let date = std.time.format_date(std.time.civil_from_days(std.num.clamp(days, FIRST_DAY, LAST_DAY)))
+    "${date}T${pad(left / 3_600_000, 2)}:${pad(left / 60_000 % 60, 2)}:${pad(left / 1000 % 60, 2)}.${pad(left % 1000, 3)}Z"
+}
+
+/// 1 January of year 1 and 31 December 9999, in days from 1970: the dates four-digit years can say.
+priv const FIRST_DAY: i64 = -719_162
+priv const LAST_DAY: i64 = 2_932_896
+
+priv fn pad(x: i64, width: u64) -> str {
+    let out = "$x"
+    while out.len() < width { out = "0$out" }
+    out
+}
+
+priv fn iso_ms(text: str) -> i64 fails { Rejection } {
+    if !text.contains(".") { fail .UnreadableLine }
+    let at = try { std.time.parse_rfc3339(text)? } catch { _ => fail Rejection.UnreadableLine }
+    at.ns.div_floor(1_000_000)
+}
+
+/// Whether the bytes are UTF-8 without a zero, so no reader guesses another encoding.
+// ADR 0015 D23
+pub fn is_text(bytes: [u8]) -> bool { std.bytes.find_byte(bytes, 0, bytes.len(), 0) == bytes.len() && std.bytes.is_valid_utf8(bytes) }
+
+priv fn message_of(line: [u8]) -> std.json.Value fails { Rejection } {
+    if !is_text(line) { fail .UnreadableLine }
+    let value = try { std.json.Value.parse_bytes(line)? } catch { _ => fail Rejection.UnreadableLine }
+    let version = int_at(value, "v")?
+    if version > REMOTE_PROTOCOL_VERSION { fail .NewerProtocol }
+    if version < 1 { fail .UnreadableLine }
+    value
+}
+
+/// Parses a line, newline excluded, into a request, or says why it cannot be one.
+pub fn read_request(line: [u8]) -> Request fails { Rejection } {
+    let m = message_of(line)?
+    match text_at(m, "type")? {
+        "status" => if m.get_view("app") is .None { .Status } else { fail .UnreadableLine }
+        "cancel" => .Cancel
+        "meet" => .Meet(signal_of(text_at(m, "signal")?, m)?)
+        "transcribe" => .Transcribe(TranscribeRequest {
+            locale: opt_text_at(m, "locale")?
+            shaped: opt_bool_at(m, "shaped")? ?? true
+            live: opt_bool_at(m, "live")? ?? false
+        })
+        "meetings.list" => {
+            let limit = int_at(m, "limit")?
+            if limit <= 0 { fail .UnreadableLine }
+            .Meetings(.List { limit })
+        }
+        "meetings.show" => {
+            let meeting = MeetingReference.from_text(text_at(m, "id")?) ?? fail Rejection.UnreadableLine
+            let format = match opt_text_at(m, "format")? {
+                .Some(name) => case_in(FORMATS, name) ?? fail Rejection.UnreadableLine
+                .None => MeetingFormat.Markdown
+            }
+            .Meetings(.Show { meeting, format })
+        }
+        _ => fail .UnreadableLine
+    }
+}
+
+/// Parses a line, newline excluded, into an event, or says why it cannot be one.
+pub fn read_event(line: [u8]) -> Event fails { Rejection } {
+    let m = message_of(line)?
+    match text_at(m, "type")? {
+        "status" => .Status(RemoteStatus {
+            app_version: text_at(m, "app")?.to_owned()
+            english: case_at(m, "english", MODEL_STATES)?
+            take_running: bool_at(m, "take")?
+        })
+        "update" => .Update(TranscriptUpdate { text: text_at(m, "text")?.to_owned() })
+        "finished" => {
+            let seconds = real_at(m, "heard")?
+            if seconds < 0.0 || seconds >= 1.8e10 { fail .UnreadableLine }
+            .Finished(Transcript { text: text_at(m, "text")?.to_owned(), heard_ns: (seconds * 1e9 + 0.5).floor().to_u64(), engine: case_at(m, "engine", ENGINES)? })
+        }
+        // ADR 0015 D7
+        "failed" => .Failed(case_in(FAILURES, text_at(m, "reason")?) ?? .Internal)
+        "rejected" => .Rejected(case_at(m, "reason", REJECTIONS)?)
+        "meeting" => .Meeting(meeting_of(m)?)
+        "line" => .MeetingLine(line_of(m)?)
+        "text" => .Text(text_at(m, "text")?.to_owned())
+        "done" => .Done
+        _ => fail .UnreadableLine
+    }
+}
+
+pub fn meeting_of(m: std.json.Value) -> MeetingInfo fails { Rejection } {
+    MeetingInfo {
+        id: id_of(text_at(m, "id")?)?
+        started_ms: iso_ms(text_at(m, "started")?)?
+        ended_ms: if opt_text_at(m, "ended")? is .Some(ended) { .Some(iso_ms(ended)?) } else { .None }
+        title: text_at(m, "title")?.to_owned()
+        app: opt_text_at(m, "app")?
+        minutes: int_at(m, "minutes")?
+        state: case_at(m, "state", MEETING_STATES)?
+        line_count: int_at(m, "lineCount")?
+        people: texts_at(m, "people")? ?? fail Rejection.UnreadableLine
+        marks: reals_at(m, "marks")?
+    }
+}
+
+pub fn line_of(m: std.json.Value) -> MeetingLine fails { Rejection } {
+    MeetingLine {
+        start: real_at(m, "start")?
+        end: real_at(m, "end")?
+        track: case_at(m, "track", TRACKS)?
+        speaker: text_at(m, "speaker")?.to_owned()
+        speaker_id: if opt_text_at(m, "speakerID")? is .Some(id) { .Some(id_of(id)?) } else { .None }
+        text: text_at(m, "text")?.to_owned()
+        marks: reals_at(m, "marks")? ?? fail Rejection.UnreadableLine
+    }
+}
+
+priv fn id_of(text: str) -> std.Uuid fails { Rejection } {
+    match MeetingReference.from_text(text) { .Some(.Id(id)) => id, _ => fail .UnreadableLine }
+}
+
+/// The value under `name`; null counts as absent, as `decodeIfPresent` has it.
+priv fn field(m: std.json.Value, name: str) -> Option<view std.json.Value> {
+    match m.get_view(name) { .Some(v) => if v.is_null() { .None } else { .Some(v) }, .None => .None }
+}
+
+pub fn text_at(m: view std.json.Value, name: str) -> view str from { m } fails { Rejection } {
+    match m.get_view(name) {
+        .Some(v) => match v.as_str_view() { .Some(s) => s, .None => fail .UnreadableLine }
+        .None => fail .UnreadableLine
+    }
+}
+
+pub fn opt_text_at(m: std.json.Value, name: str) -> Option<str> fails { Rejection } {
+    match field(m, name) {
+        .Some(v) => match v.as_str() { .Some(s) => .Some(s), .None => fail .UnreadableLine }
+        .None => .None
+    }
+}
+
+pub fn opt_bool_at(m: std.json.Value, name: str) -> Option<bool> fails { Rejection } {
+    match field(m, name) {
+        .Some(v) => match v.as_bool() { .Some(b) => .Some(b), .None => fail .UnreadableLine }
+        .None => .None
+    }
+}
+
+pub fn opt_real_at(m: std.json.Value, name: str) -> Option<f64> fails { Rejection } {
+    match field(m, name) {
+        .Some(v) => match v.as_f64() { .Some(x) => .Some(x), .None => fail .UnreadableLine }
+        .None => .None
+    }
+}
+
+priv fn bool_at(m: std.json.Value, name: str) -> bool fails { Rejection } { opt_bool_at(m, name)? ?? fail Rejection.UnreadableLine }
+priv fn real_at(m: std.json.Value, name: str) -> f64 fails { Rejection } { opt_real_at(m, name)? ?? fail Rejection.UnreadableLine }
+
+priv fn int_at(m: std.json.Value, name: str) -> i64 fails { Rejection } {
+    let v = field(m, name) ?? fail Rejection.UnreadableLine
+    if v.as_i64() is .Some(i) { return i }
+    // A whole number written with a fraction or an exponent is an integer too.
+    match v.as_f64() {
+        .Some(x) => if x == x.trunc() && x.abs() < 9.0e18 { x.to_i64() } else { fail .UnreadableLine }
+        .None => fail .UnreadableLine
+    }
+}
+
+priv fn case_at<T: Copy + Eq>(m: std.json.Value, name: str, table: [(T, str)]) -> T fails { Rejection } {
+    case_in(table, text_at(m, name)?) ?? fail Rejection.UnreadableLine
+}
+
+pub fn texts_at(m: std.json.Value, name: str) -> Option<Vec<str>> fails { Rejection } {
+    let v = field(m, name) ?? return .None
+    if !v.is_array() { fail .UnreadableLine }
+    let out: Vec<str> = Vec.with_capacity(v.len())
+    for i in 0..v.len() {
+        match v.at_view(i) {
+            .Some(item) => match item.as_str() { .Some(s) => out.push(s), .None => fail .UnreadableLine }
+            .None => ()
+        }
+    }
+    .Some(out)
+}
+
+priv fn reals_at(m: std.json.Value, name: str) -> Option<Vec<f64>> fails { Rejection } {
+    let v = field(m, name) ?? return .None
+    if !v.is_array() { fail .UnreadableLine }
+    let out: Vec<f64> = Vec.with_capacity(v.len())
+    for i in 0..v.len() {
+        match v.at_view(i) {
+            .Some(item) => match item.as_f64() { .Some(x) => out.push(x), .None => fail .UnreadableLine }
+            .None => ()
+        }
+    }
+    .Some(out)
+}

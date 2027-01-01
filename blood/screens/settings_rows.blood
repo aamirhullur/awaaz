@@ -1,0 +1,162 @@
+/// The parts the Settings tabs and the Privacy page share.
+namespace awaaz.screens
+
+struct RowSpec {
+    title: str
+    detail: str
+    /// The detail's color, tertiary unless said.
+    ink: Option<ui.Color> = .None
+    mono: bool = false
+    /// Puts the green check before the title.
+    is_fact: bool = false
+}
+
+/// `Look.setting_row` with a detail of its own look.
+fn spec_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, spec: RowSpec, trailing: |mut ui.View<Msg>| -> ()) {
+    v.row(key, row_box()) { mut v =>
+        row_words(l, mut v, spec)
+        v.row("trailing", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.SM }) { mut v => trailing(mut v) }
+    }
+}
+
+/// A row with nothing at its end, which leaves the detail the whole width.
+fn plain_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, spec: RowSpec) {
+    v.row(key, row_box()) { mut v => row_words(l, mut v, spec) }
+}
+
+fn row_box() -> ui.Box {
+    ui.Box { gap: awaaz.look.Spacing.MD, align: .Center, min_h: awaaz.look.Card.ROW_MIN_HEIGHT, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Card.ROW_VERTICAL_PADDING) }
+}
+
+fn row_words<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, spec: RowSpec) {
+    if spec.is_fact { l.symbol_in(mut v, "check", awaaz.look.Symbol.GRANTED, awaaz.look.Type { size: awaaz.look.Window.FACT_SYMBOL_SIZE }, awaaz.look.Window.FACT_SYMBOL_COLUMN, l.success()) }
+    v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+        l.text(mut v, "title", spec.title, awaaz.look.Card.ROW_TITLE, l.text_primary())
+        settings_wrapped(mut v, "detail", spec.detail, if spec.mono { awaaz.look.Font.MONO_META } else { awaaz.look.Card.ROW_DETAIL }, spec.ink ?? l.text_tertiary())
+    }
+}
+
+/// Text that wraps in the width it gets.
+fn settings_wrapped<Msg>(mut v: ui.View<Msg>, key: str, text: str, t: awaaz.look.Type, ink: ui.Color) {
+    let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
+    awaaz.look.wrapped(mut v, key, text, .Fill, style)
+}
+
+/// `text` as it fits in `width`, cut with an ellipsis; `in_middle` keeps both ends.
+fn settings_fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32, in_middle: bool = false) -> str {
+    let font = t.font(0.0)
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let keep = text.len()
+    while keep > 0 {
+        keep -= 1
+        let head = text.floor_char_boundary(if in_middle { (keep + 1) / 2 } else { keep })
+        let tail = if in_middle { text.floor_char_boundary(text.len() - keep / 2) } else { text.len() }
+        let cut = "${awaaz.core.trimmed(text[0..head])}\u{2026}${text[tail..text.len()]}"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    ""
+}
+
+/// The green check and what is fine.
+fn success_label<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, title: str, t: awaaz.look.Type, ink: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.SM - 1.0 }) { mut v =>
+        l.symbol(mut v, "symbol", awaaz.look.Symbol.GRANTED, t, ink)
+        l.text(mut v, "title", title, t, ink)
+    }
+}
+
+/// macOS's own turning wheel, still, at 16 points.
+fn spinner<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str) {
+    v.canvas_static(key, ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+        for i in 0..8u64 {
+            let turn = i.to_f32() * std.f32.TAU / 8.0
+            let (x, y) = (turn.sin(), -turn.cos())
+            let ink = awaaz.look.wash(l.text_secondary(), 0.25 + 0.09 * i.to_f32(), l.card())
+            c.line(ui.canvas.Pt.new(8.0 + 3.5 * x, 8.0 + 3.5 * y), ui.canvas.Pt.new(8.0 + 6.5 * x, 8.0 + 6.5 * y), ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND })
+        }
+    }
+    v.describe_label("In progress")
+}
+
+/// A turning wheel and what goes on.
+fn busy_label<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, title: str) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+        spinner(l, mut v, "wheel")
+        l.text(mut v, "title", title, awaaz.look.Font.SETTINGS_BODY, l.text_secondary())
+    }
+}
+
+/// How far a download is.
+pub fn download_progress<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, fraction: f64) {
+    let part = std.num.clamp(fraction, 0.0, 1.0)
+    let words = "${(part * 100.0).round().to_i64()}%"
+    let width = awaaz.look.Window.DOWNLOAD_BAR_WIDTH
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+        let track = v.style(ui.Style { bg: .Some(l.pick(0xEBEBEB, 0x3A3836)), corners: .Capsule })
+        let done = v.style(ui.Style { bg: .Some(l.accent()), corners: .Capsule })
+        v.stack("bar", ui.Box { style: track, ..ui.Box.fixed(width, PROGRESS_HEIGHT) }) { mut v =>
+            v.rect("done", ui.Box { style: done, ..ui.Box.fixed(std.num.max(part.to_f32() * width, PROGRESS_HEIGHT), PROGRESS_HEIGHT) })
+        }
+        v.row("percent", ui.Box { w: .Hug, min_w: awaaz.look.Window.DOWNLOAD_PERCENT_WIDTH, justify: .End }) { mut v =>
+            l.text(mut v, "text", words, awaaz.look.Type { digits: true, ..awaaz.look.Font.HISTORY_META }, l.text_secondary())
+        }
+    }
+    v.describe_label("Downloading, $words")
+}
+
+const PROGRESS_HEIGHT: f32 = 6.0
+
+/// AppKit's button that opens a menu.
+struct MenuButton {
+    title: str
+    /// What the whole button is called.
+    name: str
+    /// The widest title it ever has, which sets its width.
+    widest: str = ""
+    /// Shows the choice made, with arrows both ways, instead of a fixed title.
+    is_choice: bool = false
+    enabled: bool = true
+}
+
+const MENU_HEIGHT: f32 = 24.0
+const MENU_SIDES: f32 = 48.0
+
+fn menu_button<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, spec: MenuButton, move msg: Msg) {
+    let t = awaaz.look.Font.SETTINGS_BODY
+    let width = std.num.max(v.measure_text(spec.title, t.font(0.0)), v.measure_text(spec.widest, t.font(0.0))).ceil() + MENU_SIDES
+    let face = if spec.enabled { l.pick(0xEBEBEB, 0x3A3836) } else { l.pick(0xF5F5F5, 0x32302E) }
+    let ink = if spec.enabled { l.text_primary() } else { awaaz.look.wash(l.text_primary(), 0.3, face) }
+    let style = v.style(ui.Style { bg: .Some(face), radius: MENU_RADIUS, squircle: true })
+    v.row(key, ui.Box { align: .Center, pad: ui.Insets { left: awaaz.look.Spacing.MD, right: 8.0 }, style, ..ui.Box.fixed(width, MENU_HEIGHT) }) { mut v =>
+        l.text(mut v, "title", spec.title, t, ink)
+        v.spacer("space", .Fill, .Fixed(1.0))
+        l.symbol(mut v, "arrow", if spec.is_choice { "chevron.up.chevron.down" } else { awaaz.look.Symbol.FILTER_CHEVRON }, awaaz.look.Type { size: if spec.is_choice { 11.0 } else { 9.0 }, weight: .Semibold }, ink)
+    }
+    v.describe_label(spec.name)
+    if spec.enabled { v.on_click(move msg) }
+}
+
+const MENU_RADIUS: f32 = 6.0
+
+/// A row of a list of apps: the icon, the name, and a note under it.
+fn app_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, icons: AppIcons, app: ListedApp, trailing: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: awaaz.look.Spacing.MD, align: .Center, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Card.ROW_VERTICAL_PADDING) }) { mut v =>
+        if app.bundle_id.is_empty() { service_icon(l, mut v) } else {
+            app_icon(l, mut v, "icon", icons, if app.is_installed { Option<str>.Some(app.bundle_id.clone()) } else { .None })
+        }
+        v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+            l.text(mut v, "name", app.name, awaaz.look.Card.ROW_TITLE, l.text_primary())
+            if app.note is .Some(note) { l.text(mut v, "note", note, awaaz.look.Card.ROW_DETAIL, l.text_tertiary()) }
+        }
+        v.row("trailing", ui.Box { w: .Hug, align: .Center }) { mut v => trailing(mut v) }
+    }
+}
+
+fn service_icon<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>) {
+    let side = awaaz.look.Window.APP_ICON_SIZE
+    let tile = v.style(ui.Style { bg: .Some(l.separator()), radius: awaaz.look.Radius.XS, squircle: true })
+    v.row("icon", ui.Box { align: .Center, justify: .Center, style: tile, ..ui.Box.fixed(side, side) }) { mut v =>
+        l.symbol(mut v, "symbol", awaaz.look.Symbol.CALL_SERVICE, awaaz.look.Card.ROW_DETAIL, l.text_secondary())
+    }
+    v.decorative()
+}

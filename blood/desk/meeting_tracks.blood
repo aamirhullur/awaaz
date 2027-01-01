@@ -1,0 +1,198 @@
+/// The thread that owns a call's two tracks: the person's microphone, beside the one a dictation opens, and what the call's app plays.
+namespace awaaz.desk
+
+/// What the tracks need of the Mac besides `awaaz.audio.Inputs` and `EarRoom`.
+pub service TrackRoom {
+    fn processes() -> Vec<awaaz.audio.AudioProcess>
+    fn own_pid() -> i32
+}
+
+pub enum TrackRequest {
+    /// Answered by `Started` or `Failed`, with the same `run`. `app` is the call's; without one every app is heard. `priority` is the person's list of microphones.
+    Start { run: u64, track: awaaz.meetings.Track, app: Option<str>, priority: Vec<str> }
+    /// Answered by `Ended` when the track runs.
+    Stop { track: awaaz.meetings.Track }
+    /// The devices or the processes with audio are others now.
+    Changed
+}
+
+pub enum TrackAnswer {
+    Started { run: u64, track: awaaz.meetings.Track }
+    Failed { run: u64, track: awaaz.meetings.Track, error: awaaz.audio.CaptureError }
+    Heard { run: u64, track: awaaz.meetings.Track, captured: awaaz.audio.CapturedBuffer }
+    Ended { run: u64, track: awaaz.meetings.Track }
+    /// From the thread that watches the apps on the microphone.
+    Uses { found: awaaz.audio.AudioUse }
+}
+
+/// The app's end.
+pub linear struct Tracks {
+    requests: std.sync.Sink<TrackRequest>
+    answers: std.sync.Channel<TrackAnswer>
+    /// Whether a track was asked for since the start: until then the thread need not run.
+    is_wanted: std.sync.Shared<std.sync.Atomic<bool>>
+}
+
+pub linear struct TracksSeat {
+    requests: std.sync.Channel<TrackRequest>
+    answers: std.sync.Sink<TrackAnswer>
+}
+
+/// The end of the thread that watches the apps on the microphone.
+pub linear struct CallsSeat {
+    tracks: std.sync.Sink<TrackRequest>
+    answers: std.sync.Sink<TrackAnswer>
+    is_wanted: std.sync.Shared<std.sync.Atomic<bool>>
+}
+
+/// Devices and processes changed. Before the first track nobody needs to hear it.
+pub fn CallsSeat.changed(s: CallsSeat) { if s.is_wanted.with({ w => w.load(.Acquire) }) { let _ = s.tracks.send(.Changed) } }
+
+pub fn Tracks.new() -> (Tracks, TracksSeat) {
+    let requests = std.sync.Channel.unbounded<TrackRequest>()
+    let answers = std.sync.Channel.unbounded<TrackAnswer>()
+    let sink = requests.sink()
+    let answer_sink = answers.sink()
+    (Tracks { requests: sink, answers, is_wanted: std.sync.Shared.new_atomic<bool>(false) }, TracksSeat { requests, answers: answer_sink })
+}
+
+pub fn Tracks.calls_seat(t: Tracks) -> CallsSeat { CallsSeat { tracks: t.requests.share(), answers: t.answers.sink(), is_wanted: t.is_wanted.share() } }
+pub fn Tracks.is_wanted(t: Tracks) -> bool { t.is_wanted.with({ w => w.load(.Acquire) }) }
+pub fn Tracks.send(t: Tracks, move request: TrackRequest) -> bool {
+    t.is_wanted.with({ w => w.store(true, .Release) })
+    t.requests.send(move request).is_ok()
+}
+pub fn Tracks.drain(t: Tracks, mut out: Vec<TrackAnswer>) -> u64 { t.answers.drain(mut out) }
+/// Ends the thread, which stops the tracks.
+pub fn Tracks.close(t: Tracks) { t.requests.close() }
+
+pub fn Tracks.release(move t: Tracks) {
+    t.close()
+    let Tracks { requests, answers, is_wanted } = move t
+    std.sync.Shared.release_atomic(move is_wanted)
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+}
+
+pub fn TracksSeat.release(move s: TracksSeat) {
+    let TracksSeat { requests, answers } = move s
+    requests.close()
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move answers)
+}
+
+pub fn CallsSeat.release(move s: CallsSeat) {
+    let CallsSeat { tracks, answers, is_wanted } = move s
+    std.sync.Shared.release_atomic(move is_wanted)
+    std.sync.Sink.release(move tracks)
+    std.sync.Sink.release(move answers)
+}
+
+pub bundle TracksHost = { awaaz.audio.Inputs, EarRoom, TrackRoom, awaaz.speech.Waking, std.Log }
+
+/// A track's buffers are 100 ms long, so a request may wait this long unnoticed.
+const TRACKS_LOOK_NS: u64 = 20_000_000
+
+priv struct TracksOwner {
+    call: awaaz.audio.CallTap
+    call_run: u64 = 0
+    you: awaaz.audio.TrackMicrophone = awaaz.audio.TrackMicrophone {}
+    you_run: u64 = 0
+}
+
+/// Records both tracks until the app closes its end. The caller releases the seat.
+pub fn run_tracks(seat: TracksSeat) needs { TracksHost } {
+    let o = TracksOwner { call: awaaz.audio.CallTap { own_pid: TrackRoom.own_pid() } }
+    loop {
+        let is_idle = !o.call.capture.is_running() && !o.you.capture.is_running()
+        let request: Option<TrackRequest> = if is_idle {
+            match move try seat.requests.recv() { .Ok(found) => .Some(move found), .Err(_) => { break } }
+        } else {
+            match move seat.requests.try_recv() {
+                .Ok(found) => .Some(move found)
+                .Err(why) => {
+                    if why is .Closed { break }
+                    .None
+                }
+            }
+        }
+        if move request is .Some(asked) {
+            o.handle(seat, move asked)
+            continue
+        }
+        if EarRoom.next(TRACKS_LOOK_NS) is .Some(said) { o.hears(seat, said) }
+    }
+    let rest: Vec<awaaz.audio.CapturedBuffer> = []
+    o.call.capture.stop(mut rest)
+    o.you.capture.stop(mut rest)
+}
+
+priv fn TracksSeat.tell(s: TracksSeat, move answer: TrackAnswer) needs { awaaz.speech.Waking } {
+    let _ = s.answers.send(move answer)
+    awaaz.speech.Waking.wake()
+}
+
+priv fn TracksSeat.give(s: TracksSeat, run: u64, track: awaaz.meetings.Track, move heard: Vec<awaaz.audio.CapturedBuffer>) needs { awaaz.speech.Waking } {
+    if heard.is_empty() { return }
+    for captured in move heard { let _ = s.answers.send(.Heard { run, track, captured }) }
+    awaaz.speech.Waking.wake()
+}
+
+priv fn TracksOwner.handle(mut o: TracksOwner, seat: TracksSeat, move request: TrackRequest) needs { TracksHost } {
+    let heard: Vec<awaaz.audio.CapturedBuffer> = []
+    match move request {
+        .Start { run, track, app, priority } => {
+            let result: Result<(), awaaz.audio.CaptureError> = if track == .Call {
+                o.call.app = app
+                o.call_run = run
+                try o.call.start(TrackRoom.processes(), mut heard)
+            } else {
+                o.you.priority = priority
+                o.you_run = run
+                try o.you.start(EarRoom.devices(), EarRoom.lid_closed(), EarRoom.authorization(), mut heard)
+            }
+            if result is .Err(error) {
+                seat.tell(.Failed { run, track, error })
+                return
+            }
+            seat.tell(.Started { run, track })
+            seat.give(run, track, move heard)
+        }
+        .Stop { track } => {
+            let is_call = track == .Call
+            if !(if is_call { o.call.capture.is_running() } else { o.you.capture.is_running() }) { return }
+            if is_call { o.call.capture.stop(mut heard) } else { o.you.capture.stop(mut heard) }
+            let run = if is_call { o.call_run } else { o.you_run }
+            seat.give(run, track, move heard)
+            seat.tell(.Ended { run, track })
+        }
+        .Changed => {
+            if o.call.capture.is_running() {
+                o.call.follow(TrackRoom.processes(), mut heard)
+                seat.give(o.call_run, .Call, std.mem.take(mut heard))
+            }
+            if o.you.capture.is_running() {
+                o.you.follow(EarRoom.devices(), EarRoom.lid_closed(), mut heard)
+                seat.give(o.you_run, .You, move heard)
+            }
+            o.log_refusals()
+        }
+    }
+}
+
+priv fn TracksOwner.hears(mut o: TracksOwner, seat: TracksSeat, move said: awaaz.audio.FromInput) needs { TracksHost } {
+    let heard: Vec<awaaz.audio.CapturedBuffer> = []
+    if o.call.capture.has_input(said.input) {
+        o.call.capture.receive(said, mut heard)
+        seat.give(o.call_run, .Call, move heard)
+    } else if o.you.capture.has_input(said.input) {
+        o.you.capture.receive(said, mut heard)
+        seat.give(o.you_run, .You, move heard)
+    }
+    o.log_refusals()
+}
+
+priv fn TracksOwner.log_refusals(mut o: TracksOwner) needs { std.Log } {
+    if std.mem.take(mut o.call.capture.refusal) is .Some(why) { std.Log.error("the call's track did not move: ${why.description()}") }
+    if std.mem.take(mut o.you.capture.refusal) is .Some(why) { std.Log.error("the person's track did not move: ${why.description()}") }
+}

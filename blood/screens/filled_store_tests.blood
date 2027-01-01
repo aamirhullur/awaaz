@@ -1,0 +1,24 @@
+/// A store of the sample data for the tests of the pages.
+namespace awaaz.screens
+
+bundle Machine = { awaaz.db.plain.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.Host }
+bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
+
+struct Filled { dir: std.r#test.TempDir, store: awaaz.store.TakeStore }
+
+fn Filled.new() -> Filled needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), awaaz.store.DataKey { bytes: [7; 32] }, true)?
+    if (try Sample.fill(store)) is .Err(e) {
+        store.release()
+        fail e.clone()
+    }
+    Filled { dir, store }
+}
+
+fn Filled.release(move f: Filled) needs { Hands } {
+    let Filled { dir, store } = move f
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}

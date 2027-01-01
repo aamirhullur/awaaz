@@ -1,0 +1,23 @@
+/// The dictation pill's window, once `ui.app.Runner` has opened it: the runner can neither fade a window nor let clicks through it later on. Main thread only.
+namespace awaaz.appkit
+
+pub extern service PillWindowSys {
+    @objc("setAlphaValue:") priv fn set_alpha(w: Obj, alpha: f64)
+    @objc("setIgnoresMouseEvents:") priv fn set_ignores_mouse(w: Obj, v: bool)
+    @objc("setFrameOrigin:") priv fn set_origin(w: Obj, move at: Point)
+}
+
+/// Puts the panel of that title or identifier at `origin`, its bottom left corner with `y` up, as strong as `opacity`, and lets clicks through it or not.
+/// Answers whether there is such a panel.
+pub fn set_pill_window(name: str, origin: Point, opacity: f64, clicks_pass: bool) -> bool needs { Objc, AppSys, WindowSys, PillWindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    for w in own_windows() {
+        if !is_named(w, name) { continue }
+        PillWindowSys.set_origin(w, origin)
+        PillWindowSys.set_alpha(w, opacity)
+        PillWindowSys.set_ignores_mouse(w, clicks_pass)
+        return true
+    }
+    false
+}

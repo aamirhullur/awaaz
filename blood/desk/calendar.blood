@@ -1,0 +1,221 @@
+/// The person's calendar: a thread that reads it, since each read can wait on the system, and the loop's side of it.
+namespace awaaz.desk
+
+/// The calendar of this Mac. Only the calendar's thread calls it.
+// ADR 0017 D29
+pub service CalendarReads {
+    fn access() -> awaaz.models.CalendarAccess
+    /// The events that touch the time between two, without those on the calendars that are `off`.
+    fn events(from_ms: i64, to_ms: i64, off: Set<str>) -> Vec<awaaz.meetings.CalendarEvent>
+    fn accounts() -> Vec<awaaz.models.CalendarAccount>
+    /// Whether `EVENT_CALENDAR_CHANGED` comes when something in it changes.
+    fn follow(on: bool)
+}
+
+/// Whom the events are for.
+@derive(Eq)
+pub enum EventsFor {
+    /// The meeting that is recorded.
+    Meeting(u64)
+    /// An app that may hold a call.
+    Caller { bundle_id: str, ticket: u64 }
+}
+
+pub enum CalendarAsk {
+    /// `was_asked` once the person answered `Outside.ask_calendar`.
+    Access { was_asked: bool }
+    Events { who: EventsFor, from_ms: i64, to_ms: i64, off: Set<str> }
+    /// All the calendar card shows.
+    Card { turn: u64, now_ms: i64 }
+    Follow(bool)
+}
+
+pub enum CalendarTold {
+    Access { access: awaaz.models.CalendarAccess, was_asked: bool }
+    /// None for the events without access.
+    Events { who: EventsFor, events: Option<Vec<awaaz.meetings.CalendarEvent>> }
+    Card { turn: u64, reading: awaaz.models.CalendarReading }
+}
+
+/// The loop's end.
+pub linear struct CalendarLine {
+    asks: std.sync.Sink<CalendarAsk>
+    told: std.sync.Channel<CalendarTold>
+    /// The thread's, until it starts.
+    seat: std.sync.Mutex<Option<CalendarSeat>>
+}
+
+pub linear struct CalendarSeat {
+    asks: std.sync.Channel<CalendarAsk>
+    told: std.sync.Sink<CalendarTold>
+}
+
+fn CalendarLine.new() -> CalendarLine {
+    let asks = std.sync.Channel.unbounded<CalendarAsk>()
+    let told = std.sync.Channel.unbounded<CalendarTold>()
+    let sink = asks.sink()
+    let back = told.sink()
+    CalendarLine { asks: sink, told, seat: std.sync.Mutex.new(Option.Some(CalendarSeat { asks, told: back })) }
+}
+
+fn CalendarLine.close(c: CalendarLine) { c.asks.close() }
+
+fn CalendarLine.release(move c: CalendarLine) {
+    let CalendarLine { asks, told, seat } = move c
+    if move std.sync.Mutex.into_inner(move seat) is .Some(left) { left.release() }
+    std.sync.Sink.release(move asks)
+    std.sync.Channel.release(move told)
+}
+
+pub fn CalendarSeat.release(move s: CalendarSeat) {
+    let CalendarSeat { asks, told } = move s
+    std.sync.Channel.release(move asks)
+    std.sync.Sink.release(move told)
+}
+
+/// Whether the calendar was asked something and has no thread yet.
+pub fn Hands.waits_for_calendar(h: Hands) -> bool { h.beside.calendar.seat.with({ s => if s is .Some(seat) { seat.asks.len() > 0 } else { false } }) }
+/// The thread's end, once.
+pub fn Hands.take_calendar(h: Hands) -> Option<CalendarSeat> { h.beside.calendar.seat.with({ mut s => std.mem.replace(mut s, Option<CalendarSeat>.None) }) }
+
+fn Hands.ask_calendar(h: Hands, move ask: CalendarAsk) { let _ = h.beside.calendar.asks.send(move ask) }
+
+/// Reads the calendar as it is asked to until the asks close.
+pub fn run_calendar(seat: CalendarSeat) needs { CalendarReads, awaaz.speech.Waking } {
+    loop {
+        let .Ok(asked) = move try seat.asks.recv() else { break }
+        let answer: CalendarTold = match move asked {
+            .Follow(on) => {
+                CalendarReads.follow(on)
+                continue
+            }
+            .Access { was_asked } => .Access { access: CalendarReads.access(), was_asked }
+            .Events { who, from_ms, to_ms, off } => .Events { who, events: if CalendarReads.access() == .Granted { .Some(CalendarReads.events(from_ms, to_ms, off)) } else { .None } }
+            // ADR 0017 D63
+            .Card { turn, now_ms } => {
+                let found: Option<awaaz.models.CalendarReading.Found> = .None
+                if CalendarReads.access() == .Granted {
+                    let nothing_off: Set<str> = Set.new()
+                    found = .Some(awaaz.models.CalendarReading.Found { accounts: CalendarReads.accounts(), events: CalendarReads.events(now_ms, now_ms + awaaz.models.CalendarModel.READ_AHEAD_MS, nothing_off) })
+                }
+                .Card { turn, reading: awaaz.models.CalendarReading { now_ms, found } }
+            }
+        }
+        let _ = seat.told.send(move answer)
+        awaaz.speech.Waking.wake()
+    }
+    CalendarReads.follow(false)
+}
+
+// A calendar nobody keeps.
+
+/// The calendar of a run without the Mac's.
+pub struct PretendCalendar {
+    pub access: awaaz.models.CalendarAccess = .Denied
+    pub accounts: Vec<awaaz.models.CalendarAccount> = []
+    pub events: Vec<awaaz.meetings.CalendarEvent> = []
+    /// How often the events were read, and what was off then.
+    pub reads: Vec<Vec<str>> = []
+    pub is_followed: bool = false
+}
+
+pub fn PretendCalendar.new() -> PretendCalendar { PretendCalendar {} }
+
+priv layer PretendReads(book: std.sync.Shared<std.sync.Mutex<PretendCalendar>>): CalendarReads {
+    fn access() -> awaaz.models.CalendarAccess { std.sync.Shared.with_mutex(book, { mut b => b.access }) }
+    fn events(from_ms: i64, to_ms: i64, off: Set<str>) -> Vec<awaaz.meetings.CalendarEvent> {
+        std.sync.Shared.with_mutex(book, { mut b =>
+            let names = off.items()
+            names.sort()
+            b.reads.push(move names)
+            let out: Vec<awaaz.meetings.CalendarEvent> = []
+            for e in b.events { if e.end_ms > from_ms && e.start_ms < to_ms && !e.is_off(off) { out.push(e.clone()) } }
+            out
+        })
+    }
+    fn accounts() -> Vec<awaaz.models.CalendarAccount> { std.sync.Shared.with_mutex(book, { mut b => b.accounts.clone() }) }
+    fn follow(on: bool) { std.sync.Shared.with_mutex(book, { mut b => b.is_followed = on }) }
+}
+
+priv linear struct PretendCalendarJob { seat: CalendarSeat, book: std.sync.Shared<std.sync.Mutex<PretendCalendar>>, wake_fd: i32 }
+
+priv fn PretendCalendarJob.release(move j: PretendCalendarJob) {
+    let PretendCalendarJob { seat, book, .. } = move j
+    seat.release()
+    std.sync.Shared.release_mutex(move book)
+}
+
+priv fn read_pretend(move j: PretendCalendarJob) needs { awaaz.appkit.PipeSys } {
+    provide { PretendReads(j.book), PipeWaking(j.wake_fd, EVENT_BESIDE) } { run_calendar(j.seat) }
+    j.release()
+}
+
+pub fn start_pretend_calendar(hands: Hands, move book: std.sync.Shared<std.sync.Mutex<PretendCalendar>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, awaaz.appkit.PipeSys } {
+    let .Some(seat) = move hands.take_calendar() else {
+        std.sync.Shared.release_mutex(move book)
+        return .None
+    }
+    spawned(std.sys.Thread.spawn(PretendCalendarJob { seat, book, wake_fd }, { move j => read_pretend(move j) }), { move j => j.release() })
+}
+
+// The loop's side.
+
+/// Whether the calendar's card is on the screen, and when its week moves on.
+pub struct CalendarWork {
+    is_shown: bool = false
+    minute_ends_ms: i64 = 0
+}
+
+/// Takes in what the calendar's thread told; true when it told something.
+fn Desk.calendar_told(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let told: Vec<CalendarTold> = []
+    let _ = hands.beside.calendar.told.drain(mut told)
+    let is_told = !told.is_empty()
+    for one in move told {
+        match move one {
+            .Access { access, was_asked } => if was_asked {
+                d.app.calendar_asked(access)
+                // ADR 0017 D30
+                if access == .Granted { d.with_recorder({ mut r, _now => r.match_again() }) }
+            } else { d.app.calendar_access_read(access) }
+            .Events { who, events } => match who {
+                .Meeting(ticket) => {
+                    let found = events ?? []
+                    d.with_recorder({ mut r, now => r.calendar_read(ticket, found, now) })
+                }
+                .Caller { bundle_id, ticket } => if events is .Some(found) { d.app.call_watcher.calendar_read(bundle_id, ticket, found.clone()) }
+            }
+            .Card { turn, reading } => {
+                let before = d.app.calendars.arrived.clone()
+                d.app.calendars.read_done(turn, move reading)
+                // ADR 0017 D64
+                let new: Vec<awaaz.models.CalendarAccount> = []
+                for account in d.app.calendars.accounts { if d.app.calendars.arrived.contains(account.id) && !before.contains(account.id) { new.push(account.clone()) } }
+                if !new.is_empty() {
+                    d.settings.calendar_query = ""
+                    Outside.announce(awaaz.models.CalendarList.arrival(new))
+                }
+            }
+        }
+    }
+    is_told
+}
+
+/// Reads for the card while it is on the screen.
+fn Desk.follow_calendar(mut d: Desk, hands: Hands) needs { std.sys.Clock } {
+    let is_shown = d.window_open && d.app.stored.page == .Settings && d.app.stored.settings_tab == .Meetings && d.app.calendar_access == .Granted
+    if is_shown != d.calendar.is_shown {
+        d.calendar.is_shown = is_shown
+        hands.ask_calendar(.Follow(is_shown))
+        if is_shown { d.app.calendars.follow() } else { d.app.calendars.leave() }
+    }
+    if !is_shown { return }
+    let now = wall_ms()
+    if now >= d.calendar.minute_ends_ms {
+        d.calendar.minute_ends_ms = (now / 60_000 + 1) * 60_000
+        d.app.calendars.keep_up(now)
+    }
+    if d.app.calendars.next_read() is .Some(turn) { hands.ask_calendar(.Card { turn, now_ms: now }) }
+}
+
+fn Desk.calendar_due(d: Desk) -> Option<i64> { if d.calendar.is_shown { .Some(d.calendar.minute_ends_ms) } else { .None } }

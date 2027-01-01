@@ -1,0 +1,87 @@
+/// A WAV file in place of the microphone, heard as fast as a person would say it.
+namespace awaaz.desk
+
+/// What the made-up microphone says next. The loop puts a file in, the ear's thread hears it.
+pub struct WavMicrophone {
+    priv samples: Vec<f32> = []
+    priv sample_rate: f64 = 48_000.0
+    /// Each take hears the file from its start.
+    input: Option<u64> = .None
+    priv last_input: u64 = 0
+    priv opened_ns: u64 = 0
+    sent: u64 = 0
+}
+
+pub fn WavMicrophone.new() -> WavMicrophone { WavMicrophone {} }
+
+/// The next takes hear this; one that runs hears on with it.
+pub fn WavMicrophone.say(mut m: WavMicrophone, move wav: awaaz.audio.WavAudio) {
+    m.samples = wav.samples
+    m.sample_rate = wav.sample_rate
+}
+
+pub const WAV_DEVICE: str = "A WAV file"
+priv const CHUNK_NS: u64 = 10_000_000
+
+fn ticks_of(ns: u64) -> u64 { ns / 1000 * 24 }
+
+fn WavMicrophone.open(mut m: WavMicrophone, now_ns: u64) -> u64 {
+    m.last_input += 1
+    m.input = .Some(m.last_input)
+    m.opened_ns = now_ns
+    m.sent = 0
+    m.last_input
+}
+
+/// How long until the next 10 ms are over, none while nothing is open.
+fn WavMicrophone.wait_ns(m: WavMicrophone, now_ns: u64) -> Option<u64> {
+    if m.input is .None { return .None }
+    let due = m.opened_ns + (m.sent + 1) * CHUNK_NS
+    .Some(if due > now_ns { due - now_ns } else { 0 })
+}
+
+/// The 10 ms that just ended: the file, then silence.
+fn WavMicrophone.chunk(mut m: WavMicrophone) -> awaaz.audio.CapturedBuffer {
+    let frames = (m.sample_rate / 100.0).to_u64()
+    let lo = std.num.min(m.sent * frames, m.samples.len())
+    let hi = std.num.min(lo + frames, m.samples.len())
+    let part = m.samples[lo..hi].to_vec()
+    awaaz.audio.append_zeros(mut part, frames - (hi - lo))
+    let began = ticks_of(m.opened_ns + m.sent * CHUNK_NS)
+    m.sent += 1
+    awaaz.audio.CapturedBuffer.new(awaaz.audio.PcmBuffer.mono(move part, m.sample_rate), .Some(began))
+}
+
+pub layer WavInputs(m: std.sync.Shared<std.sync.Mutex<WavMicrophone>>): awaaz.audio.Inputs, EarRoom needs { std.sys.Clock } {
+    fn open(target: awaaz.audio.InputTarget) -> u64 fails { awaaz.audio.CaptureError } {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(m, { mut w => w.open(now) })
+    }
+    fn open_later(target: awaaz.audio.InputTarget) -> u64 {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(m, { mut w => w.open(now) })
+    }
+    fn close(input: u64, mut last: Vec<awaaz.audio.CapturedBuffer>) {
+        std.sync.Shared.with_mutex(m, { mut w => if w.input == .Some(input) { w.input = .None } })
+    }
+    fn devices() -> Vec<awaaz.audio.AudioDevice> { [awaaz.audio.AudioDevice { id: 1, uid: "wav", name: WAV_DEVICE, is_default: true, transport: .BuiltIn }] }
+    fn lid_closed() -> bool { false }
+    fn authorization() -> awaaz.audio.MicrophoneAuthorization { .Authorized }
+    fn host_now() -> u64 { ticks_of(std.sys.Clock.now()) }
+    fn next(timeout_ns: u64) -> Option<awaaz.audio.FromInput> {
+        let now = std.sys.Clock.now()
+        let wait = std.sync.Shared.with_mutex(m, { mut w => w.wait_ns(now) }) ?? timeout_ns
+        if wait > 0 { std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(wait, timeout_ns).to_i64() }) }
+        if wait > timeout_ns { return .None }
+        std.sync.Shared.with_mutex(m, { mut w =>
+            if w.input is .Some(input) { Option<awaaz.audio.FromInput>.Some(awaaz.audio.FromInput { input, event: .Heard { captured: w.chunk() } }) } else { Option<awaaz.audio.FromInput>.None }
+        })
+    }
+}
+
+/// `TakeFile` for a machine that cannot write AAC: a take keeps its words and no audio.
+pub layer NoTakeFile: awaaz.audio.TakeFile {
+    fn create(path: str) -> u64 fails { awaaz.audio.TakeFileError } { fail awaaz.audio.TakeFileError { reason: "no encoder here" } }
+    fn write(file: u64, samples: [i16]) fails { awaaz.audio.TakeFileError } { fail awaaz.audio.TakeFileError { reason: "no encoder here" } }
+    fn close(file: u64) {}
+}

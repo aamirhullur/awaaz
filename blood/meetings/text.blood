@@ -1,0 +1,158 @@
+namespace awaaz.meetings
+
+/// A character that is no letter and carries marks, which no test of one character matches.
+priv const MARKED: u32 = 0xFFFD
+
+/// The character at `at`, as its first scalar, and where the next begins. A line break of two scalars reads as a line feed.
+@inline
+pub fn character(text: [u8], at: u64) -> (u32, u64) {
+    let byte = text[at]
+    if byte < 128 && (at + 1 == text.len() || (text[at + 1] < 128 && byte != '\r')) {
+        return (byte.to_u32(), at + 1)
+    }
+    long_character(text, at)
+}
+
+@inline(never)
+priv fn long_character(text: [u8], at: u64) -> (u32, u64) {
+    let next = std.text.next_grapheme_bytes(text, at)
+    let first = scalar(text, at)
+    if first == '\r' && next == at + 2 { return ('\n', next) }
+    if next > at + std.text.scalar_len(text[at]) && !is_letter_or_number(first) {
+        return (MARKED, next)
+    }
+    (first, next)
+}
+
+/// The scalar at `at` of valid UTF-8.
+pub fn scalar(text: [u8], at: u64) -> u32 {
+    let lead = text[at].to_u32()
+    if lead < 0x80 { return lead }
+    let second = (text[at + 1] & 0x3f).to_u32()
+    if lead < 0xe0 { return ((lead & 0x1f) << 6) | second }
+    let third = (text[at + 2] & 0x3f).to_u32()
+    if lead < 0xf0 { return ((lead & 0x0f) << 12) | (second << 6) | third }
+    ((lead & 0x07) << 18) | (second << 12) | (third << 6) | (text[at + 3] & 0x3f).to_u32()
+}
+
+@inline
+pub fn is_letter(c: u32) -> bool { std.text.is_alphabetic(std.text.Char(c)) }
+
+@inline
+pub fn is_letter_or_number(c: u32) -> bool { std.text.is_alphanumeric(std.text.Char(c)) }
+
+@inline
+pub fn is_upper(c: u32) -> bool {
+    if c < 128 { return c >= 'A' && c <= 'Z' }
+    let letter = std.text.Char(c)
+    std.text.lower_char(letter) != letter && std.text.upper_char(letter) == letter
+}
+
+@inline
+pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+/// The stretches of `text` with no whitespace in them.
+pub fn pieces(text: view str) -> Vec<view str> { split_where(text) { c => is_space(c) } }
+
+/// The stretches of `text` between the characters that `parts`, without empty ones.
+pub fn split_where(text: view str, parts: u32 -> bool) -> Vec<view str> {
+    let found: Vec<view str> = Vec.new()
+    let bytes: [u8] = text
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let (c, next) = character(bytes, at)
+        if parts(c) {
+            if from < at {
+                let piece: view str = text[from..at]
+                found.push(piece)
+            }
+            from = next
+        }
+        at = next
+    }
+    if from < at {
+        let piece: view str = text[from..at]
+        found.push(piece)
+    }
+    found
+}
+
+/// Whether every character passes.
+pub fn all_characters(text: str, passes: u32 -> bool) -> bool {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        let (c, next) = character(bytes, at)
+        if !passes(c) { return false }
+        at = next
+    }
+    true
+}
+
+/// Whether some character passes.
+pub fn any_character(text: str, passes: u32 -> bool) -> bool { !all_characters(text) { c => !passes(c) } }
+
+/// The text with one space for each run of whitespace and none at its ends.
+pub fn one_line(text: str) -> str {
+    let line = ""
+    for piece in pieces(text) {
+        if !line.is_empty() { line.push(" ") }
+        line.push(piece)
+    }
+    line
+}
+
+/// The names, each once whatever its case, as first written.
+pub fn unique(names: [str]) -> Vec<str> {
+    let kept: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for name in names {
+        if seen.insert(name.lower()) { kept.push(name.clone()) }
+    }
+    kept
+}
+
+/// Orders two names as the Finder does, near enough: without regard to case or accents, a run of digits by its value.
+pub fn standard_compare(one: str, other: str) -> Ordering {
+    let a: [u8] = one
+    let b: [u8] = other
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        if std.text.is_ascii_digit(a[i]) && std.text.is_ascii_digit(b[j]) {
+            let first = digits(a, i)
+            let second = digits(b, j)
+            if first.1 - first.0 != second.1 - second.0 {
+                return (first.1 - first.0).cmp(second.1 - second.0)
+            }
+            for k in 0..first.1 - first.0 {
+                if a[first.0 + k] != b[second.0 + k] { return a[first.0 + k].cmp(b[second.0 + k]) }
+            }
+            i = first.1
+            j = second.1
+        } else {
+            let c = weight(scalar(a, i))
+            let d = weight(scalar(b, j))
+            if c != d { return c.cmp(d) }
+            i += std.text.scalar_len(a[i])
+            j += std.text.scalar_len(b[j])
+        }
+    }
+    let left = (a.len() - i).cmp(b.len() - j)
+    if left != .Equal { left } else { one.cmp(other) }
+}
+
+/// Where the digits at `at` begin past their zeros, and end.
+priv fn digits(text: [u8], at: u64) -> (u64, u64) {
+    let from = at
+    while from < text.len() && text[from] == '0' { from += 1 }
+    let end = from
+    while end < text.len() && std.text.is_ascii_digit(text[end]) { end += 1 }
+    (from, end)
+}
+
+priv fn weight(c: u32) -> u32 {
+    let lower = base_letter(std.text.lower_char(std.text.Char(c)))
+    if is_letter(lower) { lower + 0x200000 } else if is_letter_or_number(lower) { lower + 0x110000 } else { lower }
+}

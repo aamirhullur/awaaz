@@ -1,0 +1,302 @@
+/// The shortcuts and the recording of keys over the pretend Mac.
+namespace awaaz.desk
+
+const DEV_MODS: u64 = awaaz.hotkey.FLAG_CONTROL | awaaz.hotkey.FLAG_OPTION | awaaz.hotkey.FLAG_SHIFT
+const NO_KEYS: Option<awaaz.hotkey.Shortcut> = .None
+
+fn press(key_code: i64, flags: u64) -> awaaz.appkit.Event { awaaz.appkit.Event { kind: awaaz.input.EVENT_RECORDED_KEY, tag: key_code.to_i32(), at: 0.0, seen_ns: 0, extra: flags } }
+fn hold(flags: u64) -> awaaz.appkit.Event { awaaz.appkit.Event { kind: awaaz.input.EVENT_RECORDED_FLAGS, tag: 0, at: 0.0, seen_ns: 0, extra: flags } }
+fn combo_down(name: awaaz.hotkey.ShortcutName) -> awaaz.appkit.Event { awaaz.appkit.Event { kind: awaaz.input.EVENT_COMBO_DOWN, tag: combo_id(name), at: 0.0, seen_ns: 0, extra: 0 } }
+
+fn Rig.registered(r: Rig, name: awaaz.hotkey.ShortcutName) -> Option<awaaz.hotkey.Shortcut> { std.sync.Shared.with_mutex(r.mac, { mut m => m.registered.lookup(combo_id(name)) }) }
+fn Rig.asked(r: Rig) -> Vec<str> { std.sync.Shared.with_mutex(r.mac, { mut m => std.mem.take(mut m.asked) }) }
+
+fn Rig.alerts(r: Rig) -> Vec<str> { std.sync.Shared.with_mutex(r.mac, { mut m => std.mem.take(mut m.alerts) }) }
+
+/// A desk over a pretend Mac whose Keys tab is open.
+fn keys_tab(rig: Rig, root: str) -> Desk needs { DeskHost } {
+    let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+    d.launch(rig.hands, [])
+    d.settings_did(rig.hands, .ShowTab(.Keys))
+    d.open_page(rig.hands, .Settings)
+    d
+}
+
+test "a shortcut starts at its first value, is stored as the KeyboardShortcuts package stores it, and stays cleared" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        assert stored_shortcut(.UndoLastTake, true) == .Some(awaaz.hotkey.Shortcut { key_code: 6, flags: DEV_MODS })
+        assert awaaz.core.Defaults.json("KeyboardShortcuts_undoLastTake") == .Some("\"{\\\"carbonKeyCode\\\":6,\\\"carbonModifiers\\\":6656}\"")
+        assert stored_shortcut(.RawMode, true) == NO_KEYS
+        assert awaaz.core.Defaults.json("KeyboardShortcuts_rawMode") is .None
+        store_shortcut(.UndoLastTake, .None)
+        assert awaaz.core.Defaults.json("KeyboardShortcuts_undoLastTake") == .Some("false")
+        assert stored_shortcut(.UndoLastTake, true) == NO_KEYS
+        // The package's writer is free in the order of the two.
+        awaaz.core.Defaults.set_json("KeyboardShortcuts_rawMode", "\"{\\\"carbonModifiers\\\":2304,\\\"carbonKeyCode\\\":15}\"")
+        assert stored_shortcut(.RawMode, false) == .Some(awaaz.hotkey.Shortcut { key_code: 15, flags: awaaz.hotkey.FLAG_COMMAND | awaaz.hotkey.FLAG_OPTION })
+        store_shortcut(.RawMode, .None)
+        assert awaaz.core.Defaults.json("KeyboardShortcuts_rawMode") is .None
+    }
+}
+
+test "a shortcut is written with its modifiers in macOS's order" {
+    assert shortcut_text(awaaz.hotkey.Shortcut { key_code: 6, flags: DEV_MODS | awaaz.hotkey.FLAG_COMMAND }, "Z") == "\u{2303}\u{2325}\u{21E7}\u{2318}Z"
+    assert shortcut_text(awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_OPTION }, " ") == "\u{2325}Space"
+    assert shortcut_text(awaaz.hotkey.Shortcut { key_code: 96, flags: 0 }, "") == "F5"
+    assert shortcut_text(awaaz.hotkey.Shortcut { key_code: 85, flags: awaaz.hotkey.FLAG_CONTROL }, "3") == "\u{2303}3\u{20E3}"
+    assert shortcut_text(awaaz.hotkey.Shortcut { key_code: 76, flags: awaaz.hotkey.FLAG_CONTROL }, "") == "\u{2303}\u{21A9}\u{20E3}"
+}
+
+test "a new push-to-talk key is recorded in Settings, and the key rests meanwhile" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = keys_tab(rig, dir.path())
+            assert drawn(d).contains("\u{2303}\u{2325}\u{21E7}Z")
+            assert d.app.hotkey_active
+            let _ = rig.asked()
+
+            d.settings_did(rig.hands, .RecordKey)
+            assert rig.asked() == ["stop key", "record keys true"]
+            assert !d.app.hotkey_active
+            assert drawn(d).contains("Press keys")
+
+            // A letter alone, a shortcut of Awaaz's own and one of macOS's are refused, and the field waits on.
+            assert d.told(rig.hands, press(2, 0))
+            assert d.settings.key_problem == .Some("Hold Command, Option, Control or Shift with D, or use modifier keys alone.")
+            assert d.told(rig.hands, press(6, DEV_MODS))
+            assert d.settings.key_problem == .Some("Control+Option+Shift+Z is already the Undo last take shortcut.")
+            assert d.told(rig.hands, press(49, awaaz.hotkey.FLAG_COMMAND))
+            assert d.settings.key_problem == .Some("macOS already uses Command+Space.")
+            assert drawn(d).contains("macOS already uses Command+Space.")
+
+            assert d.told(rig.hands, hold(LEFT_COMMAND))
+            assert d.settings.recording == .Some(awaaz.screens.KeyRecording { held: [.LeftCommand] })
+            assert d.told(rig.hands, hold(LEFT_COMMAND | FN_DOWN))
+            assert d.told(rig.hands, hold(0))
+            assert d.app.stored.main.hotkey == .ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.Fn, .LeftCommand]))
+            assert d.settings.recording is .None
+            assert d.settings.key_problem is .None
+            assert d.app.hotkey_active
+            assert rig.asked() == ["record keys false"]
+            assert awaaz.app.Stored.load(.Dev).main.hotkey == d.app.stored.main.hotkey
+
+            // Escape, another page and another app each end it with the key as it was.
+            let kept = d.app.stored.main.hotkey.clone()
+            d.settings_did(rig.hands, .RecordKey)
+            assert d.told(rig.hands, press(53, 0))
+            assert d.settings.recording is .None
+            d.settings_did(rig.hands, .RecordKey)
+            d.show_page(rig.hands, .Today)
+            assert d.settings.recording is .None
+            d.show_page(rig.hands, .Settings)
+            d.settings_did(rig.hands, .RecordKey)
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.is_active = false })
+            let _ = d.told(rig.hands, awaaz.appkit.Event { kind: awaaz.appkit.EVENT_APP_ACTIVATED, tag: 9, at: 0.0, seen_ns: 0, extra: 0 })
+            assert d.settings.recording is .None
+            assert d.app.hotkey_active
+            assert d.app.stored.main.hotkey == kept
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "the welcome window records a key" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(dir.path()))
+            d.launch(rig.hands, [])
+            d.show_welcome(rig.hands)
+            d.permissions_changed(rig.hands)
+            for _ in 0..3 { if d.welcome.flow.step != .Key { d.onboarding_did(rig.hands, .Continue) } }
+            assert d.welcome.flow.step.number() == 3
+            d.onboarding_did(rig.hands, .SwitchKey)
+            assert d.welcome_page.recorder.is_recording
+            assert d.told(rig.hands, press(96, 0))
+            assert !d.welcome_page.recorder.is_recording
+            assert d.welcome.hotkey.name() == "F5"
+            d.onboarding_did(rig.hands, .SwitchKey)
+            d.onboarding_did(rig.hands, .Continue)
+            assert !d.welcome_page.recorder.is_recording
+            // The box of the next step has the caret by itself, and again after a click beside its line.
+            assert d.welcome.flow.step == .TryIt && d.field_wish is .Some(.First)
+            d.field_wish = .None
+            d.onboarding_did(rig.hands, .FocusField)
+            assert d.field_wish is .Some(.First)
+            assert d.app.hotkey_active
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "the shortcuts copy, undo and keep the raw words, and follow what is recorded for them" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let steps = read_steps("say $speech\npress\nwait 600\nrelease\nwait-for stored 1\nwait-for idle")?
+        let rig = Rig.new(root)?
+        std.sync.Shared.with_mutex(rig.mac, { mut m => m.front = .Some(awaaz.take.FrontApp { pid: 1, bundle_id: .Some("com.example.notes"), name: .Some("Notes") }) })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = keys_tab(rig, root)
+            // An end-to-end run leaves the person's shortcuts alone, so they are asked for here.
+            assert rig.registered(.UndoLastTake) == NO_KEYS
+            for want in [awaaz.app.Effect.StartUndoShortcut, .StartCopyShortcut] { d.app.wants.push(want.clone()) }
+            d.settle(rig.hands)
+            assert rig.registered(.UndoLastTake) == .Some(awaaz.hotkey.Shortcut { key_code: 6, flags: DEV_MODS })
+            assert rig.registered(.CopyLastTake) == .Some(awaaz.hotkey.Shortcut { key_code: 8, flags: DEV_MODS })
+
+            let s = Script.new(steps, std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.clipboard = awaaz.insert.PasteboardContents {} })
+            assert d.told(rig.hands, combo_down(.CopyLastTake))
+            assert text_of(std.sync.Shared.with_mutex(rig.mac, { mut m => m.clipboard.clone() })) == "hello from the desk"
+            assert d.told(rig.hands, combo_down(.UndoLastTake))
+            assert run_until(mut d, rig.hands, { d => d.undoing is .None })
+            assert rig.field() == ""
+
+            // None is registered while one is recorded.
+            d.settings_did(rig.hands, .RecordShortcut(.UndoLastTake))
+            assert rig.registered(.UndoLastTake) == NO_KEYS
+            assert rig.registered(.CopyLastTake) == NO_KEYS
+            assert d.settings.shortcuts.recording == .Some(.UndoLastTake)
+            assert drawn(d).contains("\u{2303}\u{2325}\u{21E7}Z")
+            let _ = rig.asked()
+            assert d.told(rig.hands, press(6, awaaz.hotkey.FLAG_SHIFT))
+            assert rig.asked() == ["beep"]
+            assert d.settings.shortcuts.recording == .Some(.UndoLastTake)
+            assert d.told(rig.hands, press(14, awaaz.hotkey.FLAG_CONTROL | awaaz.hotkey.FLAG_COMMAND))
+            assert rig.registered(.UndoLastTake) == .Some(awaaz.hotkey.Shortcut { key_code: 14, flags: awaaz.hotkey.FLAG_CONTROL | awaaz.hotkey.FLAG_COMMAND })
+            assert rig.registered(.CopyLastTake) == .Some(awaaz.hotkey.Shortcut { key_code: 8, flags: DEV_MODS })
+            assert d.settings.shortcuts.undo_last_take == .Some("\u{2303}\u{2318}E")
+            assert d.menu_facts().undo_shortcut == .Some(awaaz.app.MenuShortcut { key: "e", mods: awaaz.appkit.KeyMods { control: true, command: true } })
+
+            d.settings_did(rig.hands, .ClearShortcut(.CopyLastTake))
+            assert rig.registered(.CopyLastTake) == NO_KEYS
+            assert d.settings.shortcuts.copy_last_take is .None
+            assert drawn(d).contains("Press Shortcut")
+
+            assert !d.raw_key_held()
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            assert d.told(rig.hands, press(15, awaaz.hotkey.FLAG_CONTROL))
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.held = .Some(awaaz.hotkey.Shortcut { key_code: 15, flags: awaaz.hotkey.FLAG_CONTROL }) })
+            assert d.raw_key_held()
+            // It is held, not delivered.
+            assert rig.registered(.RawMode) == NO_KEYS
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+fn item(title: str, key: str, flags: u64) -> awaaz.appkit.MenuKey { awaaz.appkit.MenuKey { title: title.clone(), key: key.clone(), flags } }
+
+test "a menu item takes a combination with the same key and the same modifiers" {
+    let command = awaaz.hotkey.FLAG_COMMAND
+    let shift = awaaz.hotkey.FLAG_SHIFT
+    let items = [item("Quit", "q", command), item("Redo", "Z", command), item("Next", "\u{F708}", 0), item("Up", "\u{2191}", command)]
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 12, flags: command }, "Q", items) == .Some("Quit")
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 12, flags: command | shift }, "Q", items) is .None
+    // A capital letter in the item is Shift held.
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 6, flags: command | shift }, "Z", items) == .Some("Redo")
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 6, flags: command }, "Z", items) is .None
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 96, flags: 0 }, "", items) == .Some("Next")
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 126, flags: command }, "", items) == .Some("Up")
+    // No item can have a key of the number pad.
+    assert menu_item_taking(awaaz.hotkey.Shortcut { key_code: 82, flags: command }, "0", [item("Actual Size", "0", command)]) is .None
+}
+
+test "an alert says who uses a shortcut, the system's may be used anyway, and the field waits on" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let command = awaaz.hotkey.FLAG_COMMAND
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.menu = [item("Settings\u{2026}", ",", command), item("Quit Awaaz", "q", command)] })
+            let d = keys_tab(rig, dir.path())
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            let _ = rig.asked()
+
+            assert d.told(rig.hands, press(12, command))
+            assert rig.alerts() == ["This keyboard shortcut cannot be used as it\u{2019}s already used by the \u{201C}Quit Awaaz\u{201D} menu item.||"]
+            assert rig.asked() == ["record keys false", "record keys true"]
+            assert d.settings.shortcuts.recording == .Some(.RawMode)
+            assert d.settings.shortcuts.raw_mode is .None
+
+            assert d.told(rig.hands, press(49, command))
+            let said = "This keyboard shortcut cannot be used as it\u{2019}s already a system-wide keyboard shortcut.|Most system-wide keyboard shortcuts can be changed in \u{201C}System Settings \u{203A} Keyboard \u{203A} Keyboard Shortcuts\u{201D}.|OK,Use Anyway"
+            assert rig.alerts() == [said.clone()]
+            assert d.settings.shortcuts.recording == .Some(.RawMode)
+            assert d.settings.shortcuts.raw_mode is .None
+
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.answer = 1 })
+            assert d.told(rig.hands, press(49, command))
+            assert rig.alerts() == [said]
+            assert d.settings.shortcuts.recording is .None
+            assert d.settings.shortcuts.raw_mode == .Some("\u{2318}Space")
+
+            // The menu is not asked about the keys the field has already.
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.answer = 0 })
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            assert d.told(rig.hands, press(15, awaaz.hotkey.FLAG_CONTROL))
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.menu = [item("Record", "r", awaaz.hotkey.FLAG_CONTROL)] })
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            assert d.told(rig.hands, press(15, awaaz.hotkey.FLAG_CONTROL))
+            assert rig.alerts() == []
+            assert d.settings.shortcuts.recording is .None
+
+            // Delete clears it and leaves the focus; Tab gives it up.
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            assert d.told(rig.hands, press(51, 0))
+            assert d.settings.shortcuts.raw_mode is .None
+            assert d.settings.shortcuts.recording == .Some(.RawMode)
+            d.settings_did(rig.hands, .RecordShortcut(.RawMode))
+            assert d.settings.shortcuts.recording == .Some(.RawMode)
+            assert d.told(rig.hands, press(48, 0))
+            assert d.settings.shortcuts.recording is .None
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "Mark listens while a meeting records, and marks the moment" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let steps = read_steps("meeting start\nwait-for recording")?
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(dir.path()))
+            d.launch(rig.hands, [])
+            // An end-to-end run leaves the person's shortcuts alone.
+            d.app.is_e2e = false
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) == NO_KEYS
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) is .Some(_)
+            assert d.app.meetings.marked_minute is .None
+            assert d.told(rig.hands, combo_down(.MarkMeeting))
+            assert run_until(mut d, rig.hands, { d => d.app.meetings.marked_minute is .Some(_) })
+            d.end_meeting_at_quit(rig.hands)
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) == NO_KEYS
+            d.release()
+        }
+        rig.release()
+    }
+}

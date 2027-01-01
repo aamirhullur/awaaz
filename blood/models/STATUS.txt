@@ -1,0 +1,109 @@
+awaaz.models: the app's window logic without its views, from Sources/Awaaz. Plain state structs and pure update functions.
+Pure Blood; depends on core, audio, insert, meetings, speakers, words, db, store and the time package.
+A Blood `ui` app holds a struct as state, calls its functions from `on`, and reads it in `draw`.
+
+Conventions
+  Every time and duration here is i64 milliseconds, with `_ms` in its name (PORTING.txt says `_ns` for durations). Seconds
+  inside a meeting are f64.
+  Text ranges are UTF-8 bytes. Lists hold places in the model's rows, not copies. Nothing starts a task or a timer: a model
+  with work for the app to do lists it in `wants`, `events` or a request field, and `next_due` or `next_ms` says when to call `tick`.
+  Reads that Swift awaits are three calls: ask (gives a ticket), run (needs the store), answer (a late ticket is dropped).
+  An undo manager became a returned value, which the page keeps and gives back to `restore` or `undo_*`.
+
+State structs and their messages (the file is models/<file>.blood)
+  HistoryModel (history_model)      Takes page: reload, reload_after_take, day_changed, load_older, show, show_day_by, follow, set_filter, set_query, finish_search, searched, set_selection, select, focus_text, show_newest, delete, restore, delete_all, audio_removed, export_all, exported, set_final_text, paste_again, pasted_again, tick
+  DayTracker, DaySwipe (history_row) The day in the header as the list scrolls (header_scrolled, list_scrolled, row), and a two-finger swipe between days (began, moved)
+  TakeLine (take_line)              What one take's text teaches: TakeLine.lines, a pure function
+  TodaySummary, TodaySpan (today)   Today's figures and day trace: TodaySummary.new, headline, figures, week; built again from HistoryModel's rows
+  VocabularyModel (vocabulary_model) Dictionary page: reload, set_tab, set_query, set_filter, set_sort, apply(edits), undo_added_word, remove_never_learn, remove_all_learned
+  DictionaryDraft, DictionarySheet (dictionary) The word sheet's fields, their problems and the edits they give
+  DictionaryListing, DictionaryLearnSummary (dictionary_listing) What the page lists and counts; the strip about learning
+  RecentRequests, MicrophoneList, CallRuleRow, CalendarAccount, CalendarList (settings) Settings page rows; RecentRequests.note
+  CalendarModel (calendar_model)    Calendar card: follow, leave, read_again, next_read, read_done, take, forget, keep_up, add_account, open_accounts, stop_adding
+  OnboardingModel (onboarding_model) Welcome window: begin, refreshed, advance, back, skip, finish, open_takes, history_changed, text_changed, pressed; `wants`
+  OnboardingFlow (onboarding)       Its steps alone: start, note, advance, back, skip, land
+  Permissions (permissions)         What macOS allows, as last read; a plain value, with PermissionRowState for each row
+  MeetingsModel (meetings_model)    Meetings page: reload, asked, answered, refresh, load_older, open, close, set_query, reveal, delete, delete_open, restore, rename, accept, put, follow, day_changed, voiceprints_read, finish_suggesting, offer
+  MeetingConversation (conversation) One meeting in paragraphs: new, found, markdown; a value built from a transcript
+  MeetingSession (meeting_session)  The meeting being recorded: starting, start_failed, began, know, screen, window_read, pause, resume, marked, dictation_began, dictation_ended, spoke, heard, grant_checked, call_app, tick, stop, closed, sorting, ended, end_at_quit, stored, meet_changed, matched, use_event, titled, progress; `wants`
+  MeetingExcerpt (meeting_excerpt)  Its live lines: add, name, label, invite, add_dictation, mark
+  MeetingWords (meeting_words)      The names its lines are fixed by: know, read
+  MeetingMenu, MeetingStartControl (meeting_phase) The menu's items and the start button, pure functions of MeetingPhase
+  CallWatcher (call_watcher)        When to offer or start a recording: may_ask, takes_always, meeting, answered, keep, starts_allowed, rules_changed, saw, quit, launched, tick, calendar_read, probed, tab_read, started, stop; `wants`
+  MeetCalls (meet_calls)            What Google Meet's page says: receive, end; record gives the marks for a time
+  FrontCallApp (front_call_app)     The app last in front that is not Awaaz: activated, browser_read, quit, start
+  PreviewModel (preview_model)      The preview pill: set_phase, set_transcript, write, push_levels, show_levels, show_alone, set_pointer_on_card, taps_notice, taps_carry_done, dispatch_finished, tick; take_events
+  PreviewText (preview_text)        Its words and their motion: show, firm_all, write, reset
+  PreviewLines (preview_lines)      The last lines of a long take: tail (begins has where each line starts), compare; needs the LineLayout service, which screens.MeasuredLines answers
+  PreviewPlacement (preview_placement) Where the card sits: origin, remember, reset
+  PreviewDemo (preview_demo)        Sample phases: next, apply
+  LevelHistory (level_history)      The voice trace: push, release, reset, points_into
+  MiniPillStatus (mini_pill_status) The small pill, a pure function: of, title, hint, click
+  LastTakeSummary (last_take_summary) The menu's lines for the last take; the caller measures text
+
+Swift files
+  History   Ported: DaySwipe DayTracker HistoryChip HistoryDayDirection HistoryDayStats HistoryEntry HistoryFilter HistoryHeard HistoryMode
+            HistoryModel HistoryQuietGap HistoryRow HistoryScrollRequest HistorySection KeepTakesQuestion TakeLine.
+            Partly: HistoryDayTitle (its texts). Not: AudioPlayback Player SystemPlayer ExportPanel (AppKit, AVFoundation), and
+            the views: *View, *Row views, HistoryEmptyDayRow, HistoryFilterMenu, HistoryHeaderLayout, HistoryJournalHeader, HistoryMetaLine,
+            HistoryMissedMarker, HistorySelectionBar, TakeAppIcon, TakeWaveform, Fingerprint.
+  Today     Ported: TodaySummary. Partly: TodayDayTrace (places and sizes). Not: the other views.
+  Pages/Dictionary Ported: DictionaryDraft DictionaryFilter DictionaryLearnSummary DictionaryListing DictionaryRow DictionaryRows DictionarySort
+            VocabularyModel VocabularyModel+DictionaryRows WordChanges. Partly: DictionaryTabBar (the tabs), DictionaryWordSheet (its state).
+            Not: the other views.
+  Pages/Settings Ported: SettingsTab. Partly: CallRuleRow CalendarList CalendarAddRows CalendarNextRow MicrophoneList NeverMuteList OtherAppsSettings
+            LandingSettings (rows and texts, no views). Not: Settings+App, SettingsKey, SettingsCommand (stored settings and AppState),
+            AppPicker, SuccessLabel, SettingsPage and the *Section, *Card views.
+  Onboarding Ported: OnboardingFlow OnboardingGrants OnboardingLaunch OnboardingMode OnboardingModel OnboardingStep OnboardingTravel.
+            Partly: OnboardingKeyCap. The views are in awaaz.screens. Not: OnboardingWindow.
+  Permissions Ported: PermissionRowState PermissionStatus. Partly: PermissionsModel (its rules; asking macOS is not here). PermissionRow is in awaaz.screens.
+  Take      Ported here because the pages need it: Delivery GlobeKeyUsage LevelHistory PasteAgainOutcome RemovedTake. Partly: MissedTake.
+  Meetings  Ported: MeetingConversation MeetingExcerpt MeetingListRow MeetingWords MeetingsModel MeetCalls NextCall SavedMeeting ShownSpeakers
+            SpeakerAssignment SpeakerAssignment+Talk SpeakerNameOrder SuggestedName SuggestionReason CalendarModel MeetingStartControl.
+            Partly: CallWatcher (every decision; Core Audio listeners, the browser and the clock are the app's), MeetingCoordinator
+            (MeetingSession: phase, ends, pause, marks, hearing, names; the recorder, recognizer and store pipeline is not here),
+            MeetingCoordinator+Speakers (meeting_sorting: the store half), FrontCallApp (no NSWorkspace), CalendarAccount, MeetingPeopleLine.
+            Not: SystemCalendar, MeetingCalendar (EventKit), SpeakerWorker (a process), and the views.
+  Preview   Ported: DispatchFrame MiniPillStatus PreviewDemo PreviewIndicator PreviewLines PreviewModel PreviewNotice PreviewPhase
+            PreviewPlacement PreviewText. Partly: PreviewSettlingWords (settles_at and is_leaving), PreviewTail (the words, not the SwiftUI Text).
+            Not: PreviewWordIndex (a text attribute), PreviewDemoTake (a timed run), PreviewLineCheck and the views.
+  This is the one copy of the pill, its notices, LevelHistory and GlobeKeyUsage; blood/take uses it.
+
+Tests: `blood test models/`, 587 tests, all passing on Linux. The store tests use SQLCipher in a temporary folder.
+  Changed in form, same inputs and expected values
+    A test that held a store read or write to order two tasks calls ask, run and answer in that order instead.
+    A test that counted redraws compares values. aSelectionGoesAndComesBackInOneTransactionEach checks the contents, not the number of commits.
+    aNewerReadCancels compares tickets, since there is no task to cancel.
+    PreviewLinesTests use a layout of even character widths, not TextKit. The menu's width is 7 points a character, as no font is read.
+    CallAppTests give the enclosing app's bundle id, where Swift makes bundles on disk.
+    MeetingByHandTests, MeetingCoordinatorTests and MeetingHearingTests cases drive MeetingSession, with no recorder behind it.
+  Not ported
+    exportAllRunsOffMainThread; the FrontCallApp and CallWatcher tests of workspace notices and of listeners removed on release.
+    MissedTakeTests from the coordinator's Rig on (in blood/take_demo); of TraceGlideTests, theGlideIsTheClocksLine and theLineNeverRunsBackwards.
+    The Rig tests of calls are in awaaz.record (its STATUS.txt says which are left). Still not ported: MeetingSoakTests,
+    MeetingStandupTests, MeetingReadTests.
+    SavedCardTests (the card and the status item), OtherAppsTests (what reads AppState), AudioPlaybackTests, SystemCalendarTests,
+    PageTests, PageHeaderTests, SidebarTests.
+  Added, with no Swift original: part of onboarding_model_tests, the session's calendar and roster cases, and the resumed partial result.
+
+Where this is not Foundation, and not compared with a Swift run
+  Dates are written American or British only. The British form of a full date with its time is a guess.
+  Search folds case and accents by a table, as in awaaz.meetings, not by the locale.
+  An export's Markdown is not read back with AttributedString.
+
+Not run: nothing here is macOS-only, but the services the app answers (LineLayout, InstalledApps, the call machine) have only test layers.
+
+Benchmarks: `blood bench`, x86-64 Linux, 4 shared cores, median at -O3, in a copy of the workspace without the mac package, whose
+objc dependency the bench refuses here.
+                                                              before      after
+  bench_preview_show         a partial result, 9000 words    310.9 us    1.28 us   reads on from the last committed word
+  bench_preview_tail         the same and its last lines     341.6 us    24.4 us
+  bench_preview_write        written over 400 words           12.1 us    11.1 us   the words heard are no longer copied each time
+  bench_history_days         200 takes into days               2.4 us
+  bench_history_search       one key over 200 takes             99 us
+  bench_dictionary_search    one key over 2000 rules            47 us
+  bench_word_changes         1000 words against 1000           141 us
+  bench_last_take_line       the menu line of 9000 words       1.3 us
+  bench_conversation         600 lines into paragraphs         5.2 us
+  bench_conversation_search  one key over them                  27 us
+  Peak RSS 2.1 to 3.9 MiB.

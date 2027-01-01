@@ -1,0 +1,197 @@
+/// What EventKit has of the person's calendars, as plain values. Every call can wait on the calendar daemon, so make them off the main thread (ADR 0012 D65).
+namespace awaaz.appkit
+
+pub shareable extern service EventSys {
+    @objc_class("EKEventStore") priv fn ek_event_store() -> Class
+    @objc_class("NSDate") priv fn ns_date() -> Class
+    @objc_class("NSColor") priv fn ns_color() -> Class
+    @objc_class("NSColorSpace") priv fn ns_color_space() -> Class
+
+    @objc("sources") priv fn sources(store: Obj) -> Obj
+    @objc("calendarsForEntityType:") priv fn calendars(store: Obj, kind: u64) -> Obj
+    @objc("defaultCalendarForNewEvents") priv fn default_calendar(store: Obj) -> Option<Obj>
+    @objc("predicateForEventsWithStartDate:endDate:calendars:") priv fn between(store: Obj, start: Obj, end: Obj, calendars: Option<Obj>) -> Obj
+    @objc("eventsMatchingPredicate:") priv fn events(store: Obj, matching: Obj) -> Obj
+
+    @objc("sourceIdentifier") priv fn source_id(o: Obj) -> Obj
+    @objc("sourceType") priv fn source_type(o: Obj) -> i64
+    @objc("title") priv fn title(o: Obj) -> Option<Obj>
+    @objc("calendarIdentifier") priv fn calendar_id(o: Obj) -> Obj
+    @objc("type") priv fn calendar_type(o: Obj) -> i64
+    @objc("source") priv fn source(o: Obj) -> Option<Obj>
+    @objc("allowsContentModifications") priv fn allows_changes(o: Obj) -> bool
+    @objc("CGColor") priv fn cg_color(o: Obj) -> Option<Obj>
+
+    @objc("startDate") priv fn start(o: Obj) -> Option<Obj>
+    @objc("endDate") priv fn end(o: Obj) -> Option<Obj>
+    @objc("isAllDay") priv fn is_all_day(o: Obj) -> bool
+    @objc("status") priv fn status(o: Obj) -> i64
+    @objc("availability") priv fn availability(o: Obj) -> i64
+    @objc("location") priv fn location(o: Obj) -> Option<Obj>
+    @objc("URL") priv fn url(o: Obj) -> Option<Obj>
+    @objc("notes") priv fn notes(o: Obj) -> Option<Obj>
+    @objc("attendees") priv fn attendees(o: Obj) -> Option<Obj>
+    @objc("organizer") priv fn organizer(o: Obj) -> Option<Obj>
+    @objc("calendarItemExternalIdentifier") priv fn external_id(o: Obj) -> Option<Obj>
+    @objc("calendar") priv fn calendar(o: Obj) -> Option<Obj>
+
+    @objc("name") priv fn name(o: Obj) -> Option<Obj>
+    @objc("participantType") priv fn participant_type(o: Obj) -> i64
+    @objc("participantStatus") priv fn participant_status(o: Obj) -> i64
+    @objc("isCurrentUser") priv fn is_current_user(o: Obj) -> bool
+
+    @objc("absoluteString") priv fn absolute(o: Obj) -> Option<Obj>
+    @objc("dateWithTimeIntervalSince1970:") priv fn date_at(c: Class, seconds: f64) -> Obj
+    @objc("timeIntervalSince1970") priv fn seconds(o: Obj) -> f64
+    @objc("colorWithCGColor:") priv fn color_of(c: Class, color: Obj) -> Option<Obj>
+    @objc("sRGBColorSpace") priv fn srgb_space(c: Class) -> Obj
+    @objc("colorUsingColorSpace:") priv fn in_space(color: Obj, space: Obj) -> Option<Obj>
+    @objc("redComponent") priv fn red(color: Obj) -> f64
+    @objc("greenComponent") priv fn green(color: Obj) -> f64
+    @objc("blueComponent") priv fn blue(color: Obj) -> f64
+}
+
+/// An account, as `EKSource`.
+pub struct SourceFact { pub id: str, pub kind: i64, pub title: str }
+
+/// A calendar, as `EKCalendar`.
+pub struct CalendarFact {
+    pub id: str
+    pub kind: i64
+    pub title: str
+    pub source: Option<str>
+    pub allows_changes: bool
+    /// `0xRRGGBB`, none for one without a color yet.
+    pub color: Option<u32>
+}
+
+/// Someone invited, as `EKParticipant`; `url` is a `mailto:` one for a person with an address.
+pub struct GuestFact { pub name: Option<str>, pub url: str, pub kind: i64, pub status: i64, pub is_you: bool }
+
+/// An event, as `EKEvent`. The times are milliseconds since 1970.
+pub struct EventFact {
+    pub title: str
+    pub start_ms: i64
+    pub end_ms: i64
+    pub is_all_day: bool
+    pub status: i64
+    pub availability: i64
+    pub location: Option<str>
+    pub url: Option<str>
+    pub notes: Option<str>
+    pub guests: Vec<GuestFact>
+    pub organizer: Option<GuestFact>
+    pub external_id: Option<str>
+    pub calendar: Option<CalendarFact>
+}
+
+pub struct EventFacts { pub events: Vec<EventFact>, pub default_calendar: Option<str> }
+
+priv const EVENTS: u64 = 0
+
+pub fn calendar_sources() -> Vec<SourceFact> needs { Objc, EventSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let store = Objc.autorelease(Objc.new(EventSys.ek_event_store()))
+    let all = EventSys.sources(store)
+    let out: Vec<SourceFact> = []
+    for i in 0..Objc.count(all) {
+        let one = Objc.at(all, i)
+        out.push(SourceFact { id: text_of(EventSys.source_id(one)), kind: EventSys.source_type(one), title: text_or_none(EventSys.title(one)) ?? "" })
+    }
+    out
+}
+
+pub fn calendars() -> Vec<CalendarFact> needs { Objc, EventSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let store = Objc.autorelease(Objc.new(EventSys.ek_event_store()))
+    let all = EventSys.calendars(store, EVENTS)
+    let out: Vec<CalendarFact> = []
+    for i in 0..Objc.count(all) { out.push(calendar_fact(Objc.at(all, i))) }
+    out
+}
+
+/// The events that touch the time from `from_ms` to `to_ms`, without those on the calendars that are `off`.
+pub fn calendar_events(from_ms: i64, to_ms: i64, off: Set<str>) -> EventFacts needs { Objc, EventSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let store = Objc.autorelease(Objc.new(EventSys.ek_event_store()))
+    let out = EventFacts { events: [], default_calendar: .None }
+    // ADR 0017 D60
+    let on: Option<Obj> = .None
+    if !off.is_empty() {
+        let kept = ns_array()
+        let all = EventSys.calendars(store, EVENTS)
+        for i in 0..Objc.count(all) {
+            let one = Objc.at(all, i)
+            if !off.contains(text_of(EventSys.calendar_id(one))) { Objc.add(kept, one) }
+        }
+        // EventKit takes an empty list for every calendar.
+        if Objc.count(kept) == 0 { return out }
+        on = .Some(kept)
+    }
+    if EventSys.default_calendar(store) is .Some(own) { out.default_calendar = .Some(text_of(EventSys.calendar_id(own))) }
+    let found = EventSys.events(store, EventSys.between(store, date(from_ms), date(to_ms), on))
+    for i in 0..Objc.count(found) { out.events.push(event_fact(Objc.at(found, i))) }
+    out
+}
+
+/// A store whose sources were read: while one is held, EventKit posts what changes, and `watch_calendar` hears it. Give it to `let_calendar_go`.
+// ADR 0017 D63
+pub fn hold_calendar() -> Obj needs { Objc, EventSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let store = Objc.new(EventSys.ek_event_store())
+    let _ = EventSys.sources(store)
+    store
+}
+
+pub fn let_calendar_go(store: Obj) needs { Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.release(store)
+}
+
+priv fn date(ms: i64) -> Obj needs { EventSys } { EventSys.date_at(EventSys.ns_date(), ms.to_f64() / 1000.0) }
+
+/// A missing date is long past, as `Date.distantPast`.
+priv fn ms_of(at: Option<Obj>) -> i64 needs { EventSys } { if at is .Some(d) { (EventSys.seconds(d) * 1000.0).round().to_i64() } else { DISTANT_PAST_MS } }
+priv const DISTANT_PAST_MS: i64 = -62_135_769_600_000
+
+priv fn url_text(o: Option<Obj>) -> Option<str> needs { Objc, EventSys } { if o is .Some(url) { text_or_none(EventSys.absolute(url)) } else { .None } }
+
+priv fn calendar_fact(o: Obj) -> CalendarFact needs { Objc, EventSys } {
+    let source: Option<str> = .None
+    if EventSys.source(o) is .Some(s) { source = .Some(text_of(EventSys.source_id(s))) }
+    CalendarFact {
+        id: text_of(EventSys.calendar_id(o)), kind: EventSys.calendar_type(o), title: text_or_none(EventSys.title(o)) ?? "", source
+        allows_changes: EventSys.allows_changes(o), color: if EventSys.cg_color(o) is .Some(c) { hex_of(c) } else { .None }
+    }
+}
+
+priv fn hex_of(cg: Obj) -> Option<u32> needs { EventSys } {
+    let made = EventSys.color_of(EventSys.ns_color(), cg)?
+    let c = EventSys.in_space(made, EventSys.srgb_space(EventSys.ns_color_space()))?
+    .Some(byte_of(EventSys.red(c)) << 16 | byte_of(EventSys.green(c)) << 8 | byte_of(EventSys.blue(c)))
+}
+
+priv fn byte_of(part: f64) -> u32 { if part <= 0.0 { 0 } else if part >= 1.0 { 255 } else { (part * 255.0).round().to_u32() } }
+
+priv fn guest_fact(o: Obj) -> GuestFact needs { Objc, EventSys } {
+    GuestFact { name: text_or_none(EventSys.name(o)), url: url_text(EventSys.url(o)) ?? "", kind: EventSys.participant_type(o), status: EventSys.participant_status(o), is_you: EventSys.is_current_user(o) }
+}
+
+priv fn event_fact(o: Obj) -> EventFact needs { Objc, EventSys } {
+    let guests: Vec<GuestFact> = []
+    if EventSys.attendees(o) is .Some(all) { for i in 0..Objc.count(all) { guests.push(guest_fact(Objc.at(all, i))) } }
+    let organizer: Option<GuestFact> = .None
+    if EventSys.organizer(o) is .Some(who) { organizer = .Some(guest_fact(who)) }
+    let calendar: Option<CalendarFact> = .None
+    if EventSys.calendar(o) is .Some(c) { calendar = .Some(calendar_fact(c)) }
+    EventFact {
+        title: text_or_none(EventSys.title(o)) ?? "", start_ms: ms_of(EventSys.start(o)), end_ms: ms_of(EventSys.end(o)), is_all_day: EventSys.is_all_day(o)
+        status: EventSys.status(o), availability: EventSys.availability(o), location: text_or_none(EventSys.location(o)), url: url_text(EventSys.url(o)), notes: text_or_none(EventSys.notes(o))
+        guests, organizer, external_id: text_or_none(EventSys.external_id(o)), calendar
+    }
+}

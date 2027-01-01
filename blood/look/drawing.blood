@@ -1,0 +1,155 @@
+/// The mark and the lines of sound, drawn as strokes.
+namespace awaaz.look
+
+priv fn round_pen(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND } }
+
+// ADR 0011 D326
+/// The mark and the word beside it. `tag` is the development app's, and empty in the app people have.
+pub fn Look.wordmark<Msg>(l: Look, mut v: ui.View<Msg>, key: str, tag: str) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(Sidebar.WORDMARK.line()), gap: Sidebar.MARK_GAP, align: .Center }) { mut v =>
+        l.mark(mut v, "mark", Sidebar.MARK_SIZE)
+        l.tracked(mut v, "word", "awaaz", Sidebar.WORDMARK, Sidebar.WORDMARK_TRACKING, l.text_primary())
+        if !tag.is_empty() {
+            let pill = v.style(ui.Style { bg: .Some(wash(l.writing(), Sidebar.TAG_FILL_OPACITY, l.background())), corners: .Capsule })
+            v.row("tag", ui.Box { w: .Hug, pad: Sidebar.TAG_PADDING, style: pill }) { mut v =>
+                l.tracked(mut v, "text", tag, Sidebar.TAG, Sidebar.TAG_TRACKING, l.writing())
+            }
+        }
+    }
+}
+
+priv fn at(unit: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * unit, y * unit) }
+
+const STROKE_FRACTION: f32 = 0.138
+
+/// The mark alone, `side` wide.
+pub fn Look.mark<Msg>(l: Look, mut v: ui.View<Msg>, key: str, side: f32) { l.mark_in(mut v, key, side, l.listening(), l.text_primary()) }
+
+/// The mark in colors of its own: one for both is the menu bar's picture.
+pub fn Look.mark_in<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, side: f32, line: ui.Color, bar: ui.Color) {
+    let wave = round_pen(side * STROKE_FRACTION, line)
+    let caret = round_pen(side * STROKE_FRACTION, bar)
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
+        let unit = side / 100.0
+        // ADR 0011 D328
+        c.cubic_bezier(at(unit, 2.0, 50.0), at(unit, 7.83, 41.62), at(unit, 13.67, 34.0), at(unit, 19.5, 34.0), wave)
+        c.cubic_bezier(at(unit, 19.5, 34.0), at(unit, 25.33, 34.0), at(unit, 31.17, 41.62), at(unit, 37.0, 50.0), wave)
+        c.cubic_bezier(at(unit, 37.0, 50.0), at(unit, 42.83, 58.38), at(unit, 48.67, 66.0), at(unit, 54.5, 66.0), wave)
+        c.cubic_bezier(at(unit, 54.5, 66.0), at(unit, 60.33, 66.0), at(unit, 66.17, 58.38), at(unit, 72.0, 50.0), wave)
+        c.line(at(unit, 93.0, 24.4), at(unit, 93.0, 75.6), caret)
+    }
+    v.decorative()
+}
+
+pub const SILENCE: f64 = 2.0 / 12.0
+
+// ADR 0011 D311
+priv fn resampled(levels: [u8], index: u64, count: u64) -> f64 {
+    if levels.len == 0 { return SILENCE }
+    let start = std.num.min(index * levels.len / count, levels.len - 1)
+    let end = std.num.min(std.num.max(start + 1, (index + 1) * levels.len / count), levels.len)
+    let sum: u64 = 0
+    for i in start..end { sum += levels[i].to_u64() }
+    std.num.max(sum.to_f64() / (end - start).to_f64() / 255.0, SILENCE)
+}
+
+// ADR 0011 D312
+pub fn trace_y(height: f64, slot: f32) -> f32 { slot + 1.0 - height.to_f32() * slot }
+
+/// How many strokes one canvas of a waveform draws; the engine drops what is past 256.
+const CHUNK: u64 = 250
+
+/// A take's levels as one line `size` large.
+pub fn Look.fingerprint<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [u8], size: ui.Size, color: ui.Color, opacity: f32) {
+    let count = std.num.max(2, size.w.round().to_u64())
+    let step = (size.w - Panel.TRACE_STROKE) / (count - 1).to_f32()
+    let inset = Panel.TRACE_STROKE / 2.0
+    let pen = round_pen(Panel.TRACE_STROKE, color)
+    let faded = v.style(ui.Style { opacity })
+    v.stack(key, ui.Box { style: faded, ..ui.Box.fixed(size.w, size.h) }) { mut v =>
+        let part: u64 = 0
+        while part * CHUNK < count - 1 {
+            let lo = part * CHUNK
+            v.stack_ix(part, ui.Box.fixed(size.w, size.h)) { mut v =>
+                v.canvas_static("line", size) { mut c =>
+                    for i in lo..std.num.min(lo + CHUNK, count - 1) {
+                        c.line(
+                            ui.canvas.Pt.new(inset + i.to_f32() * step, trace_y(resampled(levels, i, count), size.h))
+                            ui.canvas.Pt.new(inset + (i + 1).to_f32() * step, trace_y(resampled(levels, i + 1, count), size.h))
+                            pen
+                        )
+                    }
+                }
+            }
+            part += 1
+        }
+    }
+    v.decorative()
+}
+
+// ADR 0011 D310
+/// The line of what is heard, one point for each level, the last at the right end, and the caret after it. `caret` clear when it blinks away.
+pub fn Look.trace<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [f64], width: f32, line: ui.Color, caret: ui.Color) {
+    let height = Panel.TRACE_HEIGHT
+    v.row(key, ui.Box { w: .Hug, gap: Panel.CARET_GAP }) { mut v =>
+        v.canvas_static("line", ui.Size { w: width, h: height }) { mut c =>
+            let right = width - Panel.TRACE_STROKE / 2.0
+            c.set_clip(ui.Rect.new(0.0, -1.0, width, height + 2.0))
+            let last = levels.len.to_f32() - 1.0
+            for i in 1..levels.len {
+                c.line(
+                    ui.canvas.Pt.new(right - (last - (i - 1).to_f32()), trace_y(levels[i - 1], height))
+                    ui.canvas.Pt.new(right - (last - i.to_f32()), trace_y(levels[i], height))
+                    round_pen(Panel.TRACE_STROKE, line)
+                )
+            }
+        }
+        let bar = v.style(ui.Style { bg: .Some(caret), radius: Panel.CARET_RADIUS })
+        v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(Panel.CARET_WIDTH, height) })
+    }
+}
+
+/// A take on the day's trace: its levels as one line `size` large, `stroke` thick, and in dashes for one that did not land.
+pub fn Look.burst<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [u8], size: ui.Size, color: ui.Color, stroke: f32, dashed: bool) {
+    let count = std.num.max(2, size.w.round().to_u64())
+    let step = (size.w - Panel.TRACE_STROKE) / (count - 1).to_f32()
+    let inset = Panel.TRACE_STROKE / 2.0
+    let pen = round_pen(stroke, color)
+    v.canvas_static(key, size) { mut c =>
+        let walked: f32 = 0.0
+        for i in 0..count - 1 {
+            let from = ui.canvas.Pt.new(inset + i.to_f32() * step, trace_y(resampled(levels, i, count), size.h))
+            let to = ui.canvas.Pt.new(inset + (i + 1).to_f32() * step, trace_y(resampled(levels, i + 1, count), size.h))
+            if !dashed {
+                c.line(from, to, pen)
+                continue
+            }
+            let (dx, dy) = (to.x - from.x, to.y - from.y)
+            let long = (dx * dx + dy * dy).sqrt()
+            let at: f32 = 0.0
+            while at < long {
+                let phase = (walked + at) % (Today.BURST_DASH + Today.BURST_DASH_GAP)
+                let is_on = phase < Today.BURST_DASH
+                let left = if is_on { Today.BURST_DASH - phase } else { Today.BURST_DASH + Today.BURST_DASH_GAP - phase }
+                let end = std.num.min(at + std.num.max(left, 0.01), long)
+                if is_on { c.line(ui.canvas.Pt.new(from.x + dx * at / long, from.y + dy * at / long), ui.canvas.Pt.new(from.x + dx * end / long, from.y + dy * end / long), pen) }
+                at = end
+            }
+            walked += long
+        }
+    }
+    v.decorative()
+}
+
+/// A line of dashes `width` long, in a box two points high whose lower one it fills, so that it stands on whole pixels in a row of even height.
+pub fn Look.dashes<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, width: f32, color: ui.Color) {
+    let period = 2.0 * Journal.QUIET_DASH
+    v.canvas_static(key, ui.Size { w: width, h: 2.0 }) { mut c =>
+        let x: f32 = 0.0
+        while x < width {
+            c.line(ui.canvas.Pt.new(x, 1.5), ui.canvas.Pt.new(std.num.min(x + Journal.QUIET_DASH, width), 1.5), ui.canvas.StrokeStyle { width: 1.0, ink: color })
+            x += period
+        }
+    }
+    v.decorative()
+}

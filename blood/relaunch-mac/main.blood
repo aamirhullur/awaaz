@@ -1,0 +1,123 @@
+/// Waits for the app that started it to end, and opens the app again after a crash.
+namespace awaaz.relaunch.mac
+
+pub shareable extern service HelperSys {
+    priv fn getppid() -> i32 = "getppid"
+    priv fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    @objc_class("NSBundle") priv fn bundle_class() -> awaaz.appkit.Class
+    @objc("mainBundle") priv fn main_bundle(c: awaaz.appkit.Class) -> awaaz.appkit.Obj
+    @objc("bundleWithPath:") priv fn bundle_at(c: awaaz.appkit.Class, path: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("bundleIdentifier") priv fn bundle_id(b: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("objectForInfoDictionaryKey:") priv fn info(b: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+}
+
+priv bundle Helper = { HelperSys, awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, std.os.KqueueSys, std.os.Libc, std.sys.Process, std.sys.Clock, std.Log }
+
+// ADR 0012 D39
+priv const OPEN_DELAYS_S: [i64; 4] = [0, 1, 2, 4]
+
+/// The app this helper was started by.
+priv struct App { path: str, name: str, pid: i32 }
+
+/// This Mac, for the app that started the helper.
+priv layer Live(app: App): awaaz.relaunch.Watched needs { HelperSys, std.os.KqueueSys, std.os.Libc, std.sys.Process, std.sys.Clock, std.Log } {
+    fn wait_for_end() -> Option<awaaz.relaunch.Ending> { wait_for_exit(app.pid) }
+    fn now_ms() -> i64 { std.sys.Clock.wall().ns.div_floor(1_000_000) }
+    fn relaunch() -> bool { open_again(app) }
+    fn alert(message: str) {
+        let ran = run("/usr/bin/osascript", ["-e", awaaz.relaunch.alert_script(message, "${app.name} is closed")])
+        if ran.0 < 0 { std.Log.error("could not show the alert: ${ran.1}") }
+    }
+}
+
+priv const EVFILT_PROC: i16 = -5
+priv const EV_ADD: u16 = 0x0001
+priv const EV_ONESHOT: u16 = 0x0010
+priv const NOTE_EXIT: u32 = 0x8000_0000
+priv const NOTE_EXITSTATUS: u32 = 0x0400_0000
+
+// ADR 0012 D38
+/// How the program `pid`, which started this one, ends: the kernel tells its status to a watcher that need not be its parent.
+priv fn wait_for_exit(pid: i32) -> Option<awaaz.relaunch.Ending> needs { std.os.KqueueSys, std.os.Libc } {
+    if pid <= 1 { return .None }
+    let queue = std.os.KqueueSys.kqueue() ?? return .None
+    defer { std.os.close_quiet(std.os.from_raw(queue)) }
+    let change = std.os.Kevent64 { ident: pid.to_u64(), filter: EVFILT_PROC, flags: EV_ADD | EV_ONESHOT, fflags: NOTE_EXIT | NOTE_EXITSTATUS, udata: 0 }
+    let event = change
+    if (try std.os.KqueueSys.kevent64_one(queue, change, 1, mut event, 0, 0, .None)) is .Err(_) { return .None }
+    while true {
+        match try std.os.KqueueSys.kevent64_one(queue, change, 0, mut event, 1, 0, .None) {
+            .Ok(count) => {
+                if count != 1 || event.fflags & NOTE_EXITSTATUS == 0 { return .None }
+                return .Some(awaaz.relaunch.Ending.from_wait_status(event.data.to_i32()))
+            }
+            .Err(e) => if e.code != std.os.EINTR { return .None }
+        }
+    }
+    .None
+}
+
+/// Runs a tool to its end: its exit status, below zero when it did not start, and what it said went wrong.
+priv fn run(tool: str, arguments: [str]) -> (i32, str) needs { std.sys.Process } {
+    let command = std.sys.command(tool)
+    for argument in arguments { std.sys.arg(mut command, argument) }
+    match try std.sys.Process.run_status(command) {
+        .Ok(out) => (match out.status { .Code { code } => code.to_i32(), .Signal { number } => number.to_i32(), .Unknown => -1i32 }, out.stderr.trim())
+        .Err(e) => (-1, "${e.kind}")
+    }
+}
+
+// ADR 0012 D61
+priv fn open_again(app: App) -> bool needs { HelperSys, std.sys.Process, std.sys.Clock, std.Log } {
+    let waited: u64 = 0
+    while HelperSys.kill(app.pid, 0) == 0 && waited < 50 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        waited += 1
+    }
+    for i in 0..OPEN_DELAYS_S.len() {
+        if OPEN_DELAYS_S[i] > 0 { std.sys.Clock.sleep(std.time.millis(OPEN_DELAYS_S[i] * 1000)) }
+        let (status, error) = run("/usr/bin/open", [app.path.clone()])
+        if status == 0 { return true }
+        std.Log.error("open failed, try ${i + 1} of ${OPEN_DELAYS_S.len()}, exit status $status: $error")
+    }
+    false
+}
+
+/// What the bundle at `path` says of itself: its id and its name.
+priv fn described(path: str) -> Option<(str, str)> needs { HelperSys, awaaz.appkit.Objc } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(found) = HelperSys.bundle_at(HelperSys.bundle_class(), awaaz.appkit.ns(path)) else { return .None }
+    let id = awaaz.appkit.text_or_none(HelperSys.bundle_id(found))?
+    let named: Option<str> = match HelperSys.info(found, awaaz.appkit.ns("CFBundleName")) { .Some(name) => awaaz.appkit.string_value(name), .None => .None }
+    let file = std.path.file_name(path) ?? path.clone()
+    .Some((id, named ?? (if file.ends_with(".app") { file[0..file.len() - 4].clone() } else { file.clone() })))
+}
+
+priv fn own_id() -> Option<str> needs { HelperSys, awaaz.appkit.Objc } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    awaaz.appkit.text_or_none(HelperSys.bundle_id(HelperSys.main_bundle(HelperSys.bundle_class())))
+}
+
+/// The exit code of a wrong call, `EX_USAGE`.
+priv const USAGE: u8 = 64
+
+// ADR 0012 D41
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.KqueueSys, awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, HelperSys, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Text, min_level: .Info }) } {
+        let words = std.os.args()
+        if words.len() != 1 { return USAGE }
+        guard(words[0])
+    }
+}
+
+// ADR 0010 D82, 0012 D37
+priv fn guard(path: str) -> u8 needs { Helper } {
+    let pid = HelperSys.getppid()
+    let .Some((id, name)) = described(path) else { return USAGE }
+    let domain = awaaz.defaults.mac.Domain.open(if own_id() == Option.Some(id.clone()) { .None } else { .Some(id) }) ?? return USAGE
+    let app = App { path: path.clone(), name, pid }
+    provide { awaaz.defaults.mac.Preferences(domain), Live(app) } { let _ = awaaz.relaunch.watch(app.name) }
+    0
+}

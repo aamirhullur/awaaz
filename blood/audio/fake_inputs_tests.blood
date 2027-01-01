@@ -1,0 +1,153 @@
+namespace awaaz.audio
+
+/// Inputs that a test speaks for: what was opened, in order, and what each still says when it closes.
+priv struct FakeRoom {
+    opened: Vec<FakeInput> = []
+    refused: Vec<InputTarget> = []
+    log: Vec<str> = []
+}
+
+priv struct FakeInput {
+    target: InputTarget
+    is_running: bool
+    stops: u64 = 0
+    last: Vec<CapturedBuffer> = []
+}
+
+priv fn new_room() -> std.sync.Shared<std.sync.Mutex<FakeRoom>> { std.sync.Shared.new_mutex<FakeRoom>(FakeRoom { }) }
+
+priv layer FakeInputs(state: std.sync.Shared<std.sync.Mutex<FakeRoom>>): Inputs {
+    fn open(target: InputTarget) -> u64 fails { CaptureError } {
+        let input = std.sync.Shared.with_mutex<FakeRoom, u64>(state, |mut s: FakeRoom| -> u64 {
+            let is_refused = s.refused.contains(target)
+            s.opened.push(FakeInput { target: target.clone(), is_running: !is_refused })
+            if is_refused { return 0 }
+            s.log.push("start ${target_name(target)}")
+            s.opened.len()
+        })
+        if input == 0 { fail .EngineFailed { reason: "${target_name(target)} refused" } }
+        input
+    }
+    fn open_later(target: InputTarget) -> u64 {
+        std.sync.Shared.with_mutex<FakeRoom, u64>(state, |mut s: FakeRoom| -> u64 {
+            s.opened.push(FakeInput { target: target.clone(), is_running: true })
+            s.log.push("start ${target_name(target)}")
+            s.opened.len()
+        })
+    }
+    fn close(input: u64, mut last: Vec<CapturedBuffer>) {
+        let said = std.sync.Shared.with_mutex<FakeRoom, Vec<CapturedBuffer>>(state, |mut s: FakeRoom| -> Vec<CapturedBuffer> {
+            s.log.push("stop ${target_name(s.opened[input - 1].target)}")
+            s.opened[input - 1].is_running = false
+            s.opened[input - 1].stops += 1
+            std.mem.take(mut s.opened[input - 1].last)
+        })
+        for b in move said { last.push(b) }
+    }
+}
+
+priv fn target_name(target: InputTarget) -> str {
+    match target {
+        .Device { id, .. } => "$id"
+        .Processes { objects } => {
+            let out = ""
+            for object in objects {
+                if !out.is_empty() { out.push(",") }
+                out.push("$object")
+            }
+            out
+        }
+    }
+}
+
+priv fn mic(id: u32) -> InputTarget { .Device { id } }
+
+priv fn refuse(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, target: InputTarget) {
+    let _ = std.sync.Shared.with_mutex<FakeRoom, bool>(room, |mut s: FakeRoom| -> bool {
+        s.refused.push(target.clone())
+        true
+    })
+}
+
+/// What `input` hears once it is asked to close.
+priv fn say_last(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, input: u64, last: Vec<CapturedBuffer>) {
+    let _ = std.sync.Shared.with_mutex<FakeRoom, bool>(room, |mut s: FakeRoom| -> bool {
+        s.opened[input - 1].last = last.clone()
+        true
+    })
+}
+
+/// The numbers of the inputs opened on the target named `name`, refused ones included.
+priv fn opened(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, name: str) -> Vec<u64> {
+    std.sync.Shared.with_mutex<FakeRoom, Vec<u64>>(room, |mut s: FakeRoom| -> Vec<u64> {
+        let out: Vec<u64> = []
+        for i in 0..s.opened.len() { if target_name(s.opened[i].target) == name { out.push(i + 1) } }
+        out
+    })
+}
+
+/// Whether each input opened was asked to split where the host clock jumps.
+priv fn splits(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>) -> Vec<bool> {
+    std.sync.Shared.with_mutex<FakeRoom, Vec<bool>>(room, |mut s: FakeRoom| -> Vec<bool> {
+        [input.target.splits_on_clock_break() for input in s.opened]
+    })
+}
+
+priv fn latest(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, name: str) -> u64 {
+    let all = opened(room, name)
+    if all.is_empty() { 0 } else { all[all.len() - 1] }
+}
+
+priv fn opened_count(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>) -> u64 {
+    std.sync.Shared.with_mutex<FakeRoom, u64>(room, |mut s: FakeRoom| -> u64 { s.opened.len() })
+}
+
+priv fn stops(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, input: u64) -> u64 {
+    std.sync.Shared.with_mutex<FakeRoom, u64>(room, |mut s: FakeRoom| -> u64 { s.opened[input - 1].stops })
+}
+
+priv fn is_running(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, name: str) -> bool {
+    let input = latest(room, name)
+    if input == 0 { return false }
+    std.sync.Shared.with_mutex<FakeRoom, bool>(room, |mut s: FakeRoom| -> bool { s.opened[input - 1].is_running })
+}
+
+priv fn log_of(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<FakeRoom, Vec<str>>(room, |mut s: FakeRoom| -> Vec<str> { s.log.clone() })
+}
+
+/// 20 ms buffers at 16 kHz whose every sample is the buffer's start plus `mark`.
+priv fn marked(start: f64, end: f64, mark: f32) -> Vec<CapturedBuffer> {
+    let out: Vec<CapturedBuffer> = []
+    let at = start
+    while at < end - 1e-9 {
+        let frames = std.f64.min(320.0, rounded((end - at) * 16_000.0)).to_u64()
+        let samples: Vec<f32> = []
+        for _ in 0..frames { samples.push(at.to_f32() + mark) }
+        out.push(CapturedBuffer.new(PcmBuffer.mono(samples, 16_000.0), .Some(host_time(at))))
+        at += frames.to_f64() / 16_000.0
+    }
+    out
+}
+
+priv fn seconds_of(buffers: [CapturedBuffer]) -> f64 {
+    let sum: f64 = 0.0
+    for b in buffers { sum += b.buffer.frame_length.to_f64() / 16_000.0 }
+    sum
+}
+
+/// The buffers that came from an input marked 100.
+priv fn from_new(buffers: [CapturedBuffer]) -> Vec<CapturedBuffer> {
+    let out: Vec<CapturedBuffer> = []
+    for b in buffers { if b.buffer.floats[0] >= 100.0 { out.push(b.clone()) } }
+    out
+}
+
+/// Whether each buffer starts where the one before it ends.
+priv fn is_seamless(buffers: [CapturedBuffer]) -> bool {
+    for i in 1..buffers.len() {
+        let step = host_seconds(buffers[i].time.host_time ?? 0) - host_seconds(buffers[i - 1].time.host_time ?? 0)
+        if (step - buffers[i - 1].buffer.frame_length.to_f64() / 16_000.0).abs() >= 0.0005 { return false }
+    }
+    true
+}

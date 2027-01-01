@@ -1,0 +1,25 @@
+awaaz.live: the layers that answer awaaz.insert's and awaaz.context's services on macOS
+
+STATE: checked and built to macOS arm64 IR through awaaz.probe (checks live_field, live_paste,
+live_context, carry_monitor,
+live_spelling, live_landing, playback). NOT RUN ON macOS YET. Tested on Linux: 2 tests, how carry events read.
+
+LAYERS
+  WatchedFields   LiveFields(fields)            FieldEditing  LiveFieldEditing(fields)
+  FocusReading    LiveFocus(fields, reader)     InputClock    LiveInputClock(keys, monitor)
+  Pasteboard      LivePasteboard                KeyEvents     LiveKeyEvents
+  KeyLayout       LiveKeyLayout(layout)         CarryEvents   LiveCarryEvents(ears)
+  AccessibilityReading  LiveAccessibility(fields)   PasteboardReading  LivePasteboardReading
+  HotkeyWatching is awaaz.input.LiveHotkey(monitor).
+USE
+  Make one Fields with Fields.new(pipe, awaaz.input.may_hide_focus()) on the main thread. Give the
+  watcher's task that pipe: it drains it, and Fields.event turns each event into the FieldEvent
+  that FieldWatcher.handle takes. Tell set_own_key_window when a window of Awaaz's becomes key.
+  The notifications need the main run loop to run, which Runner.next does.
+  A field in one of Awaaz's own windows answers on the main thread only.
+  A carry: provide LiveCarryEvents(CarryEars.new(main pipe)); the main loop reads EVENT_CARRY_* with
+  CarryHeard.of and feeds a ClickTracker and the Carrier.
+  SpellChecking (awaaz.words): LiveSpelling, main thread only.
+  LandingFinding (awaaz.insert): LiveLanding(fields, FocusWatch.new()).
+  Players (awaaz.audio): LivePlayers(PlayerShelf.new(main pipe)); when ended_player reads an event as
+  a player's end, call AudioPlayback.finished.

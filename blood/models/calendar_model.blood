@@ -1,0 +1,213 @@
+namespace awaaz.models
+
+@derive(Copy, Eq, Show)
+pub enum CalendarAccess {
+    Undecided
+    Granted
+    // ADR 0017 D29
+    AddOnly
+    Denied
+}
+
+// ADR 0017 D64
+/// How far the person is with adding an account.
+@derive(Copy, Eq, Show)
+pub enum AddingAccount { Steps, Waiting }
+
+// ADR 0017 D63
+/// The calendar card's accounts and events. The app reads the calendar when `next_read` says so and hands what it read to `read_done`.
+pub struct CalendarModel {
+    pub accounts: Vec<CalendarAccount> = []
+    // ADR 0017 D64
+    pub adding: Option<AddingAccount> = .None
+    pub arrived: Vec<str> = []
+    priv events: Option<Vec<awaaz.meetings.CalendarEvent>> = .None
+    priv read_until_ms: i64 = std.i64.MAX
+    priv follows: bool = false
+    priv turn: u64 = 0
+    priv is_asked: bool = false
+    priv is_reading: bool = false
+}
+
+pub fn CalendarModel.new() -> CalendarModel { CalendarModel {} }
+
+// ADR 0017 D61
+/// The next call, and how many each calendar has in the week ahead.
+@derive(Eq, Show)
+pub struct CalendarModel.Week {
+    pub next: NextCall
+    pub counts: Vec<(str, u64)>
+}
+
+pub fn CalendarModel.Week.count(w: CalendarModel.Week, calendar_id: str) -> u64 {
+    for one in w.counts { if one.0 == calendar_id { return one.1 } }
+    0
+}
+
+/// What one read of the calendar found; `.None` for the accounts when Awaaz may not read it.
+pub struct CalendarReading {
+    pub now_ms: i64
+    pub found: Option<CalendarReading.Found>
+}
+
+pub struct CalendarReading.Found {
+    pub accounts: Vec<CalendarAccount>
+    pub events: Vec<awaaz.meetings.CalendarEvent>
+}
+
+// ADR 0017 D61
+pub const CalendarModel.AHEAD_MS: i64 = 604_800_000
+// ADR 0017 D63
+/// How far ahead the calendar is read: a day past the week the card shows.
+pub const CalendarModel.READ_AHEAD_MS: i64 = 691_200_000
+// ADR 0017 D65
+pub const CalendarModel.ACCOUNTS_SETTINGS: str = "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"
+pub const CalendarModel.PRIVACY_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+
+const LEAD_MS: i64 = 600_000
+
+/// The card is on screen: read the calendar now and at each change.
+pub fn CalendarModel.follow(mut m: CalendarModel) {
+    m.follows = true
+    m.turn += 1
+    m.is_asked = true
+    m.is_reading = false
+}
+
+/// The card is gone; what a read under way finds is dropped.
+pub fn CalendarModel.leave(mut m: CalendarModel) {
+    m.follows = false
+    m.is_asked = false
+    m.is_reading = false
+    m.adding = .None
+    m.arrived.clear()
+}
+
+/// The calendar changed, or the person came back: read once more, after the read under way if there is one.
+pub fn CalendarModel.read_again(mut m: CalendarModel) { if m.follows { m.is_asked = true } }
+
+/// The turn of a read to start now, never beside another.
+pub fn CalendarModel.next_read(mut m: CalendarModel) -> Option<u64> {
+    if !m.follows || !m.is_asked || m.is_reading { return .None }
+    m.is_asked = false
+    m.is_reading = true
+    .Some(m.turn)
+}
+
+pub fn CalendarModel.read_done(mut m: CalendarModel, turn: u64, move reading: CalendarReading) {
+    if !m.follows || turn != m.turn { return }
+    m.is_reading = false
+    m.take(move reading)
+}
+
+pub fn CalendarModel.has_read(m: CalendarModel) -> bool { m.events is .Some(_) }
+
+// ADR 0017 D63
+/// Reads again before the week shown runs past what was read.
+pub fn CalendarModel.keep_up(mut m: CalendarModel, now_ms: i64) {
+    if now_ms + CalendarModel.AHEAD_MS + LEAD_MS + MINUTE_MS > m.read_until_ms { m.read_again() }
+}
+
+/// Takes what a read found, whether or not the card is on screen.
+pub fn CalendarModel.take(mut m: CalendarModel, move reading: CalendarReading) {
+    let CalendarReading { now_ms, found } = move reading
+    let .Some(CalendarReading.Found { accounts, events }) = move found else {
+        m.forget()
+        return
+    }
+    m.read_until_ms = now_ms + CalendarModel.READ_AHEAD_MS
+    // ADR 0017 D64
+    m.arrived.retain({ id => accounts.any { one => one.id == id } })
+    let new: Vec<str> = []
+    for account in accounts { if !m.accounts.any({ one => one.id == account.id }) { new.push(account.id.clone()) } }
+    if m.has_read() && !new.is_empty() {
+        m.arrived = new
+        m.adding = .None
+    }
+    m.accounts = accounts
+    m.events = .Some(events)
+}
+
+// ADR 0017 D63
+/// Drops what was read, once Awaaz may no longer read the calendar.
+pub fn CalendarModel.forget(mut m: CalendarModel) {
+    m.accounts.clear()
+    m.events = .None
+    m.arrived.clear()
+}
+
+// ADR 0017 D61
+/// The week from `now_ms`, with the calendars turned `off` counted but none of their meetings next; `.None` before a read.
+pub fn CalendarModel.week(m: CalendarModel, now_ms: i64, off: Set<str>) -> Option<CalendarModel.Week> {
+    let .Some(events) = m.events else { return .None }
+    let end_ms = now_ms + CalendarModel.AHEAD_MS
+    let counts: Vec<(str, u64)> = []
+    let all_off = true
+    let some_off = false
+    for account in m.accounts {
+        for listed in account.calendars {
+            let own: Vec<awaaz.meetings.CalendarEvent> = []
+            for event in events { if event.calendar_id is .Some(id) && id == listed.id { own.push(event.clone()) } }
+            let count = awaaz.meetings.EventMatch.ahead(now_ms, end_ms, own).len()
+            if !off.contains(listed.id) { all_off = false } else if count > 0 { some_off = true }
+            counts.push((listed.id.clone(), count))
+        }
+    }
+    let on: Vec<awaaz.meetings.CalendarEvent> = []
+    for event in events { if !event.is_off(off) { on.push(event.clone()) } }
+    let next: NextCall = match NextCall.first(now_ms, end_ms, on) {
+        .Some(first) => first
+        .None => if all_off { .EveryCalendarOff } else if some_off { .OnlyInCalendarsOff } else { .NothingAhead }
+    }
+    .Some(CalendarModel.Week { next, counts })
+}
+
+// ADR 0017 D64
+pub fn CalendarModel.is_waiting(m: CalendarModel) -> bool { m.adding is .Some(.Waiting) }
+
+pub fn CalendarModel.add_account(mut m: CalendarModel) { m.adding = .Some(.Steps) }
+
+pub fn CalendarModel.stop_adding(mut m: CalendarModel) { m.adding = .None }
+
+// ADR 0017 D64
+/// The settings to open, where the person adds the account; the card waits for it from then on.
+pub fn CalendarModel.open_accounts(mut m: CalendarModel) -> str {
+    m.adding = .Some(.Waiting)
+    CalendarModel.ACCOUNTS_SETTINGS
+}
+
+pub const CalendarCard.READS: str = "Awaaz reads the title, time, people and call link of your meetings to name your calls. It only reads, and it all stays on this Mac."
+pub const CalendarCard.REFUSAL: str = "Awaaz is not allowed to see your calendar, so calls are kept without their calendar title or guests. To change that, turn on Awaaz under Calendars."
+pub const CalendarCard.ADD_ONLY: str = "Awaaz may add events to your calendar but not read them, so calls are kept without their calendar title or guests. To change that, choose Full Access for Awaaz under Calendars."
+pub const CalendarCard.LEFT_OUT: str = "Birthdays, holidays and calendars you can only view are left out, since a call is never named from them."
+pub const CalendarCard.FOOT: str = "Works with every account in your Mac's Calendar app: Google, iCloud, Microsoft 365 and most others. If yours is not there yet, you can add it in the next step. macOS asks once and calls it full access. Awaaz never changes an event."
+
+pub const WaitingWave.BARS: u64 = 4
+pub const WaitingWave.REST: f64 = 0.25
+pub const WaitingWave.PERIOD: f64 = 1.1
+pub const WaitingWave.LAG: f64 = 0.12
+pub const WaitingWave.PEAK: f64 = 0.3
+
+// ADR 0017 D64
+/// How tall a bar of the wave stands at `time` seconds: each rises after the one before it, then rests.
+pub fn WaitingWave.scale(bar: u64, time: f64) -> f64 {
+    let cycle = (time - bar.to_f64() * WaitingWave.LAG) / WaitingWave.PERIOD
+    let part = (cycle - cycle.floor()) / WaitingWave.PEAK
+    if part >= 2.0 { return WaitingWave.REST }
+    WaitingWave.REST + (1.0 - WaitingWave.REST) * ease_in_out(if part < 1.0 { part } else { 2.0 - part })
+}
+
+/// The cubic curve from (0.42, 0) to (0.58, 1) that `UnitCurve.easeInOut` draws, at `x`.
+pub fn ease_in_out(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for _ in 0..40 {
+        let t = (lo + hi) / 2.0
+        let rest = 1.0 - t
+        if 3.0 * rest * rest * t * 0.42 + 3.0 * rest * t * t * 0.58 + t * t * t < x { lo = t } else { hi = t }
+    }
+    let t = (lo + hi) / 2.0
+    t * t * (3.0 - 2.0 * t)
+}

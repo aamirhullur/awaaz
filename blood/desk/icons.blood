@@ -1,0 +1,40 @@
+/// Where the icons of the apps on the pages come from.
+namespace awaaz.desk
+
+/// What the lists held when their apps were last looked up.
+@derive(Eq)
+struct IconsKnown { rows: u64 = 0, found: u64 = 0, meetings: u64 = 0, newest: Option<std.Uuid> = .None }
+
+/// Looks up each app the open page or a card names, once; one that is not on this Mac keeps the plain square.
+fn Desk.follow_icons(mut d: Desk) needs { Outside } {
+    let named: Vec<str> = []
+    if d.app.meetings.recording() is .Some(recording) { if recording.app_bundle_id is .Some(id) { named.push(id.clone()) } }
+    if d.cards.up is .Some(up) {
+        match up.content {
+            .Ask { call, .. } | .Keeping { call, .. } => { for id in awaaz.screens.icon_apps(call) { named.push(id.clone()) } }
+            .Saved(_) => {}
+        }
+    }
+    if d.window_open {
+        for app in d.settings.apps.never_mute { named.push(app.bundle_id.clone()) }
+        for app in d.settings.apps.boxes { named.push(app.bundle_id.clone()) }
+        for row in d.settings.apps.calls { if row.kind is .App(id) { named.push(id.clone()) } }
+        let history = d.app.history
+        let now = IconsKnown {
+            rows: history.rows.len(), found: history.found.len(), meetings: d.app.transcripts.rows.len(), newest: if history.rows.is_empty() { .None } else { .Some(history.rows[0].id) }
+        }
+        if now != d.icons_known {
+            for row in d.app.history.rows { if row.app_bundle_id is .Some(id) { named.push(id.clone()) } }
+            for row in d.app.history.found { if row.app_bundle_id is .Some(id) { named.push(id.clone()) } }
+            for row in d.app.transcripts.rows { if row.app_bundle_id is .Some(id) { named.push(id.clone()) } }
+            d.icons_known = now
+        }
+    }
+    for id in named {
+        if id.is_empty() || d.icons.paths.get_cloned(id) is .Some(_) { continue }
+        d.icons.paths.insert(id.clone(), Outside.app_path(id) ?? "")
+    }
+}
+
+/// Whether screenshots leave out the pill, the cards and the meeting panel. As in Swift, the version for trying out shows them always.
+fn Desk.hides_from_screenshots(d: Desk) -> bool { d.app.flavor != .Dev && !d.app.stored.pill_in_screenshots }

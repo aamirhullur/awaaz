@@ -1,0 +1,328 @@
+/// What the desk asks of the Mac around it beyond the services the insert and context packages already name.
+namespace awaaz.desk
+
+pub service Outside {
+    /// The app in front.
+    fn front() -> Option<awaaz.take.FrontApp>
+    fn is_front(pid: i32) -> bool
+    /// Asks macOS for the app that was in front before Awaaz; none when there is none.
+    fn return_focus() -> Option<i32>
+    /// The pointer, from the top left of the first display, y down.
+    fn pointer() -> Option<awaaz.core.Point>
+    fn own_window_covers(point: awaaz.core.Point) -> bool
+    /// Whether Awaaz's own panel held the keys and gives way now.
+    fn gives_way(in_meeting: bool) -> bool
+    /// Mutes the other apps' audio when some plays; where it played.
+    fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute>
+    fn unmute()
+    fn prepare_muting()
+    /// Listens for the push-to-talk key, in place of the one before; false when macOS does not let it.
+    fn start_key(hotkey: awaaz.core.Hotkey) -> bool
+    fn watch_keys(watched: bool, read: u64)
+    fn start_carry()
+    fn stop_carry()
+    fn permissions() -> awaaz.models.Permissions
+    /// Has macOS ask the person for what is missing.
+    fn ask_permissions()
+    /// Has macOS ask for one of them, or opens its pane.
+    fn ask_microphone()
+    /// `EVENT_CALENDAR_ANSWERED` says when the person answered.
+    fn ask_calendar()
+    fn ask_accessibility()
+    fn open_url(url: str)
+    fn show_in_finder(path: str)
+    fn starts_at_login() -> bool
+    /// Why macOS refused it, if it did.
+    fn start_at_login(on: bool) -> Option<str>
+    fn show_in_dock(on: bool)
+    /// The folder the person picks for an export, `.None` when they cancel. It waits for them.
+    fn choose_folder(message: str) -> Option<str>
+    /// The apps that play sound now.
+    fn playing_apps() -> Vec<awaaz.audio.PlayingApp>
+    /// The app the person picks, its bundle identifier and path; `.None` when they cancel. It waits for them.
+    fn choose_app() -> Option<(str, str)>
+    /// The microphones that are connected.
+    fn microphones() -> Vec<awaaz.audio.AudioDevice>
+    fn option_held() -> bool
+    /// The name of an app on this Mac.
+    fn app_name(bundle_id: str) -> Option<str>
+    /// Where an app on this Mac is.
+    fn app_path(bundle_id: str) -> Option<str>
+    /// What the pipe said that the loop does not know: a key combo, an app that came to the front, a watched field, or the carry's.
+    fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard>
+    /// Has VoiceOver say it.
+    fn announce(text: str)
+    fn voice_over_runs() -> bool
+    /// Said once in each turn of the loop.
+    fn own_window_is_key(is_key: bool)
+    /// Takes in the store so far, which the end-to-end tests read from a file.
+    fn stored(count: u64)
+}
+
+/// The Mac of a run nobody watches: a text field of its own, a clipboard of its own, and what was pasted in `landings.txt`.
+pub struct PretendMac {
+    /// The end-to-end folder.
+    pub root: str
+    pub field: str = ""
+    pub clipboard: awaaz.insert.PasteboardContents = awaaz.insert.PasteboardContents {}
+    pub changes: i64 = 1
+    pub has_field: bool = true
+    /// What was asked of the system, such as "open x-apple...".
+    pub asked: Vec<str> = []
+    pub starts_at_login: bool = false
+    /// The Swift app is open.
+    pub other_runs: bool = false
+    /// The folder an export goes to; `.None` cancels it.
+    pub export_folder: Option<str> = .None
+    pub playing_apps: Vec<awaaz.audio.PlayingApp> = []
+    pub picked_app: Option<(str, str)> = .None
+    /// The apps on this Mac, by bundle identifier.
+    pub installed: Map<str, str> = Map.new()
+    pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Unsupported), has_apple_speech: false }
+    /// The app in front, whose field the text goes to; an undo needs its name.
+    pub front: Option<awaaz.take.FrontApp> = .None
+    /// The part of the field that is selected, and how often it is asked for before it shows.
+    selection: Option<awaaz.core.Range> = .None
+    pub shows_selection_after: u64 = 0
+    /// Whether the field is a web page's, where only the Delete key deletes.
+    pub is_web: bool = false
+    playing: bool = false
+    /// The combinations the system was asked for, and the one a person holds.
+    pub registered: Map<i32, awaaz.hotkey.Shortcut> = Map.new()
+    pub held: Option<awaaz.hotkey.Shortcut> = .None
+    pub is_active: bool = true
+    /// The app's main menu, what its alerts said, and the button pressed in them.
+    pub menu: Vec<awaaz.appkit.MenuKey> = []
+    pub alerts: Vec<str> = []
+    pub answer: i64 = 0
+    /// What VoiceOver was asked to say.
+    pub said: Vec<str> = []
+    pub voice_over: bool = false
+    /// Whether the focus leaves the field once its selection was deleted.
+    pub leaves_after_deletion: bool = false
+}
+
+pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone(), export_folder: .Some(std.path.join(root, "exports")) } }
+
+priv fn noted(m: std.sync.Shared<std.sync.Mutex<PretendMac>>, what: str) { std.sync.Shared.with_mutex(m, { mut p => p.asked.push(what.clone()) }) }
+
+/// The apps that are open and can hold a call.
+const PRETEND_CALLERS: [(str, str); 2] = [("com.example.parley", "Parley"), ("us.zoom.xos", "zoom.us")]
+
+priv const PRETEND_PID: i32 = 1
+priv const PRETEND_FIELD: awaaz.insert.FieldRef = awaaz.insert.FieldRef { pid: PRETEND_PID, id: 1 }
+
+priv fn PretendMac.replace_selected(mut p: PretendMac, text: str) {
+    let .Some(range) = p.selection else { return }
+    let lo = awaaz.core.byte_offset(p.field, range.lo)
+    let hi = awaaz.core.byte_offset(p.field, range.hi)
+    p.field = "${p.field[0..lo]}$text${p.field[hi..p.field.len()]}"
+    p.selection = .None
+    if text.is_empty() && p.leaves_after_deletion { p.has_field = false }
+}
+priv const PLAIN_TEXT: str = "public.utf8-plain-text"
+
+fn text_of(contents: awaaz.insert.PasteboardContents) -> str {
+    for item in contents.items {
+        for one in item.types { if one.kind == PLAIN_TEXT { return std.text.from_utf8_lossy(one.data) } }
+    }
+    ""
+}
+
+/// Swift's `LandingLog`: one line for each take, its line breaks spelled out.
+priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
+    let path = std.path.join(root, "landings.txt")
+    let all: Vec<u8> = if (try std.sys.Fs.read(path)) is .Ok(found) { found.clone() } else { [] }
+    all.append_copy(std.bytes.of_str("${text.replace("\n", "\\n")}\n"))
+    if (try std.sys.Fs.write(path, all)) is .Err(e) { std.Log.error("landing not logged: $e") }
+}
+
+pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
+    Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding, awaaz.words.SpellChecking
+    needs { std.sys.Fs, std.sys.Clock, std.Log }
+{
+    fn is_browser(app: str) -> bool {
+        // The path of an app of the pretend Mac is its name in the end-to-end folder.
+        let known = awaaz.core.Browsers.new()
+        known.contains_at(app, std.sync.Shared.with_mutex(m, { mut p => if p.installed.get_cloned_str(app) is .Some(name) { .Some(std.path.join(p.root, "$name.app")) } else { .None } }))
+    }
+    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> {
+        let open: Vec<awaaz.models.OpenApp> = []
+        for (id, _) in PRETEND_CALLERS { open.push(awaaz.models.OpenApp { pid: open.len().to_i32() + 100, bundle_id: id.clone(), policy: .Regular }) }
+        awaaz.models.CallApp.users(apps, open, { app => .Some(PRETEND_CALLERS[(app.pid - 100).to_u64()].1.clone()) })
+    }
+    fn app_of(pid: i32) -> Option<awaaz.models.FrontApp> { .None }
+    fn front_app() -> Option<awaaz.models.FrontApp> { .None }
+    fn on_speakers() -> bool { false }
+    fn may_record() -> Option<bool> { .Some(true) }
+    fn tracks_now() -> u64 { ticks_of(std.sys.Clock.now()) }
+
+    fn front() -> Option<awaaz.take.FrontApp> { std.sync.Shared.with_mutex(m, { mut p => p.front.clone() }) }
+    fn is_front(pid: i32) -> bool { pid == PRETEND_PID }
+    fn return_focus() -> Option<i32> { .Some(PRETEND_PID) }
+    fn pointer() -> Option<awaaz.core.Point> { .None }
+    fn own_window_covers(point: awaaz.core.Point) -> bool { false }
+    fn gives_way(in_meeting: bool) -> bool { false }
+    fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute> { .None }
+    fn unmute() {}
+    fn prepare_muting() {}
+    fn start_key(hotkey: awaaz.core.Hotkey) -> bool { true }
+    fn register(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => if keys is .Some(k) { p.registered.insert(combo_id(name), k) } else { let _ = p.registered.remove(combo_id(name)) } })
+        true
+    }
+    fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.held == .Some(keys) }) }
+    fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { keys == awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND } }
+    fn record_keys(on: bool, lets_tab_by: bool) { noted(m, "record keys $on") }
+    fn take_keys() -> bool { false }
+    fn move_modifier(key: ModifierPress, is_down: bool) -> bool { false }
+    fn stop_key() { noted(m, "stop key") }
+    fn press(keys: awaaz.hotkey.Shortcut) -> bool { false }
+    fn printed(key_code: i64) -> str { us_letter(key_code) }
+    fn menu_keys() -> Vec<awaaz.appkit.MenuKey> { std.sync.Shared.with_mutex(m, { mut p => p.menu.clone() }) }
+    fn beep() { noted(m, "beep") }
+    fn alert(title: str, message: Option<str>, buttons: [str]) -> i64 {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            let said = "$title|${message ?? ""}|"
+            for i in 0..buttons.len { said.push(if i == 0 { buttons[i].clone() } else { ",${buttons[i]}" }) }
+            p.alerts.push(said)
+            p.answer
+        })
+    }
+    fn other_awaaz_runs() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.other_runs }) }
+    fn app_is_active() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.is_active }) }
+    fn watch_keys(watched: bool, read: u64) {}
+    fn start_carry() {}
+    fn stop_carry() {}
+    fn permissions() -> awaaz.models.Permissions { std.sync.Shared.with_mutex(m, { mut p => p.permissions.clone() }) }
+    fn ask_permissions() { noted(m, "ask permissions") }
+    fn ask_microphone() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.microphone = .Granted }) }
+    fn ask_calendar() { noted(m, "ask calendar") }
+    fn ask_accessibility() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.accessibility = .Granted }) }
+    fn open_url(url: str) { noted(m, "open $url") }
+    fn show_in_finder(path: str) { noted(m, "show $path") }
+    fn starts_at_login() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.starts_at_login }) }
+    fn start_at_login(on: bool) -> Option<str> {
+        std.sync.Shared.with_mutex(m, { mut p => p.starts_at_login = on })
+        .None
+    }
+    fn show_in_dock(on: bool) { noted(m, "dock $on") }
+    fn choose_folder(message: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.export_folder.clone() }) }
+    fn playing_apps() -> Vec<awaaz.audio.PlayingApp> { std.sync.Shared.with_mutex(m, { mut p => p.playing_apps.clone() }) }
+    fn choose_app() -> Option<(str, str)> { std.sync.Shared.with_mutex(m, { mut p => p.picked_app.clone() }) }
+    fn microphones() -> Vec<awaaz.audio.AudioDevice> { [] }
+    fn option_held() -> bool { false }
+    fn app_name(bundle_id: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.installed.get_cloned_str(bundle_id) }) }
+    fn app_path(bundle_id: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => if p.installed.get_cloned_str(bundle_id) is .Some(name) { .Some("/Applications/$name.app") } else { .None } }) }
+
+    fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } { 1 }
+    fn current_time(player: u64) -> f64 { 0.0 }
+    fn set_current_time(player: u64, seconds: f64) {}
+    fn duration(player: u64) -> f64 { 1.0 }
+    fn is_playing(player: u64) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.playing }) }
+    fn play(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = true }) }
+    fn pause(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = false }) }
+    fn stop(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = false }) }
+    fn release(player: u64) {}
+    fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> { .None }
+    fn announce(text: str) { std.sync.Shared.with_mutex(m, { mut p => p.said.push(text.clone()) }) }
+    fn voice_over_runs() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.voice_over }) }
+    fn guesses(word: str) -> Option<Vec<str>> { .None }
+    fn knows(word: str) -> bool { false }
+    fn own_window_is_key(is_key: bool) {}
+    fn stored(count: u64) {
+        let root = std.sync.Shared.with_mutex(m, { mut p => p.root.clone() })
+        let _ = try std.sys.Fs.write(std.path.join(root, "stored-takes.txt"), std.bytes.of_str("$count"))
+    }
+
+    fn post(stroke: awaaz.insert.KeyStroke) fails { awaaz.insert.PasteFailure } {
+        if stroke == awaaz.insert.KeyStroke.delete() { std.sync.Shared.with_mutex(m, { mut p => p.replace_selected("") }) }
+        if stroke != awaaz.insert.KeyStroke.command_v() { return }
+        let (root, text) = std.sync.Shared.with_mutex(m, { mut p =>
+            let text = text_of(p.clipboard)
+            p.field.push(text)
+            (p.root.clone(), text)
+        })
+        log_landing(root, text)
+    }
+    fn frontmost_bundle_id() -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => if p.front is .Some(app) { app.bundle_id.clone() } else { Option<str>.None } }) }
+    fn focused_field(pid: Option<i32>) -> Option<awaaz.insert.EditableField> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.has_field {
+                Option<awaaz.insert.EditableField>.Some(awaaz.insert.EditableField {
+                    is_editable: true, is_secure: false, is_selected_text_settable: true, value: .Some(p.field.clone()), is_web_content: p.is_web, element: .Some(PRETEND_FIELD), selection: p.selection
+                })
+            } else { Option<awaaz.insert.EditableField>.None }
+        })
+    }
+    fn select(range: awaaz.core.Range, f: awaaz.insert.FieldRef) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => p.selection = .Some(range) })
+        true
+    }
+    fn watch_selection(f: awaaz.insert.FieldRef) -> bool { false }
+    fn selected_range(f: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.shows_selection_after > 0 {
+                p.shows_selection_after -= 1
+                Option<awaaz.core.Range>.None
+            } else { p.selection }
+        })
+    }
+    fn wait_selection_change(f: awaaz.insert.FieldRef, timeout_ns: u64) -> bool { false }
+    fn unwatch_selection(f: awaaz.insert.FieldRef) {}
+    fn replace_selection(text: str, f: awaaz.insert.FieldRef) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => p.replace_selected(text) })
+        true
+    }
+    fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
+    fn contents() -> awaaz.insert.PasteboardContents { std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }) }
+    fn write(contents: awaaz.insert.PasteboardContents) -> i64 fails { awaaz.insert.PasteFailure } {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            p.clipboard = contents.clone()
+            p.changes += 1
+            p.changes
+        })
+    }
+
+    fn snapshot(locating_caret: bool) -> Option<awaaz.core.FocusSnapshot> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.has_field {
+                Option<awaaz.core.FocusSnapshot>.Some(awaaz.core.FocusSnapshot { pid: PRETEND_PID, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(awaaz.core.utf16_len(p.field).to_i64()) })
+            } else { Option<awaaz.core.FocusSnapshot>.None }
+        })
+    }
+    fn surroundings() -> Option<awaaz.insert.CaretSurroundings> { .None }
+    fn class_names() -> Option<Vec<str>> { .Some([]) }
+
+    fn field_at(point: awaaz.core.Point, pid: i32) -> Option<awaaz.insert.LandingField> { .None }
+    fn field_matching(prints: [awaaz.core.BoxPrint], pid: i32) -> Option<awaaz.insert.LandingField> { .None }
+    fn focused_print() -> Option<awaaz.core.BoxPrint> { .None }
+    fn site(pid: i32) -> Option<str> { .None }
+    fn focus(f: awaaz.insert.LandingField) -> bool { false }
+    fn watch_focus(pid: i32) -> bool { false }
+    fn wait_focus_change(timeout_ns: u64) -> bool { false }
+    fn unwatch_focus() {}
+    fn click_focused_field(point: awaaz.core.Point) -> bool { false }
+}
+
+/// What the pretend Mac's context reads say.
+pub layer PretendReading(m: std.sync.Shared<std.sync.Mutex<PretendMac>>): awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading {
+    fn frontmost_app() -> Option<awaaz.context.FrontmostApp> { .None }
+    fn window_title(pid: i32) -> Option<str> { .None }
+    fn focused_text() -> awaaz.context.FocusedText { awaaz.context.FocusedText {} }
+    fn window_text(pid: i32) -> str { "" }
+    fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
+    fn string() -> Option<str> { .Some(text_of(std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }))) }
+}
+
+/// The apps the Settings page names.
+layer AppsHere: awaaz.models.InstalledApps needs { Outside, MeetingSide } {
+    fn name(bundle_id: str) -> Option<str> { Outside.app_name(bundle_id) }
+    fn is_browser(bundle_id: str) -> bool { MeetingSide.is_browser(bundle_id) }
+}
+
+/// An app's name from its path.
+fn app_title(path: str) -> str {
+    let file = std.path.file_name(path) ?? return path.clone()
+    if file.ends_with(".app") { file[0..file.len() - 4].clone() } else { file.clone() }
+}

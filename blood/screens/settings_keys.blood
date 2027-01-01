@@ -1,0 +1,116 @@
+/// The Keys tab.
+namespace awaaz.screens
+
+fn keys_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState) {
+    let toggles = s.stored.main.taps_to_toggle
+    let hotkey = s.stored.main.hotkey.clone()
+    l.card_rows(mut v, "dictate", "", "") { mut v =>
+        let how = if toggles { "Tap to speak, tap again to type. Escape cancels." } else { "Hold to speak, let go to type. Double-tap to lock, tap to stop. Escape cancels." }
+        l.setting_row(mut v, "hotkey", "Dictate", how) { mut v => key_field(l, mut v, page, hotkey, s.flavor.default_settings().hotkey) }
+        l.card_divider(mut v, "line")
+        switch_row(l, mut v, .TapsToToggle, "Tap to start and stop", "Off, hold the key for as long as you speak.", toggles)
+        // ADR 0004 D12
+        if hotkey.uses_fn() {
+            l.card_divider(mut v, "line2")
+            l.setting_row(mut v, "globe", "Globe key", "macOS must not act on Fn itself. Set it to Do Nothing in Keyboard settings.") { mut v =>
+                match s.permissions.globe_key {
+                    .None => spinner(l, mut v, "checking")
+                    .Some(.DoNothing) => success_label(l, mut v, "fine", "Set to Do Nothing", awaaz.look.Font.SETTINGS_BODY, l.success())
+                    .Some(_) => l.button(mut v, "open", "Open Keyboard Settings", awaaz.look.ButtonSpec { small: true }, .OpenKeyboardSettings)
+                }
+            }
+        }
+    }
+    l.card_rows(mut v, "shortcuts", "Shortcuts", "") { mut v =>
+        l.setting_row(mut v, "raw", "Raw mode", "Held with the key: the transcript goes in as heard, no writer.") { mut v => shortcut_field(l, mut v, .RawMode, "Raw mode", page.shortcuts.raw_mode, page.shortcuts) }
+        l.card_divider(mut v, "line")
+        l.setting_row(mut v, "undo", "Undo last take", "Removes the last paste if the text is still where it went.") { mut v => shortcut_field(l, mut v, .UndoLastTake, "Undo last take", page.shortcuts.undo_last_take, page.shortcuts) }
+        l.card_divider(mut v, "line2")
+        l.setting_row(mut v, "copy", "Copy last take", "Puts the last take's text on the clipboard.") { mut v => shortcut_field(l, mut v, .CopyLastTake, "Copy last take", page.shortcuts.copy_last_take, page.shortcuts) }
+    }
+}
+
+const KEY_FIELD: ui.Size = ui.Size { w: 120.0, h: 26.0 }
+
+fn key_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, hotkey: awaaz.core.Hotkey, shipped: awaaz.core.Hotkey) {
+    let is_recording = page.recording is .Some(_)
+    v.col("field", ui.Box { w: .Hug, align: .End, gap: awaaz.look.Spacing.XS }) { mut v =>
+        v.row("line", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+            if !is_recording && hotkey != shipped {
+                l.icon_button(mut v, "reset", "Use ${shipped.name()} again", awaaz.look.Symbol.UNDO_LAST_TAKE, awaaz.look.Font.SETTINGS_BODY, KEY_FIELD.h, true, l.card(), .ResetKey)
+            }
+            // ADR 0011 D170
+            let face = v.style(ui.Style {
+                bg: .Some(l.surface_elevated()), corners: .Capsule, border_w: if is_recording { 1.5 } else { awaaz.look.Panel.EDGE_WIDTH }
+                border: .Some(if is_recording { l.accent() } else { l.separator() })
+            })
+            v.row("keys", ui.Box { w: .Hug, h: .Fixed(KEY_FIELD.h), min_w: KEY_FIELD.w, align: .Center, justify: .Center, gap: awaaz.look.Spacing.XS, pad: ui.Insets.xy(awaaz.look.Spacing.SM, 0.0), style: face }) { mut v =>
+                match page.recording {
+                    .Some(recording) => {
+                        if recording.held.is_empty() { l.text(mut v, "hint", "Press keys", awaaz.look.Font.HISTORY_META, l.text_tertiary()) } else {
+                            let held = awaaz.core.Hotkey.ModifierKeySet.of(recording.held)
+                            key_caps(l, mut v, held.items().map { k => awaaz.models.modifier_key_face(k) })
+                        }
+                    }
+                    .None => key_caps(l, mut v, awaaz.models.faces(hotkey))
+                }
+            }
+            v.describe_label(if is_recording { "Recording a new key" } else { "Dictate key, ${hotkey.name()}" })
+            v.on_click(.RecordKey)
+        }
+        if page.key_problem is .Some(problem) { problem_text(l, mut v, problem) }
+    }
+}
+
+fn key_caps(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, faces: [awaaz.models.KeyCapFace]) {
+    let t = awaaz.look.Font.HISTORY_META
+    let style = v.style(ui.Style { bg: .Some(l.well()), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.separator()), radius: awaaz.look.Radius.XS, squircle: true })
+    for i in 0..faces.len {
+        let face = faces[i].clone()
+        let pad = ui.Insets.xy(awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, awaaz.look.Spacing.XXS)
+        v.row_ix(i, ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XXS, pad, style }) { mut v =>
+            if face.symbol is .Some(symbol) {
+                l.symbol(mut v, "symbol", symbol, awaaz.look.Type { size: t.size * awaaz.look.SMALL_SYMBOL }, l.text_primary())
+                l.text(mut v, "name", face.spoken.lower(), t, l.text_primary())
+            } else { l.text(mut v, "name", face.label, t.weighing(.Semibold), l.text_primary()) }
+        }
+    }
+}
+
+/// How large the KeyboardShortcuts package makes its recorder.
+const SHORTCUT_FIELD: ui.Size = ui.Size { w: 132.0, h: 26.0 }
+
+fn problem_text(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, problem: str) {
+    let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
+    v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => awaaz.look.wrapped(mut v, "text", problem, .Hug, ink) }
+}
+
+fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
+    let is_recording = all.recording == .Some(which)
+    // The package's field keeps what it has until other keys come.
+    let keys = stored.clone()
+    let empty = if is_recording { "Press Shortcut" } else { "Record Shortcut" }
+    let ground = l.pick(0xFFFFFF, 0x171614)
+    let face = v.style(ui.Style { bg: .Some(ground), corners: .Capsule, border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.pick(0xD9D9D9, 0x353331)) })
+    v.stack("recorder", ui.Box { style: face, ..ui.Box.fixed(SHORTCUT_FIELD.w, SHORTCUT_FIELD.h) }) { mut v =>
+        if is_recording {
+            let ring = awaaz.look.Field.FOCUS_RING
+            let ink = awaaz.look.wash(l.system_accent(), awaaz.look.Field.FOCUS_RING_OPACITY, l.card())
+            v.canvas_static("ring", SHORTCUT_FIELD) { mut c =>
+                awaaz.look.frame(mut c, ui.canvas.Pt.new(-ring / 2.0, -ring / 2.0), SHORTCUT_FIELD.w + ring, SHORTCUT_FIELD.h + ring, (SHORTCUT_FIELD.h + ring) / 2.0, ui.canvas.StrokeStyle { width: ring, ink })
+            }
+        }
+        v.row("keys", ui.Box { h: .Fixed(SHORTCUT_FIELD.h), align: .Center, justify: .Center }) { mut v =>
+            l.text(mut v, "text", keys ?? empty, awaaz.look.Font.SETTINGS_BODY, if keys is .Some(_) { l.text_primary() } else { l.pick(0x808080, 0x8B8A89) })
+        }
+        v.describe_label("$name, ${keys ?? empty}")
+        v.on_click(.RecordShortcut(which))
+        if keys is .Some(_) {
+            v.row("end", ui.Box { h: .Fixed(SHORTCUT_FIELD.h), align: .Center, justify: .End, pad: ui.Insets { right: 4.0 } }) { mut v =>
+                v.row("clear", ui.Box { w: .Hug }) { mut v => l.symbol(mut v, "symbol", "xmark.circle.fill", awaaz.look.Type { size: 15.0 }, l.pick(0x6E6E6E, 0xA3A2A1)) }
+                v.describe_label("Clear $name")
+                v.on_click(.ClearShortcut(which))
+            }
+        }
+    }
+}

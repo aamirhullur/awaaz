@@ -1,0 +1,11 @@
+namespace awaaz.words
+
+/// Checks the spelling of one English word, for telling a typo from a mishearing.
+pub service SpellChecking {
+    /// The spellings suggested for `word` when it is misspelled in English, best first, or `.None`
+    /// when it is spelled right.
+    fn guesses(word: str) -> Option<Vec<str>>;
+    /// Whether `word` is an English word the checker knows: for most checkers, whether [[guesses]]
+    /// has none for it.
+    fn knows(word: str) -> bool;
+}

@@ -1,0 +1,93 @@
+namespace awaaz.coreml
+
+/// A pretend array: each element where the strides put it, NaN in the padding.
+fn laid_out(l: Layout) -> Vec<f32> {
+    let size = l.element_bytes() ?? 4
+    let words: Vec<f32> = Vec.filled((l.span() * size + 3) / 4, std.f32.NAN)
+    for n in 0..l.count() {
+        let at: u64 = 0
+        let left = n
+        let d = l.shape.len()
+        while d > 0 {
+            d -= 1
+            at += left % l.shape[d] * l.strides[d]
+            left /= l.shape[d]
+        }
+        let value = n.to_f32() - 3.5
+        match l.data_type {
+            FLOAT16 => {
+                let bits = value.to_f16().to_bits().to_u32()
+                let word = words[at / 2].to_bits()
+                words[at / 2] = std.f32.from_bits(if at % 2 == 0 { word & 0xFFFF_0000 | bits } else { word & 0xFFFF | (bits << 16) })
+            }
+            FLOAT64 => {
+                let bits = value.to_f64().to_bits()
+                words[2 * at] = std.f32.from_bits((bits & 0xFFFF_FFFF).to_u32())
+                words[2 * at + 1] = std.f32.from_bits((bits >> 32).to_u32())
+            }
+            INT32 => words[at] = std.f32.from_bits((n.to_i32() - 3).to_u32())
+            _ => words[at] = value
+        }
+    }
+    words
+}
+
+fn counted(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n { out.push(i.to_f32() - 3.5) }
+    out
+}
+
+fn read_back(l: Layout, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    gather(laid_out(l), l, mut out)
+    out
+}
+
+test "padded features read as if they were not" {
+    for kind in [FLOAT16, FLOAT32, FLOAT64] {
+        let l = Layout { data_type: kind, shape: [1, 1, 80, 998], strides: [80_640, 80_640, 1008, 1] }
+        assert !l.is_dense()
+        assert l.count() == 79_840
+        assert l.span() == 79 * 1008 + 998
+        assert read_back(l, 200) == counted(200)
+    }
+    let l = Layout { data_type: FLOAT32, shape: [1, 1, 80, 998], strides: [80_640, 80_640, 1008, 1] }
+    assert read_back(l, 79_840) == counted(79_840)
+}
+
+test "each dimension may be padded, and the last one spread" {
+    for kind in [FLOAT16, FLOAT32, FLOAT64] {
+        let l = Layout { data_type: kind, shape: [2, 3, 5], strides: [64, 16, 2] }
+        assert read_back(l, 30) == counted(30)
+        assert read_back(l, 7) == counted(7)
+    }
+}
+
+test "a dense array of another type reads too" {
+    for kind in [FLOAT16, FLOAT32, FLOAT64] {
+        let l = Layout { data_type: kind, shape: [3, 128], strides: [128, 1] }
+        assert l.is_dense()
+        assert read_back(l, 384) == counted(384)
+    }
+    let whole = Layout { data_type: INT32, shape: [1, 6], strides: [32, 1] }
+    assert read_back(whole, 6) == [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0]
+}
+
+test "a stride of a dimension of one does not matter" {
+    assert Layout { data_type: FLOAT32, shape: [1, 589, 7], strides: [9999, 7, 1] }.is_dense()
+    assert !Layout { data_type: FLOAT32, shape: [2, 589, 7], strides: [4128, 7, 1] }.is_dense()
+    assert !Layout { data_type: FLOAT32, shape: [7, 589], strides: [1, 7] }.is_dense()
+}
+
+test "nothing is read of an empty array" {
+    let l = Layout { data_type: FLOAT32, shape: [0, 7], strides: [7, 1] }
+    assert l.span() == 0
+    assert read_back(l, 0) == []
+}
+
+test "an unknown type has no size" {
+    let l = Layout { data_type: 131_080, shape: [4], strides: [1] }
+    assert l.element_bytes() == .None
+    assert l.told() == "type 131080 of shape [4], strides [1]"
+}

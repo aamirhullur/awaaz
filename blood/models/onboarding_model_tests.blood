@@ -1,0 +1,166 @@
+namespace awaaz.models
+
+fn waiting_action() -> PermissionRowState { .Action { title: "Allow", is_prominent: true, action: .RequestMicrophone } }
+
+test "only the check is granted" {
+    assert PermissionRowState.Granted("Granted").is_granted()
+    let others: Vec<PermissionRowState> = [.Checking, waiting_action(), .Downloading, .Unavailable("Not supported")]
+    for state in others { assert !state.is_granted() }
+}
+
+test "a button the download or a reason is pending so the check after it animates" {
+    let states: Vec<PermissionRowState> = [
+        waiting_action(), .Action { title: "Open System Settings", is_prominent: false, action: .OpenMicrophoneSettings }, .Downloading
+        .Unavailable("Not supported")
+    ]
+    for state in states { assert state.is_pending() }
+}
+
+test "reading the grant is not pending so a check found on first read does not animate" {
+    assert !PermissionRowState.Checking.is_pending()
+    assert !PermissionRowState.Granted("Granted").is_pending()
+}
+
+test "the Globe key status at Do Nothing is the check" {
+    assert GlobeKeyUsage.DoNothing.row_state().is_granted()
+    assert !GlobeKeyUsage.DoNothing.row_state().is_pending()
+    assert GlobeKeyUsage.from_stored(.Some(0)).row_state() == .Granted("Set to Do Nothing")
+}
+
+test "every other Globe key choice and a missing key offers the Keyboard pane" {
+    let stored: Vec<Option<i64>> = [.Some(1), .Some(2), .Some(3), .None, .Some(9)]
+    for value in stored {
+        let row = GlobeKeyUsage.from_stored(value).row_state()
+        assert row.is_pending()
+        assert row == .Action { title: "Open Keyboard Settings", is_prominent: false, action: .OpenKeyboardSettings }
+    }
+}
+
+test "the stored integer maps to the Press Globe key to choice" {
+    let cases: Vec<(Option<i64>, GlobeKeyUsage)> = [
+        (.Some(0), .DoNothing), (.Some(1), .ChangeInputSource), (.Some(2), .ShowEmojiAndSymbols), (.Some(3), .StartDictation)
+        (.None, .SystemDefault), (.Some(4), .SystemDefault), (.Some(-1), .SystemDefault)
+    ]
+    for one in cases { assert GlobeKeyUsage.from_stored(one.0) == one.1 }
+}
+
+test "the Globe key row counts only while the hotkey is Fn" {
+    let globe = awaaz.core.Hotkey.fn_globe()
+    let right = awaaz.core.Hotkey.right_option()
+    assert globe.uses_fn() && !right.uses_fn()
+    assert Permissions.is_globe_key_done(globe, .Some(.DoNothing))
+    let undone: Vec<Option<GlobeKeyUsage>> = [.Some(.ShowEmojiAndSymbols), .Some(.SystemDefault), .None]
+    for key in undone { assert !Permissions.is_globe_key_done(globe, key) }
+    let every: Vec<Option<GlobeKeyUsage>> = [.Some(.DoNothing), .Some(.StartDictation), .Some(.SystemDefault), .None]
+    for key in every { assert Permissions.is_globe_key_done(right, key) }
+}
+
+// ADR 0010 D93
+test "Apple's model is needed only for a language Apple's recognizer hears" {
+    let cases: [(SpeechAssetStatus, bool, bool); 4] = [
+        (.NotInstalled, false, true), (.NotInstalled, true, false), (.NotInstalled, true, false), (.Installed, true, true)
+    ]
+    for (speech, hears_with_apple, is_done) in cases {
+        let read = Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(speech), globe_key: .Some(.DoNothing), hears_with_apple }
+        assert read.all_granted(awaaz.core.Hotkey.fn_globe()) == is_done
+    }
+}
+
+test "a failed download no longer says it is downloading" {
+    assert speech_detail(.Some(.NotInstalled), true) == "The download did not finish. Download to try again."
+}
+
+test "a download under way says so" {
+    assert speech_detail(.Some(.NotInstalled), false) == "Downloading from Apple in the background."
+    assert speech_detail(.Some(.Downloading), false) == "Downloading from Apple in the background."
+}
+
+test "the speech model downloads once and offers a retry after it fails" {
+    let m = OnboardingModel.new(awaaz.core.Hotkey.fn_globe())
+    m.begin(.None, false, .None, 1000)
+    assert std.mem.take(mut m.wants) == [OnboardingWant.DownloadEnglish]
+    m.permissions.speech = .Some(.NotInstalled)
+    assert m.speech_row() == .Checking
+    m.advance(.None, 2000)
+    assert m.flow.step == .Permissions
+    assert std.mem.take(mut m.wants) == [OnboardingWant.InstallSpeech]
+    assert m.speech_row() == .Downloading
+    m.refreshed(Permissions { speech: .Some(.NotInstalled), last_error: .Some("offline") })
+    assert m.wants.is_empty()
+    assert m.speech_row() == .Action { title: "Download", is_prominent: false, action: .DownloadSpeech }
+    m.pressed(.DownloadSpeech)
+    assert m.wants == [OnboardingWant.InstallSpeech]
+}
+
+test "a take that starts after the try-it step is reached lands in it" {
+    let m = OnboardingModel.new(awaaz.core.Hotkey.fn_globe())
+    m.begin(.None, false, .None, 1000)
+    m.permissions = Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Installed), globe_key: .Some(.DoNothing) }
+    for _ in 0u64..3 { m.advance(.Some(uuid_at(1)), 5000) }
+    assert m.flow.step == .TryIt
+    m.history_changed(.Some(uuid_at(1)), .Some(6000), .Some("Old."))
+    m.history_changed(.Some(uuid_at(2)), .Some(4999), .Some("Early."))
+    assert m.flow.step == .TryIt
+    m.history_changed(.Some(uuid_at(2)), .Some(5000), .Some("Hello."))
+    assert m.flow.step == .Done && m.flow.text == "Hello."
+    let _ = std.mem.take(mut m.wants)
+    m.open_takes()
+    assert m.wants == [OnboardingWant.OpenTakes, .MarkCompleted, .Close]
+}
+
+test "with no history the first text in the box lands" {
+    let m = OnboardingModel.new(awaaz.core.Hotkey.fn_globe())
+    m.flow = OnboardingFlow.new(.FirstLaunch, .TryIt, false)
+    m.text_changed("Hello.", true)
+    assert m.flow.step == .TryIt
+    m.text_changed("", false)
+    m.text_changed("Hello.", false)
+    assert m.flow.step == .Done && m.flow.text == "Hello."
+}
+
+test "an undo ends on undone like an insert" {
+    let phase = PreviewPhase.after_undo(.Undone)
+    assert phase == .Undone
+    assert phase.caption(false) == "Undone" && phase.caption(true) == "Undone"
+    assert phase.indicator() == .Inserted
+    assert phase.hold_ms() == .Some(Timing.INSERTED_HOLD)
+    assert phase.announcement() == .Some("Undone")
+}
+
+test "an undo that touches nothing ends on an error" {
+    let cases: Vec<(awaaz.insert.UndoOutcome, str)> = [
+        (.NothingToUndo, "Nothing to undo")
+        (.Refused { reason: "The pasted text is no longer where it was pasted." }, "Could not undo. The text has changed.")
+    ]
+    for one in cases {
+        let phase = PreviewPhase.after_undo(one.0)
+        assert phase == .Error(one.1.clone())
+        assert phase.caption(false) == one.1
+        assert phase.indicator() == .Error
+        assert phase.hold_ms() == .Some(Timing.ERROR_HOLD)
+        assert phase.announcement() == .Some(one.1.clone())
+    }
+}
+
+test "the card stays inside its screen and goes back to its place" {
+    let visible = awaaz.core.Rect { x: 0.0, y: 50.0, width: 1440.0, height: 800.0 }
+    let placement = PreviewPlacement {}
+    assert placement.origin(480.0, 60.0, "display-1", visible) == awaaz.core.Point { x: 480.0, y: 74.0 }
+    placement.remember(awaaz.core.Rect { x: 1400.0, y: 900.0, width: 480.0, height: 60.0 }, "display-1", visible)
+    assert placement.origin(480.0, 60.0, "display-1", visible) == awaaz.core.Point { x: 952.0, y: 782.0 }
+    assert placement.origin(480.0, 60.0, "display-2", visible) == awaaz.core.Point { x: 480.0, y: 74.0 }
+    placement.remember(awaaz.core.Rect { x: 480.5, y: 74.5, width: 480.0, height: 60.0 }, "display-1", visible)
+    assert placement == PreviewPlacement {}
+}
+
+test "the demo steps through every phase of the card" {
+    let demo = PreviewDemo.Armed
+    for _ in PreviewDemo.CYCLE { demo = demo.next() }
+    assert demo == .Armed && PreviewDemo.Take.next() == .Armed
+    assert PreviewDemo.from_raw("nothing-heard") == .Some(.NothingHeard) && PreviewDemo.from_raw("x") is .None
+    let m = PreviewModel.new()
+    PreviewDemo.Writing.apply(mut m, 0)
+    assert m.phase == .Writing && m.caption() == "Writing"
+    PreviewDemo.Unlearned.apply(mut m, 0)
+    assert m.phase is .Notice(_)
+}

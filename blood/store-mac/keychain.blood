@@ -1,0 +1,34 @@
+namespace awaaz.store.mac
+
+/// A generic password in the data-protection keychain, as both a look and an add name it.
+priv fn item_named(item: awaaz.store.KeychainItem) -> awaaz.appkit.Obj needs { Security } {
+    let d = awaaz.appkit.ns_dictionary()
+    put(d, c"kSecClass", constant(c"kSecClassGenericPassword"))
+    put(d, c"kSecAttrService", awaaz.appkit.ns(item.service))
+    put(d, c"kSecAttrAccount", awaaz.appkit.ns(item.account))
+    if item.uses_data_protection { put(d, c"kSecUseDataProtectionKeychain", yes()) }
+    if item.access_group is .Some(group) { put(d, c"kSecAttrAccessGroup", awaaz.appkit.ns(group)) }
+    d
+}
+
+/// The system's keychain.
+pub layer SystemKeychain: awaaz.store.KeychainItems needs { awaaz.appkit.Objc, SecuritySys } {
+    fn copy_data(item: awaaz.store.KeychainItem) -> awaaz.store.KeychainRead {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let query = item_named(item)
+        put(query, c"kSecMatchLimit", constant(c"kSecMatchLimitOne"))
+        put(query, c"kSecReturnData", yes())
+        let found: u64 = 0
+        let status = SecuritySys.copy_matching(query, mut found)
+        awaaz.store.KeychainRead { status, data: if status == awaaz.store.ERR_SEC_SUCCESS { taken(found) } else { .None } }
+    }
+    fn add(item: awaaz.store.KeychainItem) -> i32 {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let attributes = item_named(item)
+        if item.after_first_unlock_this_device_only { put(attributes, c"kSecAttrAccessible", constant(c"kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly")) }
+        put(attributes, c"kSecValueData", awaaz.appkit.ns_data(item.data))
+        SecuritySys.add(attributes, 0)
+    }
+}

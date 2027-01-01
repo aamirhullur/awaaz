@@ -1,0 +1,58 @@
+/// Security.framework, through its C functions.
+namespace awaaz.store.mac
+
+pub shareable extern service SecuritySys {
+    priv fn copy_matching(query: awaaz.appkit.Obj, mut result: u64) -> i32 = "SecItemCopyMatching"
+    priv fn add(attributes: awaaz.appkit.Obj, result: u64) -> i32 = "SecItemAdd"
+    priv fn create_key(attributes: awaaz.appkit.Obj, mut error: u64) -> u64 = "SecKeyCreateRandomKey"
+    priv fn key_with_data(data: awaaz.appkit.Obj, attributes: awaaz.appkit.Obj, mut error: u64) -> u64 = "SecKeyCreateWithData"
+    priv fn attributes_of(key: u64) -> u64 = "SecKeyCopyAttributes"
+    priv fn public_key(key: u64) -> u64 = "SecKeyCopyPublicKey"
+    priv fn exchange(key: u64, algorithm: awaaz.appkit.Obj, other: u64, parameters: awaaz.appkit.Obj, mut error: u64) -> u64 = "SecKeyCopyKeyExchangeResult"
+    priv fn access_control(allocator: u64, protection: awaaz.appkit.Obj, flags: u64, mut error: u64) -> u64 = "SecAccessControlCreateWithFlags"
+    priv fn release(cf: u64) = "CFRelease"
+    priv fn dlsym(handle: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    // A layer that several tasks share cannot hold std.Unsafe, so the pointer is read by a call.
+    priv fn copy_word(mut into: u64, from: u64, count: u64) -> u64 = "memcpy"
+    /// The object at an address, which lives at least as long as the pool around the call.
+    priv fn object(address: u64) -> Option<awaaz.appkit.Obj> = "objc_retainAutorelease"
+}
+
+bundle Security = { awaaz.appkit.Objc, SecuritySys }
+
+/// `RTLD_DEFAULT`: every library that the program loaded.
+priv const EVERYWHERE: i64 = -2
+
+/// The object that one of the framework's constants, such as `kSecClass`, holds.
+priv fn constant(name: std.ffi.CStr) -> awaaz.appkit.Obj needs { Security } {
+    let place = SecuritySys.dlsym(EVERYWHERE, name)
+    if place != 0 {
+        let value: u64 = 0
+        SecuritySys.copy_word(mut value, place, 8)
+        if SecuritySys.object(value) is .Some(o) { return o }
+    }
+    // No macOS that Awaaz runs on lacks one; a wrong key only makes the call fail.
+    awaaz.appkit.ns("missing")
+}
+
+priv fn put(d: awaaz.appkit.Obj, key: std.ffi.CStr, value: awaaz.appkit.Obj) needs { Security } { awaaz.appkit.Objc.put(d, value, constant(key)) }
+
+priv fn yes() -> awaaz.appkit.Obj needs { awaaz.appkit.Objc } { awaaz.appkit.Objc.number_bool(awaaz.appkit.Objc.ns_number(), true) }
+
+/// The bytes of a data object that a `Copy` function handed over, which are given back.
+priv fn taken(cf: u64) -> Option<Vec<u8>> needs { Security } {
+    let .Some(o) = SecuritySys.object(cf) else { return .None }
+    let out: Option<Vec<u8>> = if awaaz.appkit.Objc.is_kind(o, awaaz.appkit.Objc.ns_data()) { .Some(awaaz.appkit.bytes_of(o)) } else { .None }
+    SecuritySys.release(cf)
+    out
+}
+
+/// What an error says; it is given back.
+priv fn reason(error: u64) -> awaaz.store.EnclaveError needs { Security } {
+    let text = "unknown"
+    if SecuritySys.object(error) is .Some(o) {
+        if awaaz.appkit.Objc.error_text(o) is .Some(words) { text = awaaz.appkit.text_of(words) }
+        SecuritySys.release(error)
+    }
+    awaaz.store.EnclaveError { reason: text }
+}

@@ -1,0 +1,46 @@
+awaaz.meetings: the port of Sources/AwaazMeetings. Pure Blood, no frameworks; only awaaz.core is a dependency.
+
+Swift files (all ported)
+  CalendarEvent.swift         calendar_event.blood
+  CallApps.swift              call_apps.blood
+  CallService.swift           call_service.blood      a set of services is the bitset CallServices
+  CallWatch.swift             call_watch.blood
+  EventMatch.swift            event_match.blood
+  HeardLine.swift             heard_line.blood
+  InviteList.swift            invite_list.blood
+  InvitedNames.swift          invited_names.blood
+  LineMerger.swift            line_merger.blood
+  MeetMarks.swift             meet_marks.blood
+  MeetSignals.swift           meet_signals.blood
+  MeetingEventContext.swift   meeting_event_context.blood
+  MeetingTalk.swift           meeting_talk.blood
+  PieceQueue.swift            piece_queue.blood
+  TalkClues.swift             talk_clues.blood
+  TalkClues+Naming.swift      talk_naming.blood
+  TalkClues+Shape.swift       talk_shape.blood
+  TalkSentence.swift          talk_sentence.blood
+  TalkTurn.swift              talk_turn.blood
+  TalkWords.swift             talk_words.blood        the word lists, hashed while compiling
+  Track.swift                 track.blood
+  (Foundation's folding)      fold.blood, text.blood
+
+Tests: every suite of Tests/AwaazMeetingsTests, 150 tests, `blood test meetings/`.
+  The 199 talk cases run in 15 groups of two tests each; a failing group prints the case.
+  The made-up talk of 1500 rounds uses the Swift test's generator and seed. How Swift draws a number from a generator is
+  written from knowledge of its standard library, not compared with a Swift run, so the rounds may differ from Swift's.
+
+Where this is not Foundation
+  Names are put in order by an approximation of localizedStandardCompare (standard_compare): no locale is read.
+  Case and accents fold by a table made from Unicode data. The sharp s folds to "ss"; not compared with Foundation.
+  Hosts of mail addresses are lowercased as ASCII only.
+  Times are whole milliseconds, where Swift's Date is a Double of seconds.
+
+Benchmarks: `blood bench`, x86-64 Linux, 4 shared cores, median of a run at -O3.
+  `blood bench meetings/` in this workspace also checks the mac package, whose objc dependency is refused here, so these ran
+  in a copy of the workspace with only core and meetings.
+  bench_talk_hour        0.35 ms to 0.59 ms (noise of the shared machine)   600 lines, six invited
+  bench_marks_names      1.21 ms before, 0.32 ms after                      600 lines, 600 marks, five voices
+  bench_marks_lag        58.5 us before, 21.5 us after                      30 lines against 600 marks
+  bench_echo             3.2 us                                             one line against 40 call lines
+  bench_meetings_ahead   6.8 us                                             60 events
+  What changed between: the marks' search starts where the line before left off instead of a binary search each time.

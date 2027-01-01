@@ -1,0 +1,50 @@
+/// A run of the end-to-end tests: a build of its own, told where to keep everything.
+namespace awaaz.app
+
+// ADR 0013 D30
+pub const E2E_BUNDLE_ID: str = "com.razah.awaaz.e2e.dev"
+
+/// The folder of the run, or none when this is not one.
+pub fn e2e_root(bundle_id: Option<str>, arguments: [str]) -> Option<str> {
+    if bundle_id is .Some(id) && id == E2E_BUNDLE_ID { folder_after(arguments, "--e2e") } else { .None }
+}
+
+// ADR 0013 D32
+pub fn e2e_export_folder(bundle_id: Option<str>, arguments: [str]) -> Option<str> {
+    if e2e_root(bundle_id, arguments) is .None { return .None }
+    folder_after(arguments, "--e2e-export")
+}
+
+fn folder_after(arguments: [str], flag: str) -> Option<str> {
+    let path = argument_after(arguments, flag)?
+    if path.starts_with("/") && path != "/" { .Some(path) } else { .None }
+}
+
+pub fn e2e_store_directory(root: str) -> str { std.path.join(root, "store") }
+pub fn e2e_models_directory(root: str) -> str { std.path.join(root, "models") }
+
+/// What the fake recognizer hears.
+pub fn e2e_heard(arguments: [str]) -> str { argument_after(arguments, "--e2e-heard") ?? "hello from the end to end harness" }
+
+/// A run that takes the global shortcuts all the same, on a Mac nobody works at.
+pub fn e2e_hears_shortcuts(arguments: [str]) -> bool {
+    for one in arguments { if one == "--e2e-shortcuts" { return true } }
+    false
+}
+
+// ADR 0013 D31
+/// The moment the fixture is built around.
+pub fn e2e_now(arguments: [str], now_ms: i64) -> i64 {
+    let said = argument_after(arguments, "--e2e-now") ?? return now_ms
+    match try std.num.parse_f64(said) { .Ok(seconds) => (seconds * 1000.0).to_i64(), .Err(_) => now_ms }
+}
+
+// ADR 0013 D38
+/// The run's data key, kept in its folder so that a second launch reads what the first wrote.
+pub fn e2e_key(root: str) -> awaaz.store.DataKey needs { std.sys.Fs, std.sys.Random } fails { awaaz.store.TakeStoreError } {
+    let file = std.path.join(root, "e2e.key")
+    if (try std.sys.Fs.read(file)) is .Ok(data) && (try awaaz.store.DataKey.from_data(data)) is .Ok(key) { return key }
+    let key = match try awaaz.store.DataKey.random() { .Ok(key) => key, .Err(e) => fail awaaz.store.TakeStoreError.File { path: file.clone(), code: e.code } }
+    awaaz.store.write_owner_only(key.bytes, file)?
+    key
+}

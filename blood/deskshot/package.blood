@@ -1,0 +1,22 @@
+/// `awaaz.deskshot`: the running desk without a Mac, for a script to drive and photograph on Linux. scripts/snap_build.py builds it.
+Package {
+    name: "awaaz.deskshot"
+    entry: "awaaz.deskshot.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.hear", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.insert", caps: [.Random] }
+        Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.db.cipher", allow_ffi: true }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "awaaz.appkit", caps: [.Clock, .Env, .Fs, .Process, .Stdio], allow_ffi: true }
+        Dep { name: "awaaz.screens", caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "awaaz.desk", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+    ]
+}

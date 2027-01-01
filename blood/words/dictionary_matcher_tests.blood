@@ -1,0 +1,502 @@
+namespace awaaz.words
+
+priv fn shared() -> DictionaryMatcher {
+    DictionaryMatcher.new([
+        "Q7 Desk", "Aetme", "cvix", "Claude", "ChatQRX", "FLAYT.md", "Tidefield", "worktree",
+        "Kelvin", "Xcode", "Unified", "Meadow", "Zabcorp", "Codex", "Parazeet", "Claude Code",
+        "Beamdock", "Cursor", "Chrome", "Qorra",
+    ])
+}
+
+priv fn assert_corrects(m: DictionaryMatcher, text: str, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq(text, m.correct(text), want)
+    let shaped = m.correct_shaped(awaaz.core.ShapedText.from_heard(text.clone()))
+    std.test.assert_eq(text, shaped.text, want)
+    let at: u64 = 0
+    for span in shaped.spans {
+        assert span.range.lo == at
+        at = span.range.hi
+        if span.origin is .Heard { assert shaped.heard_text(span.heard_range) == shaped.text_in(span.range) }
+    }
+    assert at == shaped.text.len()
+}
+
+priv fn replacement(spoken: str, written: str) -> awaaz.core.Replacement {
+    awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }
+}
+
+test "corrects" {
+    let m = shared()
+    for c in [
+        ("So Q7 desk has its own MCP", "So Q7 Desk has its own MCP"),
+        ("log into Etme and check", "log into Aetme and check"),
+        ("open it in see vix", "open it in cvix"),
+        ("open it in c vix", "open it in cvix"),
+        ("See vix is open", "Cvix is open"),
+        ("ask Chat QRX", "ask ChatQRX"),
+        ("ask chat-qrx", "ask ChatQRX"),
+        ("check tide field", "check Tidefield"),
+        ("make a work tree", "make a worktree"),
+        ("Work tree first", "Worktree first"),
+        ("was using beamdock today", "was using Beamdock today"),
+        ("was using beamdck", "was using Beamdock"),
+        ("do the K7 desk MCP", "do the Q7 Desk MCP"),
+        ("a zab corp test", "a Zabcorp test"),
+        ("a para zeet model", "a Parazeet model"),
+        ("Open the Flayt MD file in Q7 desk", "Open the FLAYT.md file in Q7 Desk"),
+        ("then claude code, then claude", "then Claude Code, then claude"),
+        ("log into Etme's portal", "log into Aetme's portal"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "extraNames" {
+    let m = DictionaryMatcher.new(["Fetan"])
+    for c in [
+        ("Fettan said hi", "Fetan said hi"),
+        ("Fetton said hi", "Fetan said hi"),
+        ("fetan said hi", "Fetan said hi"),
+        ("Fetan said hi", "Fetan said hi"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "readsDigitsAsWords" {
+    let m = DictionaryMatcher.new(["fivetrox"])
+    for c in [
+        ("we moved off of 5trox and", "we moved off of fivetrox and"),
+        ("This is what our 5trox looks like", "This is what our fivetrox looks like"),
+        ("data we get from 5 trox", "data we get from fivetrox"),
+        ("5trox is slow", "Fivetrox is slow"),
+        ("research into 5TROX limits", "research into fivetrox limits"),
+        ("it pasted five trox", "it pasted fivetrox"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "leavesOtherDigitsAlone" {
+    let m = DictionaryMatcher.new(["fivetrox", "Aetme"])
+    for text in [
+        "we moved off of 6trox",
+        "it is 5 now",
+        "a 5 run",
+        "5",
+        "5trox5",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "leavesAlone" {
+    let m = shared()
+    for text in [
+        "It is 8 am",
+        "Okay, I opened the 8 am.",
+        "Eight am",
+        "I opened the 8AM tab.",
+        "Is it in the cloud?",
+        "I had a cold code review",
+        "the codecs and the code",
+        "Here comes kevin",
+        "my labor costs",
+        "a tab corp test",
+        "it's a parade",
+        "the unified plan",
+        "go to meadow",
+        "Unified is the engine",
+        "the listening cursor",
+        "ping kelvin",
+        "ask Claud",
+        "chroma near zero",
+        "Qorra3 4B is the slowest",
+        "claude's reply",
+        "Aetmes and Kelvins",
+        "see, vix",
+        "Q7. Desk",
+        "see\nvix",
+        "open it in ex code",
+        "FLAYT.md and flayt.md",
+        "kelvin.local",
+        "see/vix",
+        "Q7 Desk, Aetme, cvix and FLAYT.md",
+        "",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "replacementsWriteDictionaryWords" {
+    let m = DictionaryMatcher.with_replacements([], [
+        replacement("Ivel", "oyvel"), replacement("ozel", "oyvel"), replacement("loom deck", "loomdeck")
+        replacement("Velto42", "velto-4-2")
+    ], [], ScreenWords.new())
+    for c in [
+        ("check aivel first", "check oyvel first"),
+        ("make a loom deck", "make a loomdeck"),
+        ("ask velto 4-2", "ask velto-4-2"),
+        ("It is 8 now", "It is 8 now"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "accentMisses" {
+    let m = DictionaryMatcher.new(["awaaz", "ayvon"])
+    for c in [
+        ("What's the status of Avas?", "What's the status of awaaz?"),
+        ("another trial of Avaz", "another trial of awaaz"),
+        ("the word avas", "the word awaaz"),
+        ("the word Abyss", "the word Abyss"),
+        ("it was a vase", "it was a vase"),
+        ("Avas is ready. Avas works", "Awaaz is ready. Awaaz works"),
+        ("an email from Aitme", "an email from Aitme"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "gluedNames" {
+    let m = DictionaryMatcher.new(["flayt.md", "cvix"])
+    for c in [
+        ("update the float.md file", "update the flayt.md file"),
+        ("open flit.md", "open flayt.md"),
+        ("and flat.md too", "and flayt.md too"),
+        ("Float.md first", "Flayt.md first"),
+        ("is float.md's rule", "is flayt.md's rule"),
+        ("harbor.md", "harbor.md"),
+        ("agents.md", "agents.md"),
+        ("teacups.md", "teacups.md"),
+        ("float/md", "float/md"),
+        ("float.mdx", "float.mdx"),
+        ("float.com", "float.com"),
+        ("fright.md", "fright.md"),
+        ("see Flayt.md", "see Flayt.md"),
+        ("see/vix", "see/vix"),
+        ("see.vix", "see.vix"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "lettersSaidByName" {
+    let m = DictionaryMatcher.new(["Arvia", "Giarvia", "Elenarvia", "Aetme", "qorvix"])
+    for c in [
+        ("RVA", "Arvia"),
+        ("I met with RVA yesterday", "I met with Arvia yesterday"),
+        ("RVA, can you share the deck?", "Arvia, can you share the deck?"),
+        ("Thanks, RVA.", "Thanks, Arvia."),
+        ("Thanks, RVA. See you", "Thanks, Arvia. See you"),
+        ("(RVA) joined late", "(Arvia) joined late"),
+        ("RVA's notes", "Arvia's notes"),
+        ("ask R V A first", "ask Arvia first"),
+        ("ask R-V-A first", "ask Arvia first"),
+        ("send it to G R V A", "send it to Giarvia"),
+        ("LNRVA", "Elenarvia"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "dottedLetters" {
+    let m = DictionaryMatcher.new(["Arvia"])
+    for c in [
+        ("I met R.V.A. yesterday", "I met Arvia yesterday"),
+        ("I met R.V.A.", "I met Arvia."),
+        ("Was it R.V.A.? Yes", "Was it Arvia? Yes"),
+        ("R.V.A., can you", "Arvia, can you"),
+        ("ping R.V.A\nthanks", "ping Arvia\nthanks"),
+        ("ping R.V.A.\nthanks", "ping Arvia.\nthanks"),
+        ("\"R.V.A.\" said hi", "\"Arvia\" said hi"),
+        ("She said, \"I met R.V.A.\"", "She said, \"I met Arvia.\""),
+        ("(I met R.V.A.) Then lunch", "(I met Arvia.) Then lunch"),
+        ("I met R.V.A... and then", "I met Arvia... and then"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "initialsStay" {
+    let m = DictionaryMatcher.new(["Jaarar", "Arvia"])
+    for text in [
+        "J.R.R. Tavelmoor wrote it.",
+        "Ask R.V.A. Smith first.",
+        "by R.V.A Smith",
+        "I met R.V.A. Then lunch",
+        "J R R Tavelmoor wrote it",
+        "JRR Tavelmoor",
+        "Ask RVA Smith first.",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "wholeRunsOnly" {
+    let m = DictionaryMatcher.new(["Arvia"])
+    for text in [
+        "Set the value to RVA-2.",
+        "Set it to 2-RVA.",
+        "X Y Z R V A",
+        "R V A B",
+        "the RVA I met",
+        "An RVA-based plan.",
+        "Is it RVA-compliant?",
+        "a non-RVA plan",
+    ] {
+        assert_corrects(m, text, text)
+    }
+    let long = "R V A ".repeat(3200)
+    assert_corrects(m, long, long)
+}
+
+test "knownAcronymsStay" {
+    for c in [
+        ("Our KPI rose again.", "KPI"),
+        ("Ask the AGI question.", "AGI"),
+        ("Ping the CTO today.", "CTO"),
+        ("Start with EDA first.", "EDA"),
+        ("Dates are TBA for now.", "TBA"),
+        ("The SLA is tight.", "SLA"),
+        ("Page the SRE now.", "SRE"),
+        ("DAU went up.", "DAU"),
+        ("We use ADT for alarms.", "ADT"),
+        ("Sign the DPA today.", "DPA"),
+        ("The SMB plan is cheaper.", "SMB"),
+        ("Follow the SOP.", "SOP"),
+        ("It is BAU for now.", "BAU"),
+        ("Book the HRA.", "HRA"),
+        ("Ship it OTA tonight.", "OTA"),
+        ("UAT starts Monday.", "UAT"),
+        ("The DAG failed.", "DAG"),
+        ("What is the IRR?", "IRR"),
+        ("Is it a ZK proof?", "ZK"),
+        ("Ask the CNA today.", "CNA"),
+    ] {
+        let word = capitalized_first(DictionaryMatcher.reading(lowercased(c.1)))
+        assert word.len() > c.1.len()
+        assert_corrects(DictionaryMatcher.new([word]), c.0, c.0)
+    }
+}
+
+test "lettersNeedAnExactSpelling" {
+    let m = DictionaryMatcher.new(["Emel", "Arti", "Edie", "Achar", "Tibia"])
+    for text in [
+        "Our AML checks passed.",
+        "The RTI fix is in.",
+        "RTE is down again.",
+        "Send the EDI file.",
+        "Open the EHR now.",
+        "Ask the DBA first.",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "lettersNeedTheirShape" {
+    let m = DictionaryMatcher.new(["Arvia", "Kaelenarvia"])
+    for text in [
+        "rva",
+        "Rva",
+        "RVa",
+        "R VA",
+        "RV A",
+        "RVA5",
+        "KLNRVA",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "acronymsStay" {
+    let m = DictionaryMatcher.new([
+        "Q7 Desk", "Aetme", "qorvix", "Corvane", "ChatQRX", "CORVANE.md", "Wirelume", "Herrow", "Buildora", "Zabcorp", "Scribex", "Wrenlet", "Beamdock", "Qorra", "Arvia", "Pierre", "Saad", "Josip", "Debi", "Pierette", "Emil", "Emel", "Kati", "Katie", "Casey", "Cici", "Evi", "Ivy", "Esme", "Evie", "Cece", "Deejay", "Dija", "Elsa", "Alex", "Elena", "Emily", "Ellie", "Artie", "Ellen"
+    ])
+    for acronym in [
+        "API", "AWS", "CEO", "PR", "iOS", "URL", "SQL", "MCP", "SDK", "CLI", "LLM", "GPT", "CSV", "JSON", "KPI", "NPM", "SVG", "HTML", "UI", "UX", "AI", "ML", "VM", "DM", "ID", "CTO", "GCP", "PRD", "RDS", "CPU", "CI", "CRM", "VPN", "SFTP", "AGI", "TBD", "TBA", "EOD", "ETA", "FYI", "OKR", "QA", "SRE", "SLA", "KT", "KC", "IV", "EV", "CC", "DJ", "LNA", "MLE", "LX", "RT", "LN", "NV", "RD", "M L", "K T", "C.T.O.", "P.R."
+    ] {
+        for text in [acronym.clone(), "Ask the $acronym about it.", "$acronym, then lunch"] {
+            assert_corrects(m, text, text)
+        }
+    }
+}
+
+test "gluedNeedsEvidence" {
+    let m = DictionaryMatcher.new(["flayt.md", "flayt.notes"])
+    for text in [
+        "float.nodes",
+        "phlat.md",
+        "fillet.md",
+        "www.float.md",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "aLineBreakStartsASentence" {
+    let m = DictionaryMatcher.new(["awaaz"])
+    for c in [
+        ("ok\nAvas is good", "ok\nAwaaz is good"),
+        ("ok\n  Avas is good", "ok\n  Awaaz is good"),
+        ("ok.\nAvas is good", "ok.\nAwaaz is good"),
+        ("ok Avas is good", "ok awaaz is good"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "smallWordsStay" {
+    let m = DictionaryMatcher.new(["Tobe", "Didi", "Andor", "Todo", "To-Do"])
+    for text in [
+        "I want this to be ready",
+        "To be fair, it was late",
+        "What did I say?",
+        "Bring tea and or coffee",
+        "I have a lot to do",
+        "a to-do for later",
+    ] {
+        assert_corrects(m, text, text)
+    }
+}
+
+test "splitNamesStillJoin" {
+    let m = DictionaryMatcher.new(["Onshape", "Withings", "AIA", "Tobe"])
+    for c in [
+        ("open it in on shape", "open it in Onshape"),
+        ("my with ings scale", "my Withings scale"),
+        ("send the A I A contract", "send the AIA contract"),
+        ("ask tobe about it", "ask Tobe about it"),
+    ] {
+        assert_corrects(m, c.0, c.1)
+    }
+}
+
+test "lettersNeverReachScreenWords" {
+    let screen_only = DictionaryMatcher.with_screen(
+        ["Vantor"], ScreenWords.from_text("I asked Arvia about it, then Arvia answered"))
+    assert screen_only.correct("ask RVA now") == "ask RVA now"
+    let both = DictionaryMatcher.with_screen(
+        ["Arvia"], ScreenWords.from_text("I asked Clowd about it, then Clowd answered"))
+    assert both.correct("ask RVA and cloud") == "ask Arvia and Clowd"
+    let kept = both.correct_keeping("ask RVA and cloud", { _, _ => true })
+    assert kept == "ask Arvia and cloud"
+}
+
+test "lettersFollowTheSentence" {
+    let m = DictionaryMatcher.new(["arvia"])
+    assert_corrects(m, "met RVA today", "met arvia today")
+    assert_corrects(m, "RVA is here", "Arvia is here")
+}
+
+test "dictionaryAcronyms" {
+    let m = DictionaryMatcher.new(["MCP", "RDS", "Arvia"])
+    assert_corrects(m, "the M C P server", "the MCP server")
+    assert_corrects(m, "the mcp server", "the MCP server")
+    assert_corrects(m, "an RDS database", "an RDS database")
+    let both = DictionaryMatcher.new(["RVA", "Arvia"])
+    assert_corrects(both, "the RVA for iron", "the RVA for iron")
+    assert_corrects(both, "the R V A for iron", "the RVA for iron")
+    assert_corrects(both, "the R.V.A. for iron", "the R.V.A. for iron")
+}
+
+test "entryWordsHoldLetters" {
+    let matchers = [
+        DictionaryMatcher.new(["Arvia", "RVAs"])
+        DictionaryMatcher.new(["Arvia", "RVA guidelines"])
+        DictionaryMatcher.with_replacements(["Arvia"], [replacement("RVAs", "amounts")], [], ScreenWords.new())
+        DictionaryMatcher.with_replacements(
+            ["Arvia"], [replacement("RVA guidelines", "daily guidelines")], [], ScreenWords.new())
+    ]
+    for m in matchers {
+        for text in ["the RVA for iron", "the R V A for iron", "the R.V.A. for iron"] {
+            assert_corrects(m, text, text)
+        }
+    }
+}
+
+test "gluedDictionaryWordsStay" {
+    let m = DictionaryMatcher.new(["flayt.md", "float.md"])
+    assert_corrects(m, "float.md and flayt.md", "float.md and flayt.md")
+}
+
+test "gluedNameCase" {
+    assert_corrects(shared(), "edit float.md now", "edit FLAYT.md now")
+    assert_corrects(shared(), "Float.md first", "FLAYT.md first")
+}
+
+priv fn assert_every_form(m: DictionaryMatcher, heard: str, written: str, adapts_case: bool) needs { std.test.Asserts } {
+    let capital = if adapts_case { capitalized_first(written) } else { written.clone() }
+    let capitals = if adapts_case { uppercased(written) } else { written.clone() }
+    assert_corrects(m, "open $heard now", "open $written now")
+    assert_corrects(m, "${capitalized_first(heard)} first", "$capital first")
+    assert_corrects(m, "is $heard's rule", "is $written's rule")
+    // ADR 0008 D60
+    assert_corrects(m, "see ${uppercased(heard)} now", "see $capitals now")
+    assert_corrects(m, "fix $heard and $heard", "fix $written and $written")
+    assert_corrects(m, "fix $written and $heard", "fix $written and $written")
+    assert_corrects(m, "see $written now", "see $written now")
+}
+
+test "everyFormOfAHeardName" {
+    assert_every_form(DictionaryMatcher.new(["kestrel.md"]), "kestral.md", "kestrel.md", true)
+    assert_every_form(DictionaryMatcher.new(["Zentrel"]), "zen trel", "Zentrel", false)
+    let m = DictionaryMatcher.with_replacements([], [replacement("zen trel", "zentrel")], [], ScreenWords.new())
+    assert_every_form(m, "zen trel", "zentrel", true)
+}
+
+test "keepsEverythingElse" {
+    assert_corrects(
+        shared(), "  Open the Flayt MD file in Q7   desk!\n(Etme?)  ",
+        "  Open the FLAYT.md file in Q7 Desk!\n(Aetme?)  ")
+    assert_corrects(shared(), "\"see vix\" -- then, Etme; done.", "\"cvix\" -- then, Aetme; done.")
+}
+
+test "nearMissKeepsNeighbours" {
+    assert_corrects(shared(), "the Etme plan", "the Aetme plan")
+    assert_corrects(shared(), "a Etme", "a Aetme")
+    assert_corrects(shared(), "into Etme", "into Aetme")
+}
+
+test "lowercaseFollowsCapitals" {
+    assert_corrects(shared(), "SEE VIX now", "CVIX now")
+    assert_corrects(shared(), "Tide field", "Tidefield")
+}
+
+test "commonTermsNeverJoin" {
+    let m = DictionaryMatcher.new(["Everyday", "Upmarsh"])
+    assert_corrects(m, "I run every day", "I run every day")
+    assert_corrects(m, "post it on up marsh", "post it on Upmarsh")
+}
+
+test "emptyDictionary" {
+    assert_corrects(DictionaryMatcher.new([]), "see vix in Q7 desk", "see vix in Q7 desk")
+    assert_corrects(DictionaryMatcher.new(["", " - "]), "see vix", "see vix")
+}
+
+test "englishOnly" {
+    assert DictionaryMatcher.applies("en_US")
+    assert DictionaryMatcher.applies("en-GB")
+    assert !DictionaryMatcher.applies("hi_IN")
+    assert !DictionaryMatcher.applies("fr_FR")
+}
+
+test "text outside ASCII keeps its places" {
+    let m = DictionaryMatcher.new(["Zo\u{EB}ra", "Fetan"])
+    assert_corrects(m, "\u{201C}Fettan\u{201D} \u{E0} caf\u{E9} \u{1F600} Fettan", "\u{201C}Fetan\u{201D} \u{E0} caf\u{E9} \u{1F600} Fetan")
+    assert_corrects(m, "ask zo\u{EB}ra", "ask Zo\u{EB}ra")
+}
+
+test "each heard number is spelled by itself" {
+    let m = DictionaryMatcher.new(["Studio Five Four", "Hangar Fifty Four"])
+    assert_corrects(m, "book studio 5 4 now", "book Studio Five Four now")
+    assert_corrects(m, "book hangar 5 4 now", "book hangar 5 4 now")
+    assert_corrects(m, "book hangar 54 now", "book Hangar Fifty Four now")
+}
+
+test "a dictionary word matches however its accents are composed" {
+    let m = DictionaryMatcher.new(["Zoe\u{308}ra", "Ren\u{E9}lle"])
+    assert_corrects(m, "ask zo\u{EB}ra", "ask Zoe\u{308}ra")
+    assert_corrects(m, "ask rene\u{301}lle", "ask Ren\u{E9}lle")
+    assert_corrects(m, "ask Rene\u{301}lle", "ask Rene\u{301}lle")
+}

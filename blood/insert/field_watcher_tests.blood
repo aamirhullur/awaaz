@@ -1,0 +1,132 @@
+namespace awaaz.insert
+
+priv const EVERY: u64 = 20
+
+/// A watcher, the monotonic clock it ticks by, and what it reported.
+pub struct WatcherHarness {
+    watcher: FieldWatcher = FieldWatcher { interval_ns: EVERY }
+    now_ns: u64 = 0
+    results: Vec<FieldWatchResult> = []
+}
+
+pub fn WatcherHarness.tell(mut h: WatcherHarness, move m: WatchMessage) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    h.watcher.handle(m, h.now_ns)
+    h.results.append_move(h.watcher.engine.take_results())
+}
+
+/// Lets `ticks` ticks come due.
+pub fn WatcherHarness.polls(mut h: WatcherHarness, ticks: u64) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    for _ in 0..ticks {
+        h.now_ns += EVERY
+        h.watcher.tick(h.now_ns)
+    }
+    h.results.append_move(h.watcher.engine.take_results())
+}
+
+priv fn hello_receipt() -> awaaz.core.Receipt {
+    awaaz.core.Receipt { app_name: .Some("Notes"), bundle_id: .Some("com.apple.Notes"), ..slack_receipt("Hello there.", 4) }
+}
+
+pub fn WatcherHarness.read_back(mut h: WatcherHarness, take: std.Uuid) needs { WatchedFields, InputClock, DeskControl, std.sys.Random, std.Log } {
+    h.tell(.Watch { receipt: hello_receipt(), take, at: InputClock.now() })
+    pass(READ_BACK_WAIT)
+    h.polls(1)
+    assert h.watcher.engine.watch_count() == 1
+}
+
+priv fn at(lo: u64, hi: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi } }
+
+test "watches from the paste to the send and delivers what it became" {
+    provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let h = WatcherHarness {}
+        let take = new_take()
+        put_in(at(4, 4), "Hello there.")
+        h.read_back(take)
+        press()
+        put_in(at(10, 15), "there")
+        put_in(at(4, 5), "J")
+        h.polls(3)
+        // ADR 0005 D178
+        h.tell(.TakeWillStart)
+        h.polls(3)
+        assert h.results.is_empty()
+        put_in(at(0, 16), "")
+        h.polls(1)
+        assert h.results.len() == 1
+        assert h.results[0].take == take
+        assert h.results[0].final_text == "Jello there."
+        assert h.results[0].ending == .FieldEmptied
+    }
+}
+
+// ADR 0013 D457
+test "an own write moves the watch" {
+    provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let h = WatcherHarness {}
+        put_in(at(4, 4), "Hello there.")
+        h.read_back(new_take())
+        h.tell(.OwnWrite { pid: .Some(42), at: InputClock.now() })
+        h.polls(3)
+        put_in(at(0, 0), "Oh. ")
+        h.polls(3)
+        put_in(at(0, 20), "")
+        h.polls(1)
+        assert [r.final_text.clone() for r in h.results] == ["Hello there."]
+    }
+}
+
+test "stopping ends everything without a result, and lets go of the keys" {
+    provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let h = WatcherHarness {}
+        put_in(at(4, 4), "Hello there.")
+        h.read_back(new_take())
+        assert DeskControl.read().keys_watched
+        h.watcher.stop()
+        h.watcher.stop()
+        h.polls(3)
+        assert h.results.is_empty()
+        assert h.watcher.due_ns is .None
+        assert !DeskControl.read().keys_watched
+        assert DeskControl.read().holds == 0
+    }
+}
+
+test "ticks only while something is watched, and skips the ticks it missed" {
+    provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = FieldWatcher.new(100)
+        w.handle(.TakeWillStart, 1000)
+        assert w.due_ns is .None
+        put_in(at(4, 4), "Hello there.")
+        w.handle(.Watch { receipt: hello_receipt(), take: new_take(), at: InputClock.now() }, 1000)
+        assert w.due_ns == .Some(1100)
+        w.tick(1050)
+        assert w.due_ns == .Some(1100)
+        w.tick(1350)
+        assert w.due_ns == .Some(1400)
+        w.handle(.SystemAsleep, 1360)
+        assert w.due_ns is .None
+    }
+}
+
+test "run serves its inbox until it closes" {
+    let inbox = std.sync.Channel.unbounded<WatchMessage>()
+    let results = std.sync.Channel.unbounded<FieldWatchResult>()
+    let desk = silent_desk("Hi. ")
+    desk.fields[0].replace(at(4, 4), "Hello there.")
+    let text = provide { FakeDesk(desk), std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null } {
+        // The app says the field changed, so the paste is read back at once, and then that it is gone.
+        let _ = inbox.try_send(.Watch { receipt: hello_receipt(), take: new_take(), at: InputClock.now() })
+        let _ = inbox.try_send(.Field(.ValueChanged(FIELD)))
+        let _ = inbox.try_send(.Field(.Destroyed(FIELD)))
+        std.sync.Channel.close(inbox)
+        let w = FieldWatcher.new(POLL_INTERVAL_NS)
+        let out = results.sink()
+        inbox.with_receiver({ r => w.run(r, out) })
+        std.sync.Sink.release(move out)
+        DeskControl.read().keys_watched
+    }
+    assert !text
+    let got = std.sync.Channel.into_vec(move results)
+    std.sync.Channel.release(move inbox)
+    assert [r.final_text.clone() for r in got] == ["Hello there."]
+}

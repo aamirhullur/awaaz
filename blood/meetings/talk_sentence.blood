@@ -1,0 +1,238 @@
+namespace awaaz.meetings
+
+/// A word as the talk is read: its key, where it is in its line, and what the word table knows of it.
+pub struct Word {
+    key: str
+    lo: u64
+    hi: u64
+    kinds: u64
+    /// The table's numbers of this word and the three after it in its sentence, 16 bits each.
+    ahead: u64
+    is_capital: bool
+    ends: bool = false
+}
+
+/// Where a sentence stops among the words read, and whether it asks.
+@derive(Copy)
+pub struct Cut { stop: u64, is_question: bool }
+
+// ADR 0017 D58
+/// One sentence, over words kept elsewhere.
+@derive(Copy)
+pub struct TalkSentence { words: [Word], is_question: bool }
+
+@inline
+pub fn TalkSentence.len(s: TalkSentence) -> u64 { s.words.len() }
+
+/// The sets the word at `index` is in, none past the end.
+@inline
+pub fn TalkSentence.kinds(s: TalkSentence, index: u64) -> u64 {
+    if index < s.words.len() { s.words[index].kinds } else { 0 }
+}
+
+@inline
+pub fn TalkSentence.is_word(s: TalkSentence, index: u64, word: str) -> bool {
+    index < s.words.len() && s.words[index].key == word
+}
+
+@inline
+pub fn TalkSentence.ends(s: TalkSentence, index: u64) -> bool {
+    index >= s.words.len() || s.words[index].ends
+}
+
+/// Whether the words before `index` close there.
+@inline
+pub fn TalkSentence.ends_before(s: TalkSentence, index: u64) -> bool { index == 0 || s.ends(index - 1) }
+
+/// Where the clause that begins at `start` stops.
+pub fn TalkSentence.clause_stop(s: TalkSentence, start: u64) -> u64 {
+    let at = start
+    while at < s.words.len() {
+        if s.words[at].ends { return at + 1 }
+        at += 1
+    }
+    at
+}
+
+// ADR 0017 D59
+/// Where the question's tag begins, as in right? or isn't it?
+pub fn TalkSentence.tag(s: TalkSentence) -> Option<u64> {
+    let count = s.words.len()
+    if !s.is_question || count == 0 { return .None }
+    let start = count - 1
+    while start > 0 && !s.words[start - 1].ends { start -= 1 }
+    if s.is_phrase(start, count, TAGS) { .Some(start) } else { .None }
+}
+
+pub fn TalkSentence.is_tagged(s: TalkSentence, after: u64) -> bool {
+    s.tag() == Option.Some(s.clause_stop(after))
+}
+
+/// The size of the first of `phrases` the words from `lo` begin with, none past `hi`.
+@inline
+pub fn TalkSentence.starts(s: TalkSentence, lo: u64, hi: u64, phrases: Phrases) -> Option<u64> {
+    if lo >= hi { .None } else { phrases.opening(s.words[lo].ahead, hi - lo) }
+}
+
+/// Whether the words from `lo` to `hi` are one of `phrases` and nothing more.
+pub fn TalkSentence.is_phrase(s: TalkSentence, lo: u64, hi: u64, phrases: Phrases) -> bool {
+    if lo >= hi { return false }
+    for i in 0..phrases.count {
+        if phrases.sizes[i] == hi - lo && phrases.opens(i, s.words[lo].ahead) { return true }
+    }
+    false
+}
+
+/// Whether one of `phrases` is among the words from `lo` to `hi`.
+pub fn TalkSentence.holds(s: TalkSentence, lo: u64, hi: u64, phrases: Phrases) -> bool {
+    for at in lo..hi {
+        if s.starts(at, hi, phrases) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Whether one of `phrases` is among the words from `lo` to `hi` and stops at most `slack` words before `hi`.
+pub fn TalkSentence.holds_near(s: TalkSentence, lo: u64, hi: u64, phrases: Phrases, slack: u64) -> bool {
+    let count = if hi > lo { hi - lo } else { 0 }
+    for i in 0..phrases.count {
+        let size = phrases.sizes[i]
+        if size <= count {
+            let last = hi - size
+            let first = if last - lo > slack { last - slack } else { lo }
+            for at in first..=last {
+                if phrases.opens(i, s.words[at].ahead) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether a word from `lo` to `hi` is in the set.
+pub fn TalkSentence.any(s: TalkSentence, lo: u64, hi: u64, set: WordSet) -> bool {
+    for at in lo..std.num.min(hi, s.words.len()) {
+        if set.holds(s.words[at].kinds) { return true }
+    }
+    false
+}
+
+/// Whether every word from `lo` to `hi` is in the set.
+pub fn TalkSentence.all(s: TalkSentence, lo: u64, hi: u64, set: WordSet) -> bool {
+    for at in lo..std.num.min(hi, s.words.len()) {
+        if !set.holds(s.words[at].kinds) { return false }
+    }
+    true
+}
+
+/// The first word from `start` that opens nothing, or the sentence's end.
+pub fn TalkSentence.opening(s: TalkSentence, start: u64) -> u64 {
+    let at = start
+    while at < s.words.len() && OPENERS.holds(s.words[at].kinds) { at += 1 }
+    std.num.min(at, s.words.len())
+}
+
+/// Reads the sentences of `text`, their words after those in `words`; a sentence with no word is none.
+pub fn split(text: str, mut words: Vec<Word>, mut cuts: Vec<Cut>) {
+    let bytes: [u8] = text
+    let first = words.len()
+    let index: u64 = 0
+    while index < bytes.len() {
+        let (c, end) = character(bytes, index)
+        if is_letter_or_number(c) {
+            while end < bytes.len() {
+                let (d, next) = character(bytes, end)
+                if !is_letter_or_number(d) && !is_apostrophe(bytes, d, next) { break }
+                end = next
+            }
+            let word = key(text, index, end)
+            let found = known(word)
+            words.push(Word { key: word, lo: index, hi: end, kinds: found.kinds, ahead: found.id, is_capital: is_upper(c) })
+        } else if is_stop(c) {
+            let asks = c == '?'
+            let breaks = c == '\n'
+            let count: u64 = 1
+            while end < bytes.len() {
+                let (d, next) = character(bytes, end)
+                if !is_stop(d) { break }
+                asks = asks || d == '?'
+                breaks = breaks || d == '\n'
+                count += 1
+                end = next
+            }
+            let is_inside = !breaks && end < bytes.len() && is_letter_or_number(character(bytes, end).0)
+            let is_shortened = c == '.' && count == 1 && words.len() > first
+                && ABBREVIATIONS.holds(words[words.len() - 1].kinds)
+            if !is_inside && !is_shortened && words.len() > first {
+                close(mut words, first)
+                cuts.push(Cut { stop: words.len(), is_question: asks })
+                first = words.len()
+            }
+        } else if words.len() > first && (is_pause(c) || (c == '-' && end < bytes.len() && bytes[end] == '-')) {
+            let last = words.len() - 1
+            words[last].ends = true
+        }
+        index = end
+    }
+    if words.len() > first {
+        close(mut words, first)
+        cuts.push(Cut { stop: words.len(), is_question: false })
+    }
+}
+
+priv fn close(mut words: Vec<Word>, first: u64) {
+    let at = words.len() - 1
+    words[at].ends = true
+    let ahead: u64 = 0
+    while true {
+        ahead = (ahead << 16) | words[at].ahead
+        words[at].ahead = ahead
+        if at == first { break }
+        at -= 1
+    }
+}
+
+/// A word as it is compared: lowercase, without accents, its apostrophe a plain one.
+pub fn key(text: str, lo: u64, hi: u64) -> str {
+    let bytes: [u8] = text
+    let plain = true
+    let small = true
+    for i in lo..hi {
+        if bytes[i] >= 128 { plain = false }
+        if bytes[i] >= 'A' && bytes[i] <= 'Z' { small = false }
+    }
+    if plain && small { return text[lo..hi].clone() }
+    let folded = std.text.with_capacity(hi - lo)
+    if plain {
+        for i in lo..hi { folded.push_byte(std.text.ascii_lower(bytes[i])) }
+        return folded
+    }
+    let at = lo
+    while at < hi {
+        let c = scalar(bytes, at)
+        at += std.text.scalar_len(bytes[at])
+        if c == 0x2019 {
+            folded.push("'")
+        } else if c == 0xdf || c == 0x1e9e {
+            folded.push("ss")
+        } else if c < 0x300 || c > 0x36f {
+            folded.push_scalar(stroked(base_letter(std.text.fold_char(std.text.Char(c)))))
+        }
+    }
+    folded
+}
+
+priv fn stroked(c: u32) -> u32 {
+    if c == 0xf8 { 'o' } else if c == 0x142 { 'l' } else if c == 0x111 { 'd' } else { c }
+}
+
+@inline
+priv fn is_stop(c: u32) -> bool { c == '.' || c == '!' || c == '?' || c == '\n' || c == 0x2026 }
+
+@inline
+priv fn is_pause(c: u32) -> bool {
+    c == ',' || c == ';' || c == ':' || c == '"' || c == '(' || c == ')'
+        || c == 0x2014 || c == 0x2013 || c == 0x201c || c == 0x201d
+}
+
+priv fn is_apostrophe(bytes: [u8], c: u32, next: u64) -> bool {
+    (c == '\'' || c == 0x2019) && next < bytes.len() && is_letter_or_number(character(bytes, next).0)
+}

@@ -1,0 +1,163 @@
+namespace awaaz.models
+
+/// Where a take is, as the preview shows it.
+@derive(Eq, Show)
+pub enum PreviewPhase {
+    Idle
+    Armed
+    Listening
+    Finalizing
+    Writing
+    Inserted
+    Landed { landing: awaaz.core.Landing }
+    Carrying
+    CarryMissed
+    LeftOnClipboard
+    ClipboardFallback
+    NothingHeard
+    Undone
+    Copied
+    Error { message: str }
+    Notice { notice: PreviewNotice }
+}
+
+/// How a take's text was delivered.
+@derive(Eq, Show)
+pub enum Delivery {
+    Pasted
+    Landed { landing: awaaz.core.Landing }
+    Carried
+    Clipboard
+    // ADR 0005 D20
+    Refused
+    Rejected
+    // ADR 0001 D5
+    Held
+}
+
+/// The landing a take keeps for its line in Takes.
+pub fn Delivery.landing(d: Delivery) -> Option<awaaz.core.Landing> {
+    match d {
+        .Landed(landing) => .Some(landing.clone())
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TraceStyle { Live, Draining, Resting }
+
+@derive(Copy, Eq, Show)
+pub enum PreviewIndicator {
+    Trace { style: TraceStyle }
+    Inserted
+    Clipboard
+    Countdown
+    Error
+}
+
+// ADR 0005 D9
+pub const PreviewPhase.PASSWORD_FIELD_CAPTION: str = "Not inserted. The focused field is a password field."
+pub const PreviewPhase.NOTHING_TO_UNDO_CAPTION: str = "Nothing to undo"
+pub const PreviewPhase.UNDO_REFUSED_CAPTION: str = "Could not undo. The text has changed."
+// ADR 0001 D78
+pub const PreviewPhase.UNDO_WAITS_CAPTION: str = "Not undone. A take is still running."
+pub const PreviewPhase.CARRYING_CAPTION: str = "Copied. Click a text box, or press Cmd-V."
+pub const PreviewPhase.CARRY_MISSED_CAPTION: str = "That was not a text box. Still copied."
+pub const PreviewPhase.NOT_COPIED_CAPTION: str = "The text could not be copied"
+pub const PreviewPhase.NOTHING_TO_COPY_CAPTION: str = "Nothing to copy"
+pub const PreviewPhase.CARRY_MISSED_HOLD: i64 = 1500
+pub const PreviewPhase.CARRY_DURATION: i64 = 10_000
+
+pub fn PreviewPhase.after_undo(outcome: awaaz.insert.UndoOutcome) -> PreviewPhase {
+    match outcome {
+        .Undone => .Undone
+        .NothingToUndo => .Error(PreviewPhase.NOTHING_TO_UNDO_CAPTION.clone())
+        .Refused { .. } => .Error(PreviewPhase.UNDO_REFUSED_CAPTION.clone())
+    }
+}
+
+pub fn PreviewPhase.delivered(delivery: Delivery) -> PreviewPhase {
+    match delivery {
+        .Refused => .Error(PreviewPhase.PASSWORD_FIELD_CAPTION.clone())
+        .Rejected => .Error(PreviewPhase.NOT_COPIED_CAPTION.clone())
+        .Clipboard => .ClipboardFallback
+        .Carried => .Carrying
+        .Landed(landing) => .Landed(landing.clone())
+        .Pasted | .Held => .Inserted
+    }
+}
+
+pub fn PreviewPhase.caption(p: PreviewPhase, is_raw_mode: bool) -> str {
+    match p {
+        .Idle => ""
+        // ADR 0011 D394
+        .Armed | .Listening => "Listening"
+        .Finalizing | .Writing => if is_raw_mode { "Inserting" } else { "Writing" }
+        .Inserted => "Inserted"
+        .Landed(landing) => landing.caption()
+        .Carrying => PreviewPhase.CARRYING_CAPTION.clone()
+        .CarryMissed => PreviewPhase.CARRY_MISSED_CAPTION.clone()
+        .LeftOnClipboard => "Copied, paste with Cmd-V"
+        .ClipboardFallback => "Copied to clipboard. No text field was focused."
+        .NothingHeard => "Nothing heard"
+        .Undone => "Undone"
+        .Copied => "Copied"
+        .Error(message) => message.clone()
+        .Notice(notice) => notice.caption.clone()
+    }
+}
+
+/// Whether the card flies to where the text went.
+pub fn PreviewPhase.dispatches(p: PreviewPhase) -> bool { p is .Inserted | .Landed(_) }
+
+pub fn PreviewPhase.is_carrying(p: PreviewPhase) -> bool { p is .Carrying | .CarryMissed }
+
+pub fn PreviewPhase.has_action(p: PreviewPhase) -> bool {
+    match p {
+        .Notice(notice) => notice.action.is_some()
+        _ => false
+    }
+}
+
+pub fn PreviewPhase.indicator(p: PreviewPhase) -> PreviewIndicator {
+    match p {
+        .Idle | .Armed | .Listening => .Trace(.Live)
+        .Finalizing | .Writing => .Trace(.Draining)
+        .NothingHeard => .Trace(.Resting)
+        .Inserted | .Landed(_) | .Undone | .Notice(_) => .Inserted
+        .ClipboardFallback | .Copied | .LeftOnClipboard => .Clipboard
+        .Carrying | .CarryMissed => .Countdown
+        .Error(_) => .Error
+    }
+}
+
+/// How long the phase stays before the card leaves; none for one that a take ends.
+pub fn PreviewPhase.hold_ms(p: PreviewPhase) -> Option<i64> {
+    match p {
+        .Inserted | .Undone | .Copied => .Some(Timing.INSERTED_HOLD)
+        // ADR 0011 D272
+        .Landed(_) => .Some(Timing.CLIPBOARD_HOLD)
+        // ADR 0011 D273
+        .Carrying => .Some(PreviewPhase.CARRY_DURATION + 1000)
+        .CarryMissed => .Some(PreviewPhase.CARRY_MISSED_HOLD)
+        .ClipboardFallback | .LeftOnClipboard => .Some(Timing.CLIPBOARD_HOLD)
+        .NothingHeard => .Some(Timing.NOTHING_HEARD_HOLD)
+        .Error(_) => .Some(Timing.ERROR_HOLD)
+        .Notice(notice) => .Some(notice.hold_ms)
+        .Idle | .Armed | .Listening | .Finalizing | .Writing => .None
+    }
+}
+
+/// What VoiceOver says as the phase begins.
+pub fn PreviewPhase.announcement(p: PreviewPhase) -> Option<str> {
+    match p {
+        .Listening => .Some("Listening")
+        .Inserted => .Some("Inserted")
+        .Undone => .Some("Undone")
+        .Copied => .Some("Copied")
+        .ClipboardFallback => .Some("Copied to clipboard")
+        .Landed(_) | .Carrying | .CarryMissed | .LeftOnClipboard | .Error(_) => .Some(p.caption(false))
+        .Notice(notice) => .Some(notice.announcement.clone())
+        .Idle | .Armed | .Finalizing | .Writing | .NothingHeard => .None
+    }
+}

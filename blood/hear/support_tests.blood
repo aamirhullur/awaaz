@@ -1,0 +1,214 @@
+/// Fakes: an engine that says a word for each buffer, a gate a test holds it at, and CoreML that hears " a".
+namespace awaaz.hear
+
+/// Holds the first call that enters until the test opens it.
+priv struct GateState {
+    entered: u64 = 0
+    is_open: bool = false
+}
+
+priv struct EngineState {
+    /// The texts of its takes, one after the other.
+    takes: Vec<str> = []
+    taken: u64 = 0
+    /// How many starts are refused first.
+    refusals: u64 = 0
+    is_running: bool = false
+    fed: u64 = 0
+    samples: u64 = 0
+    released: u64 = 0
+    cancels: u64 = 0
+    steps_left: u64 = 0
+    steps_run: u64 = 0
+    is_whole_loaded: bool = false
+    holds_finish: bool = false
+    gate: GateState = GateState { }
+    fails_finish: bool = false
+    has_models: bool = true
+    wanted: Vec<awaaz.parakeet.LoadWanted> = []
+    readiness: awaaz.parakeet.Readiness = .Ready
+    saw_stop: bool = false
+}
+
+priv fn engine_saying(takes: [str]) -> std.sync.Shared<std.sync.Mutex<EngineState>> {
+    let owned: Vec<str> = []
+    for t in takes { owned.push(t.clone()) }
+    std.sync.Shared.new_mutex(EngineState { takes: owned })
+}
+
+priv fn wait_open(state: std.sync.Shared<std.sync.Mutex<EngineState>>) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, { mut s => { s.gate.entered += 1 } })
+    while !std.sync.Shared.with_mutex(state, { mut s => s.gate.is_open }) { std.sys.Clock.sleep(std.time.Duration { ns: 200_000 }) }
+}
+
+priv fn open_gate(state: std.sync.Shared<std.sync.Mutex<EngineState>>) { std.sync.Shared.with_mutex(state, { mut s => { s.gate.is_open = true } }) }
+
+priv fn wait_entered(state: std.sync.Shared<std.sync.Mutex<EngineState>>) needs { std.sys.Clock } {
+    while std.sync.Shared.with_mutex(state, { mut s => s.gate.entered }) == 0 { std.sys.Clock.sleep(std.time.Duration { ns: 200_000 }) }
+}
+
+priv fn begin(mut s: EngineState) -> std.Result<(), awaaz.speech.RecognitionError> {
+    if s.is_running { return .Err(.AlreadyRunning) }
+    if s.refusals > 0 {
+        s.refusals -= 1
+        return .Err(.ModelsPreparing)
+    }
+    s.is_running = true
+    s.fed = 0
+    .Ok(())
+}
+
+priv fn hear(mut s: EngineState, buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
+    if !s.is_running { return .None }
+    s.fed += 1
+    s.samples += buffer.buffer.frame_length
+    .Some(awaaz.speech.TranscriptUpdate { committed: "word ${s.fed}" })
+}
+
+priv fn end(mut s: EngineState) -> std.Result<awaaz.speech.Finished, awaaz.speech.RecognitionError> {
+    if !s.is_running { return .Err(.NotStarted) }
+    s.is_running = false
+    if s.fails_finish { return .Err(.AnalyzerFailed { reason: "broken" }) }
+    s.taken += 1
+    .Ok(awaaz.speech.Finished { text: s.takes[s.taken - 1].clone() })
+}
+
+priv layer FakeEnglish(state: std.sync.Shared<std.sync.Mutex<EngineState>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, EngineTending needs { std.sys.Clock, HearingStop } {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
+        let began = std.sync.Shared.with_mutex(state, { mut s => begin(mut s) })
+        began?
+    }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> { std.sync.Shared.with_mutex(state, { mut s => hear(mut s, buffer) }) }
+    fn released() { std.sync.Shared.with_mutex(state, { mut s => { s.released += 1 } }) }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
+        if std.sync.Shared.with_mutex(state, { mut s => s.holds_finish }) {
+            wait_open(state)
+            let stopped = HearingStop.is_stopped()
+            std.sync.Shared.with_mutex(state, { mut s => { s.saw_stop = stopped } })
+        }
+        let ended = std.sync.Shared.with_mutex(state, { mut s => end(mut s) })
+        ended?
+    }
+    fn until_put_away() { }
+    fn cancel() {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.cancels += 1
+            s.is_running = false
+        })
+    }
+    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } {
+        if std.sync.Shared.with_mutex(state, { mut s => s.is_running }) { fail .AlreadyRunning }
+        if !std.sync.Shared.with_mutex(state, { mut s => s.is_whole_loaded }) { fail .ModelsPreparing }
+        awaaz.speech.HeardPiece { words: [awaaz.core.HeardWord { text: "piece", start: 0.0, end: 0.5, confidence: 1.0, alternatives: [] }] }
+    }
+    fn pieces_ready() -> bool { std.sync.Shared.with_mutex(state, { mut s => s.is_whole_loaded }) }
+    fn use_models() {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.has_models = true
+            s.readiness = .Preparing
+            s.wanted = [.Live { latency: .Seconds1 }, .Whole]
+        })
+    }
+    fn has_models() -> bool { std.sync.Shared.with_mutex(state, { mut s => s.has_models }) }
+    fn next_load() -> Option<awaaz.parakeet.LoadWanted> { std.sync.Shared.with_mutex(state, { mut s => (try s.wanted.remove(0)).ok() }) }
+    fn loaded(move done: Loaded) {
+        match done {
+            .Live { engine, .. } => {
+                let state_now: awaaz.parakeet.Readiness = match engine { .Ok(_) => .Ready, .Err(error) => .Failed { reason: error.description() } }
+                std.sync.Shared.with_mutex(state, { mut s => { s.readiness = state_now.clone() } })
+            }
+            .Whole { engine } => {
+                let is_loaded = engine.is_ok()
+                std.sync.Shared.with_mutex(state, { mut s => { s.is_whole_loaded = is_loaded } })
+            }
+        }
+    }
+    fn step() -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.steps_left == 0 { false } else {
+                s.steps_left -= 1
+                s.steps_run += 1
+                true
+            }
+        })
+    }
+    fn readiness() -> awaaz.parakeet.Readiness { std.sync.Shared.with_mutex(state, { mut s => s.readiness.clone() }) }
+    fn apply(setting: HearSetting) { }
+}
+
+priv layer FakeApple(state: std.sync.Shared<std.sync.Mutex<EngineState>>): AppleRecognizing {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
+        let began = std.sync.Shared.with_mutex(state, { mut s => begin(mut s) })
+        began?
+    }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> { std.sync.Shared.with_mutex(state, { mut s => hear(mut s, buffer) }) }
+    fn released() { }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
+        let ended = std.sync.Shared.with_mutex(state, { mut s => end(mut s) })
+        ended?
+    }
+    fn until_put_away() { }
+    fn cancel() { }
+}
+
+priv layer NeverStopped: HearingStop {
+    fn is_released() -> bool { false }
+    fn is_stopped() -> bool { false }
+}
+
+/// Stopped from the call numbered `after` on.
+priv layer StopsAfter(after: u64, asked: std.sync.Shared<std.sync.Atomic<u64>>): HearingStop {
+    fn is_released() -> bool { false }
+    fn is_stopped() -> bool { std.sync.Shared.with(asked, { a => a.fetch_add(1, .Relaxed) }) >= after }
+}
+
+/// Every encoder window decodes to " a" at its first frame.
+priv layer HearsA(fresh: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.parakeet.Models {
+    fn encode(input: awaaz.parakeet.EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { awaaz.parakeet.AsrError } {
+        std.sync.Shared.with(fresh, { f => f.store(true, .Relaxed) })
+        out.truncate(0)
+        awaaz.audio.append_zeros(mut out, input.valid_frames / 8 * 1024)
+        input.valid_frames / 8
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { awaaz.parakeet.AsrError } {}
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> awaaz.parakeet.JointDecision fails { awaaz.parakeet.AsrError } {
+        let is_first = std.sync.Shared.with(fresh, { f =>
+            let was = f.load(.Relaxed)
+            f.store(false, .Relaxed)
+            was
+        })
+        awaaz.parakeet.JointDecision { token: if is_first { 0 } else { 1024 }, prob: 1.0, ranked: 0, ids: [0i32; 8], logits: [0.0f32; 8] }
+    }
+}
+
+priv fn a_vocabulary() -> awaaz.parakeet.Tokenizer { awaaz.parakeet.Tokenizer.from_pieces([(0, "\u{2581}a")]) }
+
+/// Loads engines at once, after failing `failures` times.
+priv layer FakeLoading(failures: std.sync.Shared<std.sync.Atomic<u64>>): EngineLoading {
+    fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError } {
+        if directory != "/models" { fail .ModelLoadFailed { file: directory.clone(), reason: "not there" } }
+        let left = std.sync.Shared.with(failures, { f =>
+            let n = f.load(.Relaxed)
+            if n > 0 { f.store(n - 1, .Relaxed) }
+            n
+        })
+        if left > 0 { fail .ModelLoadFailed { file: "encoder", reason: "try $left" } }
+        awaaz.parakeet.LiveUnifiedEngine.new(latency.config(), a_vocabulary())
+    }
+    fn load_whole(directory: str) -> awaaz.parakeet.WholeUnifiedEngine fails { awaaz.parakeet.AsrError } { awaaz.parakeet.WholeUnifiedEngine.new(a_vocabulary()) }
+}
+
+/// Counts the wakes.
+priv layer CountsWakes(count: std.sync.Shared<std.sync.Atomic<u64>>): awaaz.speech.Waking {
+    fn wake() { std.sync.Shared.with(count, { c => { let _ = c.fetch_add(1, .Relaxed) } }) }
+}
+
+/// `seconds` of a 200 Hz tone.
+priv fn tone(seconds: f64, amplitude: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..(seconds * 16_000.0).to_u64() { out.push((amplitude * std.f64.sin(2.0 * std.f64.PI * 200.0 * i.to_f64() / 16_000.0)).to_f32()) }
+    out
+}
+
+/// Half a second of tone, as capture hands it over.
+priv fn audio(amplitude: f64) -> awaaz.audio.CapturedBuffer { feed_buffer(tone(0.5, amplitude), 0) }

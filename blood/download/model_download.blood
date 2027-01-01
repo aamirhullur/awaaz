@@ -1,0 +1,63 @@
+namespace awaaz.download
+
+/// The states a download sends to the loop that owns the app.
+///
+/// `seat` gives one thread what it needs; the thread runs `run_download` and ends with the
+/// download. The owner drains `states` when it is woken.
+pub linear struct ModelDownload {
+    states: std.sync.Channel<awaaz.parakeet.DownloadState>
+}
+
+/// What the downloading thread owns.
+pub linear struct DownloadSeat {
+    downloader: awaaz.parakeet.ModelDownloader
+    states: std.sync.Sink<awaaz.parakeet.DownloadState>
+}
+
+pub fn ModelDownload.new() -> ModelDownload { ModelDownload { states: std.sync.Channel.unbounded<awaaz.parakeet.DownloadState>() } }
+
+pub fn ModelDownload.seat(d: ModelDownload, move downloader: awaaz.parakeet.ModelDownloader) -> DownloadSeat {
+    DownloadSeat { downloader, states: d.states.sink() }
+}
+
+/// Moves every state that arrived to the end of `out`. Never waits.
+pub fn ModelDownload.drain(d: ModelDownload, mut out: Vec<awaaz.parakeet.DownloadState>) -> u64 { d.states.drain(mut out) }
+
+pub fn ModelDownload.release(move d: ModelDownload) {
+    let ModelDownload { states } = move d
+    std.sync.Channel.release(move states)
+}
+
+pub fn DownloadSeat.release(move s: DownloadSeat) {
+    let DownloadSeat { downloader: _, states } = move s
+    std.sync.Sink.release(move states)
+}
+
+/// Sends each state, then wakes the loop.
+priv layer Telling(states: std.sync.Sink<awaaz.parakeet.DownloadState>): awaaz.parakeet.DownloadWatching needs { awaaz.speech.Waking } {
+    fn changed(state: awaaz.parakeet.DownloadState) {
+        let _ = states.send(state.clone())
+        awaaz.speech.Waking.wake()
+    }
+}
+
+/// Only a source that is itself `http://`, which only an override can name, is fetched without TLS or from this Mac's own network.
+pub fn client_config(source: str) -> http.ClientReactorConfig {
+    let is_clear = source.starts_with("http://")
+    http.ClientReactorConfig { allow_http: is_clear, allow_private_ips: is_clear, max_idle_per_host: 0, read_chunk_bytes: READ_BYTES }
+}
+
+/// Runs the download to its end on the calling thread.
+pub fn run_download(move seat: DownloadSeat) -> awaaz.parakeet.DownloadState
+    needs {
+        std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks,
+        awaaz.parakeet.Unpacking, awaaz.speech.Waking,
+    }
+{
+    let DownloadSeat { downloader, states } = move seat
+    let d = downloader
+    let config = client_config(d.source)
+    let ended = provide { http.Client.Reactor(config), http.Client.Redirects(http.RedirectConfig { }), WebTransfer, Telling(states) } { d.run() }
+    std.sync.Sink.release(move states)
+    ended
+}

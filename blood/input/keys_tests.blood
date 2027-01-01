@@ -1,0 +1,34 @@
+namespace awaaz.input.tests
+
+test "flags become Carbon's modifiers" {
+    let all = awaaz.input.FLAG_COMMAND | awaaz.input.FLAG_SHIFT | awaaz.input.FLAG_OPTION | awaaz.input.FLAG_CONTROL
+    assert awaaz.input.carbon_modifiers(all) == 0x1B00
+    assert awaaz.input.carbon_modifiers(awaaz.input.FLAG_COMMAND) == 0x100
+    assert awaaz.input.carbon_modifiers(0x80_0000) == 0
+}
+
+test "a new monitor is not active" {
+    let keys = std.sync.Shared.new(awaaz.core.PersonKeys.new())
+    let monitor = awaaz.input.HotkeyMonitor.new(awaaz.core.Hotkey.right_option(), keys)
+    assert !monitor.is_active()
+    provide { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Tap } { awaaz.input.HotkeyMonitor.close(move monitor) }
+    std.sync.Shared.release(move keys)
+}
+
+test "the text kept from a window is its end, in whole characters" {
+    assert awaaz.input.last_characters("abc", 5) == "abc"
+    assert awaaz.input.last_characters("abc", 2) == "bc"
+    assert awaaz.input.last_characters("a\u{1F600}\u{E9}", 2) == "\u{1F600}\u{E9}"
+    assert awaaz.input.last_characters("abc", 0) == ""
+    assert awaaz.input.last_characters("xe\u{301}", 1) == "e\u{301}"
+    assert awaaz.input.last_characters("ab\r\n", 2) == "b\r\n"
+    assert awaaz.input.last_characters("a\u{1F468}\u{200D}\u{1F469}", 1) == "\u{1F468}\u{200D}\u{1F469}"
+}
+
+test "a point packed into an event comes back" {
+    let x = 1234.5f32
+    let y = -400.25f32
+    let extra = x.to_bits().to_u64() << 32 | y.to_bits().to_u64()
+    let e = awaaz.appkit.Event { kind: awaaz.input.EVENT_CARRY_DOWN, tag: 0, at: 0.0, seen_ns: 0, extra }
+    assert awaaz.input.carry_point(e) == awaaz.core.Point { x: 1234.5, y: -400.25 }
+}

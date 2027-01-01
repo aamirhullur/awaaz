@@ -1,0 +1,29 @@
+/// The files other apps ask about, through Core Audio. Checked for macOS; nothing here runs on Linux, where `awaaz.hear.WavFile` reads them.
+namespace awaaz.desk
+
+/// `awaaz.hear.AudioFileReading` for every kind of file the Mac opens: m4a, mp3, AIFF, CAF, FLAC and WAV among them.
+pub layer CoreAudioFile: awaaz.hear.AudioFileReading needs { awaaz.capture.AudioFiles, awaaz.capture.Memory, awaaz.capture.Objc } {
+    let held: std.sync.Mutex<Option<awaaz.capture.OpenAudioFile>> = std.sync.Mutex.new(Option<awaaz.capture.OpenAudioFile>.None)
+
+    fn open(path: str) -> awaaz.hear.AudioFileInfo fails { awaaz.hear.AudioFileError } {
+        match try awaaz.capture.OpenAudioFile.open(path) {
+            .Ok(opened) => {
+                let info = awaaz.hear.AudioFileInfo { format: awaaz.audio.AudioFormat { sample_rate: opened.sample_rate }, frames: opened.frames }
+                close_file(held.with({ mut h => std.mem.replace(mut h, .Some(opened)) }))
+                info
+            }
+            .Err(error) => fail awaaz.hear.AudioFileError { reason: error.reason.clone() }
+        }
+    }
+    fn next() -> Option<awaaz.audio.PcmBuffer> fails { awaaz.hear.AudioFileError } {
+        let .Some(file) = held.with({ mut h => h }) else { return .None }
+        let read = try file.next()
+        held.with({ mut h => h = .Some(file) })
+        match move read { .Ok(found) => found, .Err(error) => fail awaaz.hear.AudioFileError { reason: error.reason.clone() } }
+    }
+    fn close() { close_file(held.with({ mut h => std.mem.replace(mut h, .None) })) }
+}
+
+priv fn close_file(file: Option<awaaz.capture.OpenAudioFile>) needs { awaaz.capture.AudioFiles, awaaz.capture.Memory } {
+    match file { .Some(f) => f.close(), .None => () }
+}

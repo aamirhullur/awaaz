@@ -1,0 +1,17 @@
+awaaz.speakers.mac: the live SpeakerNets layer over awaaz.coreml, and a program that sorts a file of samples.
+
+RUN IN PART, on GitHub's Mac (macOS 26.7): the four models load, and segments came as 589 by 7. FBANK ran, and its output
+could not be read: Core ML had padded it, or gave another type of number. awaaz.coreml reads both now, which has not run
+there yet; Embedding and PldaRho have never run. This package is part of awaaz.desk.main, whose macos-arm64 IR builds. Its own
+program does not: Blood takes no entry from a package another one depends on. It builds in a copy of blood/ whose
+workspace.blood leaves "desk" out.
+
+To check first on a Mac:
+- live_nets.blood states the shapes itself: fbank_features 80 by 998, weights 589, embedding 256, rho 128, from memory of
+  the upstream models. An output of another shape fails with an error that names both, dimensions of one apart.
+
+Left out:
+- ModelHome.settled: Swift first copies the bundled models beside the app's caches (ADR 0014 D26). This loads in place.
+- The segmentation model's fallback to an output of any name; `segments` and `log_probs` are tried.
+- Prefetching to the Neural Engine and pooled input buffers. The FBANK and embedding inputs are kept between calls; the
+  segmentation and PLDA inputs are made for each batch. FBANK and embedding run a window at a time, not as one batch.

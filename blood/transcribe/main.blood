@@ -1,0 +1,69 @@
+/// `transcribe <model folder> <file.wav> [runs]`: prints one line of JSON. The first run pays what
+/// CoreML puts off until a model is used, so it is reported apart, as `warm_ms`; the timings are
+/// the fastest run's.
+namespace awaaz.transcribe
+
+@derive(std.Json)
+priv struct Report {
+    text: str
+    audio_s: f64
+    model_load_ms: f64
+    warm_ms: f64
+    resample_ms: f64
+    mel_ms: f64
+    encoder_ms: f64
+    decoder_ms: f64
+    total_ms: f64
+    windows: u64
+    runs: u64
+    peak_memory_bytes: u64
+}
+
+@derive(Eq, Show)
+pub struct UsageError { pub message: str }
+
+pub fn main() fails { UsageError, std.sys.IoError, std.Malformed, std.json.Bad, awaaz.audio.WavError, awaaz.audio.ConversionError, awaaz.parakeet.AsrError } {
+    provide { std.sys.Host, awaaz.coreml.CoreMl } {
+        let args = std.os.args()
+        if args.len() < 2 { fail UsageError { message: "usage: transcribe <model folder> <file.wav> [runs]" } }
+        let runs = if args.len() > 2 { args[2].parse_u64() ?? 5 } else { 5u64 }
+        let audio = awaaz.audio.read_wav(std.sys.Fs.read(args[1])?)?
+        let start = std.sys.Clock.now()
+        let samples = at_16k(audio)?
+        let resample_ms = ms_since(start)
+
+        let directory = args[0]
+        start = std.sys.Clock.now()
+        let vocabulary = awaaz.parakeet.Tokenizer.from_json(std.sys.Fs.read_text("$directory/${awaaz.parakeet.VOCAB_FILE}")?)?
+        let engine = awaaz.parakeet.WholeUnifiedEngine.new(move vocabulary)
+        let models = awaaz.coreml.LoadedModels.load(directory, awaaz.parakeet.EncoderFile.whole(directory), engine.mel_frames())?
+        defer models.release()
+        let model_load_ms = ms_since(start)
+        provide { awaaz.coreml.LiveModels(models) } {
+            start = std.sys.Clock.now()
+            let _ = transcribe(mut engine, Vec.filled(16_000, 0.0f32))?
+            let warm_ms = ms_since(start)
+            let best = transcribe(mut engine, samples)?
+            for _ in 1..std.num.max(runs, 1u64) {
+                let next = transcribe(mut engine, samples)?
+                if next.timings.total_ms < best.timings.total_ms { best = next }
+            }
+            let report = Report {
+                text: best.text.clone(), audio_s: samples.len().to_f64() / awaaz.parakeet.SAMPLE_RATE, model_load_ms, warm_ms, resample_ms,
+                mel_ms: best.timings.mel_ms, encoder_ms: best.timings.encoder_ms, decoder_ms: best.timings.decoder_ms,
+                total_ms: best.timings.total_ms, windows: best.timings.windows, runs, peak_memory_bytes: std.perf.peak_rss_bytes() ?? 0,
+            }
+            std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+        }
+    }
+}
+
+priv fn at_16k(audio: awaaz.audio.WavAudio) -> Vec<f32> fails { awaaz.audio.ConversionError } {
+    if audio.sample_rate == awaaz.parakeet.SAMPLE_RATE { return audio.samples.clone() }
+    let converter = awaaz.audio.FormatConverter.new(awaaz.audio.AudioFormat { sample_rate: audio.sample_rate }, .Float32)?
+    let out: Vec<f32> = []
+    converter.convert_samples(audio.samples, mut out)
+    let tail = converter.flush()
+    awaaz.audio.append_slice(mut out, tail.floats)
+    out
+}

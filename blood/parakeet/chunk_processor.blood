@@ -1,0 +1,115 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference): the seam collapse of
+// ChunkProcessor.swift and VocabularyRescorer+Utilities.swift, by way of Awaaz's copy, without
+// the windowed TDT pipeline, its overlap merge or its seam-gap repair.
+namespace awaaz.parakeet
+
+/// 2.0 s of encoder frames: the overlap that gives the decoder slack when merging windows.
+const OVERLAP_FRAMES: u64 = 25
+
+priv struct SeamWord {
+    /// Its tokens.
+    first: u64
+    end: u64
+    /// Its text without punctuation around it, and that in lower case.
+    core: str
+    folded: str
+    frame: u64
+    ends_sentence: bool
+}
+
+/// Drops an adjacent case-only duplicate of a seam word ("...have Have a...")
+/// left by a false sentence start, at word granularity (FluidAudio issue #706).
+pub fn collapse_seam_word_duplicates(mut tokens: Vec<Emission>, vocabulary: Tokenizer) {
+    if vocabulary.is_empty() || tokens.len() < 2 { return }
+    let words: Vec<SeamWord> = []
+    let at: u64 = 0
+    while at < tokens.len() {
+        let end = at + 1
+        while end < tokens.len() && !starts_word(piece_of(vocabulary, tokens[end].token)) { end += 1 }
+        let text = ""
+        for i in at..end { text.push(strip_word_boundary(piece_of(vocabulary, tokens[i].token))) }
+        let core = strip_seam(text).to_owned()
+        let folded = awaaz.core.lowercased(core)
+        let ends_sentence = text.ends_with(".") || text.ends_with("?") || text.ends_with("!") || text.ends_with(":")
+        words.push(SeamWord { first: at, end, core, folded, frame: tokens[at].frame, ends_sentence })
+        at = end
+    }
+    let dropped: Vec<bool> = Vec.filled(words.len(), false)
+    let has_dropped = false
+    let last: u64 = 0
+    for i in 1..words.len() {
+        let previous = words[last]
+        let current = words[i]
+        let is_duplicate = !previous.core.is_empty() && !current.core.is_empty() && previous.core != current.core
+            && previous.folded == current.folded && starts_with_letter(current.core) && !previous.ends_sentence
+            && current.frame <= previous.frame + OVERLAP_FRAMES
+        if !is_duplicate {
+            last = i
+            continue
+        }
+        has_dropped = true
+        // Keep the lower-cased copy; if neither is lower-case keep the
+        // earlier (left-context) one.
+        if current.core == current.folded && previous.core != previous.folded {
+            dropped[last] = true
+            last = i
+        } else {
+            dropped[i] = true
+        }
+    }
+    if !has_dropped { return }
+    let kept: Vec<Emission> = Vec.with_capacity(tokens.len())
+    let word: u64 = 0
+    let i: u64 = 0
+    for token in move std.mem.take(mut tokens) {
+        if i == words[word].end { word += 1 }
+        if !dropped[word] { kept.push(token) }
+        i += 1
+    }
+    tokens = kept
+}
+
+priv fn piece_of(vocabulary: Tokenizer, id: i64) -> view str { vocabulary.piece(id) ?? "" }
+
+priv fn starts_word(piece: view str) -> bool { piece.starts_with(WORD_BOUNDARY) || piece.starts_with(" ") }
+
+/// The piece without the leading marker or space.
+priv fn strip_word_boundary(piece: view str) -> view str {
+    if piece.starts_with(WORD_BOUNDARY) { piece[WORD_BOUNDARY.len()..] } else if piece.starts_with(" ") { piece[1..] } else { piece }
+}
+
+priv fn starts_with_letter(text: str) -> bool {
+    text.len() > 0 && std.text.is_alphabetic(std.text.Char(text.decode_char(0).c))
+}
+
+/// `text` without the punctuation and spaces around it.
+priv fn strip_seam(text: view str) -> view str {
+    let lo: u64 = 0
+    while lo < text.len() {
+        let c = text.decode_char(lo)
+        if !is_strippable(c.c) { break }
+        lo += c.len
+    }
+    let hi = text.len()
+    while hi > lo {
+        let at = text.char_start_before(hi)
+        if !is_strippable(text.decode_char(at).c) { break }
+        hi = at
+    }
+    text[lo..hi]
+}
+
+/// Spaces and Unicode's punctuation in the scripts the English vocabulary writes.
+priv fn is_strippable(c: u32) -> bool {
+    if c < 128 {
+        let b = c.to_u8()
+        if b == ' ' || b == '\t' { return true }
+        // $, +, <, =, >, ^, `, | and ~ are symbols to Unicode.
+        return (b >= '!' && b <= '#') || (b >= '%' && b <= '*') || (b >= ',' && b <= '/') || b == ':' || b == ';'
+            || b == '?' || b == '@' || (b >= '[' && b <= ']') || b == '_' || b == '{' || b == '}'
+    }
+    c == 0xA1 || c == 0xA7 || c == 0xAB || c == 0xB6 || c == 0xB7 || c == 0xBB || c == 0xBF || c == 0xA0
+        || (c >= 0x2000 && c <= 0x200A) || (c >= 0x2010 && c <= 0x2027) || c == 0x202F
+        || (c >= 0x2030 && c <= 0x205F && c != 0x2044 && c != 0x2052) || (c >= 0x3000 && c <= 0x3003)
+        || (c >= 0x3008 && c <= 0x3011)
+}

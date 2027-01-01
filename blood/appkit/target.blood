@@ -1,0 +1,173 @@
+/// The one Objective-C object that AppKit calls back: the target of menu items and the status
+/// item's button, the menu's delegate, and the observer of the workspace's notifications. Each
+/// method writes one `Event` to its pipe, whose write end the object keeps in its own bytes.
+namespace awaaz.appkit
+
+priv const TARGET_CLASS: std.ffi.CStr = c"AwaazBloodEventTarget"
+
+pub extern service TargetSys {
+    @c_symbol("awaaz_kit_menu") priv fn menu_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_click") priv fn click_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_menu_opens") priv fn menu_opens_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_menu_closes") priv fn menu_closes_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_activated") priv fn activated_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_launched") priv fn launched_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_terminated") priv fn terminated_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_sleeps") priv fn sleeps_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_wakes") priv fn wakes_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_screens") priv fn screens_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_calendar") priv fn calendar_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
+    @c_symbol("awaaz_kit_window") priv fn window_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_window_closes") priv fn window_closes_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
+    priv fn ivars(o: u64) -> u64 = "object_getIndexedIvars"
+    @objc("tag") priv fn tag(o: Obj) -> i64
+    @objc("object") priv fn note_object(o: Obj) -> Option<Obj>
+    @objc("userInfo") priv fn user_info(o: Obj) -> Option<Obj>
+    @objc("processIdentifier") priv fn pid(o: Obj) -> i32
+    @objc_class("NSApplication") priv fn ns_application() -> Class
+    @objc("sharedApplication") priv fn shared_application(c: Class) -> Obj
+    @objc("currentEvent") priv fn current_event(o: Obj) -> Option<Obj>
+    @objc("type") priv fn event_type(o: Obj) -> u64
+    @objc("modifierFlags") priv fn event_flags(o: Obj) -> u64
+}
+
+priv const RIGHT_MOUSE_DOWN: u64 = 3
+priv const CONTROL_FLAG: u64 = 0x4_0000
+
+@derive(Copy)
+pub struct EventTarget { priv object: Obj }
+
+/// Makes a target that writes to `pipe`. It is never released: AppKit's lists keep its address.
+pub fn EventTarget.new(pipe: EventPipe) -> EventTarget needs { Objc, TargetSys, std.Unsafe } {
+    let class = target_class()
+    let object = Objc.instance(class, 8)
+    Objc.indexed_ivars(object).write(pipe.write_fd)
+    EventTarget { object }
+}
+
+pub fn EventTarget.object(t: EventTarget) -> Obj { t.object }
+
+priv fn target_class() -> Class needs { Objc, TargetSys } {
+    if Objc.class_named(TARGET_CLASS) is .Some(made) { return made }
+    let .Some(class) = Objc.class_pair(Objc.ns_object(), TARGET_CLASS, 0) else {
+        return Objc.class_named(TARGET_CLASS) ?? Objc.ns_object()
+    }
+    let one = c"v@:@"
+    let _ = Objc.class_method(class, Objc.sel(c"awaazMenu:"), TargetSys.menu_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazClick:"), TargetSys.click_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"menuWillOpen:"), TargetSys.menu_opens_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"menuDidClose:"), TargetSys.menu_closes_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazActivated:"), TargetSys.activated_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazLaunched:"), TargetSys.launched_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazTerminated:"), TargetSys.terminated_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazSleeps:"), TargetSys.sleeps_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazWakes:"), TargetSys.wakes_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazScreens:"), TargetSys.screens_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazCalendar:"), TargetSys.calendar_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazWindow:"), TargetSys.window_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazWindowCloses:"), TargetSys.window_closes_imp(), one)
+    Objc.class_register(class)
+    class
+}
+
+priv fn send(this: u64, kind: u32, tag: i32) needs { TargetSys, PipeSys, std.Unsafe } {
+    let fd = std.ffi.Ptr.from_raw<i32>(TargetSys.ivars(this)).read()
+    let _ = post_event(fd, Event { kind, tag, at: 0.0, seen_ns: uptime_ns(), extra: 0 })
+}
+
+priv fn send_app(this: u64, kind: u32, note: u64) needs { Objc, TargetSys, PipeSys, std.Unsafe } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let pid: i32 = -1
+    if Obj.at(note) is .Some(n) {
+        if TargetSys.user_info(n) is .Some(info) {
+            if Objc.get(info, ns("NSWorkspaceApplicationKey")) is .Some(app) { pid = TargetSys.pid(app) }
+        }
+    }
+    send(this, kind, pid)
+}
+
+@c_fn("awaaz_kit_menu")
+pub fn on_menu(this: u64, _cmd: u64, sender: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } {
+        if Obj.at(sender) is .Some(item) { send(this, EVENT_MENU, TargetSys.tag(item).to_i32()) }
+    } }
+}
+
+@c_fn("awaaz_kit_click")
+pub fn on_click(this: u64, _cmd: u64, _sender: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } {
+        let asks = false
+        if TargetSys.current_event(TargetSys.shared_application(TargetSys.ns_application())) is .Some(e) {
+            asks = TargetSys.event_type(e) == RIGHT_MOUSE_DOWN
+                || TargetSys.event_flags(e) & CONTROL_FLAG != 0
+        }
+        send(this, EVENT_STATUS_CLICK, if asks { 1 } else { 0 })
+    } }
+}
+
+@c_fn("awaaz_kit_menu_opens")
+pub fn on_menu_opens(this: u64, _cmd: u64, _menu: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_MENU_OPENS, 0) } }
+}
+
+@c_fn("awaaz_kit_menu_closes")
+pub fn on_menu_closes(this: u64, _cmd: u64, _menu: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_MENU_CLOSES, 0) } }
+}
+
+@c_fn("awaaz_kit_activated")
+pub fn on_activated(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, PipeSys } { send_app(this, EVENT_APP_ACTIVATED, note) } }
+}
+
+@c_fn("awaaz_kit_launched")
+pub fn on_launched(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, PipeSys } { send_app(this, EVENT_APP_LAUNCHED, note) } }
+}
+
+@c_fn("awaaz_kit_terminated")
+pub fn on_terminated(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, PipeSys } { send_app(this, EVENT_APP_TERMINATED, note) } }
+}
+
+@c_fn("awaaz_kit_sleeps")
+pub fn on_sleeps(this: u64, _cmd: u64, _note: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_WILL_SLEEP, 0) } }
+}
+
+@c_fn("awaaz_kit_wakes")
+pub fn on_wakes(this: u64, _cmd: u64, _note: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_DID_WAKE, 0) } }
+}
+
+@c_fn("awaaz_kit_screens")
+pub fn on_screens(this: u64, _cmd: u64, _note: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_SCREENS_CHANGED, 0) } }
+}
+
+@c_fn("awaaz_kit_calendar")
+pub fn on_calendar(this: u64, _cmd: u64, _note: u64) {
+    provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_CALENDAR_CHANGED, 0) } }
+}
+
+/// Tells of a real window only, read here since a closed one may be gone when the event is.
+priv fn send_window(this: u64, kind: u32, note: u64) needs { Objc, TargetSys, WindowSys, PipeSys, std.Unsafe } {
+    let .Some(n) = Obj.at(note) else { return }
+    let .Some(window) = TargetSys.note_object(n) else { return }
+    if !is_real_window(window) { return }
+    let fd = std.ffi.Ptr.from_raw<i32>(TargetSys.ivars(this)).read()
+    let _ = post_event(fd, Event { kind, tag: 0, at: 0.0, seen_ns: uptime_ns(), extra: window.address() })
+}
+
+@c_fn("awaaz_kit_window")
+pub fn on_window(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, WindowSys, PipeSys } { send_window(this, EVENT_WINDOW_CHANGED, note) } }
+}
+
+@c_fn("awaaz_kit_window_closes")
+pub fn on_window_closes(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, WindowSys, PipeSys } { send_window(this, EVENT_WINDOW_CLOSES, note) } }
+}

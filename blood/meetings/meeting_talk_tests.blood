@@ -1,0 +1,158 @@
+namespace awaaz.meetings
+
+fn tom_only() -> InviteList { InviteList { people: [.{ name: "Tom Becker" }] } }
+
+fn say(id: i64, voice: Option<MeetingTalk.Voice>, start: f64, end: f64, text: str) -> MeetingTalk.Line {
+    MeetingTalk.Line { id, voice, start, end, text: text.clone() }
+}
+
+fn talk_of(lines: [MeetingTalk.Line], invited: InviteList) -> Map<std.Uuid, Vec<NameSuggestion>> {
+    MeetingTalk.new(lines, invited, Map.new(), []).suggestions()
+}
+
+const VOICE: std.Uuid = std.Uuid { hi: 7, lo: 1 }
+
+test "lines in any order read the same" {
+    let lines = [
+        say(2, .Some(.You), 2.4, 3.0, "Thanks, Tom."),
+        say(1, .Some(.Speaker(VOICE)), 0.0, 2.0, "Done on my side.")
+    ]
+    let offered = talk_of(lines, tom_only())
+    let .Some(found) = offered.lookup(VOICE) else {
+        assert false
+        return
+    }
+    assert found.len() == 1
+}
+
+test "a line no voice covers ends what the turns around it say of each other" {
+    let lines = [
+        say(1, .Some(.Speaker(VOICE)), 0.0, 2.0, "Done on my side."), say(2, .None, 2.2, 3.0, "Mine is done too."),
+        say(3, .Some(.You), 3.2, 4.0, "Thanks, Tom.")
+    ]
+    assert talk_of(lines, tom_only()).is_empty()
+}
+
+test "a long question is cut around the name and says so" {
+    for one in [
+        (
+            "Tom, can you say how the move to the new billing pages went for the two teams last week?",
+            "Tom, can you say how the move to the new billing pages..."
+        ), (
+            "So what do you think about moving the whole launch to the second week, Tom?",
+            "...you think about moving the whole launch to the second week, Tom"
+        ), (
+            "What do you think about moving the launch to Monday, Tom?",
+            "What do you think about moving the launch to Monday, Tom"
+        )
+    ] {
+        let lines = [say(1, .Some(.You), 0.0, 6.0, one.0), say(2, .Some(.Speaker(VOICE)), 6.2, 8.0, "It went well.")]
+        let offered = talk_of(lines, tom_only())
+        let .Some(found) = offered.lookup(VOICE) else {
+        assert false
+        return
+    }
+        assert found.len() == 1
+        assert found[0].clue.words == one.1
+    }
+}
+
+// ADR 0017 D59
+test "a name with nothing to read in it is never heard and a title is no first name" {
+    let people: Vec<InviteList.Person> = []
+    for name in ["", "(", ",", "Dr.", "Dr. Tom Becker (Kestrel)"] { people.push(.{ name: name.clone() }) }
+    let lines = [
+        say(1, .Some(.Speaker(VOICE)), 0.0, 2.0, "Done on my side."), say(2, .Some(.You), 2.4, 3.0, "Thanks, Tom.")
+    ]
+    let named: Map<std.Uuid, str> = Map.new()
+    named.insert(std.Uuid { hi: 7, lo: 2 }, "(")
+    let offered = MeetingTalk.new(lines, InviteList { people }, named, []).suggestions()
+    let .Some(found) = offered.lookup(VOICE) else {
+        assert false
+        return
+    }
+    assert found.len() == 1
+    assert found[0].name == "Dr. Tom Becker (Kestrel)"
+}
+
+/// The test's generator, and the ways Swift's standard library draws from one, so the talk made up here is the talk the Swift test makes up.
+struct Seeded { state: u64 }
+
+fn Seeded.next(mut s: Seeded) -> u64 {
+    s.state = s.state.wrapping_add(0x9E37_79B9_7F4A_7C15)
+    let mixed = s.state
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)
+    mixed ^ (mixed >> 31)
+}
+
+fn Seeded.below(mut s: Seeded, bound: u64) -> u64 {
+    let drawn = s.next().mul_wide(bound)
+    if drawn.lo < bound {
+        let least = 0u64.wrapping_sub(bound) % bound
+        while drawn.lo < least {
+            drawn = s.next().mul_wide(bound)
+        }
+    }
+    drawn.hi
+}
+
+fn Seeded.within(mut s: Seeded, most: f64) -> f64 {
+    let steps: u64 = 9_007_199_254_740_992
+    let drawn = s.below(steps + 1)
+    if drawn == steps { most } else { drawn.to_f64() / steps.to_f64() * most }
+}
+
+const PIECES: [str; 45] = [
+    "Tom", "Tom's", "tom", "Lena", "Lena Ruiz", "Priya", "Priya Nair", "Will", "Raj", "Ines", "Sam", "thanks",
+    "thank you", "hi", "this is", "I'm", "my name is", "here", "over to", "can you", "what do you think", "is out", "and",
+    "for", "she", "okay", "mm-hmm", ",", ",", ".", ".", "?", "?", "...", "--", "\n", "'", "\u{2019}", "(", "\"",
+    "\u{1F600}", "e\u{301}", "3.5", "a.m.", ""
+]
+
+// ADR 0017 D71
+test "whatever is said no one but a free invitee is offered" {
+    let random = Seeded { state: 57 }
+    let invites = InviteList {
+        you: .Some("Ines Okafor"),
+        people: [
+            .{ name: "Tom Becker" }, .{ name: "Lena Ruiz" }, .{ name: "Priya Raman" }, .{ name: "Priya Nair" },
+            .{ name: "Will Archer" }, .{ name: "Raj Patel", declined: true }
+        ]
+    }
+    let free = ["Lena Ruiz", "Priya Raman", "Priya Nair", "Will Archer"]
+    let named: Map<std.Uuid, str> = Map.new()
+    named.insert(letter_id('A'), "Tom Becker")
+    let offers: u64 = 0
+    for _ in 0..1500 {
+        let clock = 0.0
+        let lines: Vec<MeetingTalk.Line> = []
+        let count = random.below(10)
+        for index in 0..count {
+            let text = ""
+            let words = random.below(8)
+            for i in 0..words {
+                if i > 0 { text.push(" ") }
+                text.push(PIECES[random.below(45)])
+            }
+            let start = clock + random.within(3.0)
+            clock = start + 1.0
+            let speaker = random.below(6)
+            let voice: Option<MeetingTalk.Voice> = if speaker == 5 { .None } else if speaker == 4 {
+                .Some(.You)
+            } else { .Some(.Speaker(letter_id('A' + speaker.to_u8()))) }
+            lines.push(MeetingTalk.Line { id: index.to_i64(), voice, start, end: clock, text })
+        }
+        let offered = MeetingTalk.new(lines, invites, named, []).suggestions()
+        offers += offered.len()
+        assert offered.lookup(letter_id('A')) is .None
+        for suggestions in offered.values_view() {
+            assert suggestions.len() == 1 || suggestions.len() == 2
+            for one in suggestions {
+                assert free.any({ x => x == one.name })
+                assert !one.clue.words.is_empty()
+            }
+        }
+    }
+    assert offers > 0
+}

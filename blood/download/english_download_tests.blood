@@ -1,0 +1,66 @@
+namespace awaaz.download
+
+const MODEL: str = "/models/parakeet"
+
+// ADR 0002 D132
+test "a bundled model needs no download" {
+    assert EnglishDownload.new(.Bundled { path: MODEL.clone() }, true).phase == .NotNeeded
+    assert EnglishDownload.new(.Bundled { path: MODEL.clone() }, false).phase == .NotNeeded
+}
+
+test "a downloaded model is ready" {
+    assert EnglishDownload.new(.Downloaded { path: MODEL.clone() }, true).phase == .Ready
+}
+
+test "a missing model waits only in a build that downloads" {
+    assert EnglishDownload.new(.Missing, true).phase == .Waiting
+    // ADR 0002 D133
+    assert EnglishDownload.new(.Missing, false).phase == .NotNeeded
+    assert !EnglishDownload.new(.Missing, false).downloads()
+}
+
+test "a failed load offers a retry" {
+    let download = EnglishDownload.showing(.Preparing)
+    download.load_failed()
+    assert download.phase == .Failed { message: "The model did not load." }
+    download.loaded()
+    assert download.phase == .Ready
+}
+
+test "every failure says why in a sentence" {
+    let failures: Vec<awaaz.parakeet.DownloadFailure> = [
+        .Offline, .Interrupted, .Damaged, .Server { status: 503 }, .Disk { reason: "The models folder cannot be written." },
+    ]
+    for failure in failures {
+        let message = failure_message(failure)
+        assert message.ends_with(".")
+        for i in 0..message.len() { assert message.byte(i) < 128 }
+    }
+    assert failure_message(.Server { status: 503 }) == "The server answered 503."
+}
+
+test "the models folder is in the data folder, not caches" {
+    let folder = models_folder("/person", .Awaaz, .None)
+    assert folder.contains("/Application Support/")
+    assert folder.ends_with("/models")
+    assert !folder.contains("/Caches/")
+    assert models_folder("/person", .AwaazDev, .None) == "/person/Library/Application Support/Awaaz Dev/models"
+    assert models_folder("/person", .Awaaz, .Some("/tmp/e2e")) == "/tmp/e2e/models"
+}
+
+test "the states lead from waiting to a load, and a retry loads what is unpacked" {
+    let d = EnglishDownload.new(.Missing, true)
+    assert d.start() == .Download
+    assert d.apply(.Downloading { fraction: 0.5 }) == .Nothing
+    assert d.phase == .Downloading { fraction: 0.5 }
+    assert d.start() == .Nothing
+    assert d.apply(.Verifying) == .Nothing
+    assert d.phase == .Preparing
+    assert d.apply(.Ready { path: MODEL.clone() }) == .Load { path: MODEL.clone() }
+    d.load_failed()
+    assert d.start() == .Load { path: MODEL.clone() }
+    assert d.phase == .Preparing
+    let failed = EnglishDownload.new(.Missing, true)
+    let _ = failed.apply(.Failed { failure: .Offline })
+    assert failed.start() == .Download
+}

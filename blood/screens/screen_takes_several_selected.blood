@@ -1,0 +1,8 @@
+namespace awaaz.screens
+
+fn screen_takes_several_selected(mut w: World) {
+    w.page = .Takes
+    let ids: Set<std.Uuid> = Set.new()
+    for number in [3u64, 4, 5] { ids.insert(Sample.take_id(number)) }
+    w.history.set_selection(move ids)
+}

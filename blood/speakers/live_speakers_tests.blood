@@ -1,0 +1,109 @@
+/// ADR 0016 D25
+namespace awaaz.speakers
+
+fn labelled(speaker: u64, holds: bool) -> Option<Label> { .Some(Label { speaker: .Some(speaker), holds }) }
+
+fn speaker_of(label: Option<Label>) -> Option<u64> { if label is .Some(l) { l.speaker } else { .None } }
+
+test "a line follows its windows until every window over it has run, then holds" {
+    let live = LiveVoices.new()
+    let speakers = LiveSpeakers.new()
+    live.take(live_window(0.0, [said(ana(), 2, 4)]))
+    let shown = speakers.label(1.0, 2.0, .None, live)
+    assert shown == labelled(1, false)
+    live.take(live_window(1.0, [said(bo(), 0, 2)]))
+    live.take(live_window(1.5, [said(bo(), 0, 1)]))
+    shown = speakers.label(1.0, 2.0, shown, live)
+    // Later windows hear Bo over more of the line, so it follows them, and Ana never kept 1.
+    assert shown == labelled(1, false)
+    live.take(live_window(2.0, [said(cy(), 0, 4)]))
+    shown = speakers.label(1.0, 2.0, shown, live)
+    assert shown == labelled(1, true)
+    live.take(live_window(4.0, [said(ana(), 0, 4)]))
+    // A voice whose line never held took no number, so no Speaker is skipped.
+    assert speaker_of(speakers.label(4.0, 4.5, .None, live)) == .Some(2)
+}
+
+test "a held label never changes" {
+    let live = LiveVoices.new()
+    let speakers = LiveSpeakers.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(2.0, [said(bo(), 0, 4)]))
+    assert speakers.label(0.0, 2.0, labelled(5, true), live) == labelled(5, true)
+    let first = speakers.label(0.0, 2.0, .None, live)
+    assert first == labelled(1, true)
+    live.take(live_window(400.0, [said(bo(), 0, 4)]))
+    assert live.voice(0.0, 2.0) == .None
+    assert speakers.label(0.0, 2.0, first, live) == first
+}
+
+test "numbers follow the order voices first label a line" {
+    let live = LiveVoices.new()
+    let speakers = LiveSpeakers.new()
+    live.take(live_window(0.0, [said(ana(), 0, 2), said(bo(), 2, 4)]))
+    live.take(live_window(2.0, []))
+    assert speaker_of(speakers.label(1.0, 2.0, .None, live)) == .Some(1)
+    assert speaker_of(speakers.label(0.0, 1.0, .None, live)) == .Some(2)
+    assert speaker_of(speakers.label(1.5, 2.0, .None, live)) == .Some(1)
+}
+
+test "a line no window heard reads them and holds so" {
+    let live = LiveVoices.new()
+    let speakers = LiveSpeakers.new()
+    live.take(live_window(0.0, [said(ana(), 0, 2)]))
+    assert speakers.label(1.2, 1.8, .None, live) == .None
+    live.take(live_window(2.0, []))
+    assert speakers.label(1.2, 1.8, .None, live) == .Some(Label { speaker: .None, holds: true })
+}
+
+test "nothing holds before a window runs" {
+    assert !LiveVoices.new().has_heard_through(0.0)
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    assert live.has_heard_through(0.0)
+    assert !live.has_heard_through(0.1)
+}
+
+fn heard_for(voice: Vec<f32>, seconds: f64) -> LiveVoices {
+    let live = LiveVoices.new()
+    let at: f64 = 0.0
+    while at < seconds {
+        live.take(live_window(at, [said(voice.clone(), 0, 4)]))
+        at += 2.0
+    }
+    live
+}
+
+/// ADR 0016 D26
+test "a speaker is named by the voiceprint it matches once it has said enough" {
+    let prints: Vec<Vec<f32>> = [bo(), ana()]
+    let speakers = LiveSpeakers.new()
+    let live = heard_for(ana_again(), 20.0)
+    let _ = speakers.label(0.0, 2.0, .None, live)
+    assert !speakers.name(live, prints, [])
+    assert speakers.voiceprint(1) == .None
+    live = heard_for(ana_again(), 40.0)
+    assert speakers.name(live, prints, [])
+    assert speakers.voiceprint(1) == .Some(1)
+    assert !speakers.name(live, prints, [])
+    assert speakers.voiceprint(1) == .Some(1)
+}
+
+/// ADR 0016 D26
+test "a voiceprint taken or not near enough names no one" {
+    let live = heard_for(ana_again(), 40.0)
+    let taken = LiveSpeakers.new()
+    let _ = taken.label(0.0, 2.0, .None, live)
+    assert !taken.name(live, [ana()], [0])
+    let hears = heard_for(ana(), 40.0)
+    let far = LiveSpeakers.new()
+    let _ = far.label(0.0, 2.0, .None, hears)
+    assert !far.name(hears, [near_ana()], [])
+}
+
+/// ADR 0016 D26
+test "a voice that labels no line is never named" {
+    let live = heard_for(ana(), 40.0)
+    let speakers = LiveSpeakers.new()
+    assert !speakers.name(live, [ana()], [])
+}

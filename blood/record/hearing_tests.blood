@@ -1,0 +1,176 @@
+/// Tests/AwaazTests/MeetingHearingTests.swift
+namespace awaaz.record
+
+// ADR 0017 D46
+fn silent_call(allows: bool, seconds: f64) -> Call needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let c = Call.new()?
+    c.allows_system_audio = .Some(allows)
+    c.them.pause(seconds)
+    c.you.pause(seconds)
+    c
+}
+fn Call.answer_grant(mut c: Call, allowed: bool) needs { Hands } {
+    c.r.grant_checked(c.grants.remove(0) ?? 0, .Some(allowed))
+    c.settle()
+}
+
+test "a call awaaz may not hear says so within seconds and the line goes with the recording" {
+    provide { Machine } {
+        let c = silent_call(false, 3.1)?
+        c.start()
+        assert !c.r.session.call_unheard()
+        c.play(3.1)
+        assert c.r.session.call_unheard()
+        assert c.grant_checks == 1
+        c.stop()
+        assert !c.r.session.call_unheard()
+        c.close()
+    }
+}
+
+test "the line clears once the call is heard" {
+    provide { Machine } {
+        let c = silent_call(false, 4.0)?
+        c.them.say(2.0, 0.3)
+        c.them.pause(1.0)
+        c.you.pause(3.0)
+        c.start()
+        c.play(4.0)
+        assert c.r.session.call_unheard()
+        c.play(7.0)
+        assert c.r.session.hearing == .Heard
+        assert c.grant_checks == 1
+        c.close()
+    }
+}
+
+test "a silent call awaaz may hear never says it" {
+    provide { Machine } {
+        let c = silent_call(true, 30.0)?
+        c.start()
+        c.play(30.0)
+        assert c.r.session.hearing == .Quiet
+        assert c.grant_checks == 1
+        c.close()
+    }
+}
+
+test "a call that has sounded is never checked through later silence" {
+    provide { Machine } {
+        let c = silent_call(false, 0.0)?
+        c.them.say(2.0, 0.3)
+        c.them.pause(12.0)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(19.0)
+        c.start()
+        c.play(19.0)
+        assert c.heard().len() == 2
+        assert c.r.session.hearing == .Heard
+        assert c.grant_checks == 0
+        c.close()
+    }
+}
+
+test "a check that never answers gives up without the line" {
+    provide { Machine } {
+        let c = silent_call(false, 4.0)?
+        c.holds_grant = true
+        c.start()
+        c.play(4.0)
+        assert c.r.session.hearing == .Checking
+        assert c.due_in() == .Some(3_000)
+        c.advance(3_000)
+        assert c.r.session.hearing == .Quiet
+        c.answer_grant(false)
+        assert !c.r.session.call_unheard()
+        c.close()
+    }
+}
+
+test "a denied check whose tone starts late still shows the line" {
+    provide { Machine } {
+        let c = silent_call(false, 4.0)?
+        c.holds_grant = true
+        c.start()
+        c.play(4.0)
+        c.advance(2_100)
+        c.answer_grant(false)
+        assert c.r.session.call_unheard()
+        c.close()
+    }
+}
+
+test "a late answer for one recording never reaches the next" {
+    provide { Machine } {
+        let c = silent_call(false, 9.0)?
+        c.holds_grant = true
+        c.start()
+        c.play(4.0)
+        assert c.grant_checks == 1 && c.r.session.hearing == .Checking
+        c.stop()
+        c.start()
+        c.play(8.0)
+        assert c.grant_checks == 2 && c.r.session.hearing == .Checking
+        c.answer_grant(false)
+        assert c.r.session.hearing == .Checking
+        c.answer_grant(true)
+        assert c.r.session.hearing == .Quiet
+        c.close()
+    }
+}
+
+test "stopping or quitting the recording ends its check" {
+    provide { Machine } {
+        for quits in [false, true] {
+            let c = silent_call(false, 4.0)?
+            c.holds_grant = true
+            c.start()
+            c.play(4.0)
+            assert c.grant_checks == 1 && c.grant_drops == 0
+            if quits { assert c.drain() } else { c.stop() }
+            assert c.grant_drops > 0
+            if quits { c.quit() }
+            c.close()
+        }
+    }
+}
+
+test "silence that arrives as the recording stops starts no check" {
+    provide { Machine } {
+        let c = silent_call(false, 9.0)?
+        c.start()
+        c.play(2.0)
+        c.holds_stops = true
+        c.stop()
+        assert !c.is_recording()
+        c.play(4.0)
+        assert c.grant_checks == 0
+        c.holds_stops = false
+        c.end_track(.Call)
+        c.settle()
+        c.start()
+        c.play(8.0)
+        assert c.r.session.call_unheard()
+        assert c.grant_checks == 1
+        c.close()
+    }
+}
+
+test "the other side speaking during the check stops its tone, and a no after it shows nothing" {
+    provide { Machine } {
+        let c = silent_call(false, 3.5)?
+        c.them.say(1.0, 0.3)
+        c.you.pause(1.0)
+        c.holds_grant = true
+        c.start()
+        c.play(3.5)
+        assert c.grant_checks == 1
+        c.play(4.5)
+        assert c.grant_drops == 1
+        c.answer_grant(false)
+        assert c.r.session.hearing == .Heard
+        assert !c.r.session.call_unheard()
+        c.close()
+    }
+}

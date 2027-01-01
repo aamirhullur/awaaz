@@ -1,0 +1,151 @@
+namespace awaaz.audio
+
+/// One meeting track: a `SourceSwitch` from a start to a stop. The task that owns the track calls it
+/// with each new list of devices or processes and with what its inputs report.
+pub struct TrackCapture {
+    priv feed: Option<SourceSwitch> = .None
+    /// Why the last target would not open while the track went on, for the owner's log.
+    pub refusal: Option<CaptureError> = .None
+}
+
+// ADR 0003 D189
+/// The buffers a track's reader may fall behind by before the oldest is dropped: 30 seconds.
+pub const TRACK_CAPACITY: u64 = 1500
+
+/// Opens `target`, or waits for one.
+pub fn TrackCapture.start(mut t: TrackCapture, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>)
+    needs { Inputs } fails { CaptureError }
+{
+    if t.feed.is_some() { fail .AlreadyRunning }
+    t.refusal = .None
+    let feed = SourceSwitch.new(CaptureStream.new(false, true))
+    match try feed.follow(target, mut out) {
+        .Ok(_) => {}
+        .Err(e) => {
+            feed.end(mut out)
+            fail e
+        }
+    }
+    t.feed = .Some(move feed)
+}
+
+pub fn TrackCapture.is_running(t: TrackCapture) -> bool { t.feed.is_some() }
+/// Whether what `input` reports is this track's, for an owner of more than one.
+pub fn TrackCapture.has_input(t: TrackCapture, input: u64) -> bool { if t.feed is .Some(feed) { feed.has_input(input) } else { false } }
+
+/// Moves a running track to `target`; one that will not open leaves it where it was.
+pub fn TrackCapture.follow(mut t: TrackCapture, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    match move std.mem.replace(mut t.feed, .None) {
+        .None => {}
+        .Some(found) => {
+            let feed = found
+            match try feed.follow(target, mut out) {
+                .Ok(_) => {}
+                .Err(e) => { t.refusal = .Some(e) }
+            }
+            t.feed = .Some(move feed)
+        }
+    }
+}
+
+/// Takes what one of the track's inputs reports, and appends the track's own buffers to `out`.
+pub fn TrackCapture.receive(mut t: TrackCapture, move from: FromInput, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    match move std.mem.replace(mut t.feed, .None) {
+        .None => {}
+        .Some(found) => {
+            let feed = found
+            let input = from.input
+            match move from.event {
+                .Heard { captured } => {
+                    if feed.receive(captured, input, mut out) { feed.settle(mut out) }
+                }
+                .Ended { ending } => {
+                    match try feed.ended(input, mut out) {
+                        .Ok(_) => {}
+                        .Err(e) => { t.refusal = .Some(e) }
+                    }
+                }
+                .Started | .Refused { .. } => {}
+            }
+            t.feed = .Some(move feed)
+        }
+    }
+}
+
+/// Closes the track's inputs and appends the last of what they heard. A stopped track can start again.
+pub fn TrackCapture.stop(mut t: TrackCapture, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    match move std.mem.replace(mut t.feed, .None) {
+        .None => {}
+        .Some(found) => {
+            let feed = found
+            feed.end(mut out)
+        }
+    }
+}
+
+// ADR 0003 D191
+/// The You track: the person's microphone for a whole call, read beside dictation's own reader and moved to the microphone dictation would pick as devices come and go.
+pub struct TrackMicrophone {
+    /// The first of these by uid or name wins, else the one `AudioDevice.pick` falls to.
+    pub priority: Vec<str> = []
+    pub capture: TrackCapture = TrackCapture { }
+}
+
+/// Checks the microphone grant without prompting and opens the microphone.
+pub fn TrackMicrophone.start(
+    mut m: TrackMicrophone, devices: [AudioDevice], lid_closed: bool, authorization: MicrophoneAuthorization,
+    mut out: Vec<CapturedBuffer>,
+) needs { Inputs } fails { CaptureError } {
+    if authorization != .Authorized { fail .MicrophoneNotAuthorized { status: authorization } }
+    if m.capture.is_running() { fail .AlreadyRunning }
+    // ADR 0003 D192
+    let device = AudioDevice.pick(m.priority, devices, lid_closed) ?? fail .EngineFailed { reason: "no input device" }
+    m.capture.start(.Some(.Device { id: device.id, is_track: true }), mut out)?
+}
+
+/// The Mac's inputs changed.
+pub fn TrackMicrophone.follow(mut m: TrackMicrophone, devices: [AudioDevice], lid_closed: bool, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let target: Option<InputTarget> = match AudioDevice.pick(m.priority, devices, lid_closed) {
+        .Some(device) => .Some(.Device { id: device.id, is_track: true })
+        .None => .None
+    }
+    m.capture.follow(target, mut out)
+}
+
+// ADR 0003 D188
+/// The call track: what one app plays, every process of it, through a tap that leaves the call audible and keeps reading while awaaz mutes other audio.
+pub struct CallTap {
+    /// The app's bundle id, its helpers folded in as the mute exceptions fold them.
+    // ADR 0003 D222
+    /// With none, every process but Awaaz's own and the spared ones: what this Mac plays, for a meeting started with no app to name.
+    pub app: Option<str> = .None
+    pub own_pid: i32
+    pub capture: TrackCapture = TrackCapture { }
+}
+
+/// Taps the app's processes now, or once it has some.
+pub fn CallTap.start(mut c: CallTap, processes: [AudioProcess], mut out: Vec<CapturedBuffer>) needs { Inputs } fails { CaptureError } {
+    let target = c.target(processes)
+    c.capture.start(target, mut out)?
+}
+
+// ADR 0003 D190
+/// The processes with audio changed.
+pub fn CallTap.follow(mut c: CallTap, processes: [AudioProcess], mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let target = c.target(processes)
+    c.capture.follow(target, mut out)
+}
+
+pub fn CallTap.target(c: CallTap, processes: [AudioProcess]) -> Option<InputTarget> {
+    let objects: Vec<u32> = []
+    for p in processes {
+        let is_matched = match c.app {
+            .Some(app) => p.belongs_to(app)
+            .None => !p.is_spared()
+        }
+        if p.pid != c.own_pid && is_matched { objects.push(p.object) }
+    }
+    if objects.is_empty() { return .None }
+    objects.sort()
+    .Some(.Processes { objects })
+}

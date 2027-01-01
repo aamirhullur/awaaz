@@ -1,0 +1,92 @@
+namespace awaaz.models
+
+// ADR 0011 D227
+/// A phase of the card shown with sample words, without a take.
+@derive(Copy, Eq, Show)
+pub enum PreviewDemo { Armed, Listening, Finalizing, Writing, Inserted, Clipboard, NothingHeard, Error, Learned, Unlearned, Misfire, Take }
+
+/// Every one but the whole take, in the order the demo steps through.
+pub const PreviewDemo.CYCLE: [PreviewDemo; 11] = [
+    .Armed, .Listening, .Finalizing, .Writing, .Inserted, .Clipboard, .NothingHeard, .Error, .Learned, .Unlearned, .Misfire
+]
+
+const DEMO_COMMITTED: str = "Can we do Thursday instead? I have the doctor on Wednesday afternoon and"
+const DEMO_VOLATILE: str = "would rather not rush"
+const DEMO_WRITTEN: str = "Can we do Thursday instead? I have the doctor on Wednesday afternoon and would rather not rush it."
+const DEMO_RAW: str = "um can we do thursday instead i have the doctor on wednesday afternoon and would rather not rush it"
+
+pub fn PreviewDemo.raw_value(d: PreviewDemo) -> str {
+    match d {
+        .Armed => "armed"
+        .Listening => "listening"
+        .Finalizing => "finalizing"
+        .Writing => "writing"
+        .Inserted => "inserted"
+        .Clipboard => "clipboard"
+        .NothingHeard => "nothing-heard"
+        .Error => "error"
+        .Learned => "learned"
+        .Unlearned => "unlearned"
+        .Misfire => "misfire"
+        .Take => "take"
+    }
+}
+
+pub fn PreviewDemo.from_raw(raw: str) -> Option<PreviewDemo> {
+    if raw == "take" { return .Some(.Take) }
+    for demo in PreviewDemo.CYCLE { if demo.raw_value() == raw { return .Some(demo) } }
+    .None
+}
+
+pub fn PreviewDemo.next(d: PreviewDemo) -> PreviewDemo {
+    let at: u64 = 0
+    for demo in PreviewDemo.CYCLE {
+        at += 1
+        if demo == d { return PreviewDemo.CYCLE[at % PreviewDemo.CYCLE.len()] }
+    }
+    .Armed
+}
+
+fn demo_levels() -> Vec<f64> {
+    [demo_level(index.to_f64()) for index in 0u64..38]
+}
+
+fn demo_level(index: f64) -> f64 { (0.35 + 0.6 * ((index * 0.9).sin() * (index * 0.23).sin())).min(1.0).max(LevelHistory.SILENCE) }
+
+// ADR 0011 D228
+pub fn PreviewDemo.apply(d: PreviewDemo, mut m: PreviewModel, now_ms: i64) {
+    m.set_phase(.Idle, now_ms)
+    m.device_name = "MacBook Pro Microphone"
+    m.is_locked = false
+    m.is_raw_mode = false
+    m.set_phase(.Armed, now_ms)
+    match d {
+        .Armed | .Take => m.show_levels([])
+        .Listening | .Finalizing => {
+            m.show_levels(demo_levels())
+            m.set_transcript(DEMO_COMMITTED, DEMO_VOLATILE, now_ms)
+            m.set_phase(.Listening, now_ms)
+            if d == .Finalizing { m.set_phase(.Finalizing, now_ms) }
+        }
+        .Writing => {
+            m.show_levels(demo_levels())
+            m.set_transcript(DEMO_RAW, "", now_ms)
+            m.set_phase(.Finalizing, now_ms)
+            m.set_phase(.Writing, now_ms)
+            m.write(DEMO_WRITTEN, true, now_ms)
+        }
+        .Inserted => {
+            m.set_transcript(DEMO_WRITTEN, "", now_ms)
+            m.set_phase(.Inserted, now_ms)
+        }
+        .Clipboard => {
+            m.set_transcript(DEMO_WRITTEN, "", now_ms)
+            m.set_phase(.ClipboardFallback, now_ms)
+        }
+        .NothingHeard => m.set_phase(.NothingHeard, now_ms)
+        .Error => m.set_phase(.Error("Microphone unavailable. Check the microphone in Settings."), now_ms)
+        .Learned => m.set_phase(.Notice(PreviewNotice.added([PreviewNotice.Change { old: "Etme", new: "Aetme" }], true, true)), now_ms)
+        .Unlearned => m.set_phase(.Notice(PreviewNotice.removed_putting_back("Etme")), now_ms)
+        .Misfire => m.set_phase(.Notice(PreviewNotice.misfire("Aetme", "Etme to Aetme, learned in Slack, 2 Oct")), now_ms)
+    }
+}

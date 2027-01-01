@@ -1,0 +1,552 @@
+/// A Mac that does at once what the coordinator asks, or later when told to hold it, and keeps count.
+namespace awaaz.take.demo
+
+/// Effects with this name wait for `release`, the first `left` of them.
+struct Hold { name: str, left: u64 }
+struct Held { name: str, effect: awaaz.take.TakeCoordinator.Effect }
+
+pub struct Field { pub role: str = "AXTextArea", pub is_secure: bool = false }
+
+pub struct FakeMac {
+    pub c: awaaz.take.TakeCoordinator
+    pub now_ms: i64 = 1_000_000
+    ids: u64 = 0
+    /// Every effect's name, in the order carried out or held.
+    pub trace: Vec<str> = []
+    holds: Vec<Hold> = []
+    pub held: Vec<Held> = []
+    // The key.
+    reader: awaaz.hotkey.KeyEdgeReader
+    edges: Vec<awaaz.hotkey.KeyEdge> = []
+    pub panel_holds_keys: bool = false
+    // The microphone.
+    pub loudest: f32 = -12.0
+    pub capture_error: Option<awaaz.audio.CaptureError> = .None
+    pub capture_fails: u64 = 0
+    pub pre_rolls: Vec<bool> = []
+    pub defaults_used: u64 = 0
+    pub recordings: Vec<std.Uuid> = []
+    // Other apps' audio.
+    pub playing: Option<awaaz.audio.OutputRoute> = .None
+    pub mutes: Vec<awaaz.take.MuteOthers> = []
+    pub unmutes: u64 = 0
+    pub prepared: u64 = 0
+    // The recognizer.
+    pub says: Vec<str> = ["hello there", "and again"]
+    pub refusals: u64 = 0
+    pub used_fallback: bool = false
+    /// The words the engine keeps, when not those of its text.
+    pub heard: Option<str> = .None
+    session: Option<std.Uuid> = .None
+    text: str = ""
+    pub sessions: u64 = 0
+    pub fed: u64 = 0
+    pub violations: Vec<str> = []
+    // The app in front.
+    pub front: Option<awaaz.take.FrontApp> = .None
+    pub focus: Option<awaaz.core.FocusSnapshot> = .None
+    pub selection: Option<str> = .None
+    pub screen: str = ""
+    pub around: Option<awaaz.insert.CaretSurroundings> = .None
+    pub class_names: Option<Vec<str>> = .Some([])
+    pub cuts: Vec<u64> = []
+    pub cutter_saw: Vec<str> = []
+    // Landing.
+    pub pointer: awaaz.core.Point = awaaz.core.Point { x: 120.0, y: 340.0 }
+    pub own_window_covers: bool = false
+    pub pointed: Option<Field> = .None
+    pub pointed_at: Vec<awaaz.core.Point> = []
+    pub remembered: Option<Field> = .None
+    pub memory_key: str = "com.example.ternpad"
+    pub memory_name: str = "Tern Pad"
+    pub box_print: Option<awaaz.core.BoxPrint> = .None
+    pub focus_follows: bool = true
+    /// What a box that takes the focus looks like, when not a plain text area.
+    pub focus_becomes: Option<awaaz.core.FocusSnapshot> = .None
+    pub focus_requests: u64 = 0
+    pub click_in_field: bool = true
+    pub field_at: Option<awaaz.core.Point> = .None
+    pub click_checks: u64 = 0
+    pub is_listening: bool = false
+    // The clipboard.
+    pub clipboard: str = ""
+    pub texts: Vec<str> = []
+    pub strokes: u64 = 0
+    pub rejects_next_write: bool = false
+    // The history.
+    pub stored: Vec<awaaz.store.TakeRecord> = []
+    pub done: Vec<std.Uuid> = []
+    pub watched: u64 = 0
+    // Paste again and undo.
+    pub returns_focus: bool = true
+    pub press_while_returning: bool = false
+    pub focus_returns: u64 = 0
+    pub outcomes: Vec<awaaz.models.PasteAgainOutcome> = []
+    pub undo_outcome: awaaz.insert.UndoOutcome = .Undone
+    pub undone: Vec<Option<awaaz.core.Receipt>> = []
+}
+
+pub fn a_field() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot { pid: 42, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(0) }
+}
+
+pub fn tern_pad() -> awaaz.take.FrontApp { awaaz.take.FrontApp { pid: 42, bundle_id: .Some("com.example.ternpad"), name: .Some("Tern Pad") } }
+
+pub fn plain_settings() -> awaaz.core.Settings {
+    awaaz.core.Settings { locale: .Some(awaaz.core.Locale.new("en_US")), save_audio: false, learn_from_fixes: false }
+}
+
+pub fn FakeMac.new(move settings: awaaz.core.Settings, waits: awaaz.take.TakeCoordinator.Waits) -> FakeMac {
+    let reader = awaaz.hotkey.KeyEdgeReader.new(settings.hotkey)
+    let c = awaaz.take.TakeCoordinator.new(move settings, awaaz.take.TextRules.new(awaaz.store.Vocabulary {}, Set.new()), waits)
+    c.store_is_open = true
+    FakeMac { c, reader, focus: .Some(a_field()) }
+}
+
+fn FakeMac.fresh(mut m: FakeMac) -> std.Uuid {
+    m.ids += 1
+    std.Uuid.v7_from(m.ids, 0, 0)
+}
+
+fn FakeMac.now_ns(m: FakeMac) -> u64 { m.now_ms.to_u64() * 1_000_000 }
+
+pub fn FakeMac.count(m: FakeMac, name: str) -> u64 {
+    let n: u64 = 0
+    for one in m.trace { if one == name { n += 1 } }
+    n
+}
+
+pub fn FakeMac.is_held(m: FakeMac, name: str) -> bool { m.held.any { one => one.name == name } }
+
+/// Holds the next `left` effects with this name.
+pub fn FakeMac.hold(mut m: FakeMac, name: str, left: u64) { m.holds.push(Hold { name: name.clone(), left }) }
+
+fn FakeMac.holds_now(mut m: FakeMac, name: str) -> bool {
+    for i in 0..m.holds.len() {
+        if m.holds[i].name == name && m.holds[i].left > 0 {
+            m.holds[i].left -= 1
+            return true
+        }
+    }
+    false
+}
+
+/// Does what was held under this name, and holds no more of it.
+pub fn FakeMac.release(mut m: FakeMac, name: str) needs { std.Log } {
+    m.holds.retain({ one => one.name != name })
+    let waiting: Vec<awaaz.take.TakeCoordinator.Effect> = [one.effect.clone() for one in m.held if one.name == name]
+    m.held.retain({ one => one.name != name })
+    for effect in waiting {
+        let more = m.carry_out(name, effect.clone())
+        m.do_all(move more)
+    }
+}
+
+/// Carries out the effects and everything their answers ask for.
+pub fn FakeMac.do_all(mut m: FakeMac, move effects: Vec<awaaz.take.TakeCoordinator.Effect>) needs { std.Log } {
+    let at: u64 = 0
+    while at < effects.len() {
+        let effect = effects[at].clone()
+        at += 1
+        let name = effect_name(effect)
+        m.trace.push(name.clone())
+        if m.holds_now(name) {
+            m.held.push(Held { name, effect })
+            continue
+        }
+        for more in m.carry_out(name, effect) { effects.push(more.clone()) }
+    }
+}
+
+/// Lets `ms` pass, each thing due done at its time.
+pub fn FakeMac.advance(mut m: FakeMac, ms: i64) needs { std.Log } {
+    let until = m.now_ms + ms
+    let steps: u64 = 0
+    while m.c.next_due() is .Some(due) && due <= until {
+        steps += 1
+        assert steps < 10_000
+        m.now_ms = std.num.max(m.now_ms, due)
+        let effects = m.c.tick(m.now_ms)
+        m.do_all(move effects)
+    }
+    m.now_ms = until
+}
+
+// The key.
+
+pub fn FakeMac.event(mut m: FakeMac, event: awaaz.hotkey.HotkeyEvent) needs { std.Log } {
+    let id = m.fresh()
+    let effects = m.c.hotkey_event(event, id, m.now_ms)
+    m.do_all(move effects)
+}
+
+pub fn FakeMac.start_hotkey(mut m: FakeMac) needs { std.Log } {
+    m.reader = awaaz.hotkey.KeyEdgeReader.new(m.c.settings.hotkey)
+    m.edges = []
+    let effects = m.c.hotkey_started(m.now_ms)
+    m.do_all(move effects)
+}
+
+/// Reads this key whatever the settings say.
+pub fn FakeMac.keep_key(mut m: FakeMac, hotkey: awaaz.core.Hotkey) { m.reader.hotkey = hotkey.clone() }
+
+fn FakeMac.post(mut m: FakeMac, code: i64, flags: u64, event_type: u32, at: f64) {
+    if m.reader.edge(code, flags, event_type, at, m.now_ns()) is .Some(edge) { m.edges.push(edge) }
+}
+
+const CONTROL: awaaz.core.Hotkey.ModifierKey = .RightControl
+
+/// Posts the right Control key; the app reads it at `read_keys`.
+pub fn FakeMac.press(mut m: FakeMac, at: f64) { m.post(awaaz.hotkey.key_code(CONTROL), awaaz.hotkey.flag(CONTROL), awaaz.hotkey.EVENT_FLAGS_CHANGED, at) }
+pub fn FakeMac.let_go(mut m: FakeMac, at: f64) { m.post(awaaz.hotkey.key_code(CONTROL), 0, awaaz.hotkey.EVENT_FLAGS_CHANGED, at) }
+pub fn FakeMac.key(mut m: FakeMac, code: i64, at: f64) { m.post(code, awaaz.hotkey.flag(CONTROL), awaaz.hotkey.EVENT_KEY_DOWN, at) }
+pub fn FakeMac.tap(mut m: FakeMac, at: f64) {
+    m.press(at)
+    m.let_go(at + 0.05)
+}
+pub fn FakeMac.double_tap(mut m: FakeMac, at: f64) {
+    m.tap(at)
+    m.tap(at + 0.1)
+}
+
+/// The app reads every edge posted before the microphone, the recognizer or another app answers.
+pub fn FakeMac.read_keys(mut m: FakeMac) needs { std.Log } {
+    let slow: Vec<awaaz.take.TakeCoordinator.Effect> = []
+    for edge in std.mem.take(mut m.edges) {
+        let id = m.fresh()
+        let at_once: Vec<awaaz.take.TakeCoordinator.Effect> = m.c.key_edge(edge, id, m.now_ns(), m.now_ms)
+        let next: u64 = 0
+        while next < at_once.len() {
+            let effect = at_once[next].clone()
+            next += 1
+            if effect is .ReadPress { .. } | .WatchKeys { .. } {
+                m.trace.push(effect_name(effect))
+                for more in m.carry_out("", effect.clone()) { at_once.push(more.clone()) }
+            } else {
+                slow.push(effect)
+            }
+        }
+    }
+    m.do_all(move slow)
+}
+
+pub fn FakeMac.watches_keys(m: FakeMac) -> bool { m.reader.watches_keys() }
+
+/// A take a second long.
+pub fn FakeMac.take(mut m: FakeMac) needs { std.Log } {
+    m.event(.Down)
+    m.advance(1000)
+    m.event(.Up)
+}
+
+pub fn FakeMac.click(mut m: FakeMac, at: awaaz.core.Point) needs { std.Log } {
+    if !m.is_listening { return }
+    let effects = m.c.carry_click(at, m.now_ms)
+    m.do_all(move effects)
+}
+
+// The Mac.
+
+fn FakeMac.feed(mut m: FakeMac, take: std.Uuid) -> Vec<awaaz.take.TakeCoordinator.Effect> needs { std.Log } {
+    m.fed += 10
+    m.c.levels(take, [0.3f32; 10], m.now_ms)
+    m.c.transcript(take, m.text.clone(), "", m.now_ms)
+}
+
+fn FakeMac.write(mut m: FakeMac, text: str) -> bool {
+    if m.rejects_next_write {
+        m.rejects_next_write = false
+        return false
+    }
+    m.texts.push(text.clone())
+    m.clipboard = text.clone()
+    true
+}
+
+fn FakeMac.paste(mut m: FakeMac, text: str, context: awaaz.core.TakeContext) -> Result<awaaz.core.Receipt, awaaz.insert.PasteFailure> {
+    if !m.write(text) { return .Err(.PasteboardRejected { item_count: 1 }) }
+    m.strokes += 1
+    .Ok(awaaz.core.Receipt {
+        app_name: context.app_name.clone(), bundle_id: context.app_bundle_id.clone(), text: text.clone(), inserted_at_ms: m.now_ms
+        pid: if m.focus is .Some(focus) { .Some(focus.pid) } else { .None }
+    })
+}
+
+fn FakeMac.context(m: FakeMac) -> awaaz.core.TakeContext {
+    awaaz.core.TakeContext {
+        app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Untitled")
+        focus: m.focus.clone(), selection: m.selection.clone(), started_at_ms: m.now_ms
+    }
+}
+
+fn FakeMac.target(m: FakeMac) -> awaaz.take.TargetRead {
+    awaaz.take.TargetRead { front: m.front.clone(), focus: m.focus.clone(), around: m.around.clone(), class_names: m.class_names.clone(), context: m.context() }
+}
+
+/// Does one effect and gives back what the coordinator asked for on hearing of it.
+fn FakeMac.carry_out(mut m: FakeMac, name: str, move effect: awaaz.take.TakeCoordinator.Effect) -> Vec<awaaz.take.TakeCoordinator.Effect> needs { std.Log } {
+    let now = m.now_ms
+    match effect {
+        .ReadPress { take, mute } => {
+            let muted: Option<awaaz.audio.OutputRoute> = if mute is .Some(_) { m.playing } else { .None }
+            if mute is .Some(which) && muted is .Some(_) { m.mutes.push(which.clone()) }
+            let gives_way = m.panel_holds_keys
+            m.panel_holds_keys = false
+            let context = if gives_way { awaaz.core.TakeContext { started_at_ms: now } } else { m.context() }
+            m.c.press_read(take, awaaz.take.PressRead { context, gives_way, muted }, now)
+        }
+        .ReadPressLater { take } => m.c.context_read(take, m.context(), now)
+        .ReadScreen { take } => m.c.screen_read(take, awaaz.words.ScreenWords.from_text(m.screen), now)
+        .StopReads { take } => {
+            m.held.retain({ one => !(one.effect is .ReadPressLater { take: whose } | .ReadScreen { take: whose } && whose == take) })
+            []
+        }
+        .StartCapture { take, pre_roll, uses_default, records, .. } => {
+            m.pre_rolls.push(pre_roll)
+            if uses_default { m.defaults_used += 1 }
+            if m.capture_fails > 0 && m.capture_error is .Some(why) {
+                m.capture_fails -= 1
+                return m.c.capture_failed(take, why.clone(), true, now)
+            }
+            if records { m.recordings.push(take) }
+            let more = m.c.capture_started(take, now)
+            if m.session == .Some(take) { for one in m.feed(take) { more.push(one.clone()) } }
+            more
+        }
+        .StopCapture { take } => {
+            let more: Vec<awaaz.take.TakeCoordinator.Effect> = []
+            if name == "StopCapture" {
+                let device = awaaz.audio.AudioDevice { id: 3, uid: "builtin", name: "MacBook Pro Microphone", is_default: true, transport: .BuiltIn }
+                more = m.c.capture_stopped(take, .Some(awaaz.audio.CaptureSummary { device }), now)
+                if m.holds_now("CaptureEnds") {
+                    m.held.push(Held { name: "CaptureEnds", effect: .StopCapture { take } })
+                    return more
+                }
+            }
+            let recording: Option<awaaz.take.RecordedAudio> = if m.recordings.contains(take) { .Some(awaaz.take.RecordedAudio { path: "/tmp/$take.m4a", duration_s: 1.0 }) } else { .None }
+            for one in m.c.capture_ended(take, awaaz.take.CapturedAudio { loudest_decibels: m.loudest, recording }, .None, now) { more.push(one.clone()) }
+            more
+        }
+        .UnmuteOthers => {
+            m.unmutes += 1
+            []
+        }
+        .PrepareMuting => {
+            m.prepared += 1
+            []
+        }
+        .StartRecognition { take, .. } => {
+            if m.session is .Some(_) {
+                m.violations.push("started while a session was open")
+                return m.c.recognition_refused(take, .AlreadyRunning, now)
+            }
+            if m.refusals > 0 {
+                m.refusals -= 1
+                return m.c.recognition_refused(take, .ModelsPreparing, now)
+            }
+            m.text = m.says[std.num.min(m.sessions, m.says.len() - 1)].clone()
+            m.sessions += 1
+            m.session = .Some(take)
+            let more = m.c.recognition_started(take, now)
+            for one in m.feed(take) { more.push(one.clone()) }
+            more
+        }
+        .FinishRecognition { take } => {
+            let more: Vec<awaaz.take.TakeCoordinator.Effect> = []
+            if name == "FinishRecognition" {
+                let words: Vec<awaaz.core.HeardWord> = []
+                let at: f64 = 0.0
+                for word in (m.heard ?? m.text).split(" ") {
+                    words.push(awaaz.core.HeardWord { text: word.clone(), start: at, end: at + 0.3, confidence: 0.97, alternatives: [] })
+                    at += 0.4
+                }
+                more = m.c.recognition_finished(take, .Ok(awaaz.speech.Finished { text: m.text.clone(), used_fallback: m.used_fallback, words: .Some(words) }), now)
+                if m.holds_now("PutAway") {
+                    m.held.push(Held { name: "PutAway", effect: .FinishRecognition { take } })
+                    return more
+                }
+            }
+            m.session = .None
+            for one in m.c.engine_freed(take, now) { more.push(one.clone()) }
+            more
+        }
+        .CancelRecognition { take } => {
+            m.held.retain({ one => !(one.effect is .FinishRecognition { take: whose } && whose == take) })
+            m.session = .None
+            m.c.engine_freed(take, now)
+        }
+        .CutWords { take, text, .. } => {
+            m.cutter_saw.push("cut ${text.text}")
+            m.c.words_cut(take, awaaz.writing.SpokenCleanup.cutting(text.clone(), m.cuts), now)
+        }
+        .PrepareCutter => {
+            m.cutter_saw.push("prepare")
+            []
+        }
+        .ReadField { take } => m.c.field_read(take, awaaz.take.FieldRead { front: m.front.clone(), focus: m.focus.clone() }, now)
+        .ReadLanding { take, .. } => {
+            let memory = awaaz.take.AppMemory { key: m.memory_key.clone(), name: m.memory_name.clone() }
+            m.c.landing_read(take, awaaz.take.LandingRead { memory: .Some(memory), pointer: .Some(m.pointer), own_window_covers: m.own_window_covers }, now)
+        }
+        .FindBox { take, search, .. } => {
+            let found: Option<awaaz.take.FoundBox> = .None
+            if search is .At(point) {
+                m.pointed_at.push(point)
+                if m.pointed is .Some(field) { found = .Some(awaaz.take.FoundBox { role: field.role.clone(), is_secure: field.is_secure }) }
+            } else if m.remembered is .Some(field) {
+                found = .Some(awaaz.take.FoundBox { role: field.role.clone(), is_secure: field.is_secure })
+            }
+            m.c.box_found(take, move found, now)
+        }
+        .FocusBox { take, .. } => {
+            m.focus_requests += 1
+            if m.focus_follows { m.focus = .Some(if m.focus_becomes is .Some(one) { one.clone() } else { a_field() }) }
+            m.c.box_focused(take, m.focus.clone(), now)
+        }
+        .ReadAround { take, .. } => m.c.around_read(take, awaaz.take.AroundRead { around: m.around.clone(), class_names: m.class_names.clone(), front: m.front.clone() }, now)
+        .Paste { take, text, context } => {
+            let result = m.paste(text, context)
+            m.c.pasted(take, move result, now)
+        }
+        .Copy { take, text } => {
+            let is_copied = m.write(text)
+            m.c.copied(take, is_copied, now)
+        }
+        .WatchPaste { .. } => {
+            m.watched += 1
+            []
+        }
+        .LearnBox { .. } => {
+            let .Some(print) = m.box_print.clone() else { return [] }
+            m.c.box_learned(awaaz.take.AppMemory { key: m.memory_key.clone(), name: m.memory_name.clone() }, print, now)
+        }
+        .Save { record, .. } => {
+            m.stored.push(record.clone())
+            m.c.saved(record.id, .Ok(()), now)
+        }
+        .UpdateReceipt { take, receipt, landing } => {
+            for i in 0..m.stored.len() {
+                if m.stored[i].id != take { continue }
+                m.stored[i].receipt = .Some(receipt.clone())
+                if landing is .Some(_) { m.stored[i].landing = landing.clone() }
+            }
+            []
+        }
+        .Stored { take } => {
+            m.done.push(take)
+            []
+        }
+        .RemoveRecording { take } => {
+            m.recordings.retain({ one => one != take })
+            []
+        }
+        .StartCarry => {
+            m.is_listening = true
+            []
+        }
+        .StopCarry => {
+            m.is_listening = false
+            []
+        }
+        .ReadClick { attempt } => {
+            m.click_checks += 1
+            let hits = m.click_in_field && !m.own_window_covers && (m.field_at is .None || m.field_at == .Some(attempt.point))
+            m.c.click_read(attempt, if hits { .Some(m.target()) } else { .None }, now)
+        }
+        .Drop { attempt, text, context } => {
+            let result = m.paste(text, context)
+            m.c.dropped(attempt, move result, now)
+        }
+        .UndoLearned { ticket } => m.c.learned_undone(ticket, false, now)
+        .Undo { ticket, receipt } => {
+            m.undone.push(receipt.clone())
+            m.c.undone(ticket, m.undo_outcome.clone(), now)
+        }
+        .CopyAsText { text } => {
+            let is_copied = m.write(text)
+            m.c.last_copied(is_copied, now)
+        }
+        .ReturnFocus { take } => {
+            m.focus_returns += 1
+            if m.press_while_returning { m.event(.Down) }
+            m.c.focus_returned(take, if m.returns_focus { .Some(m.target()) } else { .None }, now)
+        }
+        .PasteAgain { take, text, context } => {
+            let result = m.paste(text, context)
+            m.c.pasted_again(take, move result, now)
+        }
+        .CopyAgain { take, text } => {
+            let is_copied = m.write(text)
+            m.c.copied_again(take, is_copied, now)
+        }
+        .PasteAgainEnded { outcome, .. } => {
+            m.outcomes.push(outcome.clone())
+            []
+        }
+        .WatchKeys { watched, read } => {
+            m.reader.watch(watched, read)
+            []
+        }
+        .RestartHotkey => {
+            m.start_hotkey()
+            []
+        }
+        _ => []
+    }
+}
+
+pub fn effect_name(e: awaaz.take.TakeCoordinator.Effect) -> str {
+    match e {
+        .TakeWillStart => "TakeWillStart"
+        .DictationBegan { .. } => "DictationBegan"
+        .DictationEnded { .. } => "DictationEnded"
+        .ReadPress { .. } => "ReadPress"
+        .ReadPressLater { .. } => "ReadPressLater"
+        .ReadScreen { .. } => "ReadScreen"
+        .StopReads { .. } => "StopReads"
+        .PrepareCutter => "PrepareCutter"
+        .StartCapture { .. } => "StartCapture"
+        .StopCapture { .. } => "StopCapture"
+        .UnmuteOthers => "UnmuteOthers"
+        .StartRecognition { .. } => "StartRecognition"
+        .RecognizerReleased { .. } => "RecognizerReleased"
+        .FinishRecognition { .. } => "FinishRecognition"
+        .CancelRecognition { .. } => "CancelRecognition"
+        .DropTake { .. } => "DropTake"
+        .CancelRemote { .. } => "CancelRemote"
+        .CutWords { .. } => "CutWords"
+        .ReadField { .. } => "ReadField"
+        .ReadLanding { .. } => "ReadLanding"
+        .FindBox { .. } => "FindBox"
+        .FocusBox { .. } => "FocusBox"
+        .ReadAround { .. } => "ReadAround"
+        .Paste { .. } => "Paste"
+        .Copy { .. } => "Copy"
+        .WatchPaste { .. } => "WatchPaste"
+        .LearnBox { .. } => "LearnBox"
+        .SaveBoxes { .. } => "SaveBoxes"
+        .Save { .. } => "Save"
+        .UpdateReceipt { .. } => "UpdateReceipt"
+        .ReloadHistory => "ReloadHistory"
+        .ReloadHistoryAfter { .. } => "ReloadHistoryAfter"
+        .RecordFirings { .. } => "RecordFirings"
+        .Stored { .. } => "Stored"
+        .RemoveRecording { .. } => "RemoveRecording"
+        .LearningMayShow => "LearningMayShow"
+        .StartCarry => "StartCarry"
+        .StopCarry => "StopCarry"
+        .ReadClick { .. } => "ReadClick"
+        .Drop { .. } => "Drop"
+        .UndoLearned { .. } => "UndoLearned"
+        .Undo { .. } => "Undo"
+        .CopyAsText { .. } => "CopyAsText"
+        .ReturnFocus { .. } => "ReturnFocus"
+        .PasteAgain { .. } => "PasteAgain"
+        .CopyAgain { .. } => "CopyAgain"
+        .PasteAgainEnded { .. } => "PasteAgainEnded"
+        .WatchKeys { .. } => "WatchKeys"
+        .RestartHotkey => "RestartHotkey"
+        .KeepMicrophoneReady { .. } => "KeepMicrophoneReady"
+        .PrepareMuting => "PrepareMuting"
+    }
+}

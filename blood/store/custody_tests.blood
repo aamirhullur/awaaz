@@ -1,0 +1,217 @@
+namespace awaaz.store
+
+/// A keychain in memory: what it holds, the statuses its next reads give, and what an add answers.
+struct Chain { stored: Option<Vec<u8>> = .None, read_statuses: Vec<i32> = [], add_status: Option<i32> = .None, stored_on_add: Option<Vec<u8>> = .None, added: Vec<KeychainItem> = [] }
+
+layer FakeKeychain(chain: std.sync.Shared<std.sync.Mutex<Chain>>): KeychainItems {
+    fn copy_data(item: KeychainItem) -> KeychainRead {
+        let _ = item
+        std.sync.Shared.with_mutex(chain) { mut c =>
+            if c.read_statuses.len() > 0 {
+                KeychainRead { status: c.read_statuses.remove(0) ?? ERR_SEC_ITEM_NOT_FOUND }
+            } else if c.stored is .Some(data) {
+                KeychainRead { status: ERR_SEC_SUCCESS, data: .Some(data.clone()) }
+            } else {
+                KeychainRead { status: ERR_SEC_ITEM_NOT_FOUND }
+            }
+        }
+    }
+    fn add(item: KeychainItem) -> i32 {
+        std.sync.Shared.with_mutex(chain) { mut c =>
+            c.added.push(item.clone())
+            if c.add_status is .Some(status) {
+                if c.stored_on_add is .Some(theirs) { c.stored = .Some(theirs.clone()) }
+                status
+            } else if c.stored is .Some(_) {
+                ERR_SEC_DUPLICATE_ITEM
+            } else {
+                c.stored = .Some(item.data.clone())
+                ERR_SEC_SUCCESS
+            }
+        }
+    }
+}
+
+struct Seen { key: Result<DataKey, KeyCustodyError>, added: Vec<KeychainItem>, stored: Option<Vec<u8>>, paused_ms: i64 }
+
+/// What the keychain custody gave over `first`, and what it left there. The clock is a test's, which moves only when something sleeps.
+fn asked(move first: Chain) -> Seen needs { std.sys.Random } {
+    let chain = std.sync.Shared.new_mutex<Chain>(move first)
+    defer std.sync.Shared.release_mutex(move chain)
+    provide { FakeKeychain(chain), std.sys.Clock.Test } {
+        let began = std.sys.Clock.now()
+        let key = try keychain_key()
+        let paused_ms = (std.sys.Clock.now() - began).to_i64() / 1_000_000
+        let left = std.sync.Shared.with_mutex(chain) { mut c => (c.added.clone(), c.stored.clone()) }
+        Seen { key, added: left.0, stored: left.1, paused_ms }
+    }
+}
+
+fn enclave_refused(s: Seen) -> Option<KeyCustodyError> { if s.key is .Err(e) { .Some(e.clone()) } else { .None } }
+
+test "a key is made and stored when none exists" {
+    provide { std.sys.Random.Live } {
+        let seen = asked(Chain {})
+        let key = seen.key?
+        assert seen.stored == Option.Some(key.bytes.to_vec())
+        assert seen.paused_ms == 0
+    }
+}
+
+test "the item is a generic password with no access group" {
+    provide { std.sys.Random.Live } {
+        let seen = asked(Chain {})
+        assert seen.added.len() == 1
+        let item = seen.added[0]
+        assert item.service == "com.razah.awaaz"
+        assert item.account == "data-key"
+        assert item.uses_data_protection
+        assert item.after_first_unlock_this_device_only
+        assert item.access_group is .None
+    }
+}
+
+test "the existing key is returned without adding" {
+    provide { std.sys.Random.Live } {
+        let existing = DataKey.random()?
+        let seen = asked(Chain { stored: .Some(existing.bytes.to_vec()) })
+        assert seen.key? == existing
+        assert seen.added.len() == 0
+    }
+}
+
+test "a keychain that is not ready is asked again after a while" {
+    provide { std.sys.Random.Live } {
+        let existing = DataKey.random()?
+        let seen = asked(Chain { stored: .Some(existing.bytes.to_vec()), read_statuses: [ERR_SEC_INTERACTION_NOT_ALLOWED, ERR_SEC_NOT_AVAILABLE] })
+        assert seen.key? == existing
+        assert seen.paused_ms == 400
+    }
+}
+
+test "it gives up after three more tries" {
+    provide { std.sys.Random.Live } {
+        let locked = ERR_SEC_INTERACTION_NOT_ALLOWED
+        let seen = asked(Chain { stored: .Some(DataKey.random()?.bytes.to_vec()), read_statuses: [locked, locked, locked, locked] })
+        assert enclave_refused(seen) == Option.Some(KeyCustodyError.Keychain { status: locked })
+        assert seen.paused_ms == 1300
+    }
+}
+
+test "a keychain that stays unavailable is unavailable" {
+    provide { std.sys.Random.Live } {
+        let gone = ERR_SEC_NOT_AVAILABLE
+        let seen = asked(Chain { read_statuses: [gone, gone, gone, gone] })
+        assert enclave_refused(seen) == Option.Some(KeyCustodyError.KeychainUnavailable { status: gone })
+        assert seen.paused_ms == 1300
+    }
+}
+
+test "a missing entitlement on read is unavailable without another try" {
+    provide { std.sys.Random.Live } {
+        let seen = asked(Chain { read_statuses: [ERR_SEC_MISSING_ENTITLEMENT] })
+        assert enclave_refused(seen) == Option.Some(KeyCustodyError.KeychainUnavailable { status: ERR_SEC_MISSING_ENTITLEMENT })
+        assert seen.paused_ms == 0
+    }
+}
+
+test "a missing entitlement on add is unavailable" {
+    provide { std.sys.Random.Live } {
+        let seen = asked(Chain { add_status: .Some(ERR_SEC_MISSING_ENTITLEMENT) })
+        assert enclave_refused(seen) == Option.Some(KeyCustodyError.KeychainUnavailable { status: ERR_SEC_MISSING_ENTITLEMENT })
+    }
+}
+
+test "other statuses surface as keychain errors" {
+    provide { std.sys.Random.Live } {
+        let seen = asked(Chain { read_statuses: [ERR_SEC_AUTH_FAILED] })
+        assert enclave_refused(seen) == Option.Some(KeyCustodyError.Keychain { status: ERR_SEC_AUTH_FAILED })
+        assert seen.paused_ms == 0
+    }
+}
+
+test "an item of the wrong size is refused" {
+    provide { std.sys.Random.Live } {
+        assert enclave_refused(asked(Chain { stored: .Some([7, 7, 7, 7, 7]) })) == Option.Some(KeyCustodyError.CorruptKey { byte_count: 5 })
+    }
+}
+
+test "a lost race on add reads the winner" {
+    provide { std.sys.Random.Live } {
+        let winner = DataKey.random()?
+        assert asked(Chain { add_status: .Some(ERR_SEC_DUPLICATE_ITEM), stored_on_add: .Some(winner.bytes.to_vec()) }).key? == winner
+    }
+}
+
+/// An enclave whose sealed form is the secret itself, which no real one gives.
+layer OpenEnclave: Enclave needs { std.sys.Random } {
+    fn is_available() -> bool { true }
+    fn create_key() -> Vec<u8> fails { EnclaveError } { try { std.sys.Random.bytes(32)? } catch { _ => fail EnclaveError { reason: "no random bytes" } } }
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { EnclaveError } { std.crypto.sha256(sealed_form).to_vec() }
+}
+
+fn from_enclave(folder: str) -> DataKey needs { Hands } fails { KeyCustodyError } {
+    provide { OpenEnclave, KeyCustody.InEnclave(folder.clone()) } { KeyCustody.load_or_create()? }
+}
+
+test "the enclave's custody makes a key, then gives the same one" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let first = from_enclave(folder)?
+        assert from_enclave(folder)? == first
+        assert names_in(folder)? == ["data.key.sealed", "enclave.key"]
+    }
+}
+
+test "the key files and the folder they make are owner only" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let _ = from_enclave(folder)?
+        assert mode_bits(folder)? == 0o700
+        assert mode_bits(std.path.join(folder, "enclave.key"))? == 0o600
+        assert mode_bits(std.path.join(folder, "data.key.sealed"))? == 0o600
+        assert names_in(folder)?.len() == 2
+    }
+}
+
+test "a tampered sealed key is refused" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let _ = from_enclave(folder)?
+        let path = std.path.join(folder, "data.key.sealed")
+        let sealed = std.sys.Fs.read(path)?
+        sealed[sealed.len() - 1] ^= 1
+        std.sys.Fs.write(path, sealed)?
+        assert (try from_enclave(folder)) is .Err(.File { .. })
+    }
+}
+
+test "a different enclave key cannot open the sealed key" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let _ = from_enclave(folder)?
+        std.sys.Fs.remove(std.path.join(folder, "enclave.key"))?
+        assert (try from_enclave(folder)) is .Err(.File { .. })
+    }
+}
+
+test "a key kept in a file is made once, and only the owner reads it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("Awaaz")
+        let first = provide { KeyCustody.InFile(folder.clone()) } { KeyCustody.load_or_create()? }
+        let again = provide { KeyCustody.InFile(folder.clone()) } { KeyCustody.load_or_create()? }
+        assert first == again
+        assert names_in(folder)? == ["data.key"]
+        assert std.sys.Fs.stat(std.path.join(folder, PLAIN_KEY_NAME))?.mode.to_u32() & 0o7777 == 0o600
+    }
+}

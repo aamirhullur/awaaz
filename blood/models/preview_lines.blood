@@ -1,0 +1,208 @@
+namespace awaaz.models
+
+/// One line of laid out text.
+@derive(Copy, Eq, Show)
+pub struct LaidLine {
+    /// Where it begins in the text, in bytes.
+    pub at: u64
+    /// Whether it begins a paragraph.
+    pub begins_paragraph: bool
+    /// Whether its paragraph is written from the right.
+    pub is_right_to_left: bool
+}
+
+/// Breaks text into lines in the preview's font; the app's text engine answers it.
+pub service LineLayout {
+    fn lines(text: str, width: f64) -> Vec<LaidLine>
+}
+
+// ADR 0011 D425
+/// Keeps the last lines of a take, so that the words drawn do not grow with it.
+pub struct PreviewLines {
+    priv words: Vec<PreviewText.Word> = []
+    priv width: f64 = 0.0
+    priv starts: Vec<LineStart> = []
+    // ADR 0011 D430
+    /// Whether the lines drawn were once not the lines found here; then no word is cut.
+    has_differed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+priv struct LineStart {
+    word: u64
+    /// Bytes into the word.
+    offset: u64
+    // ADR 0011 D426
+    direction: Direction = .Open
+    // ADR 0011 D426
+    is_decided: bool = false
+}
+
+/// How a line past a paragraph's first is made to run as the paragraph does.
+@derive(Copy, Eq, Show)
+priv enum Direction { Open, LeftToRight, FromTheRight }
+
+/// The words to draw.
+pub struct PreviewTail {
+    pub words: Vec<PreviewText.Word>
+    /// How many lines above them are left out.
+    pub dropped: u64
+    // ADR 0011 D430
+    /// Where each line of them begins in its paragraph, in bytes.
+    pub starts: Vec<u64>
+    /// Where each line of them begins in all of them, in bytes.
+    pub begins: Vec<u64>
+}
+
+// ADR 0011 D425
+pub const PreviewLines.KEPT: u64 = Panel.MAX_VISIBLE_LINES + 2
+// ADR 0011 D430
+pub const PreviewLines.WHOLE: u64 = 3 * Panel.MAX_VISIBLE_LINES
+
+pub fn PreviewLines.new() -> PreviewLines { PreviewLines {} }
+
+/// The last lines of `words` at this width.
+pub fn PreviewLines.tail(mut l: PreviewLines, words: [PreviewText.Word], width: f64) -> PreviewTail needs { LineLayout } {
+    // ADR 0011 D430
+    if words.is_empty() { l.has_differed = false }
+    if l.has_differed { return PreviewTail { words: words.to_vec(), dropped: 0, starts: [], begins: [] } }
+    l.follow(words, width)
+    let dropped = if l.starts.len() > PreviewLines.WHOLE { l.starts.len() - PreviewLines.KEPT } else { 0 }
+    let kept = if dropped > 0 { words_from(words, l.starts[dropped]) } else { words.to_vec() }
+    let begins: Vec<u64> = []
+    let starts = l.positions(dropped, kept, mut begins)
+    PreviewTail { words: move kept, dropped, starts: move starts, begins: move begins }
+}
+
+// ADR 0011 D430
+/// Compares where the drawn lines begin, in bytes from the first and none for one with no text, with the tail's.
+pub fn PreviewLines.compare(mut l: PreviewLines, drawn: [Option<u64>], starts: [u64]) {
+    if starts.is_empty() || drawn.is_empty() { return }
+    let .Some(first) = drawn[0] else { return }
+    if drawn.len() != starts.len() {
+        l.has_differed = true
+        return
+    }
+    for i in 0..drawn.len() {
+        if drawn[i] is .Some(at) { if at != first + starts[i] { l.has_differed = true } }
+    }
+}
+
+// ADR 0011 D430
+priv fn PreviewLines.positions(l: PreviewLines, dropped: u64, kept: [PreviewText.Word], mut begun: Vec<u64>) -> Vec<u64> {
+    let positions: Vec<u64> = []
+    if dropped >= l.starts.len() { return positions }
+    let first = l.starts[dropped]
+    let index = first.word
+    let shown = if kept.is_empty() { 0 } else { kept[0].text.len() }
+    let begins = shown.to_i64() - l.words[first.word].text.len().to_i64()
+    let paragraph: i64 = 0
+    for i in dropped..l.starts.len() {
+        let start = l.starts[i]
+        if start.word == first.word && start.offset <= first.offset {
+            positions.push(0)
+            begun.push(0)
+            continue
+        }
+        while index < start.word {
+            begins += l.words[index].text.len().to_i64()
+            index += 1
+        }
+        let position = begins + start.offset.to_i64()
+        if start.direction == .Open { paragraph = position }
+        positions.push((position - paragraph).to_u64())
+        begun.push(position.to_u64())
+    }
+    positions
+}
+
+priv fn PreviewLines.follow(mut l: PreviewLines, words: [PreviewText.Word], width: f64) needs { LineLayout } {
+    let shared = if width == l.width { std.num.min(l.words.len(), words.len()) } else { 0 }
+    let same: u64 = 0
+    while same < shared && l.words[same].text == words[same].text { same += 1 }
+    let is_changed = same < std.num.max(l.words.len(), words.len())
+    l.width = width
+    if !is_changed { return }
+    l.words.truncate(same)
+    for word in words[same..] { l.words.push(word.clone()) }
+    // ADR 0011 D425
+    let kept = l.starts.view_of().partition_point { start => start.word < same }
+    l.starts.truncate(if kept > 2 { kept - 2 } else { 0 })
+    // ADR 0011 D426
+    let count = l.starts.len()
+    while count > 0 && l.starts[count - 1].direction != .Open && !l.starts[count - 1].is_decided { count -= 1 }
+    let from = if count > 0 { l.starts[count - 1] } else { LineStart { word: 0, offset: 0 } }
+    l.starts.truncate(if count > 0 { count - 1 } else { 0 })
+    find_starts(words, from, width, mut l.starts)
+}
+
+/// The mark that goes before the words from `start`, so that its line runs as its paragraph does.
+priv fn mark_before(words: [PreviewText.Word], start: LineStart) -> str {
+    match start.direction {
+        .Open => ""
+        .FromTheRight => "\u{200F}"
+        .LeftToRight => {
+            let turns = holds_right_to_left(words[start.word].text[start.offset..])
+                || words[start.word + 1..].any({ word => holds_right_to_left(word.text) })
+            if turns { "\u{200E}" } else { "" }
+        }
+    }
+}
+
+priv fn words_from(words: [PreviewText.Word], start: LineStart) -> Vec<PreviewText.Word> {
+    let rest = words[start.word..].to_vec()
+    if rest.is_empty() { return rest }
+    // ADR 0011 D426
+    let text = mark_before(words, start)
+    text.push(words[start.word].text[start.offset..])
+    rest[0].text = move text
+    rest
+}
+
+priv fn find_starts(words: [PreviewText.Word], start: LineStart, width: f64, mut found: Vec<LineStart>) needs { LineLayout } {
+    if start.word >= words.len() { return }
+    let text = mark_before(words, start)
+    let marked = text.len()
+    text.push(words[start.word].text[start.offset..])
+    let first_len = text.len()
+    for word in words[start.word + 1..] { text.push(word.text) }
+    let index = start.word
+    let begins: u64 = 0
+    let length = first_len
+    let paragraph: u64 = 0
+    let letter: u64 = 0
+    for line in LineLayout.lines(text, width) {
+        if line.begins_paragraph {
+            paragraph = line.at
+            letter = first_letter(text, line.at)
+        }
+        if line.at == 0 {
+            found.push(start)
+            continue
+        }
+        while index + 1 < words.len() && begins + length <= line.at {
+            begins += length
+            index += 1
+            length = words[index].text.len()
+        }
+        let offset = line.at - begins
+        if index == start.word { offset = offset + start.offset - marked }
+        found.push(LineStart {
+            word: index, offset,
+            direction: if line.begins_paragraph { .Open } else if line.is_right_to_left { .FromTheRight } else { .LeftToRight },
+            is_decided: (paragraph == 0 && start.is_decided) || letter < line.at
+        })
+    }
+}
+
+/// Where the first letter at or after `at` is before its paragraph ends; past every line without one.
+priv fn first_letter(text: [u8], at: u64) -> u64 {
+    let from = at
+    while from < text.len() {
+        let (c, next) = awaaz.meetings.character(text, from)
+        if awaaz.meetings.is_letter(c) { return from }
+        if c == '\n' && from > at { break }
+        from = next
+    }
+    std.u64.MAX
+}

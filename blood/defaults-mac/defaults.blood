@@ -1,0 +1,69 @@
+/// The app's preferences as `awaaz.core.Defaults` reads and writes them.
+namespace awaaz.defaults.mac
+
+pub shareable extern service PreferencesSys {
+    @objc_class("NSUserDefaults") priv fn defaults_class() -> awaaz.appkit.Class
+    @objc("standardUserDefaults") priv fn standard(c: awaaz.appkit.Class) -> awaaz.appkit.Obj
+    @objc("initWithSuiteName:") priv fn suite(o: awaaz.appkit.Obj, name: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("objectForKey:") priv fn object(d: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("setObject:forKey:") priv fn set(d: awaaz.appkit.Obj, value: awaaz.appkit.Obj, key: awaaz.appkit.Obj)
+    @objc("removeObjectForKey:") priv fn remove(d: awaaz.appkit.Obj, key: awaaz.appkit.Obj)
+    @objc_class("NSJSONSerialization") priv fn json_class() -> awaaz.appkit.Class
+    @objc("isValidJSONObject:") priv fn is_json(c: awaaz.appkit.Class, o: awaaz.appkit.Obj) -> bool
+    @objc("dataWithJSONObject:options:error:") priv fn to_json(c: awaaz.appkit.Class, o: awaaz.appkit.Obj, options: u64, error: u64) -> Option<awaaz.appkit.Obj>
+    @objc("JSONObjectWithData:options:error:") priv fn from_json(c: awaaz.appkit.Class, data: awaaz.appkit.Obj, options: u64, error: u64) -> Option<awaaz.appkit.Obj>
+}
+
+/// Lets a text or a number stand alone, without an array or a dictionary around it.
+priv const FRAGMENTS: u64 = 4
+
+/// One domain of preferences, held for the life of the program.
+@derive(Copy)
+pub struct Domain { object: awaaz.appkit.Obj }
+
+/// This program's own preferences, or another app's by its bundle id; none when the name is not a domain's.
+pub fn Domain.open(name: Option<str>) -> Option<Domain> needs { awaaz.appkit.Objc, PreferencesSys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    match name {
+        .Some(name) => match PreferencesSys.suite(awaaz.appkit.Objc.alloc(PreferencesSys.defaults_class()), awaaz.appkit.ns(name)) {
+            .Some(object) => .Some(Domain { object })
+            .None => .None
+        }
+        .None => .Some(Domain { object: awaaz.appkit.Objc.retain(PreferencesSys.standard(PreferencesSys.defaults_class())) })
+    }
+}
+
+/// Preferences as JSON, through Foundation's own reader and writer. A value JSON cannot say, such as a date, is not there.
+pub layer Preferences(d: Domain): awaaz.core.Defaults needs { awaaz.appkit.Objc, PreferencesSys } {
+    fn json(key: str) -> Option<str> {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let .Some(o) = PreferencesSys.object(d.object, awaaz.appkit.ns(key)) else { return .None }
+        let json = PreferencesSys.json_class()
+        // The writer raises on what it cannot say, so what is no array or dictionary is tried inside one.
+        let wrapped = awaaz.appkit.ns_array()
+        awaaz.appkit.Objc.add(wrapped, o)
+        if !PreferencesSys.is_json(json, wrapped) { return .None }
+        let .Some(data) = PreferencesSys.to_json(json, o, FRAGMENTS, 0) else { return .None }
+        .Some(std.text.from_utf8_lossy(awaaz.appkit.bytes_of(data)))
+    }
+    fn set_json(key: str, json: str) {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        if PreferencesSys.from_json(PreferencesSys.json_class(), awaaz.appkit.ns_data(json), FRAGMENTS, 0) is .Some(value) {
+            PreferencesSys.set(d.object, value, awaaz.appkit.ns(key))
+        }
+    }
+    fn data(key: str) -> Option<Vec<u8>> {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let .Some(o) = PreferencesSys.object(d.object, awaaz.appkit.ns(key)) else { return .None }
+        if awaaz.appkit.Objc.is_kind(o, awaaz.appkit.Objc.ns_data()) { .Some(awaaz.appkit.bytes_of(o)) } else { .None }
+    }
+    fn remove(key: str) {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        PreferencesSys.remove(d.object, awaaz.appkit.ns(key))
+    }
+}

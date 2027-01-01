@@ -1,0 +1,360 @@
+/// What the pill's drawing keeps from one frame to the next. `PreviewModel` says what is so; this says how far each part has moved toward it.
+namespace awaaz.screens
+
+/// What stands at the right end of the caption row.
+@derive(Copy, Eq, Show)
+priv enum Trailing { Hint, Done }
+
+/// What a caption said, and beside which indicator.
+priv struct Said {
+    text: str = ""
+    indicator: awaaz.models.PreviewIndicator = .Trace(.Live)
+    ink: CaptionInk = .Plain
+    width: f32 = 0.0
+    /// Another number for another text, so the row of letters is built once.
+    rev: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum CaptionInk { Plain, Quiet, Accent, Danger }
+
+pub struct Pill {
+    /// Increase Contrast in the system's settings.
+    increased_contrast: bool = false
+    /// When the last `follow` was, which the drawing shows.
+    now_ms: i64 = 0
+    priv started: bool = false
+    priv full: f64 = awaaz.models.Panel.CARD_WIDTH
+    priv calm: bool = false
+    priv seen_rev: u64 = 0
+    priv seen_card: bool = false
+    priv seen_count: u64 = 0
+    priv seen_released: bool = false
+    priv seen_phase: awaaz.models.PreviewPhase = .Idle
+    priv seen_raw: bool = false
+    priv lines: awaaz.models.PreviewLines = awaaz.models.PreviewLines.new()
+    // ADR 0011 D425
+    priv leaving_lines: awaaz.models.PreviewLines = awaaz.models.PreviewLines.new()
+    priv words: LaidText = LaidText {}
+    priv leaving: LaidText = LaidText {}
+    priv shows_leaving: bool = false
+    /// The whole take, for VoiceOver.
+    priv spoken: str = ""
+    priv settles_ms: i64 = awaaz.models.NEVER
+    priv trace_ms: i64 = awaaz.models.NEVER
+    priv points: Vec<awaaz.models.LevelHistory.Point> = []
+    priv width: Lane = Lane.still(0.0)
+    priv height: Lane = Lane.still(0.0)
+    priv block: Lane = Lane.still(0.0)
+    /// How far above the block's top its text begins, so a line comes in without the ones before it leaping.
+    priv above: Lane = Lane.still(0.0)
+    priv slot: Lane = Lane.still(0.0)
+    priv words_in: Lane = Lane.still(0.0)
+    priv shown: Lane = Lane.still(0.0)
+    priv aside: Lane = Lane.still(1.0)
+    priv badge: Lane = Lane.still(0.0)
+    priv hint_in: Lane = Lane.still(0.0)
+    priv said: Said = Said {}
+    priv said_before: Said = Said {}
+    priv caption: Swap = Swap.done()
+    priv indicator: Swap = Swap.done()
+    priv indicator_before: awaaz.models.PreviewIndicator = .Trace(.Live)
+    priv trailing: Trailing = .Hint
+    priv trailing_before: Trailing = .Hint
+    priv trailing_swap: Swap = Swap.done()
+    priv hint: str = ""
+    priv hint_of: str = ""
+    priv hint_width: f32 = 0.0
+    priv done_width: f32 = 0.0
+    priv action_width: f32 = 0.0
+}
+
+pub fn Pill.new() -> Pill { Pill { points: Vec.with_capacity(awaaz.models.LevelHistory.CAPACITY + 2) } }
+
+priv fn move_of(calm: bool, standard: awaaz.look.Move, reduced: awaaz.look.Move) -> awaaz.look.Move { if calm { reduced } else { standard } }
+
+// ADR 0011 D390
+const OPEN_WIDTH: awaaz.look.Move = awaaz.look.Move { curve: .Spring { response: 0.23, damping: 1.0 } }
+// ADR 0011 D395
+const OPEN_WORDS: awaaz.look.Move = awaaz.look.Move { curve: .Settle, seconds: 0.16, delay: 0.1 }
+const CLOSE_WIDTH: awaaz.look.Move = awaaz.look.Move { curve: .Spring { response: 0.20, damping: 1.0 }, delay: awaaz.look.CardClose.WAIT }
+const CLOSE_HEIGHT: awaaz.look.Move = awaaz.look.Move { curve: .Spring { response: 0.24, damping: 1.0 }, delay: awaaz.look.CardClose.WAIT }
+
+// ADR 0011 D281
+const BLOCK_MAX: f32 = 100.0
+const DONE_FONT: awaaz.look.Type = awaaz.look.Type { size: 12.0, weight: .Medium }
+const KEY_FONT: awaaz.look.Type = awaaz.look.Type { size: 9.0, weight: .Medium }
+const DONE_LEADING: f32 = 10.0
+const DONE_TRAILING: f32 = 4.0
+const KEY_SIZE: f32 = 15.0
+const KEY_PADDING: f32 = 3.0
+const DONE_HEIGHT: f32 = 22.0
+/// The same height for the notice's button.
+const ACTION_PADDING: f32 = 10.0
+const NOTICE_LINES_BOTTOM: f32 = 10.0
+
+fn key_width(name: view str) -> f32 needs { TextWidth } { std.num.max(KEY_SIZE, TextWidth.width(name, KEY_FONT) + 2.0 * KEY_PADDING) }
+
+fn notice_top(n: awaaz.models.PreviewNotice) -> f32 {
+    if n.changes.is_empty() && n.question.is_none() { 0.0 } else { awaaz.look.Panel.TEXT_TOP + TEXT.line() }
+}
+
+/// How tall a notice makes the card.
+pub fn notice_height(n: awaaz.models.PreviewNotice) -> f32 {
+    let line = awaaz.look.Font.PANEL_HINT.line()
+    notice_top(n) + awaaz.look.Panel.CAPTION_ROW_HEIGHT + (if n.shows_first_time_lines { 2.0 * line + awaaz.look.Spacing.XXS + NOTICE_LINES_BOTTOM } else { 0.0 })
+}
+
+fn indicator_width(i: awaaz.models.PreviewIndicator, slot: f32) -> f32 {
+    match i {
+        .Trace(_) => slot + awaaz.look.Panel.CARET_GAP + awaaz.look.Panel.CARET_WIDTH
+        _ => awaaz.look.Panel.INDICATOR_SYMBOL_SIZE
+    }
+}
+
+/// Whether two indicators are one drawing in two colors, so that nothing takes the other's place.
+priv fn is_same_mark(a: awaaz.models.PreviewIndicator, b: awaaz.models.PreviewIndicator) -> bool {
+    if a is .Trace(_) { b is .Trace(_) } else { a == b }
+}
+
+priv fn caption_ink(p: awaaz.models.PreviewPhase) -> CaptionInk {
+    match p {
+        .Error(_) => .Danger
+        .CarryMissed => .Accent
+        .NothingHeard => .Quiet
+        _ => .Plain
+    }
+}
+
+/// The size the card is heading for.
+priv fn Pill.target(p: Pill, m: awaaz.models.PreviewModel) -> (f64, f64) {
+    if m.shown_phase is .Notice(notice) { return (m.card_width, notice_height(notice).to_f64()) }
+    let row = awaaz.look.Panel.CAPTION_ROW_HEIGHT
+    if m.is_card {
+        let words = std.num.min(m.text_height.to_f32(), BLOCK_MAX)
+        return (m.card_width, (awaaz.look.Panel.TEXT_TOP + words + row).ceil().to_f64())
+    }
+    let mark = indicator_width(p.said.indicator, m.levels.pill_slot_width().to_f32())
+    let actions = if m.shown_phase.is_carrying() { awaaz.look.Panel.CARRY_ACTIONS_WIDTH } else { 0.0 }
+    let width = 2.0 * awaaz.look.Panel.PADDING_HORIZONTAL + mark + awaaz.look.Panel.INDICATOR_GAP + p.said.width.ceil() + actions
+    (width.ceil().to_f64().min(m.card_width), row.to_f64())
+}
+
+/// Takes in what the model says now. Call it after every change of the model and before every frame; it also gives the model the text's height
+/// and where its button is, in points from the window's top left. A frame in which nothing changed allocates nothing.
+pub fn Pill.follow(mut p: Pill, mut m: awaaz.models.PreviewModel, now_ms: i64) needs { TextWidth } {
+    p.now_ms = now_ms
+    p.calm = m.reduces_motion
+    if p.full != m.card_width { p.started = false }
+    p.full = m.card_width
+    let calm = p.calm
+    // Out of sight nothing has to move: the next take finds the card as it should be.
+    let still = !p.started || (!m.is_presented && p.shown.to == 0.0 && p.shown.rests(now_ms))
+    if !p.started || p.seen_rev != m.text.rev { p.lay_out(m, now_ms) }
+    p.shows_leaving = m.text.is_leaving(now_ms) && p.leaving.lines > 0
+    m.text_height = (if p.shows_leaving { p.leaving.height() } else { p.words.height() }).to_f64()
+
+    if !p.started || p.seen_phase != m.shown_phase || p.seen_raw != m.is_raw_mode { p.take_phase(m, still, now_ms) }
+    p.take_hint(m, still, now_ms)
+
+    let count = m.levels.count
+    let is_released = m.levels.released_at_ms.is_some()
+    let swaps = m.is_card != p.seen_card
+    let (width, height) = p.target(m)
+    let block = std.num.min(m.text_height, BLOCK_MAX.to_f64())
+    let above = m.text_height - block
+    let slot = if m.is_card { awaaz.look.Panel.TRACE_SLOT_MAX_WIDTH.to_f64() } else { m.levels.pill_slot_width() }
+    let grow = move_of(calm, awaaz.look.Motion.PANEL_GROW, awaaz.look.ReducedMotion.PANEL_GROW)
+    if still || m.shown_phase is .Notice(_) {
+        p.width.jump(width)
+        p.height.jump(height)
+        p.block.jump(block)
+        p.above.jump(above)
+        p.slot.jump(slot)
+        p.words_in.jump(if m.is_card { 1.0 } else { 0.0 })
+    } else if swaps {
+        let opens = m.is_card
+        p.width.go(width, move_of(calm, if opens { OPEN_WIDTH } else { CLOSE_WIDTH }, awaaz.look.ReducedMotion.PANEL_GROW), now_ms)
+        let tall = move_of(calm, if opens { awaaz.look.Motion.PANEL_GROW } else { CLOSE_HEIGHT }, awaaz.look.ReducedMotion.PANEL_GROW)
+        p.height.go(height, tall, now_ms)
+        p.block.go(block, tall, now_ms)
+        p.above.go(above, tall, now_ms)
+        p.slot.go(slot, grow, now_ms)
+        p.words_in.go(if opens { 1.0 } else { 0.0 }, move_of(calm, if opens { OPEN_WORDS } else { awaaz.look.Motion.CONTENT_OUT }, awaaz.look.ReducedMotion.PANEL_GROW), now_ms)
+    } else {
+        let wide = if count != p.seen_count { awaaz.look.Motion.TRACE } else { move_of(calm, awaaz.look.Motion.STATE_SWAP_SPRING, awaaz.look.ReducedMotion.STATE_SWAP) }
+        p.width.go(width, wide, now_ms)
+        p.slot.go(slot, wide, now_ms)
+        p.height.go(height, grow, now_ms)
+        p.block.go(block, grow, now_ms)
+        p.above.go(above, grow, now_ms)
+    }
+    p.shown.go(
+        if m.is_presented { 1.0 } else { 0.0 }
+        move_of(calm, if m.is_presented { awaaz.look.Motion.PANEL_SHOW } else { awaaz.look.Motion.PANEL_HIDE }, awaaz.look.ReducedMotion.PANEL_SHOW), now_ms
+    )
+    p.aside.go(if m.stands_aside { awaaz.look.Panel.ASIDE_OPACITY.to_f64() } else { 1.0 }, awaaz.look.Motion.STAND_ASIDE, now_ms)
+    let badge: f64 = if m.shows_lock_badge() { 1.0 } else { 0.0 }
+    if still { p.badge.jump(badge) } else { p.badge.go(badge, move_of(calm, awaaz.look.Motion.FADE, awaaz.look.ReducedMotion.STATE_SWAP), now_ms) }
+
+    if count != p.seen_count || is_released != p.seen_released { p.trace_ms = now_ms }
+    let first = if p.points.is_empty() { awaaz.models.LevelHistory.Point { distance: 0.0, height: 0.0 } } else { p.points[0] }
+    m.levels.points_into(now_ms, !calm, mut p.points)
+    // The line moves on by its oldest point, and rests once that stays where it was.
+    if !p.points.is_empty() && p.points[0] != first { p.trace_ms = now_ms }
+
+    p.seen_card = m.is_card
+    p.seen_count = count
+    p.seen_released = is_released
+    p.started = true
+    p.place_buttons(mut m)
+}
+
+priv fn Pill.lay_out(mut p: Pill, m: awaaz.models.PreviewModel, now_ms: i64) needs { TextWidth } {
+    p.seen_rev = m.text.rev
+    p.settles_ms = m.settles_at()
+    let width = m.card_width - 2.0 * awaaz.look.Panel.PADDING_HORIZONTAL.to_f64()
+    let rested = now_ms - REST_MS
+    provide { MeasuredLines } {
+        if m.text.leaving.is_empty() {
+            if p.leaving.lines > 0 { p.leaving = LaidText {} }
+        } else {
+            // The words that leave were the ones laid out last, so their lines are known.
+            if p.leaving.lines == 0 { p.leaving_lines = p.lines.clone() }
+            p.leaving = LaidText.of(p.leaving_lines.tail(m.text.leaving, width), rested)
+        }
+        p.words = LaidText.of(p.lines.tail(m.text.words, width), rested)
+    }
+    p.spoken.clear()
+    for word in m.text.words { p.spoken.push(word.text) }
+}
+
+/// Longer than any word's own motion.
+const REST_MS: i64 = 200
+
+priv fn Pill.take_phase(mut p: Pill, m: awaaz.models.PreviewModel, still: bool, now_ms: i64) needs { TextWidth } {
+    let indicator = m.shown_phase.indicator()
+    let text = m.caption()
+    let ink = caption_ink(m.shown_phase)
+    let trailing: Trailing = if m.shown_phase.is_carrying() { .Done } else { .Hint }
+    if !still && !is_same_mark(indicator, p.said.indicator) {
+        p.indicator_before = p.said.indicator
+        p.indicator.start(p.calm, now_ms)
+    }
+    if !still && trailing != p.trailing {
+        p.trailing_before = p.trailing
+        p.trailing_swap.start(p.calm, now_ms)
+    }
+    p.trailing = trailing
+    if text != p.said.text {
+        let rev = p.said.rev + 1
+        let width = tracked_line(text, awaaz.look.Font.PANEL_CAPTION, awaaz.look.Tracking.PANEL_CAPTION)
+        p.said_before = std.mem.replace(mut p.said, Said { text: move text, indicator, ink, width, rev })
+        if !still { p.caption.start(p.calm, now_ms) }
+    }
+    p.said.indicator = indicator
+    p.said.ink = ink
+    if still {
+        p.caption = Swap.done()
+        p.indicator = Swap.done()
+        p.trailing_swap = Swap.done()
+    }
+    if p.done_width == 0.0 {
+        p.done_width = DONE_LEADING + TextWidth.width("Done", DONE_FONT) + awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS + key_width("esc") + DONE_TRAILING
+    }
+    if m.shown_phase is .Notice(notice) {
+        p.action_width = if notice.action is .Some(title) { TextWidth.width(title, DONE_FONT) + 2.0 * ACTION_PADDING } else { 0.0 }
+    }
+    p.seen_phase = m.shown_phase.clone()
+    p.seen_raw = m.is_raw_mode
+}
+
+priv fn Pill.take_hint(mut p: Pill, m: awaaz.models.PreviewModel, still: bool, now_ms: i64) needs { TextWidth } {
+    let hint = m.hint()
+    if p.hint_of != hint {
+        p.hint_of = hint.to_owned()
+        let row = m.card_width.to_f32() - 2.0 * awaaz.look.Panel.PADDING_HORIZONTAL
+        p.hint = pill_fitted(hint, row * awaaz.look.Panel.HINT_MAX_WIDTH_FRACTION)
+        p.hint_width = tracked_line(p.hint, awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION)
+    }
+    let shows: f64 = if m.is_card && !hint.is_empty() { 1.0 } else { 0.0 }
+    if still { p.hint_in.jump(shows) } else { p.hint_in.go(shows, awaaz.look.Motion.HINT_REVEAL, now_ms) }
+}
+
+/// The hint, cut short at its end where it is wider than `width`.
+priv fn pill_fitted(text: view str, width: f32) -> str needs { TextWidth } {
+    let (font, tracking) = (awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION)
+    if tracked_line(text, font, tracking) <= width { return text.to_owned() }
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = at + std.text.scalar_len(text.byte(at))
+        if tracked_line("${text[..next]}\u{2026}", font, tracking) > width { break }
+        kept = next
+        at = next
+    }
+    "${std.text.trim_end(text[..kept])}\u{2026}"
+}
+
+/// Where the card is in a window `margin` larger on each side, from the window's top left, when the card has come to its size.
+priv fn Pill.place_buttons(p: Pill, mut m: awaaz.models.PreviewModel) {
+    let window = window_size(m.card_width)
+    let size = p.size()
+    let left = (window.w.to_f64() - size.w.to_f64()) / 2.0
+    let top = window.h.to_f64() - INSET.to_f64() - size.h.to_f64()
+    let right = left + size.w.to_f64() - awaaz.look.Panel.PADDING_HORIZONTAL.to_f64()
+    let inset = ((awaaz.look.Panel.CAPTION_ROW_HEIGHT - DONE_HEIGHT) / 2.0).to_f64()
+    let height = DONE_HEIGHT.to_f64()
+    m.carry_done_frame = if m.shown_phase.is_carrying() {
+        let y = top + size.h.to_f64() - awaaz.look.Panel.CAPTION_ROW_HEIGHT.to_f64() + inset
+        .Some(awaaz.core.Rect { x: right - p.done_width.to_f64(), y, width: p.done_width.to_f64(), height })
+    } else { .None }
+    m.notice_action_frame = if m.shown_phase is .Notice(notice) && p.action_width > 0.0 {
+        let y = top + notice_top(notice).to_f64() + inset
+        .Some(awaaz.core.Rect { x: right - p.action_width.to_f64(), y, width: p.action_width.to_f64(), height })
+    } else { .None }
+}
+
+/// The card's size now, in whole points.
+// ADR 0011 D401
+pub fn Pill.size(p: Pill) -> ui.Size {
+    ui.Size { w: p.width.at(p.now_ms).round().to_f32(), h: p.height.at(p.now_ms).round().to_f32() }
+}
+
+/// How wide the card is when it holds words.
+pub fn Pill.card_width(p: Pill) -> f64 { p.full }
+
+/// The size it will have once it stops.
+pub fn Pill.resting_size(p: Pill) -> ui.Size { ui.Size { w: p.width.to.to_f32(), h: p.height.to.to_f32() } }
+
+/// How many lines the words take, with those that have gone up out of sight.
+pub fn Pill.line_count(p: Pill) -> u64 { if p.shows_leaving { p.leaving.lines } else { p.words.lines } }
+
+/// The card's opacity: as it comes and goes, as it stands aside, and as it flies.
+pub fn Pill.opacity(p: Pill, m: awaaz.models.PreviewModel) -> f32 {
+    (p.shown.at(p.now_ms) * p.aside.at(p.now_ms) * m.dispatch.opacity).max(0.0).min(1.0).to_f32()
+}
+
+/// Whether the card has gone out of sight.
+pub fn Pill.is_hidden(p: Pill) -> bool { p.shown.to == 0.0 && p.shown.rests(p.now_ms) }
+
+/// When the next frame is due: now while anything moves, the next blink or step of the countdown when only those do, and none at rest.
+/// The model's own timer is `PreviewModel.next_ms`.
+pub fn Pill.next_frame_ms(p: Pill, m: awaaz.models.PreviewModel) -> Option<i64> {
+    let now = p.now_ms
+    if p.is_hidden() && !m.is_presented { return .None }
+    let rests = p.width.rests(now) && p.height.rests(now) && p.block.rests(now) && p.above.rests(now) && p.slot.rests(now) && p.words_in.rests(now)
+        && p.shown.rests(now) && p.aside.rests(now) && p.badge.rests(now) && p.hint_in.rests(now)
+        && p.caption.rests(now) && p.indicator.rests(now) && p.trailing_swap.rests(now) && now >= p.settles_ms && now > p.trace_ms + TRACE_REST_MS
+    if !rests { return .Some(now) }
+    if m.shown_phase.indicator() == .Trace(.Draining) && !p.calm { return .Some((now / BLINK_MS + 1) * BLINK_MS) }
+    if m.shown_phase.is_carrying() { return .Some(now + (if p.calm { 1000 } else { 33 })) }
+    .None
+}
+
+const BLINK_MS: i64 = awaaz.look.Timing.CARET_BLINK_MS
+/// The newest level's spring, a little longer than it takes.
+const TRACE_REST_MS: i64 = 250
+
+/// The caret shows in every other half second, by the clock, and always under Reduce Motion.
+pub fn is_caret_on(style: awaaz.models.TraceStyle, calm: bool, now_ms: i64) -> bool { style != .Draining || calm || now_ms / BLINK_MS % 2 == 0 }

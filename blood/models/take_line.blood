@@ -1,0 +1,183 @@
+namespace awaaz.models
+
+/// What a line under a take offers to do.
+@derive(Eq, Show)
+pub enum TakeLine.Action {
+    UndoLearned(str)
+    SetReplacement(awaaz.core.Replacement)
+    RemoveLearned(str)
+    RemoveTyped(str)
+    RemoveWord(str)
+    UndoAddedWord { word: str, heard: str }
+}
+
+// ADR 0009 D45
+/// One line under a take of what the dictionary did to it, or learned from it.
+@derive(Eq, Show)
+pub struct TakeLine {
+    pub text: str
+    /// The button's title and what it does.
+    pub action: Option<(str, TakeLine.Action)>
+    /// The words of the take it speaks of, in bytes.
+    pub underlines: Vec<awaaz.core.Range>
+}
+
+// ADR 0009 D46
+pub fn TakeLine.lines(
+    text: str, changes: [awaaz.core.DictionaryChange], outcomes: [awaaz.store.FixOutcome], records: [awaaz.store.ReplacementRecord], words: [str]
+) -> Vec<TakeLine> {
+    let lines: Vec<TakeLine> = []
+    let removed: Vec<str> = []
+    for outcome in outcomes {
+        if outcome.kind is .RuleRemoved && outcome.spoken is .Some(spoken) { removed.push(awaaz.core.Replacement.key(spoken)) }
+        let .Some(line) = line_for(outcome, records, words) else { continue }
+        if TakeLine.place(outcome.pasted, outcome.range, text) is .Some(at) { line.underlines.push(at) }
+        lines.push(line)
+    }
+    // ADR 0009 D47
+    let shown: Vec<u64> = []
+    let first = lines.len()
+    for i in 0..changes.len() {
+        let change = changes[i]
+        if change.origin is .Replacement(rule) && removed.contains(awaaz.core.Replacement.key(rule.spoken)) { continue }
+        let at: u64 = 0
+        while at < shown.len() && !same_change(changes[shown[at]], change) { at += 1 }
+        if at == shown.len() {
+            shown.push(i)
+            lines.push(change_line(change, records, words))
+        }
+        if TakeLine.place(change.written, .Some(change.range), text) is .Some(found) { lines[first + at].underlines.push(found) }
+    }
+    lines
+}
+
+priv fn has_word(words: [str], word: str) -> bool {
+    for one in words { if one == word { return true } }
+    false
+}
+
+priv fn same_change(a: awaaz.core.DictionaryChange, b: awaaz.core.DictionaryChange) -> bool { a.origin == b.origin && a.heard == b.heard && a.written == b.written }
+
+priv fn line_of(text: str, action: Option<(str, TakeLine.Action)>) -> TakeLine { TakeLine { text: text.clone(), action: action.clone(), underlines: [] } }
+
+priv fn line_for(outcome: awaaz.store.FixOutcome, records: [awaaz.store.ReplacementRecord], words: [str]) -> Option<TakeLine> {
+    let spoken = outcome.spoken.clone() ?? ""
+    let written = outcome.written.clone() ?? ""
+    let typed = outcome.typed
+    let key = awaaz.core.Replacement.key(spoken)
+    let has_rule = false
+    let writes = false
+    let learned: Option<str> = .None
+    for record in records {
+        if awaaz.core.Replacement.key(record.replacement.spoken) != key { continue }
+        has_rule = true
+        if record.replacement.written != written { continue }
+        writes = true
+        if learned is .None && record.origin == .Learned { learned = .Some(record.replacement.spoken.clone()) }
+    }
+    let rule = awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }
+    match outcome.kind {
+        .Learned => {
+            if outcome.noticed { return .None }
+            let .Some(own) = learned else { return .None }
+            .Some(line_of("You changed this to $typed after it was pasted. It is in your Dictionary now.", .Some(("Undo", TakeLine.Action.UndoLearned(own)))))
+        }
+        .AddedWord => {
+            if !has_word(words, written) || writes { return .None }
+            let always: Option<(str, TakeLine.Action)> = .Some(("Always write $written", TakeLine.Action.SetReplacement(rule)))
+            // ADR 0009 D48
+            if outcome.noticed { return .Some(line_of("$written is in your Dictionary as a word.", always)) }
+            let heard = if spoken.contains(" ") { "$spoken are everyday words" } else { "$spoken is an everyday word" }
+            .Some(line_of("You changed this to $typed. $heard, so awaaz will not change it everywhere. $written is in your Dictionary as a word.", always))
+        }
+        .AddedDigitWord => {
+            if !has_word(words, written) { return .None }
+            let undo: Option<(str, TakeLine.Action)> = .Some(("Undo", TakeLine.Action.UndoAddedWord { word: written.clone(), heard: spoken.clone() }))
+            if outcome.noticed { return .Some(line_of("$written is in your Dictionary as a word.", undo)) }
+            .Some(line_of("You changed this to $typed after it was pasted. $written is in your Dictionary as a word.", undo))
+        }
+        .EverydayWords => .Some(line_of("You changed this to $typed. Both are everyday words, so nothing was learned.", .None))
+        .RuleRemoved => {
+            if has_rule { return .None }
+            .Some(line_of(
+                "You changed $written back in ${spelled(outcome.reverts)} takes, so $spoken to $written is out of your Dictionary."
+                .Some(("Add it back", TakeLine.Action.SetReplacement(rule)))
+            ))
+        }
+    }
+}
+
+priv fn change_line(change: awaaz.core.DictionaryChange, records: [awaaz.store.ReplacementRecord], words: [str]) -> TakeLine {
+    let lead = "Changed by your dictionary: ${change.heard} to ${change.written}"
+    if !(change.origin is .Replacement(_) | .Matcher(_)) { return line_of(lead, .None) }
+    if record_of(change.origin, records) is .Some(at) {
+        let record = records[at]
+        // ADR 0009 D49
+        let is_same = if change.origin is .Replacement(rule) { record.replacement.written == rule.written } else { true }
+        if is_same {
+            let spoken = record.replacement.spoken.clone()
+            let action: TakeLine.Action = if record.origin == .Learned { .RemoveLearned(spoken) } else { .RemoveTyped(spoken) }
+            return line_of("$lead, ${origin_of(record)}", .Some(("Remove", action)))
+        }
+    }
+    if change.origin is .Matcher(term) && has_word(words, term) { return line_of("$lead, a word in your Dictionary", .Some(("Remove", TakeLine.Action.RemoveWord(term.clone())))) }
+    line_of("$lead, no longer in your Dictionary", .None)
+}
+
+/// The place in `records` of the rule a change came from: for a word the matcher wrote, a learned rule before a typed one.
+pub fn record_of(origin: awaaz.core.ShapedSpan.Origin, records: [awaaz.store.ReplacementRecord]) -> Option<u64> {
+    let any: Option<u64> = .None
+    for i in 0..records.len() {
+        let record = records[i]
+        match origin {
+            .Replacement(rule) => if record.replacement.spoken == rule.spoken { return .Some(i) }
+            .Matcher(term) => {
+                if record.replacement.written != term { continue }
+                if record.origin == .Learned { return .Some(i) }
+                if any is .None { any = .Some(i) }
+            }
+            .Heard | .Snippet(_) | .Command | .Cleanup => return .None
+        }
+    }
+    any
+}
+
+/// Where a rule came from: "learned in Slack, 2 Oct".
+pub fn origin_of(record: awaaz.store.ReplacementRecord) -> str { origin_in(record, Calendar.utc()) }
+
+pub fn origin_in(record: awaaz.store.ReplacementRecord, calendar: Calendar) -> str {
+    let day = if record.created_at_ms is .Some(at) { ", ${calendar.day_month(at)}" } else { "" }
+    match record.origin {
+        .Typed => "added by you$day"
+        .Learned => if record.app_name is .Some(app) { "learned in $app$day" } else { "learned$day" }
+    }
+}
+
+/// Where `words` are in `text`, in bytes: where `at`, in UTF-16 units, puts them, or the one place they are at.
+pub fn TakeLine.place(words: str, at: Option<awaaz.core.Range>, text: str) -> Option<awaaz.core.Range> {
+    if words.is_empty() { return .None }
+    if at is .Some(range) && range.hi <= awaaz.core.utf16_len(text) {
+        let (lo, hi) = (awaaz.core.byte_offset(text, range.lo), awaaz.core.byte_offset(text, range.hi))
+        if text[lo..hi] == words { return .Some(awaaz.core.Range { lo, hi }) }
+    }
+    let .Ok(lo) = (try text.find(words)) else { return .None }
+    let hi = lo + words.len()
+    if text[hi..].contains(words) { .None } else { .Some(awaaz.core.Range { lo, hi }) }
+}
+
+const ONES: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"
+    "sixteen", "seventeen", "eighteen", "nineteen"
+]
+const TENS: [str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+/// The number in words, as American English writes it, up to a million.
+pub fn spelled(n: i64) -> str {
+    if n < 0 || n >= 1_000_000 { return "$n" }
+    let i = n.to_u64()
+    if i < 20 { return ONES[i].clone() }
+    if i < 100 { return if i % 10 == 0 { TENS[i / 10].clone() } else { "${TENS[i / 10]}-${ONES[i % 10]}" } }
+    let (unit, name) = if i < 1000 { (100i64, "hundred") } else { (1000i64, "thousand") }
+    let rest = n % unit
+    if rest == 0 { "${spelled(n / unit)} $name" } else { "${spelled(n / unit)} $name ${spelled(rest)}" }
+}

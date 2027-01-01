@@ -1,0 +1,262 @@
+// ADR 0008 D142
+namespace awaaz.writing
+
+/// Takes out the sounds that fill a pause and the words said twice by a slip.
+pub struct SpokenCleanup {}
+
+/// Whether takes in `locale`, an identifier such as `en_US`, get spoken cleanup.
+// ADR 0008 D143
+pub fn SpokenCleanup.applies(locale: str) -> bool {
+    let b: [u8] = locale
+    b.len() >= 2 && (b[0] | 32) == 'e' && (b[1] | 32) == 'n'
+        && (b.len() == 2 || b[2] == '-' || b[2] == '_' || b[2] == '@')
+}
+
+pub fn SpokenCleanup.apply(move text: awaaz.core.ShapedText) -> awaaz.core.ShapedText {
+    let atoms: Vec<Atom> = []
+    Atom.scan(text.text, mut atoms)
+    let _ = clean_atoms(mut text, atoms)
+    text
+}
+
+/// Cleans up the text; whether it changed.
+priv fn clean_atoms(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> bool {
+    let b: [u8] = text.text
+    let fillers = false
+    let repeats = false
+    let last: u64 = 0
+    let before: u64 = 0
+    for atom in atoms {
+        if atom.key_len == 0 { continue }
+        if atom.among(SOUNDS) { fillers = true }
+        // A word said twice, or two words said twice, has the same word one or two places back.
+        if atom.k0 == last || atom.k0 == before { repeats = true }
+        before = last
+        last = atom.k0
+    }
+    if !fillers && !repeats { return false }
+    let cut = filler_cuts(atoms, b)
+    repeat_cuts(atoms, b, mut cut)
+    cutting(mut text, atoms, cut)
+}
+
+/// `text` without the words whose places are in `words`.
+// ADR 0019 D7
+pub fn SpokenCleanup.cutting(move text: awaaz.core.ShapedText, words: [u64]) -> awaaz.core.ShapedText {
+    let atoms: Vec<Atom> = []
+    Atom.scan(text.text, mut atoms)
+    let cut: Vec<bool> = Vec.filled<bool>(atoms.len(), false)
+    for word in words { if word < cut.len() { cut[word] = true } }
+    let _ = cutting(mut text, atoms, cut)
+    text
+}
+
+priv fn cutting(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -> bool {
+    let any = false
+    for is_cut in cut { if is_cut { any = true; break } }
+    if !any { return false }
+    let dropped: Vec<awaaz.core.Range> = []
+    let w = weave_kept(text, atoms, cut, mut dropped)
+    let removed: Vec<awaaz.core.Range> = []
+    let next: u64 = 0
+    for i in 0..atoms.len() {
+        while next < dropped.len() && dropped[next].lo < atoms[i].lo { removed.push(dropped[next]); next += 1 }
+        if cut[i] { removed.push(awaaz.core.Range { lo: atoms[i].lo, hi: atoms[i].hi }) }
+    }
+    while next < dropped.len() { removed.push(dropped[next]); next += 1 }
+    w.finish(mut text, removed)
+    true
+}
+
+// ADR 0008 D143
+pub fn filler_cuts(atoms: Vec<Atom>, b: [u8]) -> Vec<bool> {
+    let cut: Vec<bool> = Vec.with_capacity<bool>(atoms.len())
+    for i in 0..atoms.len() {
+        let atom = atoms[i]
+        cut.push(atom.among(SOUNDS) && !atom.is_all_caps(b) && (!atom.is_capitalized || opens_sentence(atoms, i)))
+    }
+    cut
+}
+
+/// Adds the first copy of each word or pair of words said twice.
+// ADR 0008 D144
+pub fn repeat_cuts(atoms: Vec<Atom>, b: [u8], mut cut: Vec<bool>) {
+    let live: Vec<u64> = Vec.with_capacity<u64>(atoms.len())
+    for i in 0..atoms.len() { if atoms[i].key_len > 0 && !cut[i] { live.push(i) } }
+    let position: u64 = 0
+    while position < live.len() {
+        let step: u64 = 1
+        let size: u64 = 2
+        while size > 0 {
+            if is_slip(atoms, b, live, position, size) {
+                for index in live.view_of()[position..position + size] { cut[index] = true }
+                step = size
+                break
+            }
+            size -= 1
+        }
+        position += step
+    }
+}
+
+/// Whether the `size` words at `position` are said again right after, by a slip.
+@inline
+priv fn is_slip(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size: u64) -> bool {
+    if position + 2 * size > live.len() { return false }
+    let first = live.view_of()[position..position + size]
+    let second = live.view_of()[position + size..position + 2 * size]
+    for i in 0..size { if !atoms[first[i]].same_key(atoms[second[i]], b) { return false } }
+    for index in first { if atoms[index].among(MEANT_REPEATS) { return false } }
+    if is_command(atoms, first) || blocks(first, atoms, b, false) || blocks(second, atoms, b, true) { return false }
+    for index in first[size - 1] + 1..second[0] { if atoms[index].ends_sentence() { return false } }
+    !is_meant(atoms, b, live, position, size)
+}
+
+/// Whether the words are the ones of a spoken command.
+priv fn is_command(atoms: Vec<Atom>, words: [u64]) -> bool {
+    let first = atoms[words[0]]
+    if words.len() == 1 { return first.reads(K_NEWLINE) }
+    let second = atoms[words[1]]
+    (first.reads(K_NEW) && (second.reads(K_LINE) || (second.k0 == K_PARAGRAP && second.k1 == K_H)))
+        || (first.reads(K_SCRATCH) && second.reads(K_THAT))
+}
+
+@inline
+priv fn is_small(atom: Atom, b: [u8]) -> bool { awaaz.words.SmallWords.contains(atom.word(b)) }
+
+// ADR 0008 D144
+priv fn is_meant(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size: u64) -> bool {
+    let first = atoms[live[position]]
+    let all_small = true
+    for i in 0..size { if !is_small(atoms[live[position + i]], b) { all_small = false; break } }
+    if all_small {
+        return size == 1 && (first.reads(K_IS) || first.reads(K_WAS))
+            && is_asked(atoms, live[position])
+    }
+    if position > 0 && atoms[live[position - 1]].same_key(atoms[live[position + size - 1]], b) { return true }
+    if position + 3 * size <= live.len() {
+        let again = true
+        for i in 0..size {
+            if !atoms[live[position + 2 * size + i]].same_key(atoms[live[position + i]], b) { again = false }
+        }
+        if again { return true }
+    }
+    let end = if size == 1 { first } else { atoms[live[position + 2 * size - 1]] }
+    end.ends_in_pause() || (size > 1 && !is_small(first, b))
+}
+
+// ADR 0008 D144
+priv fn is_asked(atoms: Vec<Atom>, index: u64) -> bool {
+    let at = index
+    while at > 0 && !atoms[at - 1].ends_sentence() {
+        at -= 1
+        let a = atoms[at]
+        if a.reads(K_WHAT) || a.reads(K_WHO) || a.reads(K_WHERE) || a.reads(K_WHEN)
+            || a.reads(K_WHY) || a.reads(K_HOW) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn blocks(copy: [u64], atoms: Vec<Atom>, b: [u8], is_second: bool) -> bool {
+    for place in 0..copy.len() {
+        let atom = atoms[copy[place]]
+        if atom.ends_sentence() && !(is_second && place + 1 == copy.len()) { return true }
+        if atom.among(NEGATIONS) || awaaz.words.ProtectedTokens.is_negation(atom.word(b)) { return true }
+        if atom.has_digit(b) || atom.among(SPELLED_NUMBERS) || atom.is_all_caps(b) { return true }
+        if atom.is_capitalized && !atom.is_pronoun_i(b) && !opens_sentence(atoms, copy[place]) { return true }
+    }
+    false
+}
+
+pub fn opens_sentence(atoms: Vec<Atom>, index: u64) -> bool {
+    let at = index
+    while at > 0 {
+        at -= 1
+        if atoms[at].ends_sentence() { return true }
+        if atoms[at].key_len > 0 { return false }
+    }
+    true
+}
+
+priv const NO_MARK: u64 = std.u64.MAX
+
+@derive(Copy)
+priv struct Kept {
+    index: u64
+    capitalizes: bool = false
+    /// The atom whose mark ends this one, NO_MARK for none.
+    marked_by: u64 = NO_MARK
+    drops_pause: bool = false
+}
+
+// ADR 0008 D146
+priv fn weave_kept(
+    text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>, mut dropped: Vec<awaaz.core.Range>,
+) -> Weave {
+    let b: [u8] = text.text
+    let kept: Vec<Kept> = Vec.with_capacity<Kept>(atoms.len())
+    let capitalizes = false
+    for i in 0..atoms.len() {
+        let atom = atoms[i]
+        if cut[i] {
+            if atom.is_capitalized && opens_sentence(atoms, i) { capitalizes = true }
+            // ADR 0019 D15
+            let last = kept.len()
+            if last > 0 && atom.ends_sentence() && kept[last - 1].marked_by == NO_MARK
+                && closes_sentence(atoms, cut, i, b) {
+                let before = atoms[kept[last - 1].index]
+                if before.mark == 0 {
+                    kept[last - 1].marked_by = i
+                } else if before.ends_in_pause() {
+                    kept[last - 1].marked_by = i
+                    kept[last - 1].drops_pause = true
+                }
+            }
+            continue
+        }
+        let entry = Kept { index: i }
+        if capitalizes && atom.key_len > 0 {
+            // ADR 0019 D15
+            let last = kept.len()
+            entry.capitalizes = last == 0 || kept[last - 1].marked_by != NO_MARK
+                || atoms[kept[last - 1].index].ends_sentence()
+            capitalizes = false
+        }
+        kept.push(entry)
+    }
+    let w = Weave.new(text)
+    if kept.is_empty() { return w }
+    w.take(text, 0, atoms[0].lo)
+    for place in 0..kept.len() {
+        let entry = kept[place]
+        let atom = atoms[entry.index]
+        if place > 0 {
+            let previous = kept[place - 1].index
+            w.take(text, atoms[previous].hi, atoms[previous + 1].lo)
+        }
+        let hi = if entry.drops_pause { atom.mark_at } else { atom.hi }
+        if entry.capitalizes && capitalized(b[atom.lo..hi]) is .Some(written) {
+            w.write(text, written, atom.lo, hi, .Cleanup)
+        } else {
+            w.take(text, atom.lo, hi)
+        }
+        if entry.marked_by != NO_MARK { w.take(text, atoms[entry.marked_by].mark_at, atoms[entry.marked_by].hi) }
+        if entry.drops_pause {
+            dropped.push(awaaz.core.Range { lo: atom.mark_at, hi: atom.mark_at + 1 })
+            w.take(text, atom.mark_at + 1, atom.hi)
+        }
+    }
+    w.take(text, atoms[atoms.len() - 1].hi, b.len())
+    w
+}
+
+// ADR 0019 D15
+priv fn closes_sentence(atoms: Vec<Atom>, cut: Vec<bool>, index: u64, b: [u8]) -> bool {
+    for next in index + 1..atoms.len() {
+        if cut[next] || atoms[next].key_len == 0 { continue }
+        return capitalized(b[atoms[next].lo..atoms[next].hi]) is .None && opens_sentence(atoms, next)
+    }
+    true
+}

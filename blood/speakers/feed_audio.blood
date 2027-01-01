@@ -1,0 +1,53 @@
+namespace awaaz.speakers
+
+/// Mono samples that windows are read from. ADR 0016 D2: never from a file.
+pub trait AudioSampleSource {
+    fn sample_count(a: Self) -> u64
+    /// Fills `out` from `offset`, as far as the samples go; the rest of `out` is left as it was.
+    fn copy_samples(a: Self, offset: u64, mut out: [f32]) fails { OfflineDiarizationError }
+}
+
+pub struct ArrayAudioSampleSource { pub samples: Vec<f32> }
+
+impl AudioSampleSource for ArrayAudioSampleSource {
+    fn sample_count(a: ArrayAudioSampleSource) -> u64 { a.samples.len() }
+    fn copy_samples(a: ArrayAudioSampleSource, offset: u64, mut out: [f32]) fails { OfflineDiarizationError } {
+        copy_from(a.samples, offset, mut out)
+    }
+}
+
+/// The part of a call's audio that windows still need. ADR 0016 D3
+pub struct FeedAudio {
+    /// The first kept sample's place in the call.
+    pub start: u64
+    pub samples: Vec<f32>
+}
+
+impl AudioSampleSource for FeedAudio {
+    fn sample_count(a: FeedAudio) -> u64 { a.start + a.samples.len() }
+    fn copy_samples(a: FeedAudio, offset: u64, mut out: [f32]) fails { OfflineDiarizationError } {
+        if out.len() == 0 { return }
+        if offset < a.start { fail .ProcessingFailed { message: "a window read audio from before the kept tail" } }
+        copy_from(a.samples, offset - a.start, mut out)
+    }
+}
+
+priv fn copy_from(samples: [f32], offset: u64, mut out: [f32]) {
+    if offset >= samples.len() { return }
+    let count = std.num.min(samples.len() - offset, out.len())
+    let i: u64 = 0
+    while i + 8 <= count {
+        std.simd.f32x8.load_slice(samples, offset + i).store_slice(mut out, i)
+        i += 8
+    }
+    while i < count {
+        out[i] = samples[offset + i]
+        i += 1
+    }
+}
+
+/// Adds `more` to the end.
+priv fn push_all(mut v: Vec<f32>, more: [f32]) {
+    v.reserve(more.len())
+    for x in more { v.push(x) }
+}

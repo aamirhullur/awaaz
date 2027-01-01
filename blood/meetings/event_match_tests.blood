@@ -1,0 +1,492 @@
+namespace awaaz.meetings
+
+// ADR 0017 D26
+const START: i64 = 1_790_307_200_000
+const BROWSER: str = "com.google.Chrome"
+const ZOOM_APP: str = "us.zoom.xos"
+const SLACK_APP: str = "com.tinyspeck.slackmacgap"
+const MEET_LINK: str = "Join with Google Meet: https://meet.google.com/abc-defg-hij"
+const ZOOM_LINK: str = "https://us02web.zoom.us/j/81234567890"
+const DAY: f64 = 1440.0
+
+fn after(minutes: f64) -> i64 { START + (minutes * 60000.0).round().to_i64() }
+
+fn guest(name: str) -> CalendarEvent.Attendee { CalendarEvent.Attendee.new(.Some(name.clone()), .None, .{}) }
+
+fn others(count: u64) -> Vec<CalendarEvent.Attendee> {
+    let all: Vec<CalendarEvent.Attendee> = []
+    for i in 0..count { all.push(guest("Person $i")) }
+    all
+}
+
+fn you(response: CalendarEvent.Response) -> CalendarEvent.Attendee {
+    CalendarEvent.Attendee.new(.Some("Mira Castellanos"), .None, is_you: true, response: response)
+}
+
+fn you_and(response: CalendarEvent.Response, move more: Vec<CalendarEvent.Attendee>) -> Vec<CalendarEvent.Attendee> {
+    let all: Vec<CalendarEvent.Attendee> = [you(response)]
+    all.append_move(move more)
+    all
+}
+
+/// What an event of the tests may have besides a title and times.
+struct With {
+    people: u64 = 2
+    origin: CalendarEvent.Origin = CalendarEvent.Origin.OWN
+    location: Option<str> = .None
+    notes: Option<str> = .None
+    is_all_day: bool = false
+    is_canceled: bool = false
+    is_free: bool = false
+    attendees: Option<Vec<CalendarEvent.Attendee>> = .None
+    id: Option<str> = .None
+}
+
+fn event(title: str, from: f64, to: f64, w: With) -> CalendarEvent {
+    CalendarEvent {
+        title: title.clone(), start_ms: after(from), end_ms: after(to), origin: w.origin, is_all_day: w.is_all_day,
+        is_canceled: w.is_canceled, is_free: w.is_free,
+        attendees: w.attendees.clone() ?? you_and(.Accepted, others(w.people - 1)), external_id: w.id.clone(),
+        services: CalendarEvent.services_in(w.location, .None, w.notes)
+    }
+}
+
+fn title_of(found: Option<view CalendarEvent>) -> str { if found is .Some(one) { one.title.clone() } else { "none" } }
+
+fn match_in(events: [CalendarEvent], app: str) -> str {
+    title_of(EventMatch.event(START, .Some(app), awaaz.core.Browsers.contains(app), events, EventMatch.LEAD))
+}
+
+fn match_of(events: [CalendarEvent]) -> str { match_in(events, BROWSER) }
+
+fn zoom_link() -> Option<str> { .Some(ZOOM_LINK.clone()) }
+fn meet_link() -> Option<str> { .Some(MEET_LINK.clone()) }
+
+// ADR 0017 D50
+test "a meeting of every app can be an event of any service" {
+    let facetime = [event("Weekly sync", 0.0, 30.0, notes: .Some("https://facetime.apple.com/join#v=1&p=example"))]
+    assert title_of(EventMatch.event(START, .None, false, facetime, EventMatch.LEAD)) == "Weekly sync"
+    assert match_in(facetime, SLACK_APP) == "none"
+}
+
+test "an event in progress at the start is the meeting" {
+    assert match_of([event("Kestrel standup", -5.0, 25.0, .{})]) == "Kestrel standup"
+    assert match_of([event("Begins now", 0.0, 30.0, .{})]) == "Begins now"
+}
+
+test "an event starting soon after is the meeting up to ten minutes" {
+    let cases: [(f64, bool); 4] = [(9.0, true), (10.0, true), (10.1, false), (45.0, false)]
+    for one in cases {
+        assert (match_of([event("Soon", one.0, one.0 + 30.0, .{})]) != "none") == one.1
+    }
+}
+
+test "an event that began up to fifteen minutes before is the meeting" {
+    let cases: [(f64, bool); 3] = [(-15.0, true), (-15.1, false), (-40.0, false)]
+    for one in cases {
+        assert (match_of([event("Begun", one.0, one.0 + 60.0, .{})]) != "none") == one.1
+    }
+}
+
+test "a call joined more than fifteen minutes late has no event" {
+    assert match_of([event("Kestrel all hands", -20.0, 40.0, people: 9)]) == "none"
+}
+
+test "a meeting starting beats the one ending with more people" {
+    assert match_of([
+        event("Eng sync", -28.0, 2.0, people: 8), event("Tamsin / Ravi 1:1", 2.0, 32.0, people: 3)
+    ]) == "Tamsin / Ravi 1:1"
+}
+
+test "a late recording inside a running meeting never takes the next" {
+    assert match_of([
+        event("Platform sync", -22.0, 38.0, people: 6), event("Tamsin / Ravi 1:1", 8.0, 38.0, people: 2)
+    ]) == "none"
+    assert match_of([
+        event("Design review", -22.0, 8.0, people: 5), event("Pricing chat", 8.0, 38.0, people: 3)
+    ]) == "none"
+    assert match_of([
+        event("Platform sync", -7.0, 38.0, people: 6), event("Tamsin / Ravi 1:1", 8.0, 38.0, people: 2)
+    ]) == "Platform sync"
+}
+
+test "a hidden meeting starting nearer than the running one names no call" {
+    assert match_of([
+        event("Platform sync", -12.0, 33.0, people: 6), event("Tamsin / Ravi 1:1", 3.0, 33.0, people: 2)
+    ]) == "none"
+}
+
+test "only a running meeting of yours hides the next" {
+    assert match_of([
+        event("Lunch", -20.0, 40.0, is_free: true), event("Board prep", -20.0, 40.0, attendees: .Some(others(12))),
+        event("Offsite", -300.0, 240.0, people: 30), event("Holiday", -600.0, 840.0, is_all_day: true),
+        event("Tamsin / Ravi 1:1", 5.0, 35.0, .{})
+    ]) == "Tamsin / Ravi 1:1"
+}
+
+test "the nearest start wins" {
+    assert match_of([event("Earlier", -12.0, 30.0, people: 8), event("Nearer", -3.0, 27.0, people: 3)]) == "Nearer"
+    assert match_of([event("Nearer", 3.0, 30.0, people: 3), event("Later", 8.0, 40.0, people: 8)]) == "Nearer"
+}
+
+test "starts within two minutes of each other are equally near" {
+    let cases: [(f64, str); 3] = [(1.5, "none"), (2.0, "none"), (2.5, "Nearer")]
+    for one in cases {
+        for first in [1.0f64, 0.0, -0.5] {
+            assert match_of([
+                event("Nearer", first, 31.0, notes: meet_link()), event("Farther", first + one.0, 31.0, notes: meet_link())
+            ]) == one.1
+            assert match_of([
+                event("Farther", first + one.0, 31.0, notes: meet_link()), event("Nearer", first, 31.0, notes: meet_link())
+            ]) == one.1
+        }
+    }
+}
+
+test "a block of four hours or more is never the call" {
+    assert match_of([event("Offsite", -300.0, 240.0, people: 30)]) == "none"
+    let offsite = event("Offsite", -2.0, 538.0, people: 30)
+    assert match_of([offsite.clone()]) == "none"
+    assert match_in([event("Workshop", -2.0, 238.0, location: zoom_link())], ZOOM_APP) == "none"
+    assert match_of([offsite.clone(), event("Kickoff", 3.0, 33.0, .{})]) == "Kickoff"
+    assert match_in([
+        event("Offsite", 0.0, 540.0, people: 30, location: zoom_link()), event("Kickoff", 0.0, 30.0, .{})
+    ], ZOOM_APP) == "Kickoff"
+    assert match_of([event("Long review", -2.0, 237.0, .{})]) == "Long review"
+}
+
+test "a block with no invitees and no call link is never the call" {
+    let room = CalendarEvent.Attendee.new(.Some("Room 4B"), .None, kind: .Room)
+    let shared = CalendarEvent.Attendee.new(
+        .Some("Design team"), .Some(address_on("group.calendar.google.com")), .{}
+    )
+    let blocks = [
+        event("Focus", -13.0, 62.0, attendees: .Some([])), event("Lunch", -8.0, 52.0, attendees: .Some([])),
+        event("Deep work (Planwise)", -5.0, 85.0, notes: .Some("Scheduled by Planwise: https://planwise.example/t/4821"),
+            attendees: .Some([you(.Accepted)])),
+        event("Desk time", -10.0, 50.0, attendees: .Some([you(.Accepted), room])),
+        event("On call", -10.0, 50.0, attendees: .Some([you(.Accepted), shared]))
+    ]
+    let one_on_one = event("Tamsin / Mira 1:1", 2.0, 32.0, location: zoom_link())
+    for block in blocks {
+        assert match_in([block.clone(), one_on_one.clone()], ZOOM_APP) == "Tamsin / Mira 1:1"
+        assert match_in([block.clone()], ZOOM_APP) == "none"
+    }
+    let cafe = event("Block", -2.0, 58.0, location: .Some("Zoomtown Cafe"), attendees: .Some([]))
+    assert match_in([cafe.clone(), one_on_one.clone()], ZOOM_APP) == "Tamsin / Mira 1:1"
+    assert match_in([cafe.clone()], ZOOM_APP) == "none"
+    let hours = event("Office hours", -2.0, 58.0, location: zoom_link(), attendees: .Some([]))
+    assert match_in([hours], ZOOM_APP) == "Office hours"
+}
+
+test "free time and other people's events never match" {
+    let lunch = event("Lunch", -5.0, 55.0, is_free: true)
+    let board = event("Board prep", -2.0, 58.0, attendees: .Some(others(12)))
+    assert match_of([lunch.clone(), board.clone()]) == "none"
+    assert match_of([lunch, board, event("Mine", 0.0, 30.0, notes: meet_link(), attendees: .Some([]))]) == "Mine"
+}
+
+test "an event with no invitees is yours only on your default calendar or this Mac" {
+    let calendars: [(CalendarEvent.Origin, bool); 6] = [
+        (.{ allows_changes: false }, false), (.{ is_subscribed: true }, false),
+        (.{ is_subscribed: true, allows_changes: false }, false), (.{}, false), (CalendarEvent.Origin.OWN, true),
+        (.{ is_local: true }, true)
+    ]
+    for one in calendars {
+        let interview = event(
+            "Interview with Jane Smith", 3.0, 48.0, origin: one.0, notes: meet_link(), attendees: .Some([])
+        )
+        assert (match_of([interview]) != "none") == one.1
+    }
+}
+
+test "an event that lists you is yours on any calendar you can change" {
+    assert match_of([event("Kestrel standup", 0.0, 15.0, people: 4, origin: .{})]) == "Kestrel standup"
+    assert match_of([event("Kestrel standup", 0.0, 15.0, people: 4, origin: .{ allows_changes: false })]) == "none"
+    assert match_of([event("Kestrel standup", 0.0, 15.0, people: 4, origin: .{ is_subscribed: true })]) == "none"
+}
+
+test "an event that has ended is not" {
+    assert match_of([event("Over", -30.0, 0.0, .{})]) == "none"
+    assert match_of([]) == "none"
+}
+
+test "all day, declined and canceled events never match" {
+    let declined = others(3)
+    declined.push(CalendarEvent.Attendee.new(.Some("Me"), .None, is_you: true, response: .Declined))
+    let events: Vec<CalendarEvent> = [
+        event("Offsite", -600.0, 840.0, people: 20, is_all_day: true),
+        event("Declined review", -5.0, 25.0, notes: meet_link(), attendees: .Some(declined)),
+        event("Canceled sync", 2.0, 30.0, people: 9, is_canceled: true)
+    ]
+    assert match_of(events) == "none"
+    events.push(event("Kept", 0.0, 30.0, people: 2))
+    assert match_of(events) == "Kept"
+}
+
+test "an event linked to the call's service beats one with more people" {
+    assert match_of([
+        event("Big review, no link", 2.0, 32.0, people: 12), event("Meet call", 4.0, 34.0, people: 3, notes: meet_link())
+    ]) == "Meet call"
+}
+
+test "a Meet link is not a Zoom call" {
+    let standup = event("Meet standup", 1.0, 25.0, people: 10, notes: meet_link())
+    let events = [standup.clone(), event("Zoom intro", 4.0, 30.0, people: 2, location: zoom_link())]
+    assert match_in(events, ZOOM_APP) == "Zoom intro"
+    assert match_in(events, BROWSER) == "Meet standup"
+    assert match_in([standup], ZOOM_APP) == "none"
+}
+
+test "a link to a service that cannot run in the app rules the event out" {
+    let meet = event("Meet review", -5.0, 25.0, people: 8, notes: meet_link())
+    let events = [meet.clone(), event("Pricing chat", -2.0, 28.0, people: 3)]
+    assert match_in(events, ZOOM_APP) == "Pricing chat"
+    assert match_in(events, BROWSER) == "Meet review"
+    assert match_in([meet], ZOOM_APP) == "none"
+    let review = [event("Design review", -2.0, 28.0, people: 5, notes: meet_link())]
+    assert match_in(review, ZOOM_APP) == "none"
+    assert match_in(review, BROWSER) == "Design review"
+}
+
+test "a huddle in Slack is not a Zoom or Meet call" {
+    let sync = event("Zoom sync", 2.0, 32.0, location: zoom_link())
+    let events = [sync.clone(), event("Design chat", 4.0, 34.0, .{})]
+    assert match_in(events, SLACK_APP) == "Design chat"
+    assert match_in(events, BROWSER) == "Zoom sync"
+    assert match_in([sync], SLACK_APP) == "none"
+}
+
+test "an accepted invite beats one not yet accepted" {
+    let answers: [CalendarEvent.Response; 2] = [.Unanswered, .Tentative]
+    for answer in answers {
+        let all_hands = event(
+            "Kestrel all hands", -1.0, 59.0, location: zoom_link(), attendees: .Some(you_and(answer, others(40)))
+        )
+        let one_on_one = event("Tamsin / Mira 1:1", 4.0, 34.0, location: zoom_link())
+        assert match_in([all_hands.clone(), one_on_one], ZOOM_APP) == "Tamsin / Mira 1:1"
+        assert match_in([all_hands.clone()], ZOOM_APP) == "Kestrel all hands"
+        let invite = event(
+            "Roadmap readout", 2.0, 32.0, location: zoom_link(), attendees: .Some(you_and(answer, others(12)))
+        )
+        let sync = event("Pricing sync", 6.0, 36.0, location: zoom_link())
+        assert match_in([invite, sync], ZOOM_APP) == "Pricing sync"
+        let running = event("Platform sync", -5.0, 55.0, location: zoom_link())
+        let later_invite = event(
+            "Roadmap readout", 6.0, 36.0, location: zoom_link(), attendees: .Some(you_and(answer, others(12)))
+        )
+        assert match_in([running, later_invite], ZOOM_APP) == "Platform sync"
+        assert match_in([all_hands, event("Pricing chat", 1.0, 31.0, .{})], ZOOM_APP) == "Kestrel all hands"
+    }
+}
+
+test "one event on two calendars is one event" {
+    let mine = event("Kestrel standup", -2.0, 13.0, people: 6, notes: meet_link(), id: .Some("standup-7"))
+    let shared = event(
+        "Kestrel standup", -2.0, 13.0, people: 6, origin: .{}, notes: meet_link(), id: .Some("standup-7")
+    )
+    assert match_of([mine.clone(), shared.clone()]) == "Kestrel standup"
+    let other = event("Pricing chat", -2.0, 13.0, people: 6, notes: meet_link(), id: .Some("pricing-3"))
+    assert match_of([mine, shared, other]) == "none"
+}
+
+test "a copy declined or canceled on any calendar rules the event out" {
+    let accepted = event("Kestrel standup", -2.0, 13.0, people: 6, notes: meet_link(), id: .Some("standup-7"))
+    let declined = event(
+        "Kestrel standup", -2.0, 13.0, origin: .{}, notes: meet_link(), attendees: .Some(you_and(.Declined, others(5))),
+        id: .Some("standup-7")
+    )
+    let canceled = event(
+        "Kestrel standup", -2.0, 13.0, people: 6, origin: .{}, notes: meet_link(), is_canceled: true,
+        id: .Some("standup-7")
+    )
+    assert match_of([accepted.clone(), declined.clone()]) == "none"
+    assert match_of([declined, accepted.clone()]) == "none"
+    assert match_of([accepted.clone(), canceled]) == "none"
+    assert match_of([accepted]) == "Kestrel standup"
+}
+
+test "two events with the same title and times are two events" {
+    let first = event(
+        "Weekly sync", -2.0, 28.0, notes: meet_link(), attendees: .Some([you(.Accepted), guest("Tamsin Hale")]),
+        id: .Some("weekly-a")
+    )
+    let second = event(
+        "Weekly sync", -2.0, 28.0, notes: meet_link(), attendees: .Some([you(.Accepted), guest("Ravi Okoro")]),
+        id: .Some("weekly-b")
+    )
+    assert match_of([first.clone(), second.clone()]) == "none"
+    first.external_id = .None
+    second.external_id = .None
+    assert match_of([first, second]) == "none"
+}
+
+test "two events that fit equally name no call" {
+    let three = you_and(.Accepted, others(2))
+    for i in 0..4 { three.push(CalendarEvent.Attendee.new(.Some("Room $i"), .None, kind: .Room)) }
+    assert match_of([
+        event("Three and rooms", -2.0, 25.0, notes: meet_link(), attendees: .Some(three)),
+        event("Four", -2.0, 30.0, people: 4, notes: meet_link())
+    ]) == "none"
+    let two_services = [
+        event("Zoom intro", 2.0, 32.0, people: 3, location: zoom_link()),
+        event("Meet intro", 2.0, 32.0, people: 8, notes: meet_link())
+    ]
+    assert match_in(two_services, BROWSER) == "none"
+    assert match_in(two_services, ZOOM_APP) == "Zoom intro"
+}
+
+test "an event names its service by its link or location" {
+    let cases: Vec<(str, str, Vec<CallService>)> = [
+        ("Microsoft Teams Meeting", "", [.Teams]), ("", "Join: https://meet.google.com/abc-defg-hij?authuser=0", [.Meet]),
+        ("https://us02web.zoom.us/j/81234567890?pwd=x", "", [.Zoom]), ("", "https://kestrel.webex.com/meet/mira", [.Webex]),
+        ("", "Join on teams.microsoft.com/l/meetup-join/19%3a", [.Teams]),
+        ("Room 4B", "we can zoom out on the roadmap", []), ("", "https://notzoom.us/j/1", []),
+        ("Zoom", "or dial in", [.Zoom]), ("Zoom Meeting", "", [.Zoom]), ("Microsoft Teams Meeting; Room 4B", "", [.Teams]),
+        ("Zoomtown Cafe", "", []), ("Zoom Room 3, 2nd floor", "", []), ("Huddle room (has Zoom)", "", []),
+        ("https://zoom.example.test/j/123", "", []), ("https://example.test/zoomprep", "", []),
+        ("", "Questions? Write to help@zoom.us", []), ("", "Organizer: mira.castellanos@meet.google.com", []),
+        ("", "Join https://us02web.zoom.us/j/81234567890 or mail help@zoom.us", [.Zoom])
+    ]
+    for one in cases {
+        let location: Option<str> = if one.0.is_empty() { .None } else { .Some(one.0.clone()) }
+        let notes: Option<str> = if one.1.is_empty() { .None } else { .Some(one.1.clone()) }
+        assert CalendarEvent.services_in(location, .None, notes) == CallServices.of(one.2)
+    }
+}
+
+fn runs(service: CallService, app: str) -> bool { service.runs(app, awaaz.core.Browsers.contains(app)) }
+
+fn asked(location: Option<str>, notes: Option<str>, app: str) -> str {
+    let review = event("Design review", -5.0, 25.0, location: location.clone(), notes: notes.clone())
+    title_of(EventMatch.asked_event(START, app, awaaz.core.Browsers.contains(app), [review]))
+}
+
+// ADR 0017 D27
+// ADR 0017 D54
+test "an ask is named only by an event linked to a call the app runs" {
+    let teams: Option<str> = .Some("https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc")
+    assert asked(.None, .None, ZOOM_APP) == "none"
+    assert asked(.Some("Room 4"), .None, BROWSER) == "none"
+    assert asked(zoom_link(), .None, ZOOM_APP) == "Design review"
+    assert asked(zoom_link(), .None, BROWSER) == "Design review"
+    assert asked(zoom_link(), .None, SLACK_APP) == "none"
+    assert asked(.None, meet_link(), BROWSER) == "Design review"
+    assert asked(.None, meet_link(), ZOOM_APP) == "none"
+    assert asked(teams, .None, "com.microsoft.teams2") == "Design review"
+    assert asked(teams, .None, BROWSER) == "Design review"
+}
+
+// ADR 0017 D54
+test "an ask is named by an event begun up to fifteen minutes or starting within two" {
+    let cases: [(f64, bool); 4] = [(-15.0, true), (-15.1, false), (2.0, true), (2.1, false)]
+    for one in cases {
+        let review = event("Design review", one.0, one.0 + 30.0, location: zoom_link())
+        assert EventMatch.asked_event(START, ZOOM_APP, false, [review]).is_some() == one.1
+    }
+}
+
+fn titles(events: Vec<CalendarEvent>) -> Vec<str> { events.map { one => one.title.clone() } }
+
+fn ahead_of(events: [CalendarEvent], hours: f64) -> Vec<str> {
+    titles(EventMatch.meetings(START, after(hours * 60.0), events))
+}
+
+fn week_ahead(events: [CalendarEvent]) -> Vec<str> { ahead_of(events, 168.0) }
+
+fn held(events: [CalendarEvent]) -> Vec<str> { titles(EventMatch.ahead(START, after(7.0 * DAY), events)) }
+
+// ADR 0017 D61
+test "the meetings ahead are the ones that name a call soonest first" {
+    let events = [
+        event("Kestrel standup", 1440.0, 1455.0, .{}), event("Offsite", 0.0, 600.0, is_all_day: true),
+        event("Called off", 10.0, 40.0, is_canceled: true), event("Lunch", 20.0, 50.0, is_free: true),
+        event("Focus time", 30.0, 60.0, attendees: .Some([])),
+        event("Said no", 40.0, 70.0, attendees: .Some([you(.Declined)])),
+        event("Choir", 45.0, 75.0, origin: .{ is_subscribed: true }), event("Roadmap review", 90.0, 120.0, .{}),
+        event("Next month", DAY * 8.0, DAY * 8.0 + 30.0, .{})
+    ]
+    assert week_ahead(events) == ["Roadmap review", "Kestrel standup"]
+    assert ahead_of(events, 2.0) == ["Roadmap review"]
+    assert week_ahead([]).is_empty()
+}
+
+// ADR 0017 D61
+test "a meeting that has begun is ahead while a late call still takes its name" {
+    let cases: [(f64, bool); 3] = [(0.0, true), (-15.0, true), (-15.1, false)]
+    for one in cases {
+        let begun = [event("Roadmap review", one.0, 30.0, .{})]
+        let expected: Vec<str> = if one.1 { ["Roadmap review"] } else { [] }
+        assert week_ahead(begun) == expected
+        assert held(begun) == expected
+    }
+}
+
+// ADR 0017 D61
+test "meetings at once are held though neither names a call" {
+    let review = event("Roadmap review", 60.0, 90.0, id: .Some("review"))
+    let sync = event("Design sync", 60.0, 90.0, .{})
+    let focus = event("Focus time", 60.0, 90.0, attendees: .Some([]))
+    let next_month = event("Next month", DAY * 8.0, DAY * 8.0 + 30.0, .{})
+    assert week_ahead([review.clone(), sync.clone()]).is_empty()
+    assert held([review.clone(), sync, focus, next_month]) == ["Roadmap review", "Design sync"]
+    let declined = event("Roadmap review", 60.0, 90.0, attendees: .Some([you(.Declined)]), id: .Some("review"))
+    assert held([review, declined]).is_empty()
+}
+
+// ADR 0017 D61
+test "two meetings at once are neither ahead since neither names a call" {
+    let review = event("Roadmap review", 60.0, 90.0, location: zoom_link())
+    let sync = event("Design sync", 60.0, 90.0, notes: meet_link())
+    let later = event("Kestrel standup", 180.0, 195.0, .{})
+    assert week_ahead([review.clone(), sync, later.clone()]) == ["Kestrel standup"]
+    assert week_ahead([review, later]) == ["Roadmap review", "Kestrel standup"]
+}
+
+// ADR 0017 D61
+test "a meeting on two calendars is ahead once and not at all once declined on one" {
+    let own = event("Roadmap review", 60.0, 90.0, id: .Some("review"))
+    let team = event("Roadmap review", 60.0, 90.0, origin: .{}, id: .Some("review"))
+    let declined = event(
+        "Roadmap review", 60.0, 90.0, attendees: .Some(you_and(.Declined, others(1))), id: .Some("review")
+    )
+    assert week_ahead([own.clone(), team]) == ["Roadmap review"]
+    assert week_ahead([own, declined]).is_empty()
+}
+
+// ADR 0017 D61
+test "every meeting ahead names the call held in its app at its start" {
+    let day: Vec<CalendarEvent> = []
+    for i in 0..24 {
+        let from = i.to_f64() * 25.0
+        day.push(event("Meeting $i", from, from + 40.0, location: if i % 3 == 0 { .None } else { zoom_link() }))
+    }
+    let ahead = EventMatch.meetings(START, after(DAY), day)
+    assert !ahead.is_empty()
+    for one in ahead {
+        assert title_of(EventMatch.event(one.start_ms, .Some(ZOOM_APP), false, day, EventMatch.LEAD)) == one.title
+    }
+}
+
+test "a service runs in its own app or a known browser" {
+    assert runs(.Meet, BROWSER)
+    assert runs(.Meet, "com.apple.Safari")
+    assert !runs(.Meet, ZOOM_APP)
+    assert runs(.Zoom, ZOOM_APP)
+    assert runs(.Zoom, "com.google.Chrome.canary")
+    assert runs(.Teams, "com.microsoft.teams2")
+    assert !runs(.Teams, "com.apple.FaceTime")
+    assert !runs(.Facetime, BROWSER)
+    for app in [SLACK_APP, "com.hnc.Discord", "com.example.unknown"] {
+        assert !runs(.Meet, app)
+        assert !runs(.Zoom, app)
+    }
+}
+
+// ADR 0005 D13
+test "a call in a browser off the list matches its event" {
+    let standup = [event("Kestrel standup", -5.0, 25.0, notes: meet_link())]
+    let ember = "com.example.ember"
+    assert title_of(EventMatch.event(START, .Some(ember), true, standup, EventMatch.LEAD)) == "Kestrel standup"
+    assert title_of(EventMatch.event(START, .Some(ember), false, standup, EventMatch.LEAD)) == "none"
+}

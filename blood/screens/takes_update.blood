@@ -1,0 +1,174 @@
+namespace awaaz.screens
+
+/// Does what `msg` asks of the page and the takes, and answers with what is left for the app.
+pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, move msg: TakesMsg, now_ms: i64) -> TakesWish needs { awaaz.store.StoreHost } {
+    match move msg {
+        .ShowDay(days) => {
+            m.show_day_by(store, days, now_ms)
+            .None
+        }
+        .ShowNearestDay => {
+            if m.nearest_day_with_takes() is .Some(day_ms) { m.show(store, day_ms, now_ms) }
+            .None
+        }
+        .FilterMenu => .OpenFilterMenu
+        .Query(text) => {
+            m.set_query(store, text, now_ms)
+            .None
+        }
+        .FocusSearch => .FocusSearch
+        .SelectTo(id) => {
+            let (anchor, _) = selection_ends(page, m) ?? (id, id)
+            page.anchor = .Some(anchor)
+            page.lead = .Some(id)
+            select_span(mut m, anchor, id)
+            stopped(mut page)
+        }
+        .SelectAll => {
+            let ids: Set<std.Uuid> = Set.new()
+            for place in m.filtered { ids.insert(m.at(place).id) }
+            m.set_selection(move ids)
+            stopped(mut page)
+        }
+        .SelectNext(by) => {
+            let listed = m.filtered.len().to_i64()
+            if listed == 0 { return .None }
+            let at: Option<i64> = .None
+            for i in 0..m.filtered.len() { if m.selection.contains(m.at(m.filtered[i]).id) && (at is .None || by > 0) { at = .Some(i.to_i64()) } }
+            let next = if at is .Some(i) { std.num.min(std.num.max(i + by, 0), listed - 1) } else if by > 0 { 0 } else { listed - 1 }
+            let id = m.at(m.filtered[next.to_u64()]).id
+            page.anchor = .Some(id)
+            page.lead = .None
+            m.select(id, true)
+            page.rows.is_stepped = true
+            stopped(mut page)
+        }
+        .ExtendSelection(by) => {
+            let .Some((anchor, lead)) = selection_ends(page, m) else { return takes_update(mut page, mut m, store, .SelectNext(by), now_ms) }
+            let next = lead
+            for i in 0..m.filtered.len() {
+                if m.at(m.filtered[i]).id != lead { continue }
+                next = m.at(m.filtered[std.num.min(std.num.max(i.to_i64() + by, 0), m.filtered.len().to_i64() - 1).to_u64()]).id
+            }
+            page.anchor = .Some(anchor)
+            page.lead = .Some(next)
+            select_span(mut m, anchor, next)
+            m.scroll_request = .Some(.Take(next))
+            page.rows.is_stepped = true
+            stopped(mut page)
+        }
+        .DeleteKey => takes_update(mut page, mut m, store, .DeleteSelection, now_ms)
+        .CopyKey => {
+            if !page.fix.selection.is_empty() { return fix_update(mut page, mut m, store, .CopyWords, now_ms) }
+            let ids = selected_ids(m)
+            takes_update(mut page, mut m, store, if ids.len() == 1 { .Copy(ids[0]) } else { .CopySelection }, now_ms)
+        }
+        .Select(id) => {
+            page.anchor = .Some(id)
+            page.lead = .None
+            m.select(id, false)
+            stopped(mut page)
+        }
+        .AddToSelection(id) => {
+            page.anchor = .Some(id)
+            page.lead = .None
+            let ids = m.selection.clone()
+            if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
+            m.set_selection(move ids)
+            stopped(mut page)
+        }
+        .ClearSelection => {
+            m.set_selection(Set.new())
+            stopped(mut page)
+        }
+        .Copy(id) => {
+            let .Some(place) = m.place_of(id) else { return .None }
+            page.copied = .Some(id)
+            .CopyText(m.at(place).final_text.clone())
+        }
+        .CopySelection => {
+            let text = ""
+            for place in m.selected_rows() {
+                if !text.is_empty() { text.push("\n\n") }
+                text.push(m.at(place).final_text)
+            }
+            page.copied = .None
+            .CopyText(move text)
+        }
+        .ExportSelection => .Export(selected_ids(m))
+        .Play(id) => .Play(id)
+        .PasteAgain(id) => if m.paste_again(id) { .PasteAgain(id) } else { .None }
+        .FixAWord(id) => {
+            m.focus_text(store, id, now_ms)
+            page.fix.reset()
+            page.fix.hint = .Some(id)
+            .None
+        }
+        .Delete(id) => .Deleted(deleted(mut page, mut m, store, [id], now_ms))
+        .DeleteSelection => {
+            let ids = selected_ids(m)
+            if ids.len() > 1 {
+                page.deleting = .Some(move ids)
+                return .None
+            }
+            .Deleted(deleted(mut page, mut m, store, ids, now_ms))
+        }
+        .DeleteAsked => {
+            let asked = std.mem.replace(mut page.deleting, .None)
+            if asked is .Some(ids) { .Deleted(deleted(mut page, mut m, store, ids, now_ms)) } else { .None }
+        }
+        .Fix(fix) => fix_update(mut page, mut m, store, move fix, now_ms)
+        .DeleteCancelled => {
+            page.deleting = .None
+            .None
+        }
+    }
+}
+
+/// The take a selection goes on from and the one at its moving end; those of a selection made elsewhere, as from Today, are its first and its last.
+fn selection_ends(page: TakesPage, m: awaaz.models.HistoryModel) -> Option<(std.Uuid, std.Uuid)> {
+    let ends: Option<(std.Uuid, std.Uuid)> = .None
+    let is_anchored = false
+    let is_led = false
+    for place in m.filtered {
+        let id = m.at(place).id
+        if !m.selection.contains(id) { continue }
+        ends = .Some((if ends is .Some((first, _)) { first } else { id }, id))
+        is_anchored = is_anchored || page.anchor == .Some(id)
+        is_led = is_led || page.lead == .Some(id)
+    }
+    if !is_anchored { return ends }
+    let anchor = page.anchor?
+    .Some((anchor, if is_led { page.lead ?? anchor } else { anchor }))
+}
+
+/// Selects every listed take from one to the other.
+fn select_span(mut m: awaaz.models.HistoryModel, from: std.Uuid, to: std.Uuid) {
+    let ids: Set<std.Uuid> = Set.new()
+    let is_inside = false
+    for place in m.filtered {
+        let id = m.at(place).id
+        let is_end = id == from || id == to
+        if is_inside || is_end { ids.insert(id) }
+        if is_end && from != to { is_inside = !is_inside }
+    }
+    m.set_selection(move ids)
+}
+
+fn selected_ids(m: awaaz.models.HistoryModel) -> Vec<std.Uuid> {
+    let ids: Vec<std.Uuid> = []
+    for place in m.selected_rows() { ids.push(m.at(place).id) }
+    ids
+}
+
+fn stopped(mut page: TakesPage) -> TakesWish {
+    page.fix.reset()
+    if page.playback.take is .None { return .None }
+    page.playback = Playback {}
+    .StopPlaying
+}
+
+fn deleted(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, ids: [std.Uuid], now_ms: i64) -> Vec<awaaz.models.RemovedTake> needs { awaaz.store.StoreHost } {
+    let _ = stopped(mut page)
+    m.delete(store, ids, now_ms)
+}

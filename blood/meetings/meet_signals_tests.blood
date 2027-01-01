@@ -1,0 +1,73 @@
+namespace awaaz.meetings
+
+fn at(seconds: i64) -> i64 { 1_800_000_000_000 + seconds * 1000 }
+
+fn turn(name: str, start: i64, end: Option<i64>) -> MeetSignals.Turn {
+    MeetSignals.Turn { name: name.clone(), start_ms: at(start), end_ms: if end is .Some(e) { .Some(at(e)) } else { .None } }
+}
+
+test "turns open and close once per name" {
+    let signals = MeetSignals.new()
+    signals.speaking("Ada Ode", at(0))
+    signals.speaking("Ada Ode", at(1))
+    signals.speaking("Rin Kato", at(2))
+    signals.stopped("Ada Ode", at(3))
+    signals.stopped("Ada Ode", at(4))
+    signals.stopped("Lee Moss", at(4))
+    signals.speaking("Ada Ode", at(5))
+    assert signals.turns == [turn("Ada Ode", 0, .Some(3)), turn("Rin Kato", 2, .None), turn("Ada Ode", 5, .None)]
+}
+
+test "an end before its start is ignored" {
+    let signals = MeetSignals.new()
+    signals.speaking("Ada Ode", at(5))
+    signals.stopped("Ada Ode", at(4))
+    assert signals.turns == [turn("Ada Ode", 5, .None)]
+}
+
+test "the roster is sorted without repeats and keeps its code" {
+    let signals = MeetSignals.new()
+    signals.list(["Rin Kato", "Ada Ode", "Rin Kato"], .Some("abc-defg-hij"))
+    signals.list(["Lee Moss"], .None)
+    assert signals.roster == ["Lee Moss"]
+    assert signals.code == Option.Some("abc-defg-hij")
+    signals.list(["Rin Kato", "Ada Ode", "Rin Kato"], .None)
+    assert signals.roster == ["Ada Ode", "Rin Kato"]
+}
+
+// ADR 0017 D44
+test "everyone keeps the names that left the roster or only spoke" {
+    let signals = MeetSignals.new()
+    signals.list(["Rin Kato", "Ada Ode"], .None)
+    signals.list(["Ada Ode"], .None)
+    signals.speaking("Lee Moss", at(1))
+    let other = MeetSignals.new()
+    other.speaking("Bo Lind", at(2))
+    signals.merge(other)
+    assert signals.roster == ["Ada Ode"]
+    assert signals.everyone() == ["Ada Ode", "Bo Lind", "Lee Moss", "Rin Kato"]
+}
+
+test "leaving closes open turns and ends the record" {
+    let signals = MeetSignals.new()
+    signals.mute(true)
+    signals.speaking("Ada Ode", at(0))
+    signals.leave(at(10))
+    signals.speaking("Rin Kato", at(11))
+    signals.mute(false)
+    signals.list(["Lee Moss"], .None)
+    signals.leave(at(12))
+    assert signals.left_at_ms == Option.Some(at(10))
+    assert signals.turns == [turn("Ada Ode", 0, .Some(10))]
+    assert signals.muted == Option.Some(true)
+    assert signals.roster.is_empty()
+}
+
+test "turns stop at the limit" {
+    let signals = MeetSignals.new()
+    for index in 0..MeetSignals.TURN_LIMIT + 1 {
+        signals.speaking("Ada Ode", at(index.to_i64()))
+        signals.stopped("Ada Ode", at(index.to_i64()))
+    }
+    assert signals.turns.len() == MeetSignals.TURN_LIMIT
+}

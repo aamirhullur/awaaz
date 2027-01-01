@@ -1,0 +1,53 @@
+awaaz.writing: the shaping half of Sources/AwaazWriting. No macOS-only code. The dictionary half is
+awaaz.words, learning from fixes is awaaz.fixes. Tests: 135 cases, all pass (blood test writing/).
+They hold every input and expected value of the Swift tests below, about 1,600 of them. The port has
+not been run side by side with Swift; ../cli and ../cases/shaping.jsonl are there for that.
+
+Swift file               State
+SpokenListReader.swift   ported (spoken_list_reader)
+SpokenLists.swift        ported (spoken_lists)
+SpokenListWords.swift    ported as one table of all the lists (word_sets)
+SpokenCleanup.swift      ported (spoken_cleanup; its Atom is in atom)
+SpokenCommands.swift     ported (spoken_commands)
+ShapedPiece.swift        ported in awaaz.words; weave does the same work here without keeping pieces
+Shaper.swift             ported (shaper); take_shaper runs all passes over one scan of the words
+WriteRule.swift          ported (write_rule)
+WriteRequest.swift       ported (writer)
+Writer.swift             ported as a service (writer)
+GuardedWriter.swift      ported with a difference, below
+ScriptedWriter.swift     ported (scripted_writer)
+PromptBuilder.swift      ported (prompt_builder)
+CutWords.swift           the part that starts from a text is cut_words in awaaz.cuts
+
+Swift tests: every case of GuardedWriter, PromptBuilder, ScratchThat, ShapedText, Shaper,
+SpokenCleanup, SpokenCommands, SpokenListMarks, -Phrases, -Running, -Shapes, -Statements, SpokenLists
+and WriteRule. These run differently:
+- GuardedWriterTests wait 20 ms of real time where Swift moves a test clock.
+- One PromptBuilder case takes the marks out by exact text where Swift used a regular expression.
+- One Shaper case for the Kelvin sign is about form C where Swift's was about canonical equality.
+- One ShapedText case about UTF-16 offsets checks bytes and then converts them.
+
+Where this differs from Swift
+- Ranges are UTF-8 byte offsets.
+- GuardedWriter.write calls `deliver` as soon as the time is up or the take is cancelled, but returns
+  only once the writer has stopped: a Blood task ends with its scope. Swift returns at once and
+  leaves the writer running. A failure carries its message, not Swift's description of the error.
+- Overloads have names of their own (shape, shape_text), and laid_out gives back the text unchanged
+  where Swift gives nil.
+- Strings compare by bytes, not by canonical equivalence.
+- A word cleanup capitalizes, whose capital has another UTF-8 length (the dotless i), maps its
+  characters back to the transcript by bytes.
+- Swift's app uses neither GuardedWriter, ScriptedWriter nor PromptBuilder today.
+
+Speed: blood bench, -O3, median ns, on a shared 4-core cloud x86-64 machine, so rough. "before" is
+the first version that passed the tests. The dictionary's own gain is awaaz.words' work.
+                                                    before     after
+scan the words of a 195-byte take                      765       305 to 455, as the build inlines it
+transcript to text, nothing to change                4,039     1,548
+  with an 8-word dictionary                         10,881     2,426
+transcript to text, a list of four                   4,975     2,270
+  with the dictionary                                7,942     3,357
+numbers everywhere, no list                          8,514     2,478
+corrections, commands, replacements, a snippet       5,749     5,471
+  with the dictionary                               25,259     8,050
+a long take with the dictionary                    548,129   249,367

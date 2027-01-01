@@ -1,0 +1,74 @@
+namespace awaaz.insert
+
+test "normalising folds chromium and typographic stand-ins" {
+    assert normalized("a\u{A0}b\u{202F}c \u{2014} \u{2018}x\u{2019} \u{201C}y\u{201D}") == "a b c - 'x' \"y\""
+    assert normalized("wait\u{2026}") == "wait..."
+    assert normalized("one\ntwo") == "one\ntwo"
+    assert normalized("ask \u{FFFC} now") == "ask \u{FFFC} now"
+}
+
+priv struct Located { value: str, pasted: str, anchor: Option<i64>, expected: Option<awaaz.core.Range> }
+
+priv fn units(lo: u64, hi: u64) -> Option<awaaz.core.Range> { .Some(awaaz.core.Range { lo, hi }) }
+
+test "the paste is found within two units of the anchor, whitespace aside" {
+    let cases: Vec<Located> = [
+        Located { value: "Hi. Hello there.", pasted: "Hello there.", anchor: .Some(16), expected: units(4, 16) }
+        // ADR 0005 D169
+        Located { value: "Hi.  Hello there.", pasted: "Hello there.", anchor: .Some(16), expected: units(5, 17) }
+        // ADR 0005 D170
+        Located { value: "Hi. Hello\u{A0}there\u{2019}s.", pasted: "Hello there's.", anchor: .Some(18), expected: units(4, 18) }
+        // ADR 0005 D171
+        Located { value: "x well\u{2013}known\u{2026}", pasted: "well-known...", anchor: .Some(13), expected: units(2, 13) }
+        // ADR 0005 D172
+        Located { value: "ok \u{FFFC} done", pasted: "\u{1F600} done", anchor: .Some(10), expected: units(3, 9) }
+        Located { value: "Hello there. Hi. ", pasted: "Hello there.", anchor: .Some(17), expected: .None }
+        Located { value: "Hi. Hello there.", pasted: "Hello there.", anchor: .Some(19), expected: .None }
+        Located { value: "Hi. Hello thare.", pasted: "Hello there.", anchor: .Some(16), expected: .None }
+        Located { value: "Hi.", pasted: "", anchor: .Some(3), expected: .None }
+        Located { value: "\u{1F600} ok", pasted: "ok", anchor: .Some(4), expected: units(3, 5) }
+    ]
+    for c in cases {
+        let anchors: Vec<i64> = if c.anchor is .Some(a) { [a] } else { [] }
+        std.test.assert_eq(c.value, "${locate(c.pasted, c.value, anchors)}", "${c.expected}")
+    }
+}
+
+test "leading and trailing whitespace is part of the range where the field has it" {
+    assert locate(" next bit ", "First. next bit ", [16]) == units(6, 16)
+    assert locate(" next bit", "First.next bit", [14]) == units(6, 14)
+}
+
+test "either anchor will do" {
+    assert locate("there", "Hi there", [40, 8]) == units(3, 8)
+    assert locate("there", "Hi there", []) is .None
+}
+
+test "two equally good places are no place" {
+    assert locate("a a", "a a a", [4]) is .None
+}
+
+test "characters outside ASCII match by their bytes" {
+    assert locate("caf\u{E9} \u{1F44D}\u{1F3FD}", "un caf\u{E9} \u{1F44D}\u{1F3FD}", [12]) == units(3, 12)
+    assert locate("caf\u{E9}", "un cafe", [7]) is .None
+    assert locate("a\u{301}b", "xa\u{301}b", [4]) == units(1, 4)
+}
+
+test "a place far into a long text is found the same, whatever comes before it" {
+    let filler = "one two  three\n".repeat(40)
+    for before in [filler.clone(), "$filler\u{E9} ", "\u{1F600}$filler"] {
+        let start = awaaz.core.utf16_len(before)
+        let value = "${before}next   bit   then more"
+        let end = (start + 10).to_i64()
+        for anchor in end - 2..end + 3 { assert locate("next bit", value, [anchor]) == units(start, start + 10) }
+        assert locate("next bit", value, [end - 3]) is .None
+        assert locate("next bit", value, [end + 3]) is .None
+        assert locate("next bit  ", value, [end + 4]) == units(start, start + 12)
+    }
+}
+
+test "a field that decomposes or composes the paste's accents still holds it" {
+    assert locate("caf\u{E9} noir", "cafe\u{301} noir", [10]) == units(0, 10)
+    assert locate("cafe\u{301} noir", "caf\u{E9} noir", [9]) == units(0, 9)
+    assert locate("caf\u{E9} noir", "cafe\u{300} noir", [10]) == .None
+}

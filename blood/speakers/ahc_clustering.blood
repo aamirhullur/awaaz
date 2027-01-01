@@ -1,0 +1,72 @@
+/// Agglomerative Hierarchical Clustering: the centroid linkage, cut at a distance.
+namespace awaaz.speakers
+
+/// Each row's cluster, numbered in order of first row. Fails `Cancelled` soon after its task is
+/// cancelled. ADR 0016 D32
+pub fn AHCClustering.cluster(features: Matrix, threshold: f64) -> Vec<u64> needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let count = features.rows
+    if count == 0 { return [] }
+    if features.width == 0 || count == 1 { return Vec.filled(count, 0u64) }
+    let linkage = CentroidLinkage.linkage(unit_rows(features), count, features.width)?
+    // A value that is not finite falls back as fastcluster's error does. ADR 0016 D4
+    if linkage is .Some(dendrogram) { return cut_dendrogram(dendrogram, count, cut_distance(threshold)) }
+    Vec.from_fn(count, { i => i })
+}
+
+priv fn unit_rows(features: Matrix) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(features.values.len())
+    for r in 0..features.rows {
+        let row = features.row(r)
+        let norm = dot_f64(row, row)
+        let scale = if norm > 0.0 { 1.0 / norm.sqrt() } else { 0.0 }
+        for x in row { out.push(x * scale) }
+    }
+    out
+}
+
+/// The threshold is a Euclidean cut distance on unit-normalized embeddings, applied directly to the
+/// dendrogram like pyannote's `fcluster(dendrogram, threshold, criterion="distance")`. Valid range
+/// is [0, 2]; larger values merge more aggressively (fewer clusters).
+priv fn cut_distance(threshold: f64) -> f64 {
+    if threshold.is_nan() { 0.0 } else { std.f64.max(0.0, std.f64.min(2.0, threshold)) }
+}
+
+/// Labels each point by the highest merge above it within `distance`, numbered in point order.
+/// Centroid merges need not grow, so the walk goes from the root as upstream's does.
+priv fn cut_dendrogram(dendrogram: [f64], count: u64, distance: f64) -> Vec<u64> {
+    let unset = std.u64.MAX
+    let labels: Vec<u64> = Vec.filled(count, unset)
+    let whole: Vec<(u64, u64)> = [(2 * count - 2, unset)]
+    let next: u64 = 0
+    while whole.len() > 0 {
+        let (node, label) = whole.pop() ?? (0, unset)
+        if node < count {
+            labels[node] = if label == unset { next } else { label }
+            if label == unset { next += 1 }
+            continue
+        }
+        let at = (node - count) * 4
+        let own = label
+        if label == unset && dendrogram[at + 2] <= distance {
+            own = next
+            next += 1
+        }
+        whole.push((dendrogram[at].to_u64(), own))
+        whole.push((dendrogram[at + 1].to_u64(), own))
+    }
+    number_in_order(mut labels, next)
+    labels
+}
+
+priv fn number_in_order(mut labels: Vec<u64>, count: u64) {
+    let numbers: Vec<u64> = Vec.filled(count, std.u64.MAX)
+    let next: u64 = 0
+    for i in 0..labels.len() {
+        let label = labels[i]
+        if numbers[label] == std.u64.MAX {
+            numbers[label] = next
+            next += 1
+        }
+        labels[i] = numbers[label]
+    }
+}

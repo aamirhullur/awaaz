@@ -1,0 +1,12 @@
+/// The speaker models: where the app carries them.
+namespace awaaz.speakers
+
+/// The models' folder, inside the app bundle's Resources/Models.
+pub const SPEAKER_MODELS_FOLDER: str = "speaker-diarization"
+
+/// The bundle's copy of the speaker models, none in a build without them. `resources` is the bundle's
+/// Resources folder.
+pub fn SpeakerModels.bundled(resources: str) -> Option<str> needs { std.sys.Fs } {
+    let path = "$resources/Models/$SPEAKER_MODELS_FOLDER"
+    if std.sys.Fs.exists(path) ?? false { .Some(path) } else { .None }
+}

@@ -1,0 +1,174 @@
+namespace awaaz.models
+
+fn even(count: u64, height: f64) -> Vec<f64> { Vec.filled(count, height) }
+
+test "an empty take is a dot at the caret" {
+    let none = LevelHistory {}
+    assert none.points(NOW, true) == [LevelHistory.Point { distance: 0.0, height: LevelHistory.SILENCE }]
+}
+
+test "a bucket scrolls in over eighty milliseconds" {
+    let history = LevelHistory {}
+    history.push([0.8], NOW)
+    assert history.points(NOW, false).len() == 1
+    let settled = history.points(NOW + 80, false)
+    assert settled.len() == 2
+    assert settled[1].distance.abs() < 1e-9
+    assert settled[1].height == 0.8
+    assert (settled[0].distance - 1.0).abs() < 1e-9
+}
+
+fn newest_height(history: LevelHistory, at: i64) -> f64 {
+    let points = history.points(at, true)
+    points[points.len() - 1].height
+}
+
+test "the newest point springs from where it was" {
+    let history = LevelHistory {}
+    history.push([0.9], NOW)
+    let early = newest_height(history, NOW + 10)
+    assert early < 0.9
+    assert early > LevelHistory.SILENCE
+    assert (newest_height(history, NOW + 1000) - 0.9).abs() < 0.001
+}
+
+test "after release silence drains the line" {
+    let history = LevelHistory {}
+    history.push(even(40, 0.9), NOW)
+    history.release(NOW + 4000)
+    let drained = history.points(NOW + 7300, false)
+    assert drained.len() <= LevelHistory.CAPACITY + 1
+    assert drained.all { point => point.height == LevelHistory.SILENCE }
+    assert history.count == 40
+}
+
+test "the pill slot follows the line within its bounds" {
+    let history = LevelHistory {}
+    assert history.pill_slot_width() == 4.0
+    history.push(even(10, 0.5), NOW)
+    assert history.pill_slot_width() == 11.0
+    history.push(even(100, 0.5), NOW)
+    assert history.pill_slot_width() == 40.0
+}
+
+test "stored levels are fractions of 255" {
+    for one in [(0.0f64, 0u8), (1.0, 255), (0.5, 128), (2.0, 255)] { assert LevelHistory.stored_level(one.0) == one.1 }
+}
+
+test "trace points follow the brand curve" {
+    assert (Panel.trace_point(0.0) - LevelHistory.SILENCE).abs() < 1e-9
+    assert (Panel.trace_point(0.316227766) - 1.0).abs() < 1e-4
+    assert (Panel.trace_point(0.1) - 9.5 / 12.0).abs() < 1e-4
+    assert (Panel.trace_point(0.0316227766) - 7.0 / 12.0).abs() < 1e-4
+}
+
+test "a spring starts at rest where it is and ends at its target" {
+    let spring = Spring.TRACE_LEVEL
+    assert spring.at(0.7, 3.0, 0.0).0.abs() < 1e-12
+    assert (spring.at(0.7, 3.0, 0.0).1 - 3.0).abs() < 1e-9
+    assert (spring.at(0.7, 3.0, 1.0).0 - 0.7).abs() < 1e-9
+    let step = 1.0e-6
+    for time in [0.005f64, 0.02, 0.05, 0.1] {
+        let slope = (spring.at(0.7, 3.0, time + step).0 - spring.at(0.7, 3.0, time - step).0) / (2.0 * step)
+        assert (slope - spring.at(0.7, 3.0, time).1).abs() < 1e-4
+    }
+}
+
+test "a push keeps the newest buckets" {
+    let history = LevelHistory {}
+    history.push(even(39, 0.25), NOW)
+    history.push([0.5, 0.75, 1.0], NOW)
+    assert history.buckets.len() == LevelHistory.CAPACITY
+    assert history.buckets[36] == 0.25
+    assert history.buckets[37] == 0.5
+    assert history.buckets[39] == 1.0
+    assert history.count == 42
+}
+
+test "a glide's frames are the points at its moments, padded to one length" {
+    let history = LevelHistory {}
+    history.push(even(12, 0.6), NOW)
+    history.release(NOW + 500)
+    let now = NOW + 600
+    let glide = history.glide(now, true)
+    assert glide.moments[0] == 0.0
+    for i in 1..glide.moments.len() { assert glide.moments[i] > glide.moments[i - 1] }
+    assert glide.points.len() == glide.moments.len() * glide.length
+    for i in 0..glide.moments.len() {
+        let shown: Vec<LevelHistory.Point> = []
+        history.add_points(now.to_f64() + glide.moments[i] * 1000.0, true, mut shown)
+        let frame = glide.frame(i)
+        let found = false
+        for at in 0..frame.len() - shown.len() + 1 { if frame[at..at + shown.len()] == shown { found = true } }
+        assert found
+    }
+}
+
+test "a glide is small" {
+    let levels = LevelHistory {}
+    for i in 0i64..100 { levels.push([0.5], NOW + i * 80) }
+    let live = levels.glide(NOW + 8000, true)
+    assert live.moments.len() <= 68
+    assert live.length == LevelHistory.CAPACITY + 1
+    levels.release(NOW + 8000)
+    assert levels.glide(NOW + 8000, true).moments.len() <= 160
+}
+
+test "an empty take stands still" {
+    let glide = LevelHistory {}.glide(NOW, true)
+    assert glide.duration() == 0.0
+    assert glide.points == [LevelHistory.Point { distance: 0.0, height: LevelHistory.SILENCE }]
+}
+
+test "only a reset or a new take breaks the line" {
+    let levels = LevelHistory {}
+    let empty = levels.clone()
+    assert levels.continues(empty)
+    levels.push([0.4, 0.6], NOW)
+    let talking = levels.clone()
+    assert talking.continues(empty)
+    assert !empty.continues(talking)
+    levels.release(NOW + 100)
+    assert levels.continues(talking)
+    assert levels.continues(levels)
+    assert !talking.continues(levels)
+    assert !empty.continues(levels)
+}
+
+test "the card starts where it stands" { assert DispatchFrame.at(0.0) == DispatchFrame {} }
+
+test "the card waits while the words leave" {
+    let frame = DispatchFrame.at(0.07)
+    assert frame.progress == 0.0
+    assert frame.opacity == 1.0
+    assert frame.content_opacity < 0.05
+}
+
+test "the words are gone before the card looks smaller" {
+    let visibly_smaller = 0.05 / (1.0 - Panel.DISPATCH_SCALE)
+    let ms: u64 = 0
+    while ms <= 1000 && DispatchFrame.at(ms.to_f64() / 1000.0).progress < visibly_smaller { ms += 1 }
+    assert ms <= 1000
+    let frame = DispatchFrame.at(ms.to_f64() / 1000.0)
+    assert frame.content_opacity * frame.opacity <= 0.05
+}
+
+test "the way ends with nothing shown" {
+    let end = DispatchFrame.at(DispatchFrame.DURATION)
+    assert end.opacity == 0.0
+    assert end.content_opacity < 0.01
+    assert end.progress > 0.95
+}
+
+// ADR 0011 D392
+test "the inserted check reads solid before the words leave" {
+    let hold = Timing.DISPATCH_HOLD.to_f64() / 1000.0
+    let solid: u64 = 0
+    for ms in 0..1001 {
+        let elapsed = ms.to_f64() / 1000.0
+        let arrived = if elapsed > 0.06 { Spring.STATE_SWAP.value(1.0, elapsed - 0.06) } else { 0.0 }
+        let leaving = if elapsed < hold { 1.0 } else { DispatchFrame.at(elapsed - hold).content_opacity }
+        if arrived * leaving >= 0.9 { solid += 1 }
+    }
+    assert solid >= 150
+}

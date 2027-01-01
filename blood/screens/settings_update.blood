@@ -1,0 +1,189 @@
+namespace awaaz.screens
+
+/// What the app has to do for the Settings page that `AppState.wants` has no word for.
+@derive(Eq, Show)
+pub enum SettingsWish {
+    None
+    /// Tell macOS, and answer with `login_item_answered`.
+    SetLaunchAtLogin(bool)
+    /// Follow the setting of the Dock icon.
+    FollowPresence
+    /// `BoxesModel.forget`, then fill in `boxes` again.
+    ForgetBox(str)
+    /// Stop the push-to-talk key and read the keys pressed, until `StopRecordingKey`.
+    StartRecordingKey
+    StopRecordingKey
+    RecordShortcut(Shortcut)
+    ClearShortcut(Shortcut)
+    /// Open Keyboard in System Settings.
+    OpenKeyboardSettings
+    OpenUrl(str)
+    ShowMenu(SettingsMenu)
+    InstallSpeech
+    /// Has the person pick an app and answers with `NeverMute`.
+    ChooseOtherApp
+}
+
+@derive(Eq, Show)
+pub enum SettingsMenu {
+    /// Move Up, Move Down, and Forget for one that is ranked but not connected.
+    Microphone { uid: str, can_move_up: bool, can_move_down: bool, can_forget: bool }
+    /// The apps playing now, and Choose Other App...; the app reads them, and `listed` are not offered.
+    NeverMute { listed: Vec<str> }
+    /// The apps and services of `CallRuleRow.additions`.
+    CallApps
+    Languages(Vec<Language>)
+}
+
+/// Does what `msg` asks. What is to be saved is in `s.wants`; the answer is what is left for the app. Call `page.look_up` after it.
+pub fn settings_update(mut page: SettingsPage, mut s: awaaz.app.AppState, store: Option<view awaaz.store.TakeStore>, move msg: SettingsMsg, now_ms: i64) -> SettingsWish needs { awaaz.db.Db, std.Log } {
+    let settings = s.stored.main.clone()
+    let wish: SettingsWish = .None
+    match move msg {
+        .ShowTab(tab) => {
+            let was_recording = page.recording is .Some(_)
+            page.recording = .None
+            s.set_settings_tab(tab)
+            return if was_recording { .StopRecordingKey } else { .None }
+        }
+        .Turn(which, on) => { return turn(mut s, which, on, now_ms) }
+        .ResetPreview => s.reset_preview_position()
+        .LetIn(access, on) => if on { settings.other_apps_may.insert(access) } else { settings.other_apps_may.remove(access) }
+        .ForgetBox(key) => wish = .ForgetBox(move key)
+        .RecordKey => {
+            if page.recording is .Some(_) {
+                page.recording = .None
+                wish = .StopRecordingKey
+            } else {
+                page.key_problem = .None
+                page.recording = .Some(KeyRecording {})
+                wish = .StartRecordingKey
+            }
+        }
+        .ResetKey => settings.hotkey = s.flavor.default_settings().hotkey
+        .KeyRecorded(hotkey) => {
+            page.recording = .None
+            page.key_problem = .None
+            settings.hotkey = move hotkey
+            wish = .StopRecordingKey
+        }
+        .RecordShortcut(which) => wish = .RecordShortcut(which)
+        .ClearShortcut(which) => wish = .ClearShortcut(which)
+        .OpenKeyboardSettings => wish = .OpenKeyboardSettings
+        .UseSystemMicrophone(on) => settings.microphone_priority = if on { [] } else { microphones(page, settings).seeded_priority() }
+        .MicrophoneMenu(uid) => {
+            let entries = microphones(page, settings).entries()
+            for i in 0..entries.len() {
+                if entries[i].uid != uid { continue }
+                wish = .ShowMenu(.Microphone { uid: uid.clone(), can_move_up: i > 0, can_move_down: i + 1 < entries.len(), can_forget: entries[i].is_ranked && !entries[i].is_connected() })
+                break
+            }
+        }
+        .ShiftMicrophone { uid, by } => {
+            let ids = microphones(page, settings).ordered_uids()
+            for i in 0..ids.len() {
+                if ids[i] != uid { continue }
+                let to = i.to_i64() + by
+                if to < 0 || to >= ids.len().to_i64() { break }
+                let other = ids[to.to_u64()].clone()
+                ids[i] = other
+                ids[to.to_u64()] = uid.clone()
+                settings.microphone_priority = move ids
+                break
+            }
+        }
+        .MoveMicrophone { from, to } => {
+            let ids = microphones(page, settings).ordered_uids()
+            if from < ids.len() && to <= ids.len() {
+                let moved = ids[from].clone()
+                let order: Vec<str> = []
+                for i in 0..=ids.len() {
+                    if i == to { order.push(moved.clone()) }
+                    if i < ids.len() && i != from { order.push(ids[i].clone()) }
+                }
+                settings.microphone_priority = move order
+            }
+        }
+        .ForgetMicrophone(uid) => settings.microphone_priority.retain({ one => one != uid })
+        .NeverMuteMenu => wish = .ShowMenu(.NeverMute { listed: settings.never_mute.map { app => app.bundle_id.clone() } })
+        .NeverMute { bundle_id, name } => if !settings.never_mute.any({ app => app.bundle_id == bundle_id }) {
+            settings.never_mute.push(awaaz.core.Settings.MuteException { bundle_id: move bundle_id, name: move name })
+        }
+        .MuteAgain(bundle_id) => settings.never_mute.retain({ app => app.bundle_id != bundle_id })
+        .LanguageMenu => wish = .ShowMenu(.Languages(page.language_choices(s.locale())))
+        .ChooseLanguage(identifier) => {
+            settings.locale = .Some(awaaz.core.Locale { identifier: move identifier })
+            if settings.locale != s.stored.main.locale { s.refresh_permissions() }
+        }
+        .InstallSpeech => wish = .InstallSpeech
+        .ChooseOtherApp => wish = .ChooseOtherApp
+        .DownloadEnglish => s.start_english_download()
+        .CallAppMenu => wish = .ShowMenu(.CallApps)
+        .SetCallRule { key, rule } => settings.call_rules.insert(move key, rule)
+        .UseCalendar => s.ask_for_calendar()
+        .OpenCalendarPrivacy => wish = .OpenUrl(awaaz.models.CalendarModel.PRIVACY_SETTINGS)
+        .AddAccount => s.calendars.add_account()
+        .StopAdding => s.calendars.stop_adding()
+        .OpenInternetAccounts => wish = .OpenUrl(s.calendars.open_accounts())
+        .TurnCalendar { id, on } => if on { settings.calendars_off.remove(id) } else { settings.calendars_off.insert(move id) }
+        .SearchCalendars(text) => page.calendar_query = move text
+        .KeepTakes(retention) => {
+            s.choose_keep_takes(retention, store, now_ms)
+            return .None
+        }
+        .KeepTakesAsked => {
+            if s.keep_takes_question is .Some(question) { s.confirm_keep_takes(question, now_ms) }
+            return .None
+        }
+        .KeepTakesCancelled => s.keep_takes_question = .None
+    }
+    s.change_settings(move settings, now_ms)
+    wish
+}
+
+fn turn(mut s: awaaz.app.AppState, which: Switch, on: bool, now_ms: i64) -> SettingsWish {
+    let settings = s.stored.main.clone()
+    match which {
+        // ADR 0010 D96
+        .ShowInMenuBar => {
+            if awaaz.appkit.PresencePolicy.holds_menu_bar(places(s.stored)) { return .None }
+            s.stored.shows_in_menu_bar = on
+            s.wants.push(.Save(.ShowsInMenuBar))
+            return .None
+        }
+        // ADR 0010 D97
+        .ShowInDock => {
+            if awaaz.appkit.PresencePolicy.holds_dock(places(s.stored)) { return .None }
+            s.stored.shows_in_dock = on
+            s.wants.push(.Save(.ShowsInDock))
+            return .FollowPresence
+        }
+        .LaunchAtLogin => settings.launch_at_login = on
+        .LandsWherePointed => settings.lands_where_pointed = on
+        .RemembersBoxes => settings.remembers_boxes = on
+        .CarriesToClick => settings.carries_to_click = on
+        .TapsToToggle => settings.taps_to_toggle = on
+        .KeepsMicrophoneReady => settings.keeps_microphone_ready_after_takes = on
+        .MutesOtherAudio => settings.mutes_other_audio = on
+        .HearsLongTakes => settings.hears_long_takes_as_you_go = on
+        .KeepWriterWarm => settings.keep_writer_warm = on
+        .LearnFromFixes => settings.learn_from_fixes = on
+        .UsesScreenWords => settings.uses_screen_words = on
+        .SaveAudio => settings.save_audio = on
+    }
+    s.change_settings(move settings, now_ms)
+    if which == .LaunchAtLogin && !s.is_offscreen { .SetLaunchAtLogin(on) } else { .None }
+}
+
+fn microphones(page: SettingsPage, settings: awaaz.core.Settings) -> awaaz.models.MicrophoneList {
+    awaaz.models.MicrophoneList { devices: page.microphones.clone(), priority: settings.microphone_priority.clone() }
+}
+
+// ADR 0010 D67
+/// Whether macOS starts the app at login: read when the General tab opens, and after `SetLaunchAtLogin` with why it could not be changed.
+pub fn login_item_answered(mut page: SettingsPage, mut s: awaaz.app.AppState, is_enabled: bool, move error: Option<str>, now_ms: i64) {
+    page.login_item_error = move error
+    let settings = s.stored.main.clone()
+    settings.launch_at_login = is_enabled
+    s.change_settings(move settings, now_ms)
+}

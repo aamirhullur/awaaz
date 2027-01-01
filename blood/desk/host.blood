@@ -1,0 +1,430 @@
+/// The loop: one `ui.app.Runner` that owns the windows, the menu bar item and the pipe the threads and the system write to.
+namespace awaaz.desk
+
+/// What the loop calls beside the desk's own.
+pub bundle LoopHost = { DeskHost, Surface, ui.WindowHost, awaaz.appkit.PipeSys, std.sys.Stdio }
+
+/// The menu bar item as it was last shown.
+@derive(Eq)
+struct Shown { icon: awaaz.appkit.StatusIcon, menu: Vec<awaaz.appkit.MenuEntry> }
+
+pub struct LoopStart {
+    pub arguments: Vec<str>
+    /// Whether the windows come to the front of the other apps' as they open.
+    pub activates: bool = true
+}
+
+const EVERY_STEP_MS: i64 = 4
+/// The pill moves this often at most.
+const FRAME_MS: i64 = 8
+
+/// Makes the application and its windows, all hidden. The caller may ask AppKit things after it, and has to say how the app stands in the Dock: the loop opens it as a regular one, whatever LSUIElement says.
+pub fn open_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.EventPipe) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    runner.set_quit_policy(.Explicit)
+    runner.wake_now()
+    let seen = Seen.new()
+    let is_on = turn(mut runner, mut d, pipe, .None, false, seen, { (mut _d, move _m) -> () => })
+    seen.release()
+    // For the windows made later too.
+    for f in awaaz.look.faces({ path => (try std.sys.Fs.exists(path)).ok() ?? false }) { runner.font(f.face, f.family, f.weight) }
+    is_on
+}
+
+/// What the draws of a turn tell the loop.
+linear struct Seen {
+    /// How often the main window was drawn.
+    main_draws: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The height of the meeting panel's lines, in thousandths of a point.
+    lines: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The height of the card, in thousandths of a point.
+    card: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The draws and the messages of all windows.
+    stirs: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+fn Seen.new() -> Seen { Seen { stirs: std.sync.Shared.new_atomic<u64>(0), main_draws: std.sync.Shared.new_atomic<u64>(0), lines: std.sync.Shared.new_atomic<u64>(0), card: std.sync.Shared.new_atomic<u64>(0) } }
+fn Seen.release(move s: Seen) {
+    let Seen { main_draws, lines, card, stirs } = move s
+    std.sync.Shared.release_atomic(move stirs)
+    std.sync.Shared.release_atomic(move main_draws)
+    std.sync.Shared.release_atomic(move lines)
+    std.sync.Shared.release_atomic(move card)
+}
+
+fn Seen.stirred(s: Seen) { s.stirs.with({ n => { let _ = n.fetch_add(1, .Relaxed) } }) }
+
+fn Seen.drew(s: Seen, id: WinId, d: Desk, mut v: ui.View<Msg>) {
+    s.stirred()
+    if id == .Main { s.main_draws.with({ n => { let _ = n.fetch_add(1, .Relaxed) } }) }
+    if id == .Meeting {
+        let height = (awaaz.screens.lines_height(mut v, d.meeting.panel.view.excerpt).to_f64() * 1000.0).to_u64()
+        s.lines.with({ n => n.store(height, .Relaxed) })
+    }
+    if id == .Card && d.cards.up is .Some(up) {
+        let height = (awaaz.screens.card_height(mut v, up.content).to_f64() * 1000.0).to_u64()
+        s.card.with({ n => n.store(height, .Relaxed) })
+    }
+}
+
+/// One turn of the runner. Each message is `on`'s at once, so that the next event of the turn meets what the one before it changed: a second letter typed in one turn goes after the first.
+fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.EventPipe, due_ns: Option<u64>, plays: bool, seen: Seen, on: |mut Desk, move Msg| -> ()) -> bool needs { ui.WindowHost } {
+    runner.next(
+        mut d,
+        { (d, mut sh) -> () =>
+            declare_windows(d, mut sh, pipe.read_fd)
+            if due_ns is .Some(at) { sh.at("due", at, .Due) }
+            if plays { sh.every("steps", std.time.millis(EVERY_STEP_MS), .Due) }
+        },
+        { (id, d, mut v) -> () =>
+            draw_window(id, d, mut v)
+            seen.drew(id, d, mut v)
+        },
+        { (mut d, move m, mut _cmds) -> () =>
+            seen.stirred()
+            on(mut d, move m)
+        },
+    )
+}
+
+/// Runs until the desk quits. `follow` starts the threads that wait for their first request, and listens for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
+pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow: || -> bool) needs { LoopHost } {
+    let shown = Shown { icon: status_icon(d.app.status()), menu: [] }
+    Surface.show_item(shown.icon, "Blood", "awaaz in Blood")
+    show_menu(mut d, mut shown.menu)
+    let is_script = !script.is_over()
+    if is_script { script.say("status-item", true, "", script.born_ns) }
+
+    d.launch(hands, start.arguments)
+    let events: Vec<awaaz.appkit.Event> = []
+    let seen = Seen.new()
+    let shown_meeting: Option<awaaz.appkit.MeetingLabel> = .None
+    // The draws before the main window was last opened, and when that was.
+    let hidden_draws: u64 = 0
+    let opened_ns: Option<u64> = .None
+    let is_lit = false
+    let told_window = false
+    let told_model = false
+    let was_open = false
+    let is_first = true
+    while !d.quits {
+        d.note_windows()
+        let stirs = seen.stirs.with({ n => n.load(.Relaxed) })
+        let taken = Surface.events_taken()
+        // The windows of a turn are drawn from the desk as it is now.
+        let now = wall_ms()
+        d.drawn_ms = now
+        let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
+        if d.window_open {
+            let top = Surface.main_top(d.app.flavor.main_title()).to_f32()
+            if top != d.top {
+                d.top = top
+                d.page.top = top
+                runner.invalidate(.Main)
+            }
+        }
+        d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
+        d.follow_list(hands, mut runner)
+        if !follow() { d.app.hotkey_active = false }
+        if d.window_open && !was_open {
+            hidden_draws = seen.main_draws.with({ n => n.load(.Relaxed) })
+            opened_ns = .Some(std.sys.Clock.now())
+            if start.activates { Surface.bring_forward() }
+        }
+        was_open = d.window_open
+        runner.sample_clock()
+        let due_ns: Option<u64> = .None
+        let moves = d.next_frame_ms()
+        let next = d.next_due()
+        if moves is .Some(at) { next = .Some(std.num.min(next ?? std.i64.MAX, std.num.max(at, now + FRAME_MS))) }
+        if next is .Some(at) { due_ns = .Some(runner.now_ns() + std.num.max(at - wall_ms(), 0).to_u64() * 1_000_000) }
+        if is_first {
+            runner.wake_now()
+            is_first = false
+        }
+        // Without the wake the turn could wait for the next key itself, and a window would have it.
+        let takes_keys = KeySide.take_keys()
+        if takes_keys { runner.wake_now() }
+        if !turn(mut runner, mut d, pipe, due_ns, script.rest() is .Working, seen, { (mut d, move m) -> () => d.message_came(hands, move m) }) { break }
+        if d.panel.is_visible { Surface.put_pill(d.panel.origin, d.pill.opacity(d.takes.preview).to_f64(), clicks_pass) }
+        if moves is .Some(_) {
+            runner.invalidate(.Pill)
+            if d.window_open { runner.invalidate(.Main) }
+        }
+        let main_drawn = d.window_open && seen.main_draws.with({ n => n.load(.Relaxed) }) > hidden_draws
+        if is_script && main_drawn && !told_window {
+            told_window = true
+            script.say("window", true, "", opened_ns ?? script.born_ns)
+        }
+
+        let is_key = Surface.has_key_window()
+        Outside.own_window_is_key(is_key)
+        let changed = std.mem.replace(mut d.was_told, false)
+        if d.panel_measured(seen.lines.with({ n => n.load(.Relaxed) }).to_f64() / 1000.0) { changed = true }
+        if d.card_measured((seen.card.with({ n => n.swap(0, .Relaxed) }).to_f64() / 1000.0).to_f32()) { changed = true }
+        events.clear()
+        let _ = pipe.drain(mut events)
+        for e in events {
+            if e.kind == awaaz.appkit.EVENT_STATUS_CLICK {
+                d.item_clicked(e.tag)
+                changed = true
+            } else if d.told(hands, e) { changed = true }
+        }
+        if d.hear_back(hands) { changed = true }
+        if d.next_due() is .Some(at) && at <= wall_ms() {
+            d.tick(hands)
+            changed = true
+        }
+        if is_script && !told_model && d.model_ready() {
+            told_model = true
+            script.say("model", true, "", script.born_ns)
+        }
+        if !script.is_over() {
+            let left = script.left()
+            if script.turn(mut d, hands, wav, main_drawn) is .Some(ask) {
+                let (ok, value) = answer_ask(mut runner, mut d, ask)
+                if ok || !is_patient(ask) { script.answered(ok, value) }
+            }
+            if script.left() != left { changed = true }
+        }
+        for line in std.mem.take(mut script.lines) { say_line(line) }
+
+        // A menu holds the loop until it closes; its choice is in the pipe by then.
+        if d.page_menu is .Some(menu) && !d.menu_is_up {
+            d.menu_is_up = true
+            let _ = Surface.pop_up(menu.entries)
+        }
+        if d.page_menu is .None { d.menu_is_up = false }
+        let icon = status_icon(d.app.status())
+        if icon != shown.icon {
+            shown.icon = icon
+            if shown_meeting is .None { Surface.show_item(icon, "Blood", "awaaz in Blood") }
+        }
+        if changed { show_menu(mut d, mut shown.menu) }
+        // ADR 0011 D386
+        let edge: Option<f64> = if d.wants_cards() { Surface.item_edge() } else { .None }
+        d.follow_item(mut shown_meeting)
+        if d.wants_cards() && d.show_cards(hands, edge) { changed = true }
+        if d.cards.is_lit != is_lit {
+            is_lit = d.cards.is_lit
+            Surface.light_item(is_lit)
+        }
+        if changed { runner.invalidate_all() }
+        let is_quiet = !changed && events.is_empty() && seen.stirs.with({ n => n.load(.Relaxed) }) == stirs && Surface.events_taken() == taken
+        let script_rest = script.rest()
+        if takes_keys && is_quiet && !d.quits && (script_rest is .Working || !d.may_rest()) {
+            // The turns do not wait then, so this does, for as long as they would have.
+            Surface.rest(.Some(FRAME_MS))
+        } else if is_quiet && script_rest != .Working && !d.quits && d.may_rest() { rest(mut runner, d, if script_rest is .Until(ms) { .Some(ms) } else { .None }) }
+    }
+    // What the last turn asked for is waited for below.
+    let _ = follow()
+    d.playback.stop()
+    d.end_meeting_at_quit(hands)
+    d.prune_at_quit(hands)
+    seen.release()
+}
+
+/// Whether nothing on the screen follows the pointer or moves by itself: then only an event or a time in `next_due` can change the desk.
+pub fn Desk.may_rest(d: Desk) -> bool { !d.panel.is_visible && d.next_frame_ms() is .None && d.field_wish is .None }
+
+/// Waits for the next event or the next time something is due, `most_ms` at most, after a turn in which nothing happened. The runner by itself looks every 16 ms once two windows are there.
+fn rest(mut runner: ui.app.Runner<WinId, Msg>, d: Desk, most_ms: Option<i64>) needs { LoopHost } {
+    let most = most_ms
+    if d.next_due() is .Some(at) { most = .Some(std.num.min(most ?? std.i64.MAX, std.num.max(at - wall_ms(), 0))) }
+    runner.sample_clock()
+    for id in [WinId.Pill, WinId.Main, WinId.Onboarding, WinId.Meeting, WinId.Card] {
+        let .Some(ix) = runner.find_slot(id) else { continue }
+        let .Some(slot) = runner.take_slot(ix) else { return }
+        let wakeup: ui.Wakeup = if slot.session.has_work() || slot.sh.has_pending_submit() { .Now } else { slot.session.wakeup() }
+        runner.restore_slot(ix, move slot)
+        match wakeup {
+            .Now => return
+            .Idle => {}
+            .At { deadline_ns } => most = .Some(std.num.min(most ?? std.i64.MAX, (deadline_ns.saturating_sub(runner.now_ns()) / 1_000_000 + 1).to_i64()))
+        }
+    }
+    if most != .Some(0) { Surface.rest(most) }
+}
+
+/// Hangs the cards from where the item is. Its window may not have moved yet when it just changed its width, so `edge` is where its right side was.
+fn Desk.show_cards(mut d: Desk, hands: Hands, edge: Option<f64>) -> bool needs { LoopHost } {
+    let around = Surface.around()
+    let button: Option<awaaz.screens.CardRect> = .None
+    if Surface.item_frame() is .Some(at) {
+        let slid = if edge is .Some(was) && Surface.item_edge() is .Some(is) { was - is } else { 0.0 }
+        button = .Some(awaaz.screens.CardRect { x: at.x + slid, y: at.y, w: at.width, h: at.height })
+    }
+    d.follow_cards(hands, card_spot(button, around), around.pointer)
+}
+
+fn Desk.message_came(mut d: Desk, hands: Hands, move m: Msg) needs { LoopHost } {
+    if m is .Woke || m is .Due { return }
+    d.was_told = true
+    d.pointer = Surface.around().pointer
+    d.did(hands, move m)
+}
+
+/// Gives the menu bar item its menu when the menu changed.
+fn show_menu(mut d: Desk, mut shown: Vec<awaaz.appkit.MenuEntry>) needs { Surface } {
+    let content = d.menu({ line => Surface.line_width(line) })
+    d.menu_choices = content.choices.clone()
+    if content.entries == shown { return }
+    Surface.set_menu(content.entries)
+    shown = content.entries.clone()
+}
+
+/// The letter a.
+const SELECT_ALL_KEY: i32 = 97
+
+/// Which fields have the caret, and the caret where a page asked for it.
+fn Desk.follow_fields(mut d: Desk, mut runner: ui.app.Runner<WinId, Msg>, draws: u64) needs { ui.WindowHost } {
+    let window = front_window(d)
+    // What asked for the caret is drawn in the frame after.
+    let is_drawn = window != .Main || d.wished_at is .Some(at) && draws > at
+    if d.field_wish is .Some(_) { if d.wished_at is .None { d.wished_at = .Some(draws) } }
+    let .Some(ix) = runner.find_slot(window) else { return }
+    let .Some(slot) = runner.take_slot(ix) else { return }
+    let slot = slot
+    let caret = slot.session.scene.focused()
+    let is_field = !caret.is_none() && field_of(slot.session.scene, .First) == .Some(caret)
+    d.field_has_caret(window, is_field)
+    if is_drawn && d.field_wish is .Some(wish) && field_of(slot.session.scene, wish) is .Some(id) {
+        d.field_wish = .None
+        d.wished_at = .None
+        let _ = slot.sh.post_event(ui.engine.EV_A11Y_ACTION, 2, id.bits.to_u32().to_i32(), (id.bits >> 32).to_u32().to_i32())
+        // As AppKit does with a field that gets the caret without a click: typing replaces what is there.
+        let _ = slot.sh.post_event(ui.engine.EV_KEY, 1, SELECT_ALL_KEY, 0)
+    }
+    runner.restore_slot(ix, move slot)
+}
+
+/// Lets the page see its list as it was last drawn, scrolls it where the page wants it, and reads older takes or meetings at its end.
+fn Desk.follow_list(mut d: Desk, hands: Hands, mut runner: ui.app.Runner<WinId, Msg>) needs { LoopHost } {
+    let page = d.app.stored.page
+    if !d.window_open || page == .Privacy || page == .Settings { return }
+    let .Some(ix) = runner.find_slot(.Main) else { return }
+    let .Some(slot) = runner.take_slot(ix) else { return }
+    let slot = slot
+    let look = match page {
+        .Today => awaaz.screens.today_list_seen(mut d.today, d.app.history, d.summary, slot.session.scene)
+        .Meetings => awaaz.screens.meetings_list_seen(mut d.meetings, mut d.app.transcripts, slot.session.scene)
+        .Dictionary => awaaz.screens.dictionary_list_seen(mut d.dictionary, d.app.vocabulary, slot.session.scene)
+        _ => awaaz.screens.takes_list_seen(mut d.page, mut d.app.history, slot.session.scene)
+    }
+    if look.turn is .Some(turn) {
+        let _ = slot.session.scene.eph.scroll_by(turn.list, turn.by, turn.most, runner.now_ns())
+        look.is_stale = true
+    }
+    runner.restore_slot(ix, move slot)
+    if look.wants_older && page == .Meetings { d.meetings_did(hands, .LoadOlder) }
+    if look.wants_older && page == .Takes {
+        let now = wall_ms()
+        d.beside_store(hands, { s, mut d => d.app.history.load_older(s, now) })
+    }
+    if look.is_stale || look.wants_older && (page == .Takes || page == .Meetings) { runner.invalidate(.Main) }
+}
+
+/// One event from the pipe; true when the desk may look different after it.
+fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { DeskHost } {
+    d.learning_heard(hands, e)
+    if e.kind == awaaz.input.EVENT_COMBO_DOWN && d.shortcut_pressed(hands, e.tag) { return true }
+    match e.kind {
+        // Their channels are read once in each turn.
+        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT | EVENT_BESIDE | EVENT_WATCHED | EVENT_CUT => return false
+        awaaz.appkit.EVENT_MENU_OPENS => {
+            d.item_menu_moved(true)
+            d.app.menu_opened(Outside.option_held(), wall_ms())
+        }
+        awaaz.appkit.EVENT_MENU_CLOSES => d.item_menu_moved(false)
+        awaaz.appkit.EVENT_PLAYER_ENDED => d.player_ended(e)
+        EVENT_KEY_EDGES => if edge_of(e) is .Some(edge) { d.key_edge(hands, edge) }
+        awaaz.input.EVENT_RECORDED_KEY | awaaz.input.EVENT_RECORDED_FLAGS => d.key_recorded(hands, e)
+        awaaz.appkit.EVENT_MENU => d.did(hands, .MenuChosen(e.tag))
+        awaaz.appkit.EVENT_MICROPHONE_ANSWERED => {
+            d.microphone_answered(hands, e.tag == 1)
+            d.permissions_changed(hands)
+        }
+        // ADR 0017 D30
+        awaaz.appkit.EVENT_CALENDAR_ANSWERED => hands.ask_calendar(.Access { was_asked: true })
+        awaaz.appkit.EVENT_CALENDAR_CHANGED => {
+            d.app.calendars.read_again()
+            d.settle(hands)
+        }
+        awaaz.appkit.EVENT_APP_LAUNCHED | awaaz.appkit.EVENT_APP_TERMINATED => {
+            d.app_moved(hands, e.kind, e.tag)
+            d.takes.yields_hotkey = KeySide.other_awaaz_runs()
+        }
+        _ => {
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.app_moved(hands, e.kind, e.tag) }
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED && KeySide.app_is_active() {
+                d.app.became_active()
+                d.settle(hands)
+            }
+            // The grants change in System Settings, which is another app.
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED && d.app.permissions_missing { d.permissions_changed(hands) }
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.follow_keys(hands) }
+            if Outside.heard(e) is .Some(heard) { d.carried(hands, heard) } else { return false }
+        }
+    }
+    true
+}
+
+/// An ask that is made again until it comes true.
+fn is_patient(ask: LoopAsk) -> bool {
+    match ask {
+        .See { gives_up, .. } => !gives_up
+        .Click { gives_up, .. } => !gives_up
+        .Card { gives_up, .. } => !gives_up
+        .Type { gives_up, .. } => !gives_up
+        _ => false
+    }
+}
+
+fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, ask: LoopAsk) -> (bool, str) needs { LoopHost } {
+    match ask {
+        .Screenshot { path, window } => {
+            let took = false
+            let is_there = runner.with_window(window) { mut w => took = w.screenshot(path) }
+            (took, if took { path.clone() } else if is_there { "the window has no frame" } else { "the window is not open" })
+        }
+        .Front => {
+            Surface.bring_forward()
+            (true, "")
+        }
+        .Panel => {
+            d.item_clicked(0)
+            (d.app.meetings.is_recording(), if d.meeting.panel.is_open { "open" } else { "closed" })
+        }
+        .Menu(title) => {
+            let entries = d.menu({ line => Surface.line_width(line) }).entries
+            for i in 0..entries.len() {
+                if entries[i] is .Action(action) && action.title == title {
+                    Surface.choose(i.to_i64())
+                    return (action.enabled, title.clone())
+                }
+            }
+            let titles: Vec<str> = []
+            for entry in entries { if entry is .Action(action) { titles.push(action.title.clone()) } }
+            (false, "no such line; there is ${std.text.join(titles, " | ")}")
+        }
+        _ => {
+            let window = if ask is .Card { .. } { WinId.Card } else { front_window(d) }
+            let .Some(ix) = runner.find_slot(window) else { return (false, "the window is not open") }
+            let .Some(slot) = runner.take_slot(ix) else { return (false, "the window is not open") }
+            let slot = slot
+            let answer = match strokes_of(slot.session.scene, ask) {
+                .Ok(strokes) => {
+                    if ask is .Resize { w, h } { slot.sh.set_logical_size(w.to_u32(), h.to_u32()) }
+                    let took = true
+                    for one in strokes { if !slot.sh.post_event(one.kind, one.mods, one.a, one.b) { took = false } }
+                    (took, if took { "" } else { "the window took no event" })
+                }
+                .Err(why) => (false, why.clone())
+            }
+            runner.restore_slot(ix, move slot)
+            answer
+        }
+    }
+}
+
+fn say_line(line: StepLine) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("${std.json.encode(line)}\n") }

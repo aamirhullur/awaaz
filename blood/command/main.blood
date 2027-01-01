@@ -1,0 +1,102 @@
+/// The `awaaz` command.
+namespace awaaz.command
+
+/// Where the command runs.
+pub struct Place {
+    /// The command's own file, every link followed.
+    pub executable: str
+    pub directory: str
+    pub home: str
+}
+
+pub const NO_SOCKET: str = "awaaz is not inside Awaaz.app; pass --socket <path>."
+
+/// Runs the command with the words after its name.
+pub fn run_command(words: [str], place: Place, mut out: Streams) -> Outcome needs { awaaz.remote.Sockets, Interrupts, std.sys.Fs, std.sys.Clock, std.Log } {
+    if words.len() > 0 && words[0].starts_with("chrome-extension://") { return serve_meet(words, place, mut out) }
+    match Invocation.parse(words, place.directory) {
+        .Some(i) => {
+            if i.action is .MeetManifest {
+                out.write(manifest(place.executable))
+                return .Done
+            }
+            let socket = i.socket.clone()
+            if socket is .None { socket = awaaz.remote.socket_path_beside(place.executable, place.home) }
+            match socket {
+                .Some(socket) => run_session(i, socket, mut out)
+                .None => out.complain(NO_SOCKET, .Usage)
+            }
+        }
+        .None => {
+            let _ = out.complain(USAGE, .Usage)
+            .Usage
+        }
+    }
+}
+
+priv fn serve_meet(words: [str], place: Place, mut out: Streams) -> Outcome needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.Log } {
+    if words[0] != ORIGIN { return out.complain("awaaz answers only the Awaaz Meet extension.", .Usage) }
+    let socket: Option<str> = .None
+    let at: u64 = 1
+    while at < words.len() {
+        if words[at] == "--socket" {
+            at += 1
+            if at == words.len() { return .Usage }
+            socket = .Some(words[at].clone())
+        }
+        at += 1
+    }
+    if socket is .None { socket = awaaz.remote.socket_path_beside(place.executable, place.home) }
+    match socket {
+        .Some(socket) => {
+            let host = MeetHost.new(socket, out.output)
+            host.run(out.input)
+        }
+        .None => out.complain(NO_SOCKET, .Usage)
+    }
+}
+
+/// The watcher of this process's own control-C.
+struct LiveInterrupts { watcher: std.sync.Mutex<Option<std.sys.SignalWatcher>> }
+
+priv fn close_watcher(move watcher: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    match move watcher { .Some(w) => { let _ = try w.close() }, .None => () }
+}
+
+layer SignalInterrupts(w: LiveInterrupts): Interrupts needs { std.sys.Signals } {
+    fn watch() -> i32 {
+        match move (try std.sys.Signals.open([.Int])) {
+            .Ok(opened) => {
+                let raw = match std.sys.Signals.poll_fd(opened) { .Some(fd) => fd.raw_fd(), .None => -1i32 }
+                close_watcher(w.watcher.with({ mut held => std.mem.replace(mut held, .Some(move opened)) }))
+                raw
+            }
+            .Err(_) => -1
+        }
+    }
+    fn rest() { close_watcher(w.watcher.with({ mut held => std.mem.replace(mut held, .None) })) }
+}
+
+/// The exit code a shell gives a program that a closed pipe stopped.
+priv const BROKEN_PIPE: u8 = 141
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, awaaz.remote.Messages, std.Log.Null } {
+        let place = Place {
+            executable: std.os.self_path() ?? "awaaz"
+            directory: std.sys.cwd() ?? "/"
+            home: std.sys.Env.var("HOME") ?? ""
+        }
+        let out = Streams {}
+        let held = LiveInterrupts { watcher: std.sync.Mutex.new(.None) }
+        let outcome = run_live(std.os.args(), place, mut out, held)
+        let LiveInterrupts { watcher } = move held
+        close_watcher(std.sync.Mutex.into_inner(move watcher))
+        if out.broken { BROKEN_PIPE } else { outcome.code() }
+    }
+}
+
+priv fn run_live(words: [str], place: Place, mut out: Streams, held: view LiveInterrupts) -> Outcome
+    needs { awaaz.remote.Sockets, std.sys.Signals, std.sys.Fs, std.sys.Clock, std.Log } {
+    provide { SignalInterrupts(held) } { run_command(words, place, mut out) }
+}

@@ -1,0 +1,82 @@
+/// macOS's own controls, which the welcome window and a few others use as they are.
+namespace awaaz.look
+
+@derive(Copy, Eq, Show)
+pub enum SystemButtonSize { Regular, Large }
+
+pub struct SystemButtonSpec {
+    pub prominent: bool = false
+    pub size: SystemButtonSize = .Regular
+    pub enabled: bool = true
+}
+
+/// SwiftUI's bordered button with the capsule shape. `on` is what it stands on.
+pub fn Look.system_button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, spec: SystemButtonSpec, on: ui.Color, move msg: Msg) {
+    let ground = l.pick(0x000000, 0xFFFFFF)
+    let fill = if spec.prominent { ui.Color.from_rgb(0x007BFF, 1.0) } else { wash(ground, if l.dark { 0.08 } else { 0.075 }, on) }
+    let pressed = wash(ground, if spec.prominent { 0.12 } else { 0.08 }, fill)
+    let ink = if spec.prominent { ui.Color.from_rgb(0xFFFFFF, 1.0) } else { wash(ground, 0.85, on) }
+    let shown: f32 = if spec.enabled { 1.0 } else { Control.DISABLED_OPACITY }
+    let (height, side) = match spec.size { .Regular => (24.0f32, 12.0f32), .Large => (28.0f32, 14.0f32) }
+    let style = v.style(ui.Style { bg: .Some(wash(fill, shown, on)), pressed_bg: if spec.enabled { .Some(pressed) } else { .None }, corners: .Capsule })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(height), align: .Center, pad: ui.Insets.xy(side, 0.0), style }) { mut v =>
+        l.text(mut v, "title", title, Type { size: 13.0, weight: .Medium }, wash(ink, shown, wash(fill, shown, on)))
+    }
+    v.describe_label(title)
+    if spec.enabled { v.on_click(move msg) }
+}
+
+/// A button that is only colored words.
+pub fn Look.link_button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug }) { mut v => l.text(mut v, "title", title, Font.SETTINGS_BODY, l.pick(0x0068DA, 0x419CFF)) }
+    v.describe_label(title)
+    v.on_click(move msg)
+}
+
+pub const SPINNER_SPOKES: u64 = 8
+const SPINNER_SIDE: f32 = 16.0
+
+/// macOS's small spinner. `turn` is how many spokes on it is; the app moves it.
+pub fn Look.spinner<Msg>(l: Look, mut v: ui.View<Msg>, key: str, turn: u64, on: ui.Color) {
+    let ink = l.pick(0x000000, 0xFFFFFF)
+    v.canvas(key, ui.Size { w: SPINNER_SIDE, h: SPINNER_SIDE }) { mut c, _ =>
+        for i in 0..SPINNER_SPOKES {
+            let angle = std.f32.TAU * i.to_f32() / SPINNER_SPOKES.to_f32() - std.f32.TAU / 4.0
+            let behind = (turn % SPINNER_SPOKES + SPINNER_SPOKES - i) % SPINNER_SPOKES
+            let pen = round_pen(2.0, wash(ink, 0.5 - 0.055 * behind.to_f32(), on))
+            let (x, y) = (std.f32.cos(angle), std.f32.sin(angle))
+            let mid = SPINNER_SIDE / 2.0
+            c.line(ui.canvas.Pt.new(mid + x * 3.5, mid + y * 3.5), ui.canvas.Pt.new(mid + x * 6.5, mid + y * 6.5), pen)
+        }
+    }
+    v.describe_label("In progress")
+}
+
+const DOWNLOAD_BAR_HEIGHT: f32 = 6.0
+
+pub fn Look.download_progress<Msg>(l: Look, mut v: ui.View<Msg>, key: str, fraction: f64, on: ui.Color) {
+    let share = std.num.clamp(fraction, 0.0, 1.0).to_f32()
+    let width = Window.DOWNLOAD_BAR_WIDTH
+    let track = v.style(ui.Style { bg: .Some(wash(l.pick(0x000000, 0xFFFFFF), if l.dark { 0.077 } else { 0.06 }, on)), corners: .Capsule, clip_children: true })
+    let bar = v.style(ui.Style { bg: .Some(l.accent()), corners: .Capsule })
+    let words = percent(fraction)
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: Spacing.XS }) { mut v =>
+        v.stack("track", ui.Box { style: track, ..ui.Box.fixed(width, DOWNLOAD_BAR_HEIGHT) }) { mut v =>
+            if share > 0.0 { v.rect("bar", ui.Box { style: bar, ..ui.Box.fixed(width * share, DOWNLOAD_BAR_HEIGHT) }) }
+        }
+        v.row("percent", ui.Box { w: .Hug, min_w: Window.DOWNLOAD_PERCENT_WIDTH, justify: .End }) { mut v =>
+            l.text(mut v, "text", words, Type { digits: true, ..Font.HISTORY_META }, l.text_secondary())
+        }
+    }
+    v.describe_label("Downloading, $words")
+}
+
+/// A share as whole percent; a half goes to the even number, as macOS formats it.
+pub fn percent(fraction: f64) -> str {
+    let exact = fraction * 100.0
+    let whole = exact.floor()
+    let rest = exact - whole
+    let low = whole.to_i64()
+    let is_up = rest > 0.5 || (rest == 0.5 && low % 2 != 0)
+    "${if is_up { low + 1 } else { low }}%"
+}

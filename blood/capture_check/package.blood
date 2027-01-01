@@ -1,0 +1,10 @@
+/// Tries the Core Audio layers of awaaz.capture by hand on a Mac.
+Package {
+    name: "awaaz.capture_check"
+    entry: "awaaz.capture_check.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.capture", allow_ffi: true }
+    ]
+}

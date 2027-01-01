@@ -1,0 +1,39 @@
+awaaz.insert: port of the logic of Sources/AwaazInsert
+
+services.blood holds what the logic asks of the system: WatchedFields, InputClock, FieldEditing, KeyEvents, Pasteboard, OwnWrites, FocusReading, KeyLayout; carrier.blood adds CarryEvents. The Mac layer implements them. An element is a FieldRef {pid, id}: the layer gives the same element the same id, so == stands for CFEqual.
+
+Ported
+CaretSurroundings, EditableField, FieldText, FieldWatchEngine, FieldWatchResult, FieldWindow, InsertionDecision, InsertionPolicy, KeyStroke, PasteFailure, PasteLocation, PasteboardContents, PastedText, UndoDecision, UndoOutcome, UndoPolicy, Undoer, WatchedRegion, WatchableField, FieldEdit, FieldEditing, FocusReading, KeyEventPosting, OwnWriteObserving, PasteboardWriting
+    PasteLocation keeps the range and the units; `before`, `after`, `contextLength`, `field` and `pid` had no reader outside their own test.
+    Undoer waits for the selection on the calling thread (FieldEditing.wait_selection_change), so call it from a task of its own. A loop calls begin_undo, then SelectedUndo.look until it answers.
+FieldWatcher    the inbox and the ticking are ported: `run` serves a channel, `handle` and `tick` serve a run loop. The thread, the CFRunLoop and the NSWorkspace observers are the Mac layer's; they send WatchMessage.
+Paster          the restore is a queue: the owner calls restore_due when next_restore says, in place of a sleeping Task for each paste. copy and copyAsText are free functions; a separate copy pasteboard is another Pasteboard layer around the call.
+Carrier         a state machine: the owner calls click, escape, pasted_by_hand and poll, and runs the attempts, in place of closures and Tasks. GlobalCarryEvents' click, drag and key rules are ClickTracker and CarryKey; its monitor is the Mac layer's.
+Clipboard       clipboard.blood: copy_text, and Pasteboard.Private for PrivateClipboard
+LandingFinding  landing.blood: the service and LandingField; focusChanges' stream is watch_focus, wait_focus_change and unwatch_focus
+KeyLayout       the search for the key is key_code_typing; UCKeyTranslate is the Mac layer's.
+
+Not here, since they are Accessibility or AppKit calls (the Mac layer's `input` package has them)
+AccessibilityFieldEditor, AccessibilityFocusReader, AccessibilityRequests, AccessibilityWatchSystem, AccessibilityWatchedField, ElementChanges, FocusedElement, FieldElement, LandingFinder, SeenProcesses, GeneralPasteboardWriter, SystemKeyEvents (but its key code choice is KeyStroke.key_code_in_layout), Log (std.Log)
+
+Differs from Swift
+FieldText compares characters outside ASCII in form C, for Swift's canonical equivalence; the few that compose to an ASCII one (U+212A, the Kelvin sign) do not match it.
+Undoer passes the pid to focused_field; which thread asks is the layer's choice.
+
+Tests
+All ported: CaretSurroundingsTests, CarryKeysTests, FieldTextTests, FieldWatchEngineTests, FieldWatcherTests except the two below, InsertionPolicyTests, PasteInARowTests, PastedTextTests, UndoPolicyTests, WatchedRegionTests with FieldWindowTests
+theLocationKeepsContextOnEachSide    without its before and after checks, for the fields that were dropped
+KeyLayoutTests    against made-up layouts with the V where each named layout has it; anInputMethodHasNoKeyDataOfItsOwn and theCurrentLayoutTypesV need the Mac's layouts and are left out
+PasterTests       all but productionInitialiserBuildsWithoutTouchingTheSystem
+UndoerTests       all but anUndoInAnotherAppNeverAsksItOnTheMainThread and anUndoInAwaazItselfAsksOnTheMainThread, which test threads the Mac layer picks. anUndoLooksTheFocusUpOnlyForItsFirstReadAndItsLastCheck counts reads of the focus instead of look-ups.
+FieldWatcherTests all but productionInitialiserBuildsWithoutWatchingAnything; watchesOnItsOwnThreadAndDeliversOnTheMainActor checks the watch, not the threads
+TapAndWatcherTests all but aPersonsKeyEventIsRecordedAtTheTimeTheTapReadsFromIt, which reads real CGEvents (awaaz.hotkey tests the times). They run on one thread with a fixed clock.
+Left to the Mac layer: AccessibilityRequestsTests, CaretBoundsTests, FocusedElementTests
+Added: clipboard_tests.blood, carrier_tests.blood (Swift has only end-to-end tests of the Carrier), copying as text, bytes outside ASCII, a place far into a long text, the watcher's ticks and its run loop
+
+Benchmarks (benches.blood, -O3, median)
+locate in a 19,000 character field          49,427 ns, then 1,756 ns once only the text near the anchor is split into characters
+pasted range in a 19,000 character field    77,290 ns, then 656 ns once awaaz.core's UTF-16 offsets skip ASCII a block at a time
+pasted text                                 25 ns
+poll of a watched field that does not change 86 ns
+window change                               282 ns

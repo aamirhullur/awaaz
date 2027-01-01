@@ -1,0 +1,82 @@
+namespace awaaz.models
+
+fn front_app(pid: i32, bundle_id: str, name: str) -> FrontApp { FrontApp { pid, bundle_id: bundle_id.clone(), name: name.clone() } }
+fn front_ember() -> FrontApp { front_app(41, "com.example.ember", "Ember") }
+fn inkpad() -> FrontApp { front_app(42, "com.example.inkpad", "Inkpad") }
+fn facetime() -> FrontApp { front_app(43, "com.apple.FaceTime", "FaceTime") }
+fn memos() -> FrontApp { front_app(44, "com.apple.VoiceMemos", "Voice Memos") }
+
+fn starts_in(front: FrontApp) -> ManualStart { .App(CallApp.new(front.bundle_id, front.name)) }
+
+/// Brings an app forward and answers its browser check at once.
+fn FrontCallApp.show(mut f: FrontCallApp, front: FrontApp, browser: str) { if f.activated(front) is .Some(ticket) { f.browser_read(ticket, front.bundle_id == browser) } }
+
+test "with nothing in front yet a start by hand records everything" { assert FrontCallApp.new().start() == .EveryApp }
+
+test "a browser in front is what a start by hand records" {
+    let front = FrontCallApp.new()
+    front.show(front_ember(), "com.example.ember")
+    assert front.start() == starts_in(front_ember())
+}
+
+test "a call app in front is named at once" {
+    let front = FrontCallApp.new()
+    assert front.activated(facetime()) is .None
+    assert front.start() == starts_in(facetime())
+}
+
+test "an app that cannot hold a call in front leaves everything" {
+    let front = FrontCallApp.new()
+    let _ = front.activated(facetime())
+    front.show(inkpad(), "com.example.ember")
+    assert front.start() == .EveryApp
+}
+
+test "a recorder in front is never named even if it looks like a browser" {
+    let front = FrontCallApp.new()
+    front.show(memos(), "com.apple.VoiceMemos")
+    assert front.start() == .EveryApp
+}
+
+test "awaaz in front keeps the app before it" {
+    let front = FrontCallApp.new()
+    let _ = front.activated(facetime())
+    front.show(front_app(45, AWAAZ_ID, "awaaz"), "com.example.ember")
+    assert front.start() == starts_in(facetime())
+    assert is_awaaz("com.razah.awaaz.dev") && !is_awaaz("com.razah.awaazing")
+}
+
+test "a browser answer that lands after another app came forward names nothing" {
+    let front = FrontCallApp.new()
+    let .Some(first) = front.activated(front_ember()) else { assert false; return }
+    let .Some(second) = front.activated(inkpad()) else { assert false; return }
+    front.browser_read(first, true)
+    assert front.start() == .EveryApp
+    front.browser_read(second, false)
+    assert front.start() == .EveryApp
+}
+
+test "an app that quits is forgotten and another quitting is not" {
+    let front = FrontCallApp.new()
+    let _ = front.activated(facetime())
+    front.quit(inkpad())
+    assert front.start() == starts_in(facetime())
+    front.quit(facetime())
+    assert front.start() == .EveryApp
+}
+
+test "an app that quits while it is read is never named" {
+    let sparrow = front_app(46, "com.example.sparrow", "Sparrow")
+    let front = FrontCallApp.new()
+    let .Some(ticket) = front.activated(sparrow) else { assert false; return }
+    front.quit(sparrow)
+    front.browser_read(ticket, true)
+    assert front.start() == .EveryApp
+}
+
+test "another copy of the app in front quitting leaves it named" {
+    let front = FrontCallApp.new()
+    let _ = front.activated(facetime())
+    front.quit(front_app(47, "com.apple.FaceTime", "FaceTime"))
+    assert front.start() == starts_in(facetime())
+}

@@ -1,0 +1,159 @@
+/// A take's text whose words can be selected to fix one: Sources/Awaaz/FixAWord/FixableTextView.swift.
+namespace awaaz.screens
+
+/// A word, or one character between words, and where it is in the text's box.
+pub struct TextPiece {
+    pub range: awaaz.core.Range
+    pub line: u64
+    pub left: f32
+    pub right: f32
+}
+
+/// The text broken into lines, each `Leading.TAKE_TEXT` high.
+pub struct WelcomeLaidText {
+    pub lines: Vec<awaaz.core.Range> = []
+    pub pieces: Vec<TextPiece> = []
+}
+
+/// The piece from `at`: a whole word, or one character that is in none.
+fn piece_at(text: str, at: u64) -> awaaz.core.Range {
+    let next = at + std.text.decode_char(text, at).len
+    let word = awaaz.fixes.WordSnap.range(awaaz.core.Range { lo: at, hi: next }, text)
+    awaaz.core.Range { lo: at, hi: std.num.max(word.hi, next) }
+}
+
+/// Breaks `text` into lines no wider than `width`; `measure` gives how wide the bytes of a range are on one line.
+pub fn lay_text(text: str, width: f32, measure: |awaaz.core.Range| -> f32) -> WelcomeLaidText {
+    let laid = WelcomeLaidText {}
+    let line = awaaz.core.Range { lo: 0, hi: 0 }
+    let first: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '\n' {
+            laid.lines.push(line)
+            at += 1
+            line = awaaz.core.Range { lo: at, hi: at }
+            first = laid.pieces.len()
+            continue
+        }
+        let piece = piece_at(text, at)
+        let is_space = text.byte(at) == ' '
+        let right = measure(awaaz.core.Range { lo: line.lo, hi: piece.hi })
+        if right > width && !is_space && first < laid.pieces.len() {
+            // Everything since the last space goes to the next line with it.
+            let from = laid.pieces.len()
+            while from > first && text.byte(laid.pieces[from - 1].range.lo) != ' ' { from -= 1 }
+            if from > first {
+                let start = if from < laid.pieces.len() { laid.pieces[from].range.lo } else { at }
+                laid.lines.push(awaaz.core.Range { lo: line.lo, hi: start })
+                line = awaaz.core.Range { lo: start, hi: at }
+                for i in from..laid.pieces.len() {
+                    let moved = laid.pieces[i].range
+                    laid.pieces[i] = TextPiece { range: moved, line: laid.lines.len(), left: measure(awaaz.core.Range { lo: start, hi: moved.lo }), right: measure(awaaz.core.Range { lo: start, hi: moved.hi }) }
+                }
+                first = from
+            }
+        }
+        let left = measure(awaaz.core.Range { lo: line.lo, hi: piece.lo })
+        laid.pieces.push(TextPiece { range: piece, line: laid.lines.len(), left, right: measure(awaaz.core.Range { lo: line.lo, hi: piece.hi }) })
+        line.hi = piece.hi
+        at = piece.hi
+    }
+    laid.lines.push(line)
+    laid
+}
+
+/// The piece under a point of the text's box, or the nearest one on its line; an empty range where there is no text.
+pub fn WelcomeLaidText.at(t: WelcomeLaidText, x: f32, y: f32) -> awaaz.core.Range {
+    let last = t.lines.len() - 1
+    let line = std.num.min((std.num.max(y, 0.0) / awaaz.look.Leading.TAKE_TEXT).floor().to_u64(), last)
+    let found = awaaz.core.Range { lo: t.lines[line].lo, hi: t.lines[line].lo }
+    for piece in t.pieces {
+        if piece.line != line { continue }
+        found = piece.range
+        if x < piece.right { break }
+    }
+    found
+}
+
+/// The rectangles behind `range`, one a line, in the text's box.
+pub fn WelcomeLaidText.rects(t: WelcomeLaidText, range: awaaz.core.Range) -> Vec<awaaz.fixes.Rect> {
+    let found: Vec<awaaz.fixes.Rect> = []
+    let height = awaaz.look.Leading.TAKE_TEXT.to_f64()
+    let shown: Option<u64> = .None
+    for piece in t.pieces {
+        if piece.range.lo < range.lo || piece.range.hi > range.hi { continue }
+        if shown == .Some(piece.line) {
+            let last = found.len() - 1
+            found[last].width = piece.right.to_f64() - found[last].x
+        } else {
+            found.push(awaaz.fixes.Rect { x: piece.left.to_f64(), y: piece.line.to_f64() * height, width: (piece.right - piece.left).to_f64(), height })
+            shown = .Some(piece.line)
+        }
+    }
+    found
+}
+
+/// The rectangle around all of `range`.
+pub fn WelcomeLaidText.bounds(t: WelcomeLaidText, range: awaaz.core.Range) -> awaaz.fixes.Rect {
+    let rects = t.rects(range)
+    if rects.is_empty() { return awaaz.fixes.Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 } }
+    let out = rects[0]
+    for one in rects {
+        let (left, right) = (std.num.min(out.x, one.x), std.num.max(out.max_x(), one.max_x()))
+        out = awaaz.fixes.Rect { x: left, y: out.y, width: right - left, height: one.max_y() - out.y }
+    }
+    out
+}
+
+fn take_text_laid(mut v: ui.View<TakesMsg>, text: str, width: f32) -> WelcomeLaidText {
+    let font = awaaz.look.Font.TAKE_TEXT.font(0.0)
+    lay_text(text, width) { range => v.measure_text(text[range.lo..range.hi], font) }
+}
+
+/// AppKit's color behind selected text.
+fn selected_text(l: awaaz.look.Look) -> ui.Color { l.pick(0xB3D7FF, 0x3F638B) }
+
+/// The text, `width` wide.
+fn fixable_text(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, text: str, width: f32, fix: TakeFix) {
+    let laid = take_text_laid(mut v, text, width)
+    let t = awaaz.look.Font.TAKE_TEXT
+    let line = awaaz.look.Leading.TAKE_TEXT
+    let lit = fix.lit()
+    let behind = v.style(ui.Style { bg: .Some(selected_text(l)) })
+    let ink = v.style(ui.Style { font: t.font(line - t.line()), color: .Some(l.text_primary()) })
+    v.stack(key, ui.Box.fixed(width, line * laid.lines.len().to_f32())) { mut v =>
+        if !lit.is_empty() {
+            let index: u64 = 0
+            for rect in laid.rects(lit) {
+                v.row_at("lit", index, ui.Box { w: .Hug, pad: ui.Insets { left: rect.x.to_f32(), top: rect.y.to_f32() } }) { mut v => v.rect("rect", ui.Box { style: behind, ..ui.Box.fixed(rect.width.to_f32(), rect.height.to_f32()) }) }
+                index += 1
+            }
+        }
+        v.col("lines", ui.Box {}) { mut v =>
+            for i in 0..laid.lines.len() { v.row_ix(i, ui.Box { h: .Fixed(line) }) { mut v => v.text_box("text", text[laid.lines[i].lo..laid.lines[i].hi], .Hug, .Fixed(line), ink) } }
+        }
+    }
+    v.describe_label(text)
+    v.on_input { move e => fix_input(e, laid, fix) }
+}
+
+fn fix_input(e: ui.InputEvent, laid: WelcomeLaidText, fix: TakeFix) -> ui.Reply<TakesMsg> {
+    let at = laid.at(e.x, e.y)
+    match e.kind {
+        .Down { button, clicks } => if button == .Left {
+            let place = awaaz.fixes.Rect { x: e.rect.x.to_f64(), y: e.rect.y.to_f64(), width: e.rect.w.to_f64(), height: e.rect.h.to_f64() }
+            .Send(.Fix(.Press { at, clicks: clicks.to_u64(), place }))
+        } else { .Pass }
+        .Move => if fix.anchor is .Some(_) { .Send(.Fix(.Drag(at))) } else { .Pass }
+        // A tap ends in the frame it began in, which this draw has not seen begin.
+        .Up { .. } | .Cancel => .Send(.Fix(.Release))
+        .Key { key, .. } => {
+            if key == ui.KeyIn.Enter && e.mods == (ui.Mods {}) && !fix.selection.is_empty() { return .Send(.Fix(.Open)) }
+            if key == ui.KeyIn.Escape && e.mods == (ui.Mods {}) && fix.shows_bar { return .Send(.Fix(.HideBar)) }
+            if key == ui.KeyIn.Char('c') && e.mods == (ui.Mods { cmd: true }) && !fix.selection.is_empty() { return .Send(.Fix(.CopyWords)) }
+            .Pass
+        }
+        _ => .Pass
+    }
+}

@@ -1,0 +1,433 @@
+/// What the person does on the pages and in the welcome window, and what each page leaves for the app to do.
+namespace awaaz.desk
+
+/// Something deleted or renamed that Cmd-Z puts back.
+enum Undoable {
+    Takes(Vec<awaaz.models.RemovedTake>)
+    Meeting(awaaz.store.StoredMeeting)
+    Names(awaaz.models.SpeakerNames)
+}
+
+/// The field a page asked to have the caret in: the highest or the lowest one that nothing covers, so a sheet's own while one is open.
+@derive(Copy, Eq, Show)
+pub enum FieldWish { First, Lowest }
+
+/// A menu a page asked for. The id of an entry is its place in `choices` plus `PAGE_MENU`.
+pub struct PageMenu {
+    pub entries: Vec<awaaz.appkit.MenuEntry> = []
+    pub choices: Vec<Msg> = []
+}
+
+/// Above every id of the menu bar item's menu, whose choices come through the same pipe.
+pub const PAGE_MENU: i32 = 10_000
+
+fn PageMenu.titles(m: PageMenu) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in m.entries { if entry is .Action(action) { out.push(action.title.clone()) } }
+    out
+}
+fn PageMenu.add(mut m: PageMenu, title: str, checked: bool, move does: Msg) { m.add_when(title, checked, true, move does) }
+
+fn PageMenu.add_when(mut m: PageMenu, title: str, checked: bool, enabled: bool, move does: Msg) {
+    m.entries.push(.Action(awaaz.appkit.MenuAction { id: PAGE_MENU + m.choices.len().to_i32(), title: title.clone(), checked, enabled }))
+    m.choices.push(move does)
+}
+
+fn PageMenu.divide(mut m: PageMenu) { if !m.entries.is_empty() { m.entries.push(.Separator) } }
+
+fn PageMenu.head(mut m: PageMenu, title: str) { m.entries.push(.Header(title.clone())) }
+
+/// A choice of the page's menu.
+fn Desk.page_menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
+    let at = (id - PAGE_MENU).to_u64()
+    let .Some(menu) = std.mem.take(mut d.page_menu) else { return }
+    if at < menu.choices.len() { d.did(hands, menu.choices[at].clone()) }
+}
+
+/// Lends the open store, or none, beside the rest of the desk.
+fn Desk.beside_store(mut d: Desk, hands: Hands, work: |Option<view awaaz.store.TakeStore>, mut Desk| -> ()) needs { awaaz.db.Db } { hands.keeper.lend({ s => work(s, mut d) }) }
+
+fn Desk.copy_text(d: Desk, text: str) needs { DeskHost } { if (try awaaz.insert.copy_as_text(text)) is .Err(why) { std.Log.error("the text was not copied: $why") } }
+
+/// What a page needs read when it comes up.
+fn Desk.page_opened(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let now = wall_ms()
+    match d.app.stored.page {
+        .Settings => d.settings_opened()
+        .Meetings => d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, now) })
+        _ => {}
+    }
+}
+
+/// Today's numbers go by the takes, the words and the minute.
+fn Desk.follow_today(mut d: Desk) needs { std.sys.Clock } {
+    let now = wall_ms()
+    if !d.today_is_stale && now < d.summary_ends_ms { return }
+    d.today_is_stale = false
+    d.summary_ends_ms = (now / 60_000 + 1) * 60_000
+    d.summary = awaaz.screens.today_summary(d.app.history, d.app.vocabulary, now)
+    let words = awaaz.models.empty_history_body(d.app.stored.main.hotkey, d.app.stored.main.taps_to_toggle)
+    d.today.empty_words = words.clone()
+    d.page.empty_words = words
+}
+
+pub fn Desk.today_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TodayMsg) needs { DeskHost } {
+    let now = wall_ms()
+    let learned = msg is .UndoLearned(_)
+    let wish: awaaz.screens.TodayWish = .None
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.today_update(mut d.today, mut d.app.history, mut d.app.vocabulary, s, msg.clone(), now) })
+    match wish {
+        .None => {}
+        // `today_list_seen` takes the list there.
+        .ScrollTo(_) => {}
+        .ShowPage(page) => d.show_page(hands, stored_page(page))
+        .CopyText(text) => {
+            d.copy_text(text)
+            d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)
+        }
+        .PasteAgain(id) => d.paste_again(hands, id)
+    }
+    if learned { d.reload_dictionary(hands) }
+    d.today_is_stale = true
+    d.settle(hands)
+}
+
+fn Desk.paste_again(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } {
+    let found: Result<Option<awaaz.take.StoredText>, str> = .Ok(.None)
+    d.with_store(hands) { s, mut _d =>
+        match try s.take(id) {
+            .Ok(take) => if take is .Some(t) { found = .Ok(.Some(awaaz.take.StoredText { text: t.final_text.clone(), mode: t.mode })) }
+            .Err(why) => { found = .Err(why.in_words()) }
+        }
+    }
+    d.carry_out(hands, d.takes.paste_again(id, move found, wall_ms()))
+}
+
+pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMsg) needs { DeskHost } {
+    let now = wall_ms()
+    let wish: awaaz.screens.TakesWish = .None
+    let had_popover = d.page.fix.popover is .Some(_)
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.takes_update(mut d.page, mut d.app.history, s, msg.clone(), now) })
+    if !had_popover && d.page.fix.popover is .Some(_) { d.field_wish = .Some(.First) }
+    match move wish {
+        .None => {}
+        .OpenFilterMenu => {
+            let menu = PageMenu {}
+            for chip in d.app.history.chips() { menu.add(chip.menu_title(), chip.filter == d.app.history.filter, .TakesFilter(chip.filter.clone())) }
+            d.page_menu = .Some(move menu)
+        }
+        .CopyText(text) => {
+            d.copy_text(text)
+            d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)
+        }
+        .FocusSearch => d.field_wish = .Some(.First)
+        .PasteAgain(id) => d.paste_again(hands, id)
+        .Export(ids) => d.export_takes(hands, ids)
+        .Play(id) => d.play(hands, id)
+        .StopPlaying => d.playback.stop()
+        .Fixed(rule) => {
+            if rule is .Some(always) {
+                d.with_store(hands) { s, mut _d => if (try s.set_replacement(always, now)) is .Err(why) { std.Log.error("the rule was not saved: $why") } }
+            }
+            d.mark_ends_ms = .Some(now + awaaz.look.Timing.INSERTED_HOLD_MS)
+            d.reload_dictionary(hands)
+        }
+        .Deleted(removed) => {
+            d.playback.stop()
+            if !removed.is_empty() { d.undo.push(.Takes(move removed)) }
+        }
+    }
+    d.today_is_stale = true
+    d.settle(hands)
+}
+
+fn Desk.play(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } {
+    let audio: Option<Vec<u8>> = .None
+    if d.playback.take_id != .Some(id) {
+        d.with_store(hands) { s, mut _d =>
+            match try s.audio(id) {
+                .Ok(found) => audio = .Some(found.clone())
+                .Err(why) => std.Log.error("the audio of take $id was not read: $why")
+            }
+        }
+        if audio is .None { return }
+    }
+    let played: Result<(), awaaz.audio.PlayerError> = try { d.playback.toggle<awaaz.audio.PlayerError>(id, { => audio.clone() ?? fail awaaz.audio.PlayerError { reason: "no audio" } })? }
+    if played is .Err(why) { std.Log.error("the audio of take $id does not play: ${why.reason}") }
+    d.follow_player()
+}
+
+/// Copies what the player says into the page.
+fn Desk.follow_player(mut d: Desk) needs { awaaz.audio.Players } {
+    d.playback.reconcile()
+    d.page.playback = awaaz.screens.Playback { take: d.playback.take_id, is_playing: d.playback.is_playing, elapsed_s: d.playback.elapsed(), duration_s: d.playback.duration }
+}
+
+/// The audio reached its end; the event names the player by the low half of its number.
+fn Desk.player_ended(mut d: Desk, e: awaaz.appkit.Event) needs { awaaz.audio.Players } {
+    d.playback.finished(e.tag.to_u32().to_u64())
+    d.follow_player()
+}
+
+fn Desk.export_takes(mut d: Desk, hands: Hands, ids: [std.Uuid]) needs { DeskHost } {
+    if ids.is_empty() { return }
+    let .Some(folder) = Outside.choose_folder(awaaz.appkit.EXPORT_TAKES_MESSAGE) else { return }
+    let now = wall_ms()
+    d.with_store(hands) { s, mut d =>
+        let result = try s.export(ids, folder, awaaz.store.ExportParts {}, now)
+        d.app.history.exported(result)
+        if result is .Ok(path) { Outside.show_in_finder(path) }
+    }
+}
+
+/// Puts back what was deleted last.
+pub fn Desk.undo_last(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let now = wall_ms()
+    let last: Option<Undoable> = try d.undo.pop()
+    let .Some(last) = move last else { return }
+    match move last {
+        .Takes(removed) => d.beside_store(hands, { s, mut d => d.app.history.restore(s, removed.clone(), now) })
+        .Meeting(stored) => d.beside_store(hands, { s, mut d => d.app.transcripts.restore(s, stored, now) })
+        .Names(names) => d.beside_store(hands, { s, mut d => { let _ = d.app.transcripts.put(s, names, now) } })
+    }
+    d.today_is_stale = true
+    d.settle(hands)
+}
+
+pub fn Desk.dictionary_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.DictionaryMsg) needs { DeskHost } {
+    let now = wall_ms()
+    // The words themselves change by these only.
+    let edits = msg is .SheetDone || msg is .Remove(_) || msg is .RemoveSelected || msg is .UndoLatest || msg is .RemoveLearnedAsked
+    let wish: awaaz.screens.DictionaryWish = .None
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.dictionary_update(mut d.dictionary, mut d.app.vocabulary, s, msg.clone(), now) })
+    match wish {
+        .None => {}
+        .OpenFilterMenu => d.page_menu = .Some(dictionary_filters(d.app.vocabulary))
+        .OpenSortMenu => {
+            let menu = PageMenu {}
+            let shown = d.app.vocabulary.shown.tab.sort(d.app.vocabulary.shown.sort)
+            for sort in d.app.vocabulary.shown.tab.sorts() { menu.add(sort.title(), sort == shown, .Dictionary(.Sort(sort))) }
+            d.page_menu = .Some(move menu)
+        }
+        .OpenRowMenu(key) => {
+            let menu = PageMenu {}
+            menu.add("Edit...", false, .Dictionary(.Edit(key.clone())))
+            menu.add("Remove", false, .Dictionary(.Remove(key.clone())))
+            d.page_menu = .Some(move menu)
+        }
+        .SaveSort(sort) => d.app.set_dictionary_sort(sort)
+        .FocusSearch => d.field_wish = .Some(.First)
+        .FocusHeard => d.field_wish = .Some(.First)
+        .LearningChanged => {}
+    }
+    if edits || wish is .LearningChanged { d.reload_dictionary(hands) }
+    d.today_is_stale = true
+    d.settle(hands)
+}
+
+fn dictionary_filters(m: awaaz.models.VocabularyModel) -> PageMenu {
+    let menu = PageMenu {}
+    for filter in awaaz.models.DictionaryFilter.EVERY {
+        let count: u64 = 0
+        for row in m.replacement_rows { if m.shown.tab.includes(row) && filter.admits(row) { count += 1 } }
+        menu.add(filter.menu_title(count), filter == m.shown.filter, .Dictionary(.Filter(filter)))
+    }
+    menu
+}
+
+// Settings.
+
+fn Desk.settings_opened(mut d: Desk) needs { DeskHost } {
+    d.settings.microphones = Outside.microphones()
+    d.settings.boxes = d.takes.boxes.memory.trusted_apps()
+    d.settings.english_size = d.english_size()
+    if !d.keys.are_read { d.read_shortcuts() }
+    d.settings.languages = [awaaz.screens.Language { identifier: "en_US", name: "English (United States)" }]
+    d.settings.language_name = "English (United States)"
+    let is_on = Outside.starts_at_login()
+    if is_on != d.app.stored.main.launch_at_login && !d.app.is_e2e { awaaz.screens.login_item_answered(mut d.settings, mut d.app, is_on, .None, wall_ms()) }
+    // An end-to-end run reads nothing at its launch, and the rows would wait for it for ever.
+    if d.app.permissions.speech is .None { d.app.permissions_read(Outside.permissions()) }
+    d.look_up_apps()
+}
+
+fn Desk.look_up_apps(mut d: Desk) needs { DeskHost } { provide { AppsHere } { d.settings.look_up(d.app.stored.main) } }
+
+pub fn Desk.settings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.SettingsMsg) needs { DeskHost } {
+    let now = wall_ms()
+    let wish: awaaz.screens.SettingsWish = .None
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.settings_update(mut d.settings, mut d.app, s, msg.clone(), now) })
+    match wish {
+        .None => {}
+        .SetLaunchAtLogin(on) => {
+            let refused = Outside.start_at_login(on)
+            awaaz.screens.login_item_answered(mut d.settings, mut d.app, Outside.starts_at_login(), move refused, now)
+        }
+        .FollowPresence => Outside.show_in_dock(d.app.stored.shows_in_dock)
+        .ForgetBox(key) => {
+            d.takes.boxes.forget(key)
+            d.with_store(hands) { s, mut d => d.takes.boxes.save(s, key) }
+            d.settings.boxes = d.takes.boxes.memory.trusted_apps()
+        }
+        .OpenKeyboardSettings => Outside.open_url(awaaz.appkit.GLOBE_KEY_SETTINGS_URL)
+        .OpenUrl(url) => Outside.open_url(url)
+        .ShowMenu(menu) => d.page_menu = .Some(d.settings_menu(menu))
+        .StopRecordingKey | .StartRecordingKey | .RecordShortcut(_) | .ClearShortcut(_) => d.keys_did(hands, wish)
+        .ChooseOtherApp => if Outside.choose_app() is .Some((bundle_id, path)) { return d.settings_did(hands, .NeverMute { bundle_id: bundle_id.clone(), name: app_title(path) }) }
+        .InstallSpeech => std.Log.info("not carried out yet: $wish")
+    }
+    d.look_up_apps()
+    d.settle(hands)
+}
+
+fn Desk.settings_menu(d: Desk, asked: awaaz.screens.SettingsMenu) -> PageMenu needs { DeskHost } {
+    let menu = PageMenu {}
+    match asked {
+        .Microphone { uid, can_move_up, can_move_down, can_forget } => {
+            menu.add_when("Move Up", false, can_move_up, .Settings(.ShiftMicrophone { uid: uid.clone(), by: -1 }))
+            menu.add_when("Move Down", false, can_move_down, .Settings(.ShiftMicrophone { uid: uid.clone(), by: 1 }))
+            if can_forget {
+                menu.divide()
+                menu.add("Forget", false, .Settings(.ForgetMicrophone(uid.clone())))
+            }
+        }
+        .NeverMute { listed } => {
+            for app in Outside.playing_apps() {
+                if listed.contains(app.bundle_id) { continue }
+                if menu.entries.is_empty() { menu.head("Playing now") }
+                let name = app_title(app.path)
+                menu.add(name, false, .Settings(.NeverMute { bundle_id: app.bundle_id.clone(), name: name.clone() }))
+            }
+            menu.divide()
+            menu.add("Choose Other App...", false, .Settings(.ChooseOtherApp))
+        }
+        .CallApps => provide { AppsHere } {
+            let more = awaaz.models.CallRuleRow.additions(d.app.stored.main.call_rules)
+            if !more.apps.is_empty() { menu.head("Call apps") }
+            for row in more.apps { menu.add(row.name, false, .Settings(.SetCallRule { key: row.key.clone(), rule: .Ask })) }
+            if !more.services.is_empty() { menu.head("In a browser") }
+            for row in more.services { menu.add(row.name, false, .Settings(.SetCallRule { key: row.key.clone(), rule: .Ask })) }
+        }
+        .Languages(languages) => for one in languages { menu.add(one.name, d.app.locale() == one.identifier, .Settings(.ChooseLanguage(one.identifier.clone()))) }
+    }
+    menu
+}
+
+// Privacy.
+
+pub fn Desk.privacy_did(mut d: Desk, hands: Hands, msg: awaaz.screens.PrivacyMsg) needs { DeskHost } {
+    match awaaz.screens.privacy_update(mut d.privacy, mut d.app, msg) {
+        .None => {}
+        .ShowInFinder => Outside.show_in_finder(d.place.directory)
+        .ExportAll => d.export_all(hands)
+    }
+    d.settle(hands)
+}
+
+// Meetings.
+
+/// What the page's record button does.
+fn Desk.meeting_start(d: Desk, now: i64) -> awaaz.models.MeetingStartControl {
+    awaaz.models.MeetingStartControl.new(d.app.meetings.phase, d.app.call_apps(), d.app.front_app.start(), d.app.meetings.failed, std.num.max(d.app.meetings.minute, 0).to_u64())
+}
+
+pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.MeetingsMsg) needs { DeskHost } {
+    let now = wall_ms()
+    let wish: awaaz.screens.MeetingsWish = .None
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.meetings_update(mut d.meetings, mut d.app.transcripts, s, msg.clone(), now) })
+    match move wish {
+        .None => {}
+        .Refresh => d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, now) })
+        .Start(press) => match press {
+            .Record(app) => d.app.record(app)
+            .RecordByHand(start) => d.app.record_by_hand(start)
+            .Stop => d.app.stop_recording()
+        }
+        .OpenMicrophoneSettings => Outside.open_url(awaaz.appkit.MICROPHONE_SETTINGS_URL)
+        .OpenCalendarSettings => d.app.open_calendar_settings()
+        .CopyText(text) => {
+            d.copy_text(text)
+            d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)
+        }
+        .Deleted(stored) => d.undo.push(.Meeting(move stored))
+        .Renamed { was, .. } => d.undo.push(.Names(move was))
+        .FocusName => d.field_wish = .Some(.Lowest)
+        .FocusSearch => d.field_wish = .Some(.First)
+    }
+    d.settle(hands)
+}
+
+// The welcome window.
+
+fn Desk.newest_take(d: Desk) -> Option<std.Uuid> { if d.app.history.rows.is_empty() { .None } else { .Some(d.app.history.rows[0].id) } }
+
+fn Desk.show_welcome(mut d: Desk, hands: Hands) needs { DeskHost } {
+    if d.onboarding_open { return }
+    d.onboarding_open = true
+    d.welcome.hotkey = d.app.stored.main.hotkey.clone()
+    d.welcome_page.taps_to_toggle = d.app.stored.main.taps_to_toggle
+    d.welcome_page.recorder = awaaz.screens.KeyRecorder {}
+    d.welcome.begin(d.app.launch, d.app.stored.onboarding_completed, d.newest_take(), wall_ms())
+    d.welcome.refreshed(d.app.permissions.clone())
+    d.do_welcome(hands)
+    // As Swift's window does when it gets the keys; a run by a script has read nothing before.
+    d.app.refresh_permissions()
+    d.settle(hands)
+}
+
+/// Tells the welcome window what changed around it.
+fn Desk.follow_welcome(mut d: Desk) needs { std.sys.Clock } {
+    if !d.onboarding_open { return }
+    d.welcome.hotkey = d.app.stored.main.hotkey.clone()
+    d.welcome_page.taps_to_toggle = d.app.stored.main.taps_to_toggle
+    d.welcome.english = d.app.english.phase.clone()
+    d.welcome.downloads_english = d.app.english.downloads()
+    d.welcome.english_size = d.english_size()
+    if d.welcome.permissions != d.app.permissions { d.welcome.refreshed(d.app.permissions.clone()) }
+    if !d.app.history.rows.is_empty() {
+        let row: view awaaz.models.HistoryRow = d.app.history.rows[0]
+        d.welcome.history_changed(.Some(row.id), .Some(row.started_at_ms), .Some(row.final_text.clone()))
+    }
+}
+
+pub fn Desk.onboarding_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.OnboardingMsg) needs { DeskHost } {
+    let keeps = d.app.store is .Open { .. }
+    let step = d.welcome.flow.step
+    let is_asked = msg is .FocusField
+    match awaaz.screens.onboarding_update(d.welcome_page, mut d.welcome, d.newest_take(), keeps, move msg, wall_ms()) {
+        .None => {}
+        .SwitchKey => d.toggle_recording(hands, .Welcome)
+        .StopRecorder => d.stop_recording(hands)
+        .Permission(action) => {
+            match action {
+                .RequestMicrophone => Outside.ask_microphone()
+                .OpenMicrophoneSettings => Outside.open_url(awaaz.appkit.MICROPHONE_SETTINGS_URL)
+                .RequestAccessibility => {
+                    Outside.ask_accessibility()
+                    d.asked_accessibility = true
+                }
+                .OpenAccessibilitySettings => Outside.open_url(awaaz.appkit.ACCESSIBILITY_SETTINGS_URL)
+                .OpenKeyboardSettings => Outside.open_url(awaaz.appkit.GLOBE_KEY_SETTINGS_URL)
+                .DownloadSpeech | .DownloadEnglish => {}
+            }
+            d.app.refresh_permissions()
+        }
+    }
+    // ADR 0005 D8
+    if d.welcome.flow.step == .TryIt && (is_asked || step != .TryIt) { d.field_wish = .Some(.First) }
+    d.do_welcome(hands)
+    d.settle(hands)
+}
+
+fn Desk.do_welcome(mut d: Desk, hands: Hands) needs { DeskHost } {
+    for want in std.mem.take(mut d.welcome.wants) {
+        match want {
+            .ReadPermissions => d.app.refresh_permissions()
+            .DownloadEnglish => d.app.start_english_download()
+            .InstallSpeech => std.Log.info("Apple's speech model is not installed yet")
+            .MarkCompleted => d.app.complete_onboarding()
+            .OpenTakes => d.app.open_takes()
+            .Close => d.onboarding_open = false
+        }
+    }
+}

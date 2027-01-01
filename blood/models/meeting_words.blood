@@ -1,0 +1,23 @@
+namespace awaaz.models
+
+// ADR 0017 D25
+/// The words a call's lines are fixed with: the names the calendar and Meet give, and what the call's window shows.
+pub struct MeetingWords {
+    pub given: awaaz.words.ScreenWords = awaaz.words.ScreenWords.new()
+    pub with_window: awaaz.words.ScreenWords = awaaz.words.ScreenWords.new()
+    priv names: Vec<str> = []
+    priv window: awaaz.words.ScreenWords = awaaz.words.ScreenWords.new()
+}
+
+pub fn MeetingWords.know(mut w: MeetingWords, names: [str]) {
+    w.names = names.to_vec()
+    w.given = awaaz.words.ScreenWords.from_known(w.names, awaaz.words.ScreenWords.new())
+    w.with_window = awaaz.words.ScreenWords.from_known(w.names, w.window)
+}
+
+pub fn MeetingWords.read(mut w: MeetingWords, move window: awaaz.words.ScreenWords) {
+    w.window = move window
+    w.with_window = awaaz.words.ScreenWords.from_known(w.names, w.window)
+}
+
+pub fn MeetingWords.screen(w: MeetingWords, using_window: bool) -> view awaaz.words.ScreenWords from { w } { if using_window { w.with_window } else { w.given } }

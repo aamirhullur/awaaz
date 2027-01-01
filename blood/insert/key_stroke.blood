@@ -1,0 +1,47 @@
+namespace awaaz.insert
+
+/// The `CGEventFlags` bit of the Command key.
+pub const MASK_COMMAND: u64 = 0x10_0000
+
+// ADR 0005 D233
+/// A key press to synthesize: a virtual key code and the modifiers held with it.
+@derive(Eq, Show)
+pub struct KeyStroke { pub key_code: u16, pub flags: u64 = 0, pub character: Option<str> = .None }
+
+/// Cmd+V, the paste stroke: 9 is V on US, 47 on Dvorak.
+pub fn KeyStroke.command_v() -> KeyStroke { KeyStroke { key_code: 9, flags: MASK_COMMAND, character: .Some("v") } }
+
+/// Delete (backspace) with no modifiers, which removes the selection.
+pub fn KeyStroke.delete() -> KeyStroke { KeyStroke { key_code: 51 } }
+
+// ADR 0005 D119
+/// The key that types `character` in the current layout with Command held, or else plain; `preferred` when it does.
+pub fn key_code_typing(character: str, preferred: Option<u16>) -> Option<u16> needs { KeyLayout } {
+    let both: [u32; 2] = [KEY_LAYOUT_COMMAND, KEY_LAYOUT_PLAIN]
+    for modifiers in both {
+        if preferred is .Some(code) && types(code, modifiers, character) { return preferred }
+        for code in 0u16..128u16 {
+            if types(code, modifiers, character) { return .Some(code) }
+        }
+    }
+    .None
+}
+
+priv fn types(code: u16, modifiers: u32, wanted: str) -> bool needs { KeyLayout } {
+    KeyLayout.character(code, modifiers) is .Some(c) && c == wanted
+}
+
+/// The key code to post for `stroke`: the key that types its character in the current layout, or its own.
+pub fn KeyStroke.key_code_in_layout(s: KeyStroke) -> u16 needs { KeyLayout } {
+    let .Some(character) = s.character else { return s.key_code }
+    key_code_typing(character, .Some(s.key_code)) ?? s.key_code
+}
+
+/// Why a paste did not happen.
+@derive(Eq, Show)
+pub enum PasteFailure {
+    /// The pasteboard refused the items.
+    PasteboardRejected { item_count: u64 }
+    /// The key stroke could not be synthesized, usually for want of Accessibility.
+    KeyEventUnavailable(KeyStroke)
+}

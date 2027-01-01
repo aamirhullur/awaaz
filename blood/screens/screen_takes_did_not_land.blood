@@ -1,0 +1,10 @@
+namespace awaaz.screens
+
+fn screen_takes_did_not_land(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost } {
+    w.page = .Takes
+    let id = Sample.take_id(Sample.MISSED_TODAY)
+    w.history.set_filter(.Missed)
+    w.history.select(id, false)
+    let _ = w.history.paste_again(id)
+    w.history.pasted_again(.Some(store), .Refused, w.now_ms)
+}

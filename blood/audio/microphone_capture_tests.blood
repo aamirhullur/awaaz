@@ -1,0 +1,374 @@
+namespace awaaz.audio
+
+// MicrophoneCaptureTests.swift
+
+const PRESS: u64 = 2_400_000_000
+
+priv fn earphones() -> AudioDevice { AudioDevice { id: 7, uid: "headset", name: "AirPods", is_default: true, transport: .Bluetooth } }
+priv fn mac_mic() -> AudioDevice {
+    AudioDevice { id: 3, uid: "builtin", name: "MacBook Air Microphone", is_default: false, transport: .BuiltIn }
+}
+priv fn mac_room(authorization: MicrophoneAuthorization) -> CaptureRoom {
+    CaptureRoom { devices: [earphones(), mac_mic()], authorization, now: PRESS }
+}
+
+priv fn begin(mut m: MicrophoneCapture, device: AudioDevice, mut out: Vec<CapturedBuffer>) needs { Inputs } fails { CaptureError } {
+    m.start(.Some(device.clone()), mac_room(.Authorized), PRESS, true, mut out)?
+}
+
+/// 100 ms at `ms` past the tenth second.
+priv fn tone_at(ms: f64, rate: f64, amplitude: f32) -> CapturedBuffer {
+    CapturedBuffer.new(mono_sine(rate, (rate / 10.0).to_u64(), amplitude), .Some(host_time(10.0 + ms / 1000.0)))
+}
+
+/// 100 ms that starts `ago` seconds before the press.
+priv fn recent(ago: f64, amplitude: f32) -> CapturedBuffer {
+    let at = if ago >= 0.0 { PRESS - host_time(ago) } else { PRESS + host_time(-ago) }
+    CapturedBuffer.new(mono_sine(48_000.0, 4800, amplitude), .Some(at))
+}
+
+priv fn hear(mut m: MicrophoneCapture, input: u64, move captured: CapturedBuffer, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    m.receive(FromInput { input, event: .Heard { captured } }, PRESS, mut out)
+}
+
+priv fn drained(out: [CapturedBuffer]) -> f64 {
+    for b in out { assert b.buffer.format == CAPTURE_FORMAT }
+    seconds_of(out)
+}
+
+test "a missing grant fails before any device is opened" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        assert (try capture.start(.Some(mac_mic()), mac_room(.Denied), PRESS, true, mut out))
+            == .Err(CaptureError.MicrophoneNotAuthorized { status: .Denied })
+        assert opened_count(room) == 0
+    }
+}
+
+// ADR 0003 D134
+test "a take on the ready microphone hears the moment before its press" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        capture.keep_ready(.Some(mac_mic()), .Authorized, PRESS)
+        assert is_running(room, "3")
+        let input = latest(room, "3")
+        for i in 0..10u64 { hear(mut capture, input, recent((10 - i).to_f64() / 10.0, 0.3), mut out) }
+        begin(mut capture, mac_mic(), mut out)?
+        for i in 0..3u64 { hear(mut capture, input, recent(-i.to_f64() * 0.1, 0.3), mut out) }
+        assert capture.stop(mut out) == .Some(CaptureSummary { device: mac_mic() })
+        assert (drained(out) - 0.8).abs() < 0.002
+        assert is_running(room, "3")
+        assert opened_count(room) == 1
+    }
+}
+
+// ADR 0003 D135
+test "a take without pre-roll hears only from its press" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        capture.keep_ready(.Some(mac_mic()), .Authorized, PRESS)
+        let input = latest(room, "3")
+        for i in 0..10u64 { hear(mut capture, input, recent((10 - i).to_f64() / 10.0, 0.3), mut out) }
+        capture.start(.Some(mac_mic()), mac_room(.Authorized), PRESS, false, mut out)?
+        for i in 0..3u64 { hear(mut capture, input, recent(-i.to_f64() * 0.1, 0.3), mut out) }
+        assert capture.stop(mut out) == .Some(CaptureSummary { device: mac_mic() })
+        assert (drained(out) - 0.3).abs() < 0.002
+        assert is_running(room, "3")
+    }
+}
+
+// ADR 0003 D136
+test "the ready microphone serves take after take" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let first: Vec<CapturedBuffer> = []
+        capture.keep_ready(.Some(mac_mic()), .Authorized, PRESS)
+        let input = latest(room, "3")
+        hear(mut capture, input, recent(0.1, 0.3), mut first)
+        begin(mut capture, mac_mic(), mut first)?
+        hear(mut capture, input, recent(0.0, 0.3), mut first)
+        let _ = capture.stop(mut first)
+        assert (drained(first) - 0.2).abs() < 0.002
+        let second: Vec<CapturedBuffer> = []
+        hear(mut capture, input, recent(0.0, 0.3), mut second)
+        begin(mut capture, mac_mic(), mut second)?
+        let _ = capture.stop(mut second)
+        assert (drained(second) - 0.1).abs() < 0.002
+        assert opened_count(room) == 1
+    }
+}
+
+// ADR 0003 D137
+test "a Bluetooth headset is never kept ready" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        capture.keep_ready(.Some(earphones()), .Authorized, PRESS)
+        assert opened_count(room) == 0
+    }
+}
+
+// ADR 0003 D138
+test "a ready microphone that went quiet is opened anew for the take" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        capture.keep_ready(.Some(mac_mic()), .Authorized, PRESS)
+        hear(mut capture, latest(room, "3"), recent(2.0, 0.3), mut out)
+        begin(mut capture, mac_mic(), mut out)?
+        assert opened(room, "3").len() == 2
+        hear(mut capture, latest(room, "3"), recent(0.0, 0.3), mut out)
+        let _ = capture.stop(mut out)
+        assert (drained(out) - 0.1).abs() < 0.002
+    }
+}
+
+test "keeping nothing ready closes the microphone" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        capture.keep_ready(.Some(mac_mic()), .Authorized, PRESS)
+        capture.keep_ready(.None, .Authorized, PRESS)
+        assert !is_running(room, "3")
+        assert stops(room, latest(room, "3")) == 1
+    }
+}
+
+test "a plain take streams its microphone and stops it" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        let input = latest(room, "3")
+        for i in 0..5u64 { hear(mut capture, input, tone_at(i.to_f64() * 100.0, 48_000.0, 0.3), mut out) }
+        assert capture.stop(mut out) == .Some(CaptureSummary { device: mac_mic() })
+        assert (drained(out) - 0.5).abs() < 0.001
+        assert stops(room, input) == 1
+        assert capture.failure.is_none()
+    }
+}
+
+// ADR 0003 D139
+test "a Bluetooth take starts on the bridge and hands over to the headset" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, earphones(), mut out)?
+        let bridge = latest(room, "3")
+        let pods = latest(room, "7")
+        assert is_running(room, "3")
+        for i in 0..5u64 { hear(mut capture, bridge, tone_at(i.to_f64() * 100.0, 48_000.0, 0.3), mut out) }
+        capture.receive(FromInput { input: pods, event: .Started }, PRESS, mut out)
+        for i in 0..3u64 { hear(mut capture, pods, tone_at(i.to_f64() * 100.0, 24_000.0, 0.0), mut out) }
+        for i in 5..12u64 {
+            hear(mut capture, bridge, tone_at(i.to_f64() * 100.0, 48_000.0, 0.3), mut out)
+            hear(mut capture, pods, tone_at(i.to_f64() * 100.0, 24_000.0, 0.3), mut out)
+        }
+        assert !is_running(room, "3")
+        let summary = capture.stop(mut out).get()?
+        assert (drained(out) - 1.2).abs() < 0.002
+        assert stops(room, pods) == 1
+        assert summary.device == earphones()
+        let bridged = summary.bridged.get()?
+        assert bridged >= 1.0 && bridged < 1.2
+    }
+}
+
+test "a take over before the headset started stops the headset" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, earphones(), mut out)?
+        hear(mut capture, latest(room, "3"), tone_at(0.0, 48_000.0, 0.3), mut out)
+        let _ = capture.stop(mut out)
+        assert (drained(out) - 0.1).abs() < 0.001
+        assert stops(room, latest(room, "7")) == 1
+        assert !is_running(room, "7")
+    }
+}
+
+test "a headset that never starts leaves the take on the bridge" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, earphones(), mut out)?
+        capture.receive(
+            FromInput { input: latest(room, "7"), event: .Refused { error: .EngineFailed { reason: "scripted failure" } } }, PRESS, mut out)
+        for i in 0..8u64 { hear(mut capture, latest(room, "3"), tone_at(i.to_f64() * 100.0, 48_000.0, 0.3), mut out) }
+        let summary = capture.stop(mut out).get()?
+        assert (drained(out) - 0.8).abs() < 0.001
+        assert capture.failure.is_none()
+        assert summary.device == earphones()
+        let bridged = summary.bridged.get()?
+        assert bridged > 0.799 && bridged < 0.801
+    }
+}
+
+// ADR 0003 D140
+test "a microphone that changes rate is opened again" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        let first = latest(room, "3")
+        hear(mut capture, first, tone_at(0.0, 48_000.0, 0.3), mut out)
+        capture.receive(FromInput { input: first, event: .Ended { ending: .FormatChanged } }, PRESS, mut out)
+        assert stops(room, first) == 1 && is_running(room, "3")
+        capture.receive(FromInput { input: latest(room, "3"), event: .Started }, PRESS, mut out)
+        hear(mut capture, latest(room, "3"), tone_at(100.0, 24_000.0, 0.3), mut out)
+        let _ = capture.stop(mut out)
+        assert (drained(out) - 0.2).abs() < 0.002
+        assert capture.failure.is_none()
+    }
+}
+
+test "a microphone that will not open on its new rate ends the take" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        capture.receive(FromInput { input: latest(room, "3"), event: .Ended { ending: .FormatChanged } }, PRESS, mut out)
+        capture.receive(
+            FromInput { input: latest(room, "3"), event: .Refused { error: .EngineFailed { reason: "scripted failure" } } }, PRESS, mut out)
+        assert !capture.is_running()
+        assert capture.failure == .Some(CaptureError.ConfigurationChanged)
+    }
+}
+
+test "a microphone that leaves ends the take" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        hear(mut capture, latest(room, "3"), tone_at(0.0, 48_000.0, 0.3), mut out)
+        capture.receive(FromInput { input: latest(room, "3"), event: .Ended { ending: .Gone } }, PRESS, mut out)
+        assert (drained(out) - 0.1).abs() < 0.001
+        assert capture.failure == .Some(CaptureError.DeviceGone { device: mac_mic() })
+    }
+}
+
+test "a second start while running is refused" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        assert (try begin(mut capture, mac_mic(), mut out)) == .Err(CaptureError.AlreadyRunning)
+        let _ = capture.stop(mut out)
+    }
+}
+
+/// Polls as the owner does and returns the milliseconds the stop waited, from `ms` on.
+priv fn wait_out(m: MicrophoneCapture, ms: u64) -> u64 {
+    let waited = ms
+    while !m.is_stop_due(PRESS + host_time(waited.to_f64() / 1000.0)) { waited += STOP_POLL_NS / 1_000_000 }
+    waited
+}
+
+// ADR 0003 D141
+test "a stop keeps listening for the audio after it" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        capture.begin_stop_after(PRESS, ReleaseTail.fixed(150_000_000))
+        assert !capture.is_stop_due(PRESS)
+        hear(mut capture, latest(room, "3"), recent(0.0, 0.3), mut out)
+        assert !capture.is_stop_due(PRESS + host_time(0.005))
+        hear(mut capture, latest(room, "3"), recent(-0.1, 0.3), mut out)
+        assert capture.is_stop_due(PRESS + host_time(0.010))
+        let _ = capture.stop(mut out)
+        assert (drained(out) - 0.2).abs() < 0.002
+    }
+}
+
+test "a stop gives up on audio that stopped coming" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        capture.begin_stop_after(PRESS, ReleaseTail.fixed(100_000_000))
+        let waited = wait_out(capture, 0)
+        assert waited >= 400 && waited < 410
+        let _ = capture.stop(mut out)
+    }
+}
+
+test "a Bluetooth headset keeps a fixed longer tail" {
+    let tail = ReleaseTail.for_device(earphones())
+    assert tail.quiet_ns.is_none()
+    assert tail.minimum_ns > ReleaseTail.for_device(mac_mic()).maximum_ns
+}
+
+const QUIET_TAIL: ReleaseTail = ReleaseTail { minimum_ns: 40_000_000, quiet_ns: .Some(60_000_000u64), maximum_ns: 2_000_000_000 }
+
+// ADR 0003 D142
+test "a stop ends once the voice has gone quiet" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        hear(mut capture, latest(room, "3"), recent(0.1, 0.3), mut out)
+        capture.begin_stop_after(PRESS, QUIET_TAIL)
+        hear(mut capture, latest(room, "3"), recent(0.0, 0.0), mut out)
+        hear(mut capture, latest(room, "3"), recent(-0.1, 0.0), mut out)
+        assert wait_out(capture, 0) < 2000
+        let _ = capture.stop(mut out)
+    }
+}
+
+// ADR 0003 D143
+test "a voice still going past the release keeps the take listening" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let capture = MicrophoneCapture { }
+        let out: Vec<CapturedBuffer> = []
+        begin(mut capture, mac_mic(), mut out)?
+        capture.begin_stop_after(PRESS, QUIET_TAIL)
+        hear(mut capture, latest(room, "3"), recent(0.0, 0.3), mut out)
+        assert !capture.is_stop_due(PRESS + host_time(0.005))
+        // ADR 0003 D144
+        hear(mut capture, latest(room, "3"), recent(-0.1, 0.0), mut out)
+        hear(mut capture, latest(room, "3"), recent(-0.2, 0.0), mut out)
+        assert wait_out(capture, 5) < 2000
+        let _ = capture.stop(mut out)
+        assert (drained(out) - 0.3).abs() < 0.002
+    }
+}

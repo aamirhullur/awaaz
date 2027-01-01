@@ -1,0 +1,224 @@
+awaaz.desk: the app itself, on one ui.app.Runner loop
+
+STATE
+  Linux: checked, and tested with `blood test desk/`: a whole take over the real encrypted
+  store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
+  script that plays two takes; a person who clicks through every page, adds a word, turns two settings
+  and finds them stored, dictates, sees the take on Today and Takes, deletes it and takes it back;
+  a whole meeting (two WAV files as its tracks, words by loudness, two scripted voices) with a
+  dictation in the middle; a meeting ended by quitting; the meeting panel; meetings started and stopped
+  by the button of the Meetings page and by the menu, with the page following them; Undo Last Take;
+  a new push-to-talk key and new shortcuts recorded in Settings and in the welcome window; the
+  shortcuts pressed; the `awaaz` command's own code against the desk's socket (status, transcribe,
+  meetings, each switch, a take that takes the recognizer from a file, a file that is stuck); the
+  English model downloaded from a file:// source with a script in place of aa; old takes pruned at
+  launch, on time and at quit.
+  A call that is asked about on a card, kept, stopped, saved and opened, and the next one kept by its
+  rule; the card's place, and what takes it away. The calendar over a pretend one: Swift's
+  SystemCalendarTests, an event that names the card and the stored meeting, calendars that are off, the
+  person asked, and Settings that follows it while it is shown.
+  38 cases of the learning from fixes (Swift's TakeCoordinatorLearningTests, see below), a word fixed in
+  the pretend field and learned with the real watcher on its thread; a take cut by a scripted model on
+  the cutter's thread, one it was late for, and one without a model.
+  Linux, the loop itself: awaaz.deskshot runs run_loop, the threads and the windows over
+  Runner.open_headless, and a step photographs a window. Every page, two sheets, six settings tabs, the
+  pill, the meeting panel, the Meetings page during a call and the first three welcome steps were looked at, most in one of light and dark.
+      BLOOD_CC=<wgpu-clang> python3 -I scripts/snap_build.py <work> <Blood checkout> deskshot
+      <work>/deskshot <empty folder> <steps file> light|dark [new]
+  Long lists were tried there with 2,000 words and 205 meetings, the newest of 3,000 paragraphs (steps `words` and `meetings`): the
+  older meetings came at the end of the list, a found line opened in its place, and Delete and Return reached
+  a word scrolled out of view. The jump from Today to a take was not tried there, only in screens' tests.
+  In a work folder `blood test desk/` fails the test of the late cutter: its fixture is found from blood/ only.
+  deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
+  takes awaaz.desk.main for an entry and refuses its layers.
+  The main window's top: `Desk.top` is what its title and tool bar cover, read from the window's contentLayoutRect in
+  each turn (52 with the unified bar until the window is there; deskshot pretends the same 52). AppKit's own bar lies
+  over that strip and drags the window. The first run on a Mac had no tool bar and no inset; this has not run there yet.
+  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, live_calendar.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
+  They were linked and run once on GitHub's Mac (macOS 26.7) by scripts/ci-app.sh: two takes, the pages, a call. The real
+  field, clipboard and shortcuts (--e2e-reads-focus --e2e-real-key --e2e-shortcuts), the speaker models and the awaaz command are in that
+  script since then and have not run yet.
+      blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
+  scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
+
+TO RUN ON GITHUB'S MAC (scripts/ci-setup.sh first, which makes the SQLCipher library)
+      blood/scripts/bundle.sh "$RUNNER_TEMP/app" --opt 3
+      APP="$RUNNER_TEMP/app/Awaaz-Blood.app/Contents/MacOS/Awaaz-Blood"
+      "$APP" --e2e "$RUNNER_TEMP/e2e" --e2e-steps - <<'STEPS'
+      say /path/speech.wav
+      press
+      wait 1500
+      release
+      wait-for stored 1
+      open takes
+      wait-for window
+      screenshot /path/takes.png
+      quit
+      STEPS
+  Add `--e2e-models <folder of the English models>` and put `wait-for model within 120000` first to
+  hear with CoreML. Every flag is at the top of main.blood, every step at the top of steps.blood.
+  Each line it prints is {"step","ok","value","took_ms","at_ms"}; at_ms counts from the start of the
+  process. Beside the steps it prints status-item, window (the main window's first frame since it
+  was opened, in took_ms) and model. It leaves with 0, or 3 when a step failed.
+  `wait-for model` never comes true without --e2e-models.
+
+A MEETING ON GITHUB'S MAC: the steps below, without --e2e-mac-tracks, hear two files with the real
+models. `--e2e-speaker-models <folder>` sorts the voices; without it the lines stay unsorted. Without
+--e2e-models each piece says a phrase by its loudness (PIECE_WORDS in fixed_engine.blood).
+      meeting hear call /path/call.wav
+      meeting hear you /path/you.wav
+      meeting start
+      wait-for recording
+      meeting panel
+      wait-for lines 2 within 30000
+      screenshot /path/panel.png meeting
+      meeting stop
+      wait-for sorted within 20000
+  With --e2e-mac-tracks it records the Mac's own sound and microphone, which needs both grants.
+
+FILES
+  desk.blood       Desk: the app's state, what the threads tell it, its times, the app's effects
+  take_work.blood  what the take coordinator asks for, done
+  page_work.blood  what each page's update answers with, done: save, copy, paste again, undo, play,
+                   export, the menus a page asks for, the welcome window
+  pages.blood      windows, pages, sheets, and Desk.did with every Msg
+  menu.blood       the menu bar item's menu        pill_work.blood  the pill's place and its drag
+  keeper.blood     the store's thread: opening, saving, receipts, housekeeping, export of everything,
+                   what a meeting reads and writes
+  ear.blood        the microphone's thread, which also tells the engine that the key was let go, after the sound before it
+  threads.blood    the threads without a Mac
+  outside.blood    the service for the rest of the Mac, and the pretend Mac; live.blood is macOS's
+  surface.blood    the menu bar, pop-up menus and the pill's panel; live_surface.blood is macOS's
+  models.blood     loading the CoreML models, warming the whole-take one, and lending them to the hearing thread, which warms the live one
+  meeting_host.blood    MeetingHost: does what awaaz.record.MeetingRecorder and CallWatcher ask for. The
+                        session is AppState's and is lent to the recorder around each call of it.
+  meeting_tracks.blood  the thread of the two tracks; a start has a run number, and answers of an
+                        older run are dropped
+  meeting_voices.blood  the thread of the voices     meeting_wav.blood   two files as the tracks
+  meeting_panel.blood   the panel's window, and the item's minutes
+  meeting_live.blood    the Mac's side of all that, and the thread that watches who uses the microphone
+  cards.blood      the card under the item: what it shows, its place, its times and its clicks
+  calendar.blood   the calendar's thread, what the loop asks it, and the pretend calendar; calendar_facts.blood
+                   turns EventKit's values into the app's, live_calendar.blood is macOS's
+  key_capture.blood  HotkeyCapture: what a recorder makes of the keys pressed
+  shortcuts.blood  the global shortcuts and the recording of keys; live_keys.blood is macOS's half
+  beside.blood     what Hands holds for the next three
+  downloads.blood  the thread that downloads the English model, and what the rows show of it
+  door.blood       the thread of the socket other apps ask at    door_work.blood  the loop's side of it
+  host.blood       the loop          steps.blood  the script          main.blood  the flags
+                   takes <n> fills the store; cmd-click, shift-click, double-click, press-at, point, drag
+                   and resize are a person's hand
+  aids.blood       the two helping threads: FixWatch with run_watch, and Cutter with run_cutter
+  cutting.blood    a take's text to the cutter and back, by its deadline
+  fix_learning.blood    DeskLearning: Swift's FixLearning on the loop. What a fix does to the store, the
+                   notice in the pill, its undo and put back, and the count of the rules that fired
+  live_fixes.blood the Mac's side of both threads
+  aim.blood        finds a control by its name, for the script's clicks
+
+RULES LEARNED
+  - An `extern service` is provided in main only, so a thread gets it through its spawn, and only a
+    `shareable` one. A layer whose calls start a thread may need nothing that is not shareable:
+    LiveOutside.start_key only notes the key, and the loop calls MacSide.follow_key.
+  - The desk is the Runner's state and changes at each message, not after the turn: two letters typed
+    in one turn were one letter when it waited. So it holds nothing linear, and the open store is in
+    the Keeper: Desk.with_store and Desk.beside_store borrow it.
+  - At rest nothing wakes: Surface.rest waits for an event of the pipe or the system, with no time unless
+    Desk.next_due, a window's own deadline or a script has one. Runner.next alone looks every 16 ms once two
+    windows are open, so the loop rests before it, after a whole turn in which nothing happened. What shows
+    something that no event tells must say so in next_due, or in Desk.may_rest while it must be watched.
+  - A script keeps the loop awake, so nothing it waits for shows that a resting loop wakes. `rest-for` does: the loop
+    rests, and fails when only the end of the time woke it. Surface.rest leaves the event in AppKit's queue, and the
+    turn after it takes it and gives it to sendEvent:, which is how a shortcut's event gets to the dispatcher.
+  - The pill's window is made at the start and the others when they are first shown; they stay from then
+    on, hidden while closed. A window made late is slower to come the first time (94 ms for 27 on Linux).
+  - main.blood's Later starts the threads of the tracks, the voices, the cutter, the download and the
+    socket at their first request. The other threads and deskshot start theirs at once.
+  - A time in Desk.next_due must be one that comes. "Now plus 20 ms" never does: tick is not called.
+  - `meeting start` in a script waits for the store, which opens on its own thread.
+  - Scene.field_route knows only the field that has the caret. Fields are found by their role.
+
+DIFFERENT FROM THE SWIFT APP
+  - The welcome window's speech row says that Apple's recogniser is not in this build. What macOS allows is read as the
+    window opens, at each button in it and when another app comes to the front. A run with --e2e reads it then too;
+    its first pictures from a Mac showed three rows that spun, for nothing had been read.
+  - Its folder is Application Support/Awaaz-Blood and its bundle identifier com.razah.awaaz.blood, so
+    it never opens the Swift app's store or settings. It asks for its own grants.
+  - `--e2e` works in every build of it; Swift takes it in the end-to-end bundle only.
+  - Undo Last Take asks the field from the loop, where Swift asks another app from a thread. While the
+    field does not show the selection it is read every 20 ms, for the same 500 ms, where Swift hears
+    of the change; so a field that cannot be watched is tried until the end and not refused at once.
+
+  - The learning from fixes runs on the loop: weighing a fix (macOS's spell checker belongs to the main
+    thread) and a put back, which asks the field every 20 ms. Swift asks from threads.
+  - The cut model is looked for beside the folder of the English models at each press.
+
+LEFT OUT
+  - Of the shortcut recorder: a click beside the field that hits no control leaves it waiting, where the
+    package ends it at each mouse up outside. A key held down does not beep again. An end-to-end run
+    registers no shortcut without --e2e-shortcuts --e2e-real-key, and shows no alert.
+  - Apple's speech model, so every language but English. Sources/AwaazSpeech hears through SpeechAnalyzer,
+    SpeechTranscriber and AssetInventory of the Speech framework: Swift actors and structs, fed with an
+    AsyncStream and read as an AsyncSequence, with async functions throughout, so no C or Objective-C entry
+    reaches them. SFSpeechRecognizer, which has one, is another recognizer and Swift does not use it.
+    The rows say that it is not in this build. The languages to choose from are English alone.
+  - Crash reports and updates.
+  - Of the learning: a watch does not end when only the screen sleeps, the screen locks or another
+    person's session comes forward; it ends when the Mac sleeps. A run with the pretend Mac watches
+    nothing. Swift's log lines are shorter here.
+  - Of TakeCoordinatorLearningTests: aPutBackNeverAsksTheAppOnTheMainThread (it does here),
+    aPutBackChecksTheFieldLastBeforePasting and aSecondUndoWhileTheNoticeAsksAboutItsWord (both need a
+    second event in the middle of a call, which one loop never has), and undoLearned on the take in
+    whatAFixLearnedIsKeptOnItsTake. awaaz.take has the ones about the fallback, the kept words, the
+    dictionary's changes, the snippet and the undo of a take. A put back's paste lands at the end
+    of the pretend field, not where the word was. RealCutModelTests is not ported.
+  - Of meetings: the names on Google Meet's page; the check whether system audio is allowed, which
+    answers that it is not known; the panel's opening motion, its highlight and its place when the
+    item moves.
+  - Of the cards: the motion with which one drops and lifts. The item's place and the pointer are read
+    every 100 ms while a card is up, where Swift hears of them. The item's menu holds the loop on
+    macOS, so a card goes once the menu is closed, not as it opens. AskCardTests and SavedCardTests are
+    ported by their parts in screens; cards_tests.blood has the whole way, not each of their cases.
+  - Of the calendar: a run with --e2e has a pretend one without access. Access is asked for on the
+    loop's thread, where Swift asks off the main one (ADR 0012 D65), since a block's runtime does not cross to a
+    thread. aHeldCalendarReadHoldsNoPoolThread has no counterpart: there is no pool, and every read
+    is on the calendar's own thread. The fade of an account that arrives is not drawn.
+    Swift cancels a speaker step under way; here the step ends first and its result is dropped, and
+    quitting waits for it.
+    Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
+  - An app's name in Settings is its file's name, where Swift asks macOS for the name it shows.
+  - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
+  - The screen and a call's window are read, and pages read the store, on the loop's own thread.
+  - The flags --e2e-now, --e2e-export and --e2e-carry.
+
+TO CHECK ON A MAC
+  - The shortcut alert: that its sheet comes over the Settings window, that Return and Use Anyway answer it,
+    and that the field waits again after it; that the main menu's items are read.
+  - Contents/Helpers/awaaz of the bundle: bundle.sh runs it once and wants "not running" (3). On Linux the
+    same file in the same folders finds the socket's path by the Info.plist above it.
+  - The card's panel: that it takes clicks without the keys, hangs under the item and lights it.
+  - The calendar: the grant's prompt and its answer, the reads from the calendar's thread, the colors,
+    and that EKEventStoreChangedNotification comes while Settings shows the card.
+  - Recording: that the keys come to the local monitor and not to the window, and that the tap rests.
+  - Settings: that Add App lists the apps that play now, and that Choose Other App... shows /Applications and
+    lets only apps be picked. Core Audio and the frameworks of an app nobody listed are read on the loop.
+  - The download: /usr/bin/aa, the redirect to GitHub's store, and the load after it. Quitting waits for
+    the piece of the answer under way (up to a minute on a dead connection), and for a hash or unpacking.
+  - A file from another app: CoreAudioFile (live_sound.blood) reads it as /dev/fd/<n>, which on macOS shares
+    the asker's position, so it goes back to the start first, as Swift does. Try m4a, mp3, AIFF and a
+    stereo file. A run without --e2e-models hears a WAV file only.
+  - The watcher's reads of another app from its thread, and that the notifications, asked for from that
+    thread, reach its pipe; that Aids' pipe wakes it.
+  - That VoiceOver says the announcements: AppKit's string constants are looked up with dlsym.
+  - The cut model in CoreML: loading, warming and cutting within 150 ms.
+  - That a tap started from here gets Fn. A new grant is looked for when another app comes to the
+    front, and the key starts then.
+  - Whether an ad-hoc signed app may use the Secure Enclave. When it may not, the store does not open
+    and no take is kept. An end-to-end run keeps its key in its folder and does not ask.
+  - That the call's process tap and the meeting's own microphone run beside a dictation's.
+  - That the panel's window takes clicks and the wheel without taking the keys, and hangs under the
+    item; that a click on the item reaches the loop once its menu is off it.
+  - Undo Last Take in a native field and in a web page: LiveFieldEditing is checked as IR only.
+  - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.
+  - The menu bar item, pop-up menus (they hold the loop while open), the pill's panel and its clicks
+    through, playing audio, the folder chooser, the login item and the Dock setting: IR only.
+  - Where the pill was dragged is kept under "display <id>"; Swift keeps it under the display's name.

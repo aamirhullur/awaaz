@@ -1,0 +1,48 @@
+awaaz.record: records a call. The pipeline half of MeetingCoordinator, MeetingCoordinator+Speakers and SpeakerWorker.
+
+STATE: 141 tests pass on Linux (blood test record/, and --release) over the real SQLCipher store, with scripted audio, recognizer,
+voices, calendar and window. No code here is macOS-only. NOT RUN ON macOS, and awaaz.desk runs the effects.
+
+USE
+  One task owns a MeetingRecorder. It calls a method for each thing that happens, with Moment { ms: the wall clock, host: the audio
+  clock }, then takes `effects` and does them in order. Each effect's comment says which method answers it.
+  Start      open(store), start(source, now); then CheckBrowser, StartTrack twice, Store.
+  Audio      audio(track, captured, now) for each 16 kHz mono buffer; track_ended after StopTrack.
+  Words      Hear { ticket, samples } -> heard(ticket, HearOutcome, LineRules, now). Hold a Hear while the RecognizerLine makes pieces
+             wait, or answer Busy; call recognizer_free when nobody holds the line. Preparing is followed by WaitForEngine.
+  Store      Store { ticket, job } -> stored(ticket, job.run(store), now), one at a time, off the main thread.
+  Voices     fork run_voices(models folder, steps, answers) at Voices { step: Start }, send it each later step, give each answer to
+             voices_answered. CancelVoices cancels that task; its last answer must still come before another call's voices are heard.
+  Timers     call tick at next_due.
+  Quit       drain_at_quit; when is_drained or after QUIT_DRAIN_MS, run the Store effects still waiting, then end_at_quit(store).
+  Windows    session (awaaz.models.MeetingSession) and progress().
+
+DIFFERENCES FROM SWIFT
+  SpeakerWorker is a task in Swift too, not a process of its own. Its queue and state are here; only the steps run on the task.
+  Each track is cut into phrases on the recorder's task, where Swift gives each track a task of its own.
+  A press's or a pause's cut is found from the wall clock, to the millisecond. Swift uses the key's host time. Up to 16 samples.
+  A dictation's row in the panel is placed by the wall clock, so it is off if the wall clock is changed in a call.
+  CompleteSorting reads the voiceprints itself, in the job.
+  A cancelled End does not exist: nothing waits for stop. Ended says the call is over.
+
+TESTS PORTED: all of these but what is under NOT PORTED
+  MeetingCoordinatorTests, MeetingByHandTests, MeetingHearingTests, MeetingSpeakersTests, SpeakerWorkerTests, MeetNamingTests,
+  MeetingCalendarTests, MeetingWordsTests, the calls of MeetingLiveNamesTests, MeetingLiveSpeakersTests and MeetingsModelTests.
+  Some with one setup are one test: the two quiet-end tests of a pause, denied starts, dictionary words, stop and quit of a check.
+
+CHECKED LESS THAN IN SWIFT
+  What a take types, pastes and saves beside a call is not checked: the take pipeline is not in this rig, only that the call
+  leaves its words out and gives the keys back (TakeBegins).
+  Log lines are checked through last_unsorted, not in the log.
+  The held store writes are held jobs, not held SQL. A rejected sorting write is rejected each time, not once.
+  The dictionary is changed through TextRules, not through the vocabulary model.
+  A relaunch is a recorder dropped mid-call and a new one, over the same open store.
+
+NOT PORTED
+  MeetingCoordinatorTests: aStopTakesTheRecognizerBackFromALongRemoteRequest, aStopEndsWhenTheRemoteRequestItStopsIsNeverPutAway,
+    aRemoteRequestGoesAheadWhileAPieceIsHeard. They need awaaz.take's RecognizerLine wired to CallEnding.
+  MeetingCalendarTests: cancellingEndStopsItsWaitForTheCalendar (see above).
+  SpeakerWorkerTests: theFirstVoicesArriveWhileEveryCoreIsBusyAtDefaultQoS and runsTheBusyCoresCheck (thread priorities on macOS).
+  MeetingHearingTests: the menu's items and the settings URLs, which awaaz.models tests.
+  MeetingSoakTests, MeetingStandupTests, RigLifetimeTests, SystemCalendarTests.
+  EventKit.

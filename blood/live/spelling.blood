@@ -1,0 +1,8 @@
+namespace awaaz.live
+
+// ADR 0008 D120
+/// `SystemSpellChecker`. Main thread only.
+pub layer LiveSpelling: awaaz.words.SpellChecking needs { awaaz.appkit.Objc, awaaz.appkit.SpellSys } {
+    fn guesses(word: str) -> Option<Vec<str>> { awaaz.appkit.spelling_guesses(word) }
+    fn knows(word: str) -> bool { awaaz.appkit.spelling_knows(word) }
+}

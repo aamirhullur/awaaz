@@ -1,0 +1,135 @@
+/// A search answered while the takes change.
+// ADR 0011 D144
+namespace awaaz.models
+
+const WORD: str = "marrakesh"
+const TOGETHER: i64 = 7
+
+@derive(Copy, Eq, Show)
+enum Change { Saved, SavedAndReadLater, Deleted, PutBack, FixedToMatch, FixedToMiss, Expired, ExpiredAndReadLater, EverythingDeleted }
+
+/// Fills the store past four slices of a search, seven takes to a minute in the older part.
+fn Desk.fill(d: Desk) -> Vec<awaaz.store.TakeRecord> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let listed = DAY_COUNT
+    let takes: Vec<awaaz.store.TakeRecord> = []
+    for index in 0i64..listed + 4 * awaaz.store.TakeStore.SEARCH_SLICE {
+        let place = if index < listed { index } else { listed + (index - listed) / TOGETHER }
+        takes.push(said_in("Notes", LATE_YESTERDAY - place * MINUTE_MS, if index % 25 == 0 { "Marrakesh trip $index" } else { "take $index" })?)
+    }
+    d.store.queue.write<()> { mut tx => try {
+        for index in 0..takes.len() { awaaz.store.TakeRow.of(takes[index], LATE_YESTERDAY - index.to_i64() * 1000).insert(mut tx)? }
+    } }?
+    takes
+}
+
+/// Whether the page shows what one opened now with the same search shows, and what the store holds.
+fn Desk.is_fresh(d: Desk, history: HistoryModel) -> bool needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let fresh = d.page(AFTERNOON)
+    d.search(mut fresh, history.query)
+    if history.filtered_ids() != fresh.filtered_ids() || history.rows != fresh.rows || history.found != fresh.found { return false }
+    if history.found_has_older != fresh.found_has_older || !same_outcomes(history, fresh) || history.search_is_slow || history.error is .Some(_) { return false }
+    let every: Vec<std.Uuid> = []
+    for take in d.store.takes(1_000_000, .None)? { if awaaz.core.lowercased(take.final_text).contains(WORD) { every.push(take.id) } }
+    let shown = history.filtered_ids()
+    shown.len() <= every.len() && every[0..shown.len()] == shown[0..] && history.found_has_older == (every.len() > shown.len())
+}
+
+fn same_outcomes(a: HistoryModel, b: HistoryModel) -> bool {
+    if a.outcomes.len() != b.outcomes.len() { return false }
+    for id in a.outcomes.keys_view() {
+        let .Some(one) = a.outcomes.get_view(id) else { return false }
+        let .Some(other) = b.outcomes.get_view(id) else { return false }
+        if one != other { return false }
+    }
+    true
+}
+
+test "a change in the middle of a search ends as a fresh search does" {
+    let changes: Vec<Change> = [.Saved, .SavedAndReadLater, .Deleted, .PutBack, .FixedToMatch, .FixedToMiss, .Expired, .ExpiredAndReadLater, .EverythingDeleted]
+    for change in changes {
+        for read_first in [true, false] {
+            provide { Machine } {
+                let desk = Desk.new()?
+                defer desk.release()
+                let takes = desk.fill()?
+                let history = desk.page(AFTERNOON)
+                let slice = awaaz.store.TakeStore.SEARCH_SLICE.to_u64()
+                let matching = takes[LIMIT + slice].clone()
+                let missing = takes[LIMIT + slice + 1].clone()
+                assert matching.final_text.starts_with("Marrakesh")
+                assert missing.final_text.starts_with("take")
+                let removed: Vec<RemovedTake> = if change == .PutBack { history.delete(.Some(desk.store), [matching.id], AFTERNOON) } else { [] }
+
+                desk.set_query(mut history, WORD)
+                let first = history.search.clone()
+                assert first is .Some(_)
+                let early: Option<HistorySearch.Found> = if read_first { desk.run(first)? } else { .None }
+                assert history.found.is_empty()
+
+                match change {
+                    .Saved | .SavedAndReadLater => {
+                        desk.store.save(said_in("Notes", AFTERNOON, "Marrakesh again")?, .None)?
+                        desk.store.save(said_in("Notes", missing.started_at_ms, "Marrakesh late")?, .None)?
+                    }
+                    .Deleted => { history.delete(.Some(desk.store), [matching.id, missing.id], AFTERNOON) }
+                    .PutBack => history.restore(.Some(desk.store), move removed, AFTERNOON)
+                    .FixedToMatch => history.set_final_text(.Some(desk.store), missing.id, "Marrakesh after all", AFTERNOON)
+                    .FixedToMiss => {
+                        desk.script("UPDATE takes SET rawText = 'Lisbon' WHERE id = '${awaaz.core.uuid_text(matching.id)}'")?
+                        history.set_final_text(.Some(desk.store), matching.id, "Lisbon after all", AFTERNOON)
+                    }
+                    .Expired | .ExpiredAndReadLater => { assert desk.store.delete_takes(matching.started_at_ms, .None)? > slice }
+                    .EverythingDeleted => history.delete_all(.Some(desk.store), desk.key, AFTERNOON)
+                }
+                let reads_later = change == .SavedAndReadLater || change == .ExpiredAndReadLater
+                if change == .Saved || change == .Expired { history.reload(.Some(desk.store), AFTERNOON) }
+                if !read_first { early = desk.run(first)? }
+                if early is .Some(_) { history.searched(.Some(desk.store), ticket(first), .Ok(early ?? HistorySearch.Found { takes: [], outcomes: [] }), AFTERNOON) }
+                if reads_later { history.reload(.Some(desk.store), AFTERNOON) }
+                desk.finish_search(mut history)
+                assert desk.is_fresh(history)?
+            }
+        }
+    }
+}
+
+test "an earlier search whose last read ends late never shows its answer" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.fill()?
+        let history = desk.page(AFTERNOON)
+        desk.set_query(mut history, "take")
+        let earlier = history.search.clone()
+        let found = desk.run(earlier)?
+        desk.set_query(mut history, WORD)
+        assert found is .Some(_)
+        history.searched(.Some(desk.store), ticket(earlier), .Ok(found ?? HistorySearch.Found { takes: [], outcomes: [] }), AFTERNOON)
+        assert !history.found.any({ row => !row.final_text.starts_with("Marrakesh") })
+        desk.finish_search(mut history)
+        assert !history.found.is_empty()
+        assert desk.is_fresh(history)?
+    }
+}
+
+test "every key of a fast typist ends as a fresh search does" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.fill()?
+        let history = desk.page(AFTERNOON)
+        let typed: Vec<str> = []
+        for end in 1..=WORD.len() { typed.push(WORD[0..end].clone()) }
+        for back in 1..WORD.len() { typed.push(WORD[0..WORD.len() - back].clone()) }
+        typed.push(WORD.clone())
+        let late: Option<HistorySearch> = .None
+        for index in 0..typed.len() {
+            desk.set_query(mut history, typed[index])
+            if index % 3 == 0 { desk.answer(mut history, late.clone())? }
+            if index % 5 == 0 { desk.finish_search(mut history) }
+            late = history.search.clone()
+        }
+        desk.finish_search(mut history)
+        assert desk.is_fresh(history)?
+    }
+}

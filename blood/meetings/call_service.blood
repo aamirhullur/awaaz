@@ -1,0 +1,119 @@
+namespace awaaz.meetings
+
+/// A video call service a calendar event can link to, and the apps its calls run in.
+@derive(Copy, Eq, Hash, Show)
+pub enum CallService { Meet, Zoom, Teams, Webex, Facetime }
+
+pub const CallService.ALL_CASES: [CallService; 5] = [.Meet, .Zoom, .Teams, .Webex, .Facetime]
+
+pub fn CallService.raw_value(s: CallService) -> str {
+    match s {
+        .Meet => "meet"
+        .Zoom => "zoom"
+        .Teams => "teams"
+        .Webex => "webex"
+        .Facetime => "facetime"
+    }
+}
+
+/// The services an event names, a bit each.
+@derive(Copy, Eq)
+pub struct CallServices { bits: u8 = 0 }
+
+pub fn CallServices.of(services: [CallService]) -> CallServices {
+    let all = CallServices {}
+    for service in services { all.insert(service) }
+    all
+}
+
+pub fn CallServices.insert(mut s: CallServices, service: CallService) { s.bits |= service.bit() }
+
+pub fn CallServices.contains(s: CallServices, service: CallService) -> bool { s.bits & service.bit() != 0 }
+
+pub fn CallServices.is_empty(s: CallServices) -> bool { s.bits == 0 }
+
+pub fn CallServices.union(s: CallServices, other: CallServices) -> CallServices { CallServices { bits: s.bits | other.bits } }
+
+/// Whether a call in the app can be one of these services'.
+pub fn CallServices.any_runs(s: CallServices, bundle_id: str, is_browser: bool) -> bool {
+    for service in CallService.ALL_CASES {
+        if s.contains(service) && service.runs(bundle_id, is_browser) { return true }
+    }
+    false
+}
+
+priv fn CallService.bit(s: CallService) -> u8 {
+    match s { .Meet => 1, .Zoom => 2, .Teams => 4, .Webex => 8, .Facetime => 16 }
+}
+
+// ADR 0017 D27
+priv const LINKS: [(str, CallService); 7] = [
+    ("meet.google.com", .Meet), ("zoom.us", .Zoom), ("zoomgov.com", .Zoom), ("teams.microsoft.com", .Teams),
+    ("teams.live.com", .Teams), ("webex.com", .Webex), ("facetime.apple.com", .Facetime)
+]
+
+priv const APPS: [(str, CallService); 6] = [
+    ("us.zoom.xos", .Zoom), ("com.microsoft.teams2", .Teams), ("com.microsoft.teams", .Teams),
+    ("com.cisco.webexmeetingsapp", .Webex), ("Cisco-Systems.Spark", .Webex), ("com.apple.FaceTime", .Facetime)
+]
+
+priv const PLACES: [(str, CallService); 5] = [
+    ("google meet", .Meet), ("zoom", .Zoom), ("microsoft teams", .Teams), ("webex", .Webex), ("facetime", .Facetime)
+]
+
+pub fn CallService.opens_in_browser(s: CallService) -> bool { s != .Facetime }
+
+// ADR 0017 D27
+/// Whether a call in the app `bundle_id`, a browser when `is_browser` says so, can be one of this service's: its own app, or a browser for a service that opens in one.
+pub fn CallService.runs(s: CallService, bundle_id: str, is_browser: bool) -> bool {
+    if is_browser && s.opens_in_browser() { return true }
+    for app in APPS { if app.1 == s && app.0 == bundle_id { return true } }
+    false
+}
+
+/// The services whose hosts `text` has, but for one after an @, as in a mail address.
+pub fn CallService.linked(text: str) -> CallServices {
+    let services = CallServices {}
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        if !is_host(bytes[at]) {
+            at += 1
+            continue
+        }
+        let end = at
+        let dots: u64 = 0
+        while true {
+            while end < bytes.len() && is_host(bytes[end]) { end += 1 }
+            if end + 1 >= bytes.len() || bytes[end] != '.' || !is_host(bytes[end + 1]) { break }
+            dots += 1
+            end += 1
+        }
+        if dots > 0 && (at == 0 || bytes[at - 1] != '@') {
+            for link in LINKS { if is_at(text[at..end], link.0) { services.insert(link.1) } }
+        }
+        at = end
+    }
+    services
+}
+
+priv fn is_host(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '-' }
+
+// ADR 0017 D27
+/// The services a location names as a place, as in Zoom Meeting.
+pub fn CallService.placed(location: str) -> CallServices {
+    let services = CallServices {}
+    for part in location.split_views(";") {
+        let place = part.trim_view()
+        for name in PLACES {
+            if place.len() < name.0.len() || !place.is_char_boundary(name.0.len()) { continue }
+            let rest: view str = place[name.0.len()..]
+            if place[..name.0.len()].eq_ignore_ascii_case(name.0)
+                && (rest.is_empty() || rest.eq_ignore_ascii_case(" meeting") || rest.eq_ignore_ascii_case(" call"))
+            {
+                services.insert(name.1)
+            }
+        }
+    }
+    services
+}

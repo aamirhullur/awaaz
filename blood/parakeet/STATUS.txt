@@ -1,0 +1,37 @@
+awaaz.parakeet: Sources/AwaazParakeet without CoreML. The model calls go through the service Models; awaaz.coreml is its
+live layer.
+
+Ported:
+FluidAudio/: ASRConstants, ASRError, AudioMelSpectrogram, ChunkProcessor, LiveUnifiedEngine, ModelNames, TokenTiming,
+Tokenizer, UnifiedConfig, UnifiedMelExtractor, UnifiedRnntDecoder, UnifiedStreamingWindower, WholeUnifiedEngine
+LoadRetry, ModelHome, RollingPass, TrackTake, UnifiedRecognizer
+Download/: ModelArchive, ModelLocation, ModelSource, PinnedModel, ModelDownloader
+
+Elsewhere: AudioConverter is awaaz.audio.FormatConverter; MLModelConfigurationUtils and UnifiedFeatureProviders are in
+awaaz.coreml.
+
+Not ported: Log. The live layers of Transfer and Unpacking are in awaaz.download; those that join the engines to
+WholeTakeHearing, SpeechRecognizing and PieceHearing are in awaaz.hear.
+
+The mel spectrogram transforms eight frames at once, one per SIMD lane. Against a direct Fourier transform in f64 its
+largest error is under 0.0005 in log units. Swift has no test of the mel, so there is no reference from Swift to compare.
+
+Shape: UnifiedRecognizer is a value one task owns. It hands out the loads and the whole-take windows, and takes back what
+came of them. After the key is let go it runs no live window while the whole-take pass can give the text; finish runs them when
+the pass gave none. The wait budget at finish is read between windows, so a window that runs ends first.
+ModelHome's record holds nanosecond times, so a record Swift wrote is made again once.
+
+Tests of Tests/AwaazParakeetTests left out:
+- AbandonedFinishTests: audioFedDuringACancelIsDropped, aSecondCancelWaitsForTheFirstAndResetsNothing,
+  aSlowLiveModelNeverHoldsBackTheAnswer, and the cancelled finish (actor reentrancy)
+- UnifiedRecognizerPieceTests: piecesAreReadyOnceARunningLoadEndsAndNeverWithoutOne,
+  aCancelledPieceThrowsAndTheNextPieceIsHeard, aTakeStartsWhileAPieceIsInTheEngine,
+  aTakesWholeTakePassNeverRunsBesideAPieceInTheEngine, anUnusedHeadStartNeverRunsBesideTheReleasePass,
+  aPieceWaitsForATakesWindowStillInTheEngine, aPieceQueuedBeforeATakeStartsRefusesWhenItsTurnComes,
+  aRollingStepOfAnEndedTakeNeverReachesTheEngine, anUnusedHeadStartGivesUpItsTurnsWhenFinishDecides,
+  aCancelledReleasePassGivesUpItsTurn, cancellationTakesPrecedenceOverAnEngineFailure (turns between tasks)
+- UnifiedRecognizerTests: theBudgetEndsTheWaitWhileThePassRunsOn, aPassInsideTheBudgetIsUsed,
+  withNoBudgetTheWaitLastsAsLongAsThePass (only the budget's arithmetic is tested)
+- ModelHomeTests: aSettleWaitingForAnotherProcessHoldsNoPoolThread, aBundleURLInAnotherCaseSettlesUnderTheShippedName
+  and the second case on a volume that ignores case
+The settle that waits for another process runs with a fake lock, and the downloads with a fake unpacker.

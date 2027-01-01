@@ -1,0 +1,111 @@
+namespace awaaz.fixes
+
+/// Words selected in a take's text and what to write instead of them. Ranges are UTF-8 bytes; a
+/// selection from AppKit goes through [[selected]] first.
+@derive(Eq, Show)
+pub struct FixAWord {
+    pub text: str
+    pub range: awaaz.core.Range
+    pub written: str
+}
+
+/// The bytes of `text` an AppKit selection, in UTF-16 units, covers; `.None` past the end or inside
+/// a character's units.
+pub fn selected(text: str, location: u64, length: u64) -> Option<awaaz.core.Range> {
+    let lo = awaaz.core.byte_offset(text, location)
+    let hi = awaaz.core.byte_offset(text, location + length)
+    if awaaz.core.utf16_offset(text, lo) != location || awaaz.core.utf16_offset(text, hi) != location + length {
+        return .None
+    }
+    .Some(awaaz.core.Range { lo, hi })
+}
+
+// ADR 0009 D1
+pub fn FixAWord.from_selection(text: str, selection: awaaz.core.Range) -> Option<FixAWord> {
+    if selection.hi > text.len() || !text.is_char_boundary(selection.lo) || !text.is_char_boundary(selection.hi) {
+        return .None
+    }
+    let range = without_spaces(text, selection)
+    if range.is_empty() || has_newline(text[range.lo..range.hi]) { return .None }
+    .Some(FixAWord { text: text.clone(), range, written: text[range.lo..range.hi].clone() })
+}
+
+/// `range` without the white space at either end; empty when it has nothing else.
+priv fn without_spaces(text: str, range: awaaz.core.Range) -> awaaz.core.Range {
+    let out = range
+    while out.lo < out.hi {
+        let g = awaaz.words.glyph_at(text, out.lo)
+        if !awaaz.unicode.is_space(g.c) { break }
+        out.lo = g.end
+    }
+    while out.hi > out.lo {
+        let before = awaaz.words.glyph_before(text, out.hi)
+        if !awaaz.unicode.is_space(awaaz.words.glyph_at(text, before).c) { break }
+        out.hi = before
+    }
+    out
+}
+
+priv fn has_newline(s: view str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let g = awaaz.words.glyph_at(s, at)
+        if awaaz.unicode.is_newline(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+pub fn FixAWord.heard(f: FixAWord) -> str { f.text[f.range.lo..f.range.hi].clone() }
+
+// ADR 0009 D2
+pub fn FixAWord.can_always(f: FixAWord) -> bool {
+    let written = trimmed_spaces(f.written)
+    !written.is_empty() && !has_newline(written) && nfc_of(written) != nfc_of(f.text[f.range.lo..f.range.hi])
+}
+
+pub fn FixAWord.replacement(f: FixAWord) -> Option<awaaz.core.Replacement> {
+    if !f.can_always() { return .None }
+    .Some(awaaz.core.Replacement { spoken: f.heard(), written: trimmed_spaces(f.written).to_owned() })
+}
+
+pub fn FixAWord.fixed_text(f: FixAWord) -> str {
+    if !f.can_always() { return f.text.clone() }
+    let out = f.text[0..f.range.lo].clone()
+    out.push(trimmed_spaces(f.written))
+    out.push(f.text[f.range.hi..])
+    out
+}
+
+/// Where the written words sit in [[FixAWord.fixed_text]].
+pub fn FixAWord.fixed_range(f: FixAWord) -> Option<awaaz.core.Range> {
+    if !f.can_always() { return .None }
+    .Some(awaaz.core.Range { lo: f.range.lo, hi: f.range.lo + trimmed_spaces(f.written).len() })
+}
+
+// Foundation's white space has U+200B too.
+priv fn is_trimmed_space(c: u32) -> bool { c == 0x200B || awaaz.unicode.is_space(c) && !awaaz.unicode.is_newline(c) }
+
+/// `trimmingCharacters(in: .whitespaces)`, which leaves line breaks.
+priv fn trimmed_spaces(s: view str) -> view str {
+    let lo: u64 = 0
+    while lo < s.len() {
+        let c = s.decode_char(lo)
+        if !is_trimmed_space(c.c) { break }
+        lo += c.len
+    }
+    let hi = s.len()
+    while hi > lo {
+        let at = s.char_start_before(hi)
+        let c = s.decode_char(at)
+        if !is_trimmed_space(c.c) { break }
+        hi = at
+    }
+    s[lo..hi]
+}
+
+priv fn nfc_of(s: view str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    awaaz.unicode.push_nfc(mut out, s)
+    awaaz.unicode.text_of(out)
+}

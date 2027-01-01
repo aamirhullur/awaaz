@@ -1,0 +1,144 @@
+/// Tests/AwaazTests/SpeakerWorkerTests.swift
+namespace awaaz.record
+
+fn pieces(count: u64, seconds: f64) -> Vec<awaaz.meetings.PieceQueue.Piece> { [awaaz.meetings.PieceQueue.Piece { track: .Call, start: i.to_f64() * seconds, samples: Vec.filled((seconds * 16_000.0).to_u64(), 0.1f32), duration: seconds, level: 0.1 } for i in 0..count] }
+
+fn starts_of(call: [awaaz.meetings.PieceQueue.Piece]) -> Vec<f64> { [piece.start for piece in call] }
+fn starts_added(v: FakeVoices) -> Vec<f64> { [start for (start, _) in v.added] }
+
+/// Runs every step that waits, as the voices task does.
+fn SpeakerWorker.drain(mut w: SpeakerWorker, mut v: FakeVoices) needs { std.Log } {
+    while !w.steps.is_empty() { for step in move std.mem.take(mut w.steps) { let _ = w.answered(v.run(step)) } }
+}
+
+/// The spans of a call whose pieces all came before the models were loaded.
+fn sort(call: [awaaz.meetings.PieceQueue.Piece]) -> (u64, FakeVoices) needs { std.Log } {
+    let v = FakeVoices { exists: true, speakers: Vec.filled(call.len(), Option.Some(0u64)) }
+    let w = SpeakerWorker.new()
+    for piece in call { w.offer(piece.clone()) }
+    w.close()
+    w.drain(mut v)
+    (if w.sorting is .Some(sorting) { sorting.spans.len() } else { 0 }, v)
+}
+
+test "two minutes of call arriving while the models load are all sorted" {
+    provide { std.Log.Null } {
+        let call = pieces(20, 6.0)
+        let (spans, v) = sort(call)
+        assert spans == 20
+        assert starts_added(v) == starts_of(call)
+        assert v.finishes == 1
+    }
+}
+
+test "past the backlog limit only the oldest pieces are dropped" {
+    provide { std.Log.Null } {
+        let call = pieces((awaaz.meetings.PieceQueue.LIMIT / 10.0).to_u64() + 3, 10.0)
+        let (spans, v) = sort(call)
+        assert starts_added(v) == starts_of(call[3..])
+        assert spans > 0
+        assert v.finishes == 1
+    }
+}
+
+test "pieces offered after the worker caught up are still fed" {
+    provide { std.Log.Null } {
+        let call = pieces(3, 6.0)
+        let v = some_voices([0, 0, 0])
+        let w = SpeakerWorker.new()
+        for i in 0..3 {
+            w.offer(call[i].clone())
+            w.drain(mut v)
+            assert v.added.len() == i + 1
+            assert w.can_finish()
+        }
+        w.close()
+        w.drain(mut v)
+        assert (w.sorting is .Some(s) && s.spans.len() == 3)
+        assert starts_added(v) == starts_of(call)
+        assert v.finishes == 1
+    }
+}
+
+test "a piece offered once stop closed the backlog is never fed" {
+    provide { std.Log.Null } {
+        let call = pieces(2, 6.0)
+        let v = some_voices([0, 0])
+        let w = SpeakerWorker.new()
+        w.drain(mut v)
+        w.offer(call[0].clone())
+        assert w.steps.len() == 1
+        w.close()
+        w.offer(call[1].clone())
+        w.drain(mut v)
+        assert (w.sorting is .Some(s) && s.spans.len() == 1)
+        assert starts_added(v) == [0.0]
+    }
+}
+
+/// No models load.
+layer NoNets(): awaaz.speakers.SpeakerNets {
+    fn load(_directory: str) -> awaaz.speakers.LoadedNets fails { awaaz.speakers.OfflineDiarizationError } { fail awaaz.speakers.OfflineDiarizationError.ModelNotLoaded { name: "Segmentation" } }
+    fn unload(_id: u64) {}
+    fn segment(_id: u64, _audio: [f32], _windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } { fail awaaz.speakers.OfflineDiarizationError.NoSpeechDetected }
+    fn fbank(_id: u64, _audio: [f32], _windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } { fail awaaz.speakers.OfflineDiarizationError.NoSpeechDetected }
+    fn embed(_id: u64, _features: [f32], _bands: u64, _weights: [f32]) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } { fail awaaz.speakers.OfflineDiarizationError.NoSpeechDetected }
+    fn plda(_id: u64, _embeddings: [f32], _count: u64) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } { fail awaaz.speakers.OfflineDiarizationError.NoSpeechDetected }
+}
+
+/// Voices that hear one speaker in all of a call.
+layer OneVoice(): awaaz.speakers.VoiceSorting {
+    let ends: std.sync.Mutex<Vec<f64>> = std.sync.Mutex.new([])
+
+    fn add(samples: [f32], start: f64) fails { awaaz.speakers.OfflineDiarizationError } { ends.with { e => e.push(start + samples.len().to_f64() / 16_000.0) } }
+    fn finish() -> awaaz.speakers.SpeakerSorting fails { awaaz.speakers.OfflineDiarizationError } {
+        let end = ends.with { e => e[e.len() - 1] }
+        awaaz.speakers.SpeakerSorting { spans: [awaaz.speakers.SpeakerSpan { start: 0.0, end, speaker: 0 }], speech: [end], centroids: [[]] }
+    }
+    fn voices_so_far() -> Option<awaaz.speakers.LiveVoices> { .None }
+}
+
+fn served(answers: std.sync.Channel<VoicesAnswer>) -> Vec<str> {
+    let said: Vec<str> = []
+    loop {
+        let next = answers.try_recv()
+        let .Ok(answer) = next else { break }
+        said.push(match answer {
+            .Ready => "ready"
+            .NoModels => "no models"
+            .Added { .. } => "added"
+            .Sorted { sorting } => "sorted to ${sorting.speech[0]} s"
+            .Failed { reason } => reason.clone()
+            .Cancelled => "cancelled"
+        })
+    }
+    said
+}
+
+test "a build with no models says so and ends, and a folder with none fails at its first piece" {
+    provide { NoNets, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let steps: std.sync.Channel<VoicesStep> = std.sync.Channel.new(4)
+        let answers: std.sync.Channel<VoicesAnswer> = std.sync.Channel.new(4)
+        run_voices(.None, steps, answers)
+        assert served(answers) == ["no models"]
+        let _ = steps.try_send(.Start)
+        let _ = steps.try_send(.Add { samples: Vec.filled(200_000, 0.1f32), start: 0.0 })
+        run_voices(.Some("/models"), steps, answers)
+        let said = served(answers)
+        assert said.len() == 2 && said[0] == "ready"
+        std.sync.Channel.release(move steps)
+        std.sync.Channel.release(move answers)
+    }
+}
+
+test "the voices task answers each step and ends once the voices are sorted" {
+    let steps: std.sync.Channel<VoicesStep> = std.sync.Channel.new(8)
+    let answers: std.sync.Channel<VoicesAnswer> = std.sync.Channel.new(8)
+    let _ = steps.try_send(.Start)
+    for i in 0u64..2 { let _ = steps.try_send(.Add { samples: Vec.filled(16_000, 0.1f32), start: i.to_f64() }) }
+    let _ = steps.try_send(.Finish)
+    provide { OneVoice } { serve_voices(steps, answers) }
+    assert served(answers) == ["ready", "added", "added", "sorted to 2.0 s"]
+    std.sync.Channel.release(move steps)
+    std.sync.Channel.release(move answers)
+}

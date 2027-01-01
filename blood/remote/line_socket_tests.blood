@@ -1,0 +1,269 @@
+namespace awaaz.remote
+
+fn a_file(folder: str, name: str, text: str) -> str needs { std.sys.Fs } {
+    let path = "$folder/$name"
+    assert (try std.sys.Fs.write(path, std.bytes.of_str(text))) is .Ok(_)
+    path
+}
+
+test "a transcribe without a file is refused" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert asked(mut c, .Transcribe(TranscribeRequest {})) == Option.Some(Event.Rejected(.NoFile))
+            assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "the server hears the file it was sent, never a path it was told" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let sent = opened(a_file(rig.folder, "sent", "the sent file"))
+            let named = a_file(rig.folder, "named", "a file the client named")
+            let c = rig.connect()
+            c.send_line(bytes_line("{\"v\":1,\"type\":\"transcribe\",\"path\":\"$named\"}"), sent)
+            close_files([sent])
+            assert std.text.from_utf8_lossy(next_call(fake).content) == "the sent file"
+            fake.step(finish())
+            assert next_event(mut c) == Option.Some(heard())
+            c.close()
+        })?
+    }
+}
+
+test "the file is closed when the request ends" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            for ending in 0..4u64 {
+                let c = rig.connect()
+                let (near, far) = stream_pair()
+                c.send(.Transcribe(TranscribeRequest {}), near)
+                close_files([near])
+                let _ = next_call(fake)
+                match ending {
+                    0 => fake.step(finish())
+                    1 => fake.step(.Fail(.UnsupportedAudio))
+                    2 => c.send(.Cancel, NO_FILE)
+                    _ => c.close()
+                }
+                assert closed_everywhere(far)
+                c.close()
+                assert first(fake.endings) is .Some(_)
+            }
+        })?
+    }
+}
+
+/// Whoever sees its file closed can ask again at once: the recognizer is free by then.
+test "the recognizer is free once the file is closed" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            for _ in 0..400u64 {
+                let c = rig.connect()
+                let (near, far) = stream_pair()
+                c.send(.Transcribe(TranscribeRequest {}), near)
+                close_files([near])
+                let _ = next_call(fake)
+                fake.step(finish())
+                assert closed_everywhere(far)
+                c.close()
+            }
+        })?
+    }
+}
+
+// ADR 0013 D394
+test "a file sent with anything but a transcribe is closed" {
+    provide { Machine } {
+        let fake = Fake.new(awaaz.core.ALL_ACCESS, Shut { status: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            for i in 0..3u64 {
+                let (near, far) = stream_pair()
+                c.send_line(match i { 0 => request_line(.Status), 1 => bytes_line("not json"), _ => request_line(.Cancel) }, near)
+                close_files([near])
+                assert closed_everywhere(far)
+                fake.status_gate.open()
+                if i == 0 { assert next_event(mut c) == Option.Some(Event.Status(fake.report.clone())) }
+                if i == 1 { assert next_event(mut c) == Option.Some(Event.Rejected(.UnreadableLine)) }
+            }
+            assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "a busy transcribe's file is closed" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let one = rig.connect()
+            transcribe(mut one, TranscribeRequest {})
+            let _ = next_call(fake)
+            let two = rig.connect()
+            let (near, far) = stream_pair()
+            two.send(.Transcribe(TranscribeRequest {}), near)
+            close_files([near])
+            assert next_event(mut two) == Option.Some(Event.Failed(.Busy))
+            assert closed_everywhere(far)
+            fake.step(finish())
+            one.close()
+            two.close()
+        })?
+    }
+}
+
+test "files that pile up without a line close the connection" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            let reads: Vec<i32> = []
+            for _ in 0..FILES_PER_READ + 1 {
+                let (near, far) = stream_pair()
+                let x = std.bytes.Bytes.new()
+                x.push_byte('x')
+                c.send_line(x, near)
+                close_files([near])
+                reads.push(far)
+            }
+            assert next_event(mut c) is .None
+            c.close()
+            for read in reads { assert closed_everywhere(read) }
+        })?
+    }
+}
+
+test "a file whose line never ends is closed when the client goes" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            let (near, far) = stream_pair()
+            let part = std.bytes.Bytes.new()
+            part.push_str("{\"v\":1")
+            c.send_line(part, near)
+            close_files([near])
+            c.close()
+            assert closed_everywhere(far)
+        })?
+    }
+}
+
+test "a file written to a closed socket is closed" {
+    provide { Machine } {
+        let (near, far) = stream_pair()
+        let socket = LineSocket.new(near, OUTBOX_LIMIT, EVENT_LINE_LIMIT)
+        socket.release()
+        close_files([far])
+        let (file, end) = stream_pair()
+        socket.put(request_line(.Status), file, .Event, false)
+        assert closed_everywhere(end)
+    }
+}
+
+/// A socket of `size` byte buffers, and its far end.
+fn sized_pair(size: i32) -> (LineSocket, i32) needs { Sockets } {
+    let (near, far) = stream_pair()
+    for raw in [near, far] {
+        let fd = std.os.from_raw(raw)
+        for option in [std.os.SO_SNDBUF, std.os.SO_RCVBUF] { assert (try std.os.set_option(fd, std.os.SOL_SOCKET, option, size)) is .Ok(_) }
+        let _ = std.os.into_raw(move fd)
+    }
+    (LineSocket.new(near, OUTBOX_LIMIT, EVENT_LINE_LIMIT), far)
+}
+
+/// What can be read from `fd` without waiting.
+fn waiting_on(fd: i32) -> Vec<u8> needs { Sockets } {
+    let _ = try std.os.fcntl_nonblocking(fd, true)
+    let out: Vec<u8> = []
+    let chunk: Vec<u8> = Vec.filled(CHUNK, 0u8)
+    while (try std.os.Libc.read(fd, mut chunk)) is .Ok(count) {
+        if count <= 0 { break }
+        out.push_bytes(chunk[0..count.to_u64()])
+    }
+    out
+}
+
+const ROOMY: i32 = 2 * 1024 * 1024
+const SNUG: i32 = 8 * 1024
+
+test "a flush writes at most one turn before the task does anything else" {
+    provide { Machine } {
+        let (socket, far) = sized_pair(ROOMY)
+        let line = bytes_line("a".repeat(255))
+        let answer: Vec<std.bytes.Bytes> = []
+        for _ in 0..4096u64 { answer.push(line.clone()) }
+        socket.put_answer(answer, [])
+        let sent = waiting_on(far).len()
+        assert sent > 0
+        assert sent <= TURN_LIMIT + line.len()
+        assert socket.more || socket.blocked
+        socket.release()
+        close_files([far])
+    }
+}
+
+test "a read takes at most one turn before the task does anything else" {
+    provide { Machine } {
+        let (socket, far) = sized_pair(ROOMY)
+        let _ = try std.os.fcntl_nonblocking(far, true)
+        let line = "${"a".repeat(1023)}\n"
+        let sent: u64 = 0
+        for _ in 0..1024u64 { if (try std.os.Libc.write(far, line)) is .Ok(1024) { sent += 1 } }
+        let chunk: Vec<u8> = Vec.filled(CHUNK, 0u8)
+        let received: Vec<Received> = []
+        assert socket.drain(mut chunk, mut received)
+        let taken = received.len()
+        assert taken > 0
+        assert taken * 1024 <= TURN_LIMIT + 16 * 1024
+        if sent * 1024 > TURN_LIMIT + 16 * 1024 { assert taken < sent }
+        socket.release()
+        close_files([far])
+    }
+}
+
+// ADR 0015 D20
+test "a cancel drops the answer's lines already in the outbox, even its end" {
+    provide { Machine } {
+        let (socket, far) = sized_pair(SNUG)
+        let piece = "a".repeat(1023)
+        let answer: Vec<std.bytes.Bytes> = []
+        for _ in 0..40u64 { answer.push(bytes_line(piece)) }
+        answer.push(bytes_line("done"))
+        socket.put_answer(answer, [])
+        assert socket.blocked && !socket.is_empty()
+        socket.cancel_answer(bytes_line("off"))
+        socket.put(bytes_line("after"), NO_FILE, .Event, false)
+        let bytes: Vec<u8> = []
+        let end = std.sys.Clock.now() + PATIENCE_NS
+        while !socket.is_empty() {
+            assert std.sys.Clock.now() < end
+            bytes.push_bytes(waiting_on(far))
+            socket.flush()
+        }
+        bytes.push_bytes(waiting_on(far))
+        let lines = std.text.from_utf8_lossy(bytes).trim().split("\n")
+        let count = lines.len()
+        assert lines[count - 2] == "off"
+        assert lines[count - 1] == "after"
+        for i in 0..count - 2 { assert lines[i] == piece }
+        assert count - 2 < 40
+        socket.release()
+        close_files([far])
+    }
+}

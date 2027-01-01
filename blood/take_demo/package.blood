@@ -1,0 +1,18 @@
+/// The take coordinator driven on a pretend Mac: a whole take to look at with `blood run`, and the tests that ran on fakes in Swift.
+Package {
+    name: "awaaz.take.demo"
+    entry: "awaaz.take.demo.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.words" }
+        Dep { name: "awaaz.writing" }
+        Dep { name: "awaaz.insert", caps: [.Random] }
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.hotkey" }
+        Dep { name: "awaaz.speech" }
+        Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+    ]
+}

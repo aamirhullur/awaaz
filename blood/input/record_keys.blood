@@ -1,0 +1,97 @@
+/// What the recording of a new key needs of the system: the keys pressed in the app's own windows, which it keeps from them; whether a key is down; and the combinations macOS has taken.
+namespace awaaz.input
+
+/// A key recorded: `tag` is its virtual code and `extra` the modifier flags, those of each side included.
+pub const EVENT_RECORDED_KEY: u32 = 112
+/// Modifiers changed: `extra` is the flags.
+pub const EVENT_RECORDED_FLAGS: u32 = 113
+
+pub extern service RecordSys {
+    @objc_class("NSEvent") priv fn ns_event() -> awaaz.appkit.Class
+    @objc("type") priv fn kind(e: awaaz.appkit.Obj) -> u64
+    @objc("keyCode") priv fn code(e: awaaz.appkit.Obj) -> u16
+    @objc("isARepeat") priv fn is_repeat(e: awaaz.appkit.Obj) -> bool
+    @objc("modifierFlags") priv fn flags(e: awaaz.appkit.Obj) -> u64
+    @objc("modifierFlags") priv fn flags_now(c: awaaz.appkit.Class) -> u64
+    @objc("boolValue") priv fn truth(o: awaaz.appkit.Obj) -> bool
+    @objc("longLongValue") priv fn number(o: awaaz.appkit.Obj) -> i64
+    @objc("objectForKey:") priv fn value(d: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("count") priv fn count(o: awaaz.appkit.Obj) -> u64
+    @objc("objectAtIndex:") priv fn item(o: awaaz.appkit.Obj, i: u64) -> awaaz.appkit.Obj
+    priv fn is_down(state: i32, code: u16) -> bool = "CGEventSourceKeyState"
+    priv fn symbolic(mut out: u64) -> i32 = "CopySymbolicHotKeys"
+}
+
+/// `keyDown` and `flagsChanged`.
+priv const KEYS_AND_FLAGS: u64 = 0x400 | 0x1000
+priv const NS_KEY_DOWN: u64 = 10
+
+/// Takes the keys that wait for the app's own windows before a window gets them, and tells each through the pipe. Main thread only, before each turn of the windows.
+/// AppKit's local monitors do not serve: they hear what goes through `sendEvent:`, and Blood's windows take their keys before it.
+/// With `lets_tab_by`, Tab alone still goes to the window, which moves the focus on.
+pub fn take_recorded(pipe: awaaz.appkit.EventPipe, lets_tab_by: bool) needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, RecordSys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    while awaaz.appkit.take_event(KEYS_AND_FLAGS) is .Some(e) {
+        if tell_recorded(pipe.write_fd, e) && lets_tab_by {
+            awaaz.appkit.put_back_event(e)
+            return
+        }
+    }
+}
+
+priv const TAB: u16 = 48
+
+/// Whether it was Tab with nothing held.
+priv fn tell_recorded(fd: i32, e: awaaz.appkit.Obj) -> bool needs { awaaz.appkit.PipeSys, RecordSys } {
+    let is_key = RecordSys.kind(e) == NS_KEY_DOWN
+    if is_key && RecordSys.is_repeat(e) { return false }
+    let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event {
+        kind: if is_key { EVENT_RECORDED_KEY } else { EVENT_RECORDED_FLAGS }, tag: RecordSys.code(e).to_i32(), at: 0.0, seen_ns: awaaz.appkit.uptime_ns(), extra: RecordSys.flags(e)
+    })
+    is_key && RecordSys.code(e) == TAB && RecordSys.flags(e) & EVENT_MODIFIERS == 0
+}
+
+/// Whether the combination is held now, with whatever else is.
+pub fn is_held(keys: awaaz.hotkey.Shortcut) -> bool needs { RecordSys } {
+    RecordSys.flags_now(RecordSys.ns_event()) & keys.flags == keys.flags && RecordSys.is_down(COMBINED_SESSION_STATE, keys.key_code.to_u16())
+}
+
+/// Whether macOS uses the combination itself, as System Settings lists them.
+pub fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool needs { awaaz.appkit.Objc, RecordSys, std.Unsafe } {
+    let raw: u64 = 0
+    if RecordSys.symbolic(mut raw) != 0 { return false }
+    let all = awaaz.appkit.Obj.at(raw) ?? return false
+    let pool = awaaz.appkit.Objc.pool_push()
+    let is_taken = false
+    for i in 0..RecordSys.count(all) {
+        let one = RecordSys.item(all, i)
+        let .Some(enabled) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyEnabled")) else { continue }
+        let .Some(code) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyCode")) else { continue }
+        let .Some(modifiers) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyModifiers")) else { continue }
+        if RecordSys.truth(enabled) && is_symbolic(keys, RecordSys.number(code), RecordSys.number(modifiers)) { is_taken = true }
+    }
+    awaaz.appkit.Objc.pool_pop(pool)
+    awaaz.appkit.Objc.release(all)
+    is_taken
+}
+
+/// What an event says was held, as `NSEvent.modifiers` of the KeyboardShortcuts package counts it: without Caps Lock and the number pad's own flag.
+pub const EVENT_MODIFIERS: u64 = 0xFFFF_0000 & ~(0x1_0000 | 0x20_0000)
+
+/// Fn as Carbon writes it.
+priv const CARBON_FN: i64 = 0x2_0000
+priv const CARBON_ALL: i64 = 0x1B00 | CARBON_FN
+/// F1 to F20, Help, Forward Delete, the number pad's Clear, Home, End, Page Up, Page Down and the arrows: their events hold Fn even when nobody presses it.
+priv const FN_KEYS: [i64; 31] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90, 114, 117, 71, 115, 119, 116, 121, 126, 124, 125, 123]
+priv const F12: i64 = 111
+
+/// Whether the combination is the one macOS lists with this code and these Carbon modifiers.
+pub fn is_symbolic(keys: awaaz.hotkey.Shortcut, code: i64, modifiers: i64) -> bool {
+    let wanted = carbon_modifiers(keys.flags).to_i64()
+    // The package lets F12 alone be used, whatever the system says.
+    if keys.key_code != code || (code == F12 && wanted == 0) { return false }
+    let listed = modifiers & CARBON_ALL
+    for one in FN_KEYS { if one == code { listed &= ~CARBON_FN } }
+    listed == wanted
+}

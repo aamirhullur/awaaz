@@ -1,0 +1,139 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedAsrManager.swift, by way of Awaaz's copy.
+namespace awaaz.parakeet
+
+/// Pure chunk-layout math for the unified offline (15 s window) batch path.
+///
+/// Long audio is split into frame-aligned windows that fit the fixed 15 s
+/// encoder export, overlapping by 2 s so adjacent windows can be merged.
+@derive(Copy)
+pub struct UnifiedBatchLayout { pub config: UnifiedConfig }
+
+/// Fixed encoder window (15 s @ 16 kHz).
+pub fn UnifiedBatchLayout.window_samples(l: UnifiedBatchLayout) -> u64 { 15 * l.config.sample_rate }
+/// Frame-aligned audio decoded per window.
+pub fn UnifiedBatchLayout.chunk_samples(l: UnifiedBatchLayout) -> u64 {
+    l.window_samples() / l.config.frame_samples * l.config.frame_samples
+}
+/// Frame-aligned overlap between adjacent windows (2 s).
+pub fn UnifiedBatchLayout.overlap_samples(l: UnifiedBatchLayout) -> u64 {
+    std.num.min(2 * l.config.sample_rate, l.chunk_samples() / 2) / l.config.frame_samples * l.config.frame_samples
+}
+pub fn UnifiedBatchLayout.stride_samples(l: UnifiedBatchLayout) -> u64 { l.chunk_samples() - l.overlap_samples() }
+
+/// Start offsets (frame-aligned) of every window needed to cover `total_samples`.
+pub fn UnifiedBatchLayout.chunk_starts(l: UnifiedBatchLayout, total_samples: u64) -> Vec<u64> {
+    if total_samples == 0 { return [] }
+    let starts: Vec<u64> = [0]
+    let start = l.stride_samples()
+    while start < total_samples {
+        // A window is only needed if it adds samples beyond the previous one.
+        if start + l.overlap_samples() < total_samples { starts.push(start) }
+        start += l.stride_samples()
+    }
+    starts
+}
+
+/// What hears a stretch of a take whole: the loaded models, or a fake in tests.
+pub service WholeTakeHearing {
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings from {} fails { AsrError }
+}
+
+/// A transcript and the per-token timings behind it.
+@derive(Eq, Show)
+pub struct TranscriptionWithTimings {
+    pub text: str
+    pub token_timings: Vec<TokenTiming>
+}
+
+/// Offline batch ASR for Parakeet Unified 0.6B (FastConformer-RNNT).
+///
+/// Uses the full-attention 15 s offline encoder (better WER than the chunked
+/// streaming export: 1.82% vs 2.15% on LibriSpeech test-clean) on one window at a time,
+/// decoded with a fresh RNNT state. The models are behind `Models`; this owns the mel
+/// extractor, the vocabulary and the buffers, and one task runs it.
+pub struct WholeUnifiedEngine {
+    pub config: UnifiedConfig
+    pub tokenizer: Tokenizer
+    priv extractor: UnifiedMelExtractor
+    priv decoder: UnifiedRnntDecoder
+    priv state: RnntState
+    priv mel: Vec<f32>
+    priv encoded: Vec<f32>
+}
+
+pub fn WholeUnifiedEngine.new(move tokenizer: Tokenizer) -> WholeUnifiedEngine {
+    let config = UnifiedConfig { }
+    let extractor = UnifiedMelExtractor.new(UnifiedBatchLayout { config }.window_samples(), config.mel_features)
+    let mel = Vec.filled(extractor.len(), 0.0f32)
+    WholeUnifiedEngine {
+        config, tokenizer, extractor, decoder: UnifiedRnntDecoder.new(config), state: RnntState.new(config), mel,
+        encoded: [],
+    }
+}
+
+/// The mel frames of one encoder window.
+pub fn WholeUnifiedEngine.mel_frames(e: WholeUnifiedEngine) -> u64 { e.extractor.total_frames }
+
+/// Transcribes 16 kHz mono samples, at most one encoder run long, additionally reporting the encoder
+/// frame each token was emitted at, converted to seconds.
+///
+/// RNNT tokens are emitted *at* a frame and
+/// have no intrinsic duration, so every token gets a provisional one-frame
+/// end that is clamped back only when it would overrun its successor. The
+/// spans are therefore not contiguous: a real pause stays visible as a gap
+/// between one token's end and the next one's start. The last token keeps
+/// its provisional end, clamped to the end of the clip. These are emission
+/// times rather than forced-alignment boundaries: the decoder emits once it
+/// has heard enough context, so a token's start can sit slightly after the
+/// word's true onset.
+pub fn WholeUnifiedEngine.transcribe_with_timings(mut e: WholeUnifiedEngine, samples: [f32]) -> TranscriptionWithTimings
+    needs { Models } fails { AsrError }
+{
+    if samples.is_empty() { return TranscriptionWithTimings { text: "", token_timings: [] } }
+    let valid = e.prepare(samples)?
+    let frames = e.encode(valid)?
+    e.transcript(frames, samples.len())?
+}
+
+/// The first of the three stages `transcribe_with_timings` runs: the window's mel, of which it
+/// returns the valid frames. The stages are apart so that a benchmark can time each.
+pub fn WholeUnifiedEngine.prepare(mut e: WholeUnifiedEngine, samples: [f32]) -> u64 fails { AsrError } {
+    let layout = UnifiedBatchLayout { config: e.config }
+    if layout.chunk_starts(samples.len()).len() > 1 || samples.len() > layout.window_samples() {
+        fail .ProcessingFailed { reason: "Unified whole-take pass heard more than one window" }
+    }
+    let count = std.num.min(samples.len(), layout.chunk_samples())
+    e.extractor.features(samples[0..count], mut e.mel)
+}
+
+/// The second stage: runs the encoder and returns its valid frames.
+pub fn WholeUnifiedEngine.encode(mut e: WholeUnifiedEngine, valid_frames: u64) -> u64 needs { Models } fails { AsrError } {
+    let input = EncoderInput { encoder: .Whole, n_mels: e.config.mel_features, frames: e.extractor.total_frames, valid_frames }
+    std.num.min(Models.encode(input, e.mel, mut e.encoded)?, e.encoded.len() / e.config.encoder_dim)
+}
+
+/// The third stage: decodes the frames of a clip of `samples` samples.
+pub fn WholeUnifiedEngine.transcript(mut e: WholeUnifiedEngine, frames: u64, samples: u64) -> TranscriptionWithTimings
+    needs { Models } fails { AsrError }
+{
+    let emissions: Vec<Emission> = []
+    e.state.reset(e.config)
+    e.decoder.decode(mut e.state, e.encoded, 0, frames, 0, mut emissions)?
+    collapse_seam_word_duplicates(mut emissions, e.tokenizer)
+    let clip = samples.to_f64() / e.config.sample_rate.to_f64()
+    let token_timings = token_timings(emissions, e.config.seconds_per_frame(), e.tokenizer, .Some(clip))
+    TranscriptionWithTimings { text: e.tokenizer.decode(emissions), token_timings }
+}
+
+/// Emission frames to seconds. `clip_duration` bounds the last token's provisional end, which the batch
+/// path can do because it knows the sample count up front and the streaming
+/// one cannot. Pass `.None` to leave it unbounded.
+pub fn token_timings(emissions: [Emission], seconds_per_frame: f64, vocabulary: Tokenizer, clip_duration: Option<f64>) -> Vec<TokenTiming> {
+    let timings: Vec<TokenTiming> = Vec.with_capacity(emissions.len())
+    for emission in emissions { let _ = append_timing(mut timings, vocabulary, emission, seconds_per_frame) }
+    // The frontier token's one-frame end is a guess; offline knows where the
+    // audio actually stops, so don't hand callers a seek target past EOF.
+    if clip_duration is .Some(clip) { clamp_last(mut timings, clip) }
+    timings
+}

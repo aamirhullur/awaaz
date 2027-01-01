@@ -1,0 +1,66 @@
+namespace awaaz.audio
+
+// ADR 0003 D160
+/// The first input whose uid or name appears in `priority`, else the default input, else the first
+/// one; the Mac's own microphone in place of a Bluetooth headset nobody asked for by name.
+pub fn AudioDevice.pick(priority: [str], devices: [AudioDevice], lid_closed: bool) -> Option<AudioDevice> {
+    for key in priority {
+        for d in devices { if d.uid == key || d.name == key { return .Some(d.clone()) } }
+    }
+    if devices.is_empty() { return .None }
+    let fallback: u64 = 0
+    for i in 0..devices.len() {
+        if devices[i].is_default {
+            fallback = i
+            break
+        }
+    }
+    if devices[fallback].transport == .Bluetooth && !lid_closed {
+        if mac_microphone(devices) is .Some(mac) { return .Some(mac) }
+    }
+    .Some(devices[fallback].clone())
+}
+
+// ADR 0003 D159
+/// The Mac's own microphone to bridge the start of a take on `device`, for a Bluetooth headset only. `.None` while the lid is closed.
+pub fn AudioDevice.bridge(device: Option<AudioDevice>, devices: [AudioDevice], lid_closed: bool) -> Option<AudioDevice> {
+    let is_headset = match device { .Some(d) => d.transport == .Bluetooth, .None => false }
+    if !is_headset || lid_closed { return .None }
+    mac_microphone(devices)
+}
+
+priv fn mac_microphone(devices: [AudioDevice]) -> Option<AudioDevice> {
+    for d in devices { if d.transport == .BuiltIn { return .Some(d.clone()) } }
+    .None
+}
+
+/// A four-letter code as the HAL's constants spell them.
+pub fn four_cc(code: str) -> u32 requires code.len() == 4 {
+    let out: u32 = 0
+    for i in 0..4u64 { out = (out << 8) | code.byte(i).to_u32() }
+    out
+}
+
+/// The kind of device the HAL's transport type `value` names.
+pub fn Transport.from_hal(value: u32) -> Transport {
+    match code_text(value) {
+        "'bltn'" => .BuiltIn
+        "'usb '" => .Usb
+        "'blue'" | "'blea'" => .Bluetooth
+        "'ccwd'" | "'ccwl'" => .Continuity
+        "'virt'" | "'grup'" | "'fgrp'" => .Virtual
+        _ => .Other
+    }
+}
+
+/// `value` as the four letters it spells, or as a number.
+pub fn code_text(value: u32) -> str {
+    let out = "'"
+    for shift in [24u32, 16, 8, 0] {
+        let b = ((value >> shift) & 0xFF).to_u8()
+        if b < 0x20 || b >= 0x7F { return "$value" }
+        out.push_byte(b)
+    }
+    out.push("'")
+    out
+}

@@ -1,0 +1,38 @@
+namespace awaaz.audio
+
+// ADR 0003 D212
+/// Follows one track's audio and says when it first sounds, when it has carried nothing but exact zeros for `WINDOW` seconds, and when sound comes back.
+@derive(Copy)
+pub struct ZeroRun {
+    pub zeros: u64 = 0
+    priv state: Option<ZeroChange> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ZeroChange {
+    Silent
+    Sounding
+}
+
+pub fn ZeroRun.new() -> ZeroRun { ZeroRun { } }
+
+// ADR 0003 D213
+pub const ZeroRun.WINDOW: f64 = 3.0
+
+/// Counts `buffer` into the run: `.Sounding` at the first sound and at sound after silence, `.Silent` once the zeros reach `WINDOW`, `.None` otherwise. Once silent it counts no more zeros until sound comes back.
+pub fn ZeroRun.add(mut run: ZeroRun, buffer: PcmBuffer) -> Option<ZeroChange> {
+    if buffer.frame_length == 0 || !(buffer.format.sample_rate > 0.0) { return .None }
+    let now = if buffer.has_sound() {
+        run.zeros = 0
+        ZeroChange.Sounding
+    } else {
+        // ADR 0003 D212
+        if run.state == .Some(.Silent) { return .None }
+        run.zeros += buffer.frame_length
+        if run.zeros.to_f64() < ZeroRun.WINDOW * buffer.format.sample_rate { return .None }
+        ZeroChange.Silent
+    }
+    if run.state == .Some(now) { return .None }
+    run.state = .Some(now)
+    .Some(now)
+}

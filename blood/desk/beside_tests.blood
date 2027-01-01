@@ -1,0 +1,422 @@
+/// The `awaaz` command against the desk's socket, the English model's download, and the pruning of old takes.
+namespace awaaz.desk
+
+bundle Others = { std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.TlsRoots.Live, http.DnsLookup, std.tasks.PoolTasks, awaaz.remote.Messages }
+
+/// A command nobody interrupts.
+layer NoKeys: awaaz.command.Interrupts {
+    fn watch() -> i32 { -1 }
+    fn rest() {}
+}
+
+struct Told { outcome: awaaz.command.Outcome, output: str, errors: str }
+
+struct Wish { words: Vec<str>, folder: str }
+
+fn to_file(path: str) -> i32 needs { std.os.Libc } { if move (try std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o600)) is .Ok(fd) { std.os.into_raw(move fd) } else { -1 } }
+
+fn run_wish(w: Wish) -> awaaz.command.Outcome needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock } {
+    let words: Vec<str> = ["--socket", std.path.join(w.folder, awaaz.remote.SOCKET_NAME)]
+    for word in w.words { words.push(word.clone()) }
+    let out = awaaz.command.Streams { output: to_file(std.path.join(w.folder, "out.txt")), errors: to_file(std.path.join(w.folder, "errors.txt")) }
+    let place = awaaz.command.Place { executable: "/usr/local/bin/awaaz", directory: w.folder.clone(), home: "/Homes/x" }
+    let outcome = provide { NoKeys, std.Log.Null } { awaaz.command.run_command(words, place, mut out) }
+    awaaz.remote.close_files([out.output, out.errors])
+    outcome
+}
+
+fn start_wish(words: [str], folder: str) -> std.sys.Thread<awaaz.command.Outcome> needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Threads } {
+    match move std.sys.Thread.spawn(Wish { words: words.to_vec(), folder: folder.clone() }, { move w => run_wish(w) }) {
+        .Ok(thread) => move thread
+        .Err(_) => { assert false }
+    }
+}
+
+fn read_out(folder: str, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(std.path.join(folder, name))).ok() ?? "" }
+
+/// Runs the command while the desk's loop goes on.
+fn ask(mut d: Desk, hands: Hands, words: [str]) -> Told needs { DeskHost, awaaz.remote.Sockets, std.sys.Threads } {
+    let folder = d.place.directory.clone()
+    let thread = start_wish(words, folder)
+    assert run_until(mut d, hands, { _d => thread.is_finished() })
+    told_by(move thread, folder)
+}
+
+fn told_by(move thread: std.sys.Thread<awaaz.command.Outcome>, folder: str) -> Told needs { std.sys.Fs } {
+    let outcome = std.sys.Thread.join(move thread)
+    Told { outcome, output: read_out(folder, "out.txt"), errors: read_out(folder, "errors.txt") }
+}
+
+fn has_socket(folder: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(std.path.join(folder, awaaz.remote.SOCKET_NAME))).ok() ?? false }
+
+fn Desk.lets(mut d: Desk, hands: Hands, may: [awaaz.core.Access]) needs { DeskHost } {
+    let settings = d.app.stored.main.clone()
+    settings.other_apps_may = awaaz.core.Access.Set.of(may)
+    d.app.change_settings(move settings, wall_ms())
+    d.settle(hands)
+}
+
+/// A desk whose door is open to `may`, with its store open.
+fn open_desk(mut rig: Rig, root: str, may: [awaaz.core.Access]) -> Desk needs { DeskHost, DoorHost, std.sys.Threads } {
+    let start = a_start(root)
+    start.version = "1.2.3"
+    let d = Desk.new(awaaz.app.Stored.load(.Dev), move start)
+    rig.crew.add(rig.hands.open_door(d.place.directory, awaaz.models.Calendar.utc(), rig.pipe.write_fd))
+    d.launch(rig.hands, [])
+    assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+    d.lets(rig.hands, may)
+    if may.len() > 0 {
+        let folder = d.place.directory.clone()
+        assert run_until(mut d, rig.hands, { _d => has_socket(folder) })
+    }
+    d
+}
+
+test "the awaaz command gets its status, a file's words and the meetings from the desk" {
+    provide { Machine, Others, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.6))?
+        std.sys.Fs.write(std.path.join(root, "note.txt"), std.bytes.of_str("no sound"))?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = open_desk(mut rig, root, [.HearFiles, .ReadTakes])
+            let status = ask(mut d, rig.hands, ["status", "--json"])
+            assert status.outcome == .Done
+            assert status.output.contains("\"1.2.3\"")
+
+            let raw = ask(mut d, rig.hands, ["transcribe", speech.clone(), "--raw", "--live", "--json"])
+            assert raw.errors == ""
+            assert raw.outcome == .Done
+            assert raw.output.contains("\"hello from the desk\"")
+            let shaped = ask(mut d, rig.hands, ["transcribe", speech.clone()])
+            assert shaped.outcome == .Done
+            assert shaped.output == "${d.takes.rules.remote("hello from the desk", "en_US")}\n"
+            assert shaped.errors == ""
+            let bad = ask(mut d, rig.hands, ["transcribe", std.path.join(root, "note.txt")])
+            assert bad.outcome == .Failed
+            assert bad.errors == "Awaaz cannot hear this kind of audio file.\n"
+            assert d.door.outsiders.is_empty()
+            assert d.takes.line.accepts_remote_request()
+
+            assert ask(mut d, rig.hands, ["meetings", "list"]).outcome == .Done
+            let none = ask(mut d, rig.hands, ["meetings", "show", "last"])
+            assert none.errors == "Awaaz has no meetings yet.\n"
+            assert !d.app.recent_requests.entries.is_empty()
+
+            // A take is heard after them as before.
+            assert say_file(rig.wav, speech)
+            d.key(rig.hands, .Down)
+            assert run_until(mut d, rig.hands, { d => d.app.activity == .Listening && !d.takes.preview.text.is_empty() })
+            let busy = ask(mut d, rig.hands, ["transcribe", speech.clone()])
+            assert busy.outcome == .Busy
+            std.sys.Clock.sleep(std.time.millis(500))
+            d.key(rig.hands, .Up)
+            assert run_until(mut d, rig.hands, { d => d.stored == 1 && d.app.activity == .Idle })
+
+            // Each kind has its switch, and with none there is no socket.
+            d.lets(rig.hands, [.ReadTakes])
+            assert ask(mut d, rig.hands, ["transcribe", speech.clone()]).outcome == .Off
+            d.lets(rig.hands, [])
+            let folder = d.place.directory.clone()
+            assert run_until(mut d, rig.hands, { _d => !has_socket(folder) })
+            assert ask(mut d, rig.hands, ["status"]).outcome == .NotRunning
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "a take has the recognizer before another app's file, and a file that never ends is stuck" {
+    provide { Machine, Others, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.6))?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = open_desk(mut rig, root, [.HearFiles])
+            assert say_file(rig.wav, speech)
+            let folder = d.place.directory.clone()
+
+            // The engine's answers are not read before the key goes down.
+            let first = start_wish(["transcribe", speech.clone()], folder)
+            let ends = std.sys.Clock.now() + 10_000_000_000
+            while d.door.outsiders.is_empty() && std.sys.Clock.now() < ends { let _ = d.door_told(rig.hands) }
+            assert !d.takes.line.accepts_remote_request()
+            d.key(rig.hands, .Down)
+            assert run_until(mut d, rig.hands, { _d => first.is_finished() })
+            let taken = told_by(move first, folder)
+            assert taken.outcome == .Busy
+            assert taken.errors == "${awaaz.command.TAKEN_BACK}\n"
+            assert run_until(mut d, rig.hands, { d => d.door.outsiders.is_empty() && !d.takes.preview.text.is_empty() })
+            std.sys.Clock.sleep(std.time.millis(500))
+            d.key(rig.hands, .Up)
+            assert run_until(mut d, rig.hands, { d => d.stored == 1 && d.app.activity == .Idle })
+
+            assert run_until(mut d, rig.hands, { d => d.takes.line.accepts_remote_request() })
+            d.takes.line.release_deadline_ns = 1_000_000
+            let second = start_wish(["transcribe", speech.clone()], folder)
+            ends = std.sys.Clock.now() + 10_000_000_000
+            while d.door.outsiders.is_empty() && std.sys.Clock.now() < ends { let _ = d.door_told(rig.hands) }
+            let job = d.door.outsiders[0].job ?? 0
+            assert job > 0
+            assert d.outsider_heard(rig.hands, .FileBegan { job, seconds: 0.0 })
+            std.sys.Clock.sleep(std.time.millis(20))
+            d.tick(rig.hands)
+            d.takes.line.release_deadline_ns = 5_000_000_000
+            assert run_until(mut d, rig.hands, { _d => second.is_finished() })
+            let stuck = told_by(move second, folder)
+            assert stuck.outcome == .Failed
+            assert stuck.errors.contains("got stuck")
+            assert run_until(mut d, rig.hands, { d => d.door.outsiders.is_empty() })
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+/// Copies the archive in as a model's weights, as `aa extract -i archive -d folder` is called.
+const FAKE_AA: str = "#!/bin/sh\n[ \"$$1\" = extract ] && [ \"$$2\" = -i ] && [ \"$$4\" = -d ] || exit 1\nmkdir -p \"$$5/Encoder.mlmodelc\" && cp \"$$3\" \"$$5/Encoder.mlmodelc/weights.bin\"\n"
+
+test "the English model is downloaded from the Models tab, which shows how far it is, and is loaded" {
+    provide { Machine, Others, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let tool = std.path.join(root, "aa")
+        std.sys.Fs.write(tool, std.bytes.of_str(FAKE_AA))?
+        let command = std.sys.command("chmod")
+        command.args = ["755", tool.clone()]
+        let _ = std.sys.Process.run(command)?
+        let bytes = Vec.filled(3_100_000, 7u8)
+        let there = std.path.join(root, "model.aar")
+        let archive = awaaz.parakeet.ModelArchive { name: "test-model", file_name: "model.aar", sha256: std.enc.hex_32(std.crypto.sha256(bytes)), byte_count: bytes.len(), url: "file://$there" }
+        let folder = std.path.join(root, "models")
+        std.sys.Fs.write(there, Vec.filled(3_100_000, 8u8))?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            rig.crew.add(start_downloads(rig.hands, tool, rig.pipe.write_fd))
+            let start = a_start(root)
+            start.app.downloads_english = true
+            start.model_source = .Some(ModelSource { archive: archive.clone(), url: archive.url.clone(), folder: folder.clone() })
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), move start)
+            d.show_welcome(rig.hands)
+            assert d.welcome.english == .Waiting || d.welcome.english is .NotNeeded
+            d.launch(rig.hands, [])
+            d.settings_did(rig.hands, .ShowTab(.Models))
+            d.open_page(rig.hands, .Settings)
+            assert d.welcome.downloads_english
+            assert d.welcome.english_size == "3.1 MB"
+
+            // What came was damaged, twice: the row says so, and its button tries again.
+            assert run_until(mut d, rig.hands, { d => d.app.english.phase is .Failed { .. } })
+            assert drawn(d).contains("The download was damaged.")
+            assert drawn(d).contains("Nothing is heard until then.")
+            // Apple's recognizer is not asked about, so its row says that and does not spin.
+            assert drawn(d).contains("Apple's recogniser is not in this build, so only English is heard.")
+            assert drawn(d).contains("Not supported")
+            assert drawn(d).contains("No other language is heard in this build.")
+            assert (try std.sys.Fs.write(there, bytes)).is_ok()
+            d.settings_did(rig.hands, .DownloadEnglish)
+            let fractions: Vec<f64> = []
+            let ends = std.sys.Clock.now() + 10_000_000_000
+            while !d.loads_english && std.sys.Clock.now() < ends {
+                let _ = d.hear_back(rig.hands)
+                if d.app.english.phase is .Downloading { fraction } { fractions.push(fraction) }
+            }
+            assert d.loads_english
+            assert d.app.english.phase == .Preparing
+            assert d.welcome.english == .Preparing
+            assert d.models == .Some(std.path.join(folder, archive.folder_name()))
+            assert (try std.sys.Fs.read("$folder/${archive.folder_name()}/Encoder.mlmodelc/weights.bin")).ok() == .Some(bytes)
+
+            // The fixed engine says nothing of a load, so its answers are given here.
+            d.engine_told(rig.hands, .Readiness { state: .Preparing })
+            assert d.app.english.phase == .Preparing
+            d.engine_told(rig.hands, .Readiness { state: .Ready })
+            d.settle(rig.hands)
+            assert d.app.english.phase == .Ready
+            assert d.app.has_unified
+            assert d.welcome.english == .Ready
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "a size is written as macOS writes a file's" {
+    assert file_size(552_794_375) == "552.8 MB"
+    assert file_size(3_000_000) == "3 MB"
+    assert file_size(12_345) == "12 KB"
+    assert file_size(999) == "999 bytes"
+    assert file_size(1_250_000_000) == "1.3 GB"
+}
+
+test "the version is read from the app's property list" {
+    assert version_in("<dict><key>CFBundleShortVersionString</key>\n<string>1.4.0</string></dict>") == .Some("1.4.0")
+    assert version_in("<dict><key>CFBundleVersion</key><string>7</string></dict>") is .None
+    assert version_in("<key>CFBundleShortVersionString</key><true/><string>x</string>") is .None
+}
+
+fn an_old_take(started_at_ms: i64) -> awaaz.store.TakeRecord needs { std.sys.Clock, std.sys.Random } {
+    let .Ok(id) = try std.Uuid.v7() else { assert false }
+    awaaz.store.TakeRecord { id, started_at_ms, duration_ms: 1000, raw_text: "an old take", final_text: "an old take", mode: .Dictate }
+}
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000
+
+test "takes past their keeping go at launch and when their time comes" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let stored = awaaz.app.Stored.load(.Dev)
+            stored.main.keep_takes = .OneDay
+            stored.save(.Main)
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(dir.path()))
+            d.launch(rig.hands, [])
+            // Behind the opening and before the first pruning, which waits for the store.
+            let now = wall_ms()
+            for age in [2 * DAY_MS, DAY_MS - 30_000, 1000] { let _ = rig.hands.keeper.send(.Save { record: an_old_take(now - age), recording: .None }) }
+            assert run_until(mut d, rig.hands, { d => d.app.prune_due_ms is .Some(_) && d.app.history.count() == 2 })
+            // The second is due in half a minute, but nothing is pruned twice within one.
+            let due = d.app.prune_due_ms ?? 0
+            assert due >= now + 60_000 && due <= wall_ms() + 60_000
+            assert d.next_due() is .Some(at) && at <= due
+
+            // Its time comes: the take is made older, not the clock.
+            let _ = rig.hands.keeper.send(.Save { record: an_old_take(now - 3 * DAY_MS), recording: .None })
+            std.sys.Clock.sleep(std.time.millis(200))
+            d.app.prune_due_ms = .Some(wall_ms())
+            d.tick(rig.hands)
+            assert d.app.history.count() == 2
+            assert d.app.prune_due_ms is .Some(again) && again > wall_ms()
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "with Don't keep the last take goes when the app quits" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let place = a_start(root).place
+        let counts: Vec<i64> = []
+        for keeps in [awaaz.core.TakeRetention.Forever, .DontKeep] {
+            let rig = Rig.new(root)?
+            provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+                let stored = awaaz.app.Stored.load(.Dev)
+                stored.main.keep_takes = keeps
+                stored.save(.Main)
+                let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+                d.launch(rig.hands, [])
+                assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+                let record = an_old_take(wall_ms() - 1000)
+                d.app.pruner.last_stored = .Some(record.id)
+                let _ = rig.hands.keeper.send(.Save { record, recording: .None })
+                d.prune_at_quit(rig.hands)
+                d.release()
+            }
+            rig.release()
+            provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+                let awaaz.app.Opened { store, .. } = move place.open(true)?
+                counts.push((try store.count_takes_before(std.i64.MAX, .None)).ok() ?? -1)
+                store.release()
+            }
+        }
+        assert counts == [1, 0]
+    }
+}
+
+fn settings_lines(mut d: Desk, rig: Rig, move msg: awaaz.screens.SettingsMsg) -> Vec<str> needs { DeskHost } {
+    d.settings_did(rig.hands, msg)
+    let out: Vec<str> = []
+    if std.mem.take(mut d.page_menu) is .Some(menu) {
+        for entry in menu.entries { match entry { .Action(one) => out.push(one.title.clone()), .Header(text) => out.push("# $text"), .Separator => out.push("-"), _ => {} } }
+    }
+    out
+}
+
+test "the menus of Settings offer what plays now, another app, and the call apps, and a Chromium app is a browser" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        // What tells a Chromium browser that is not listed.
+        let helpers = std.path.join(root, "Comet Trail.app/Contents/Frameworks/Trail.framework/Versions/1/Helpers")
+        std.sys.Fs.make_dir_all(helpers)?
+        let loader = std.sys.Fs.open("$helpers/app_mode_loader", .Truncate)?
+        defer std.sys.Fs.close_quiet(move loader)
+        std.sys.set_file_mode(loader, 0o755)?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            std.sync.Shared.with_mutex(rig.mac, { mut m =>
+                m.playing_apps = [awaaz.audio.PlayingApp { bundle_id: "com.example.ember", path: "/Applications/Ember.app" }, awaaz.audio.PlayingApp { bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" }]
+                m.picked_app = .Some(("com.example.trail", "/Applications/Comet Trail.app"))
+                for (id, name) in [("com.example.trail", "Comet Trail"), ("com.example.ember", "Ember"), ("us.zoom.xos", "zoom.us")] { m.installed.insert(id.clone(), name.clone()) }
+            })
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            d.settings_did(rig.hands, .ShowTab(.Microphone))
+            d.open_page(rig.hands, .Settings)
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["# Playing now", "Ember", "Safari", "-", "Choose Other App..."]
+            d.settings_did(rig.hands, .NeverMute { bundle_id: "com.example.ember", name: "Ember" })
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["# Playing now", "Safari", "-", "Choose Other App..."]
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.playing_apps = [] })
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["Choose Other App..."]
+
+            d.settings_did(rig.hands, .ChooseOtherApp)
+            assert d.app.stored.main.never_mute.map({ one => one.name.clone() }) == ["Ember", "Comet Trail"]
+            assert d.settings.apps.never_mute[0].note is .None
+            assert d.settings.apps.never_mute[1].note == .Some("Every tab keeps playing, videos too")
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.picked_app = .None })
+            d.settings_did(rig.hands, .ChooseOtherApp)
+            assert d.app.stored.main.never_mute.len() == 2
+
+            let calls = settings_lines(mut d, rig, .CallAppMenu)
+            assert calls[0..3] == ["# Call apps", "zoom.us", "# In a browser"]
+            // A browser is never kept without asking.
+            d.settings_did(rig.hands, .SetCallRule { key: "com.example.trail", rule: .Ask })
+            assert d.settings.apps.calls[0].options() == [.Ask, .Never]
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "the welcome window shows what macOS allows, though a script opened it" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let start = a_start(root)
+            start.app.is_e2e = true
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), move start)
+            assert !d.app.permissions.has_apple_speech
+            d.launch(rig.hands, [])
+            std.sync.Shared.with_mutex(rig.mac, { mut p => p.permissions.accessibility = .NotDetermined })
+            d.show_welcome(rig.hands)
+            assert d.welcome.microphone_row() == .Granted("Granted")
+            assert d.welcome.accessibility_row() is .Action { action: .RequestAccessibility, .. }
+            assert d.welcome.speech_row() == .Unavailable("Not supported")
+            assert d.welcome.speech_row_detail() == awaaz.models.NO_APPLE_SPEECH
+            d.onboarding_did(rig.hands, .Row(.RequestAccessibility))
+            assert d.welcome.accessibility_row() == .Granted("Granted")
+            // One who said no is sent to System Settings.
+            std.sync.Shared.with_mutex(rig.mac, { mut p => p.permissions.accessibility = .NotDetermined })
+            d.permissions_changed(rig.hands)
+            assert d.welcome.accessibility_row() is .Action { action: .OpenAccessibilitySettings, .. }
+            d.release()
+        }
+        rig.release()
+    }
+}

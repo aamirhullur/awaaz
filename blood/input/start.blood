@@ -1,0 +1,85 @@
+// ADR 0005 D255
+/// Where every Accessibility request starts. The system answers a request to Awaaz's own elements in this process, on the calling thread, and Awaaz's windows trap there off the main thread; so off the main thread a request starts only at another app's element, named by its process, and never at the system-wide element, which answers for Awaaz whenever one of its windows holds the keys.
+///
+/// Swift carries the focused application's process in a task local. Here it is the `focused`
+/// argument: what the main thread looked up for this request, none outside one.
+namespace awaaz.input
+
+/// The application element of pid; none for Awaaz's own off the main thread.
+priv fn app_element(pid: i32) -> Option<awaaz.appkit.Obj> needs { Ax } {
+    if pid <= 0 || (pid == Ax.own_pid() && Ax.is_main_thread() == 0) { return .None }
+    let .Some(app) = Ax.adopt(Ax.application(pid)) else { return .None }
+    let _ = Ax.set_timeout(app, TIMEOUT)
+    .Some(app)
+}
+
+/// Whether a request to pid may start on this thread.
+pub fn may_ask(pid: i32) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    app_element(pid).is_some()
+}
+
+/// The focused application: the system-wide element's on the main thread; off it, the one the main thread looked up for this request, never Awaaz.
+priv fn focused_app(focused: Option<i32>) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    if Ax.is_main_thread() == 0 {
+        let .Some(pid) = focused else { return .None }
+        return app_element(pid)
+    }
+    let .Some(system) = Ax.adopt(Ax.system_wide()) else { return .None }
+    let _ = Ax.set_timeout(system, TIMEOUT)
+    let .Some(app) = element(system, "AXFocusedApplication") else { return .None }
+    let _ = Ax.set_timeout(app, TIMEOUT)
+    .Some(app)
+}
+
+/// The focused application's process. Call it on the main thread, where the system-wide element is asked and a request that Awaaz answers is safe.
+pub fn look_up_focused_pid() -> Option<i32> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = focused_app(.None) else { return .None }
+    owner(app)
+}
+
+// ADR 0005 D236
+/// The visible element at point, in Accessibility coordinates, whichever app shows it. The one request off the main thread that cannot name its app first, since only the system-wide hit test answers with what is visible (ADR 0005 D237): its caller checks on the main thread that no Awaaz window covers point, and off the main thread a hit on Awaaz is dropped before anything asks it more.
+priv fn element_at(p: awaaz.core.Point) -> Option<awaaz.appkit.Obj> needs { Ax } {
+    let .Some(system) = Ax.adopt(Ax.system_wide()) else { return .None }
+    let _ = Ax.set_timeout(system, TIMEOUT)
+    let raw: u64 = 0
+    if Ax.at_position(system, p.x.to_f32(), p.y.to_f32(), mut raw) != AX_SUCCESS { return .None }
+    let .Some(hit) = Ax.adopt(raw) else { return .None }
+    elsewhere(hit)
+}
+
+// ADR 0005 D255
+priv fn elsewhere(hit: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { Ax } {
+    if Ax.is_main_thread() != 0 { return .Some(hit) }
+    let .Some(pid) = owner(hit) else { return .None }
+    if pid == Ax.own_pid() { .None } else { .Some(hit) }
+}
+
+// ADR 0005 D254
+/// Where a request to an app's Accessibility runs: on the main thread for this process, whose own elements the system answers on the calling thread, or for an app the caller cannot name; else on a worker, since another app answers at its own pace (ADR 0012 D65).
+@derive(Copy, Eq, Show)
+pub enum RequestPlace { Main, Worker }
+
+pub fn RequestPlace.of(pid: Option<i32>, own_pid: i32) -> RequestPlace {
+    let .Some(p) = pid else { return .Main }
+    if p == own_pid { .Main } else { .Worker }
+}
+
+pub fn request_place(pid: Option<i32>) -> RequestPlace needs { Ax } { RequestPlace.of(pid, Ax.own_pid()) }
+
+// ADR 0005 D257
+/// The `focused` argument for a request on a worker that reads the focus: what the main thread looked up just before, or, where macOS may hide it and no window of Awaaz holds the keys, pid, the app in front.
+pub fn focused_for_request(pid: i32, looked_up: Option<i32>, may_hide_focus: bool, own_key_window: bool) -> Option<i32> {
+    if looked_up.is_some() { return looked_up }
+    if may_hide_focus && !own_key_window { .Some(pid) } else { .None }
+}
+
+// ADR 0005 D257
+/// Whether this macOS may hide which application is focused.
+pub fn may_hide_focus() -> bool needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    awaaz.appkit.os_at_least(27, 3)
+}

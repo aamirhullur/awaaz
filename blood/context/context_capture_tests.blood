@@ -1,0 +1,113 @@
+namespace awaaz.context
+
+pub struct Canned {
+    app: Option<FrontmostApp> = .Some(FrontmostApp { bundle_id: .Some("com.apple.Notes"), name: .Some("Notes"), pid: 42 })
+    titles: Vec<(i32, str)> = []
+    text: FocusedText = FocusedText {}
+    change_count: i64 = 1
+    clipboard: Option<str> = .None
+}
+
+priv layer FakeReads(c: Canned): AccessibilityReading, PasteboardReading {
+    fn frontmost_app() -> Option<FrontmostApp> { c.app.clone() }
+    fn window_title(pid: i32) -> Option<str> {
+        for t in c.titles { if t.0 == pid { return .Some(t.1.clone()) } }
+        .None
+    }
+    fn focused_text() -> FocusedText { c.text.clone() }
+    fn window_text(_pid: i32) -> str { "" }
+    fn change_count() -> i64 { c.change_count }
+    fn string() -> Option<str> { c.clipboard.clone() }
+}
+
+priv fn text_area() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot { pid: 42, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(3) }
+}
+
+priv fn captured(c: Canned, focus: Option<awaaz.core.FocusSnapshot>, since: Option<i64>) -> awaaz.core.TakeContext {
+    provide { FakeReads(c), std.sys.Clock.Test, std.Log.Null } {
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 9_000_000 })
+        capture_context(focus.clone(), since)
+    }
+}
+
+test "assembles every field from the reads" {
+    let c = Canned {
+        titles: [(42, "Ideas"), (43, "Other window")]
+        text: FocusedText { selection: .Some("some words"), value: .Some("all the words") }
+        change_count: 9
+        clipboard: .Some("copied")
+    }
+    assert captured(c, .Some(text_area()), .Some(8)) == awaaz.core.TakeContext {
+        app_bundle_id: .Some("com.apple.Notes")
+        app_name: .Some("Notes")
+        window_title: .Some("Ideas")
+        focus: .Some(text_area())
+        selection: .Some("some words")
+        field_text: .Some("all the words")
+        clipboard: .Some("copied")
+        started_at_ms: 9
+    }
+}
+
+test "a secure focus yields no selection, field text or clipboard" {
+    let secure = awaaz.core.FocusSnapshot { pid: 42, role: "AXTextField", is_editable: true, is_secure: true, caret: .Some(8) }
+    let c = Canned {
+        titles: [(42, "Sign in")]
+        text: FocusedText { selection: .Some("hunter2"), value: .Some("hunter2hunter2") }
+        change_count: 9
+        clipboard: .Some("hunter2")
+    }
+    let context = captured(c, .Some(secure.clone()), .Some(8))
+    assert context.selection is .None
+    assert context.field_text is .None
+    assert context.clipboard is .None
+    assert context.focus == .Some(secure)
+    assert context.app_bundle_id == .Some("com.apple.Notes")
+    assert context.window_title == .Some("Sign in")
+}
+
+test "the clipboard is none when the count did not move, or without a mark" {
+    let c = Canned { change_count: 9, clipboard: .Some("copied") }
+    assert captured(c, .None, .Some(9)).clipboard is .None
+    assert captured(c, .None, .None).clipboard is .None
+}
+
+test "oversized field text is dropped" {
+    let c = Canned { text: FocusedText { value: .Some("x".repeat(FIELD_TEXT_LIMIT)) } }
+    assert captured(c, .None, .Some(1)).field_text is .None
+}
+
+test "field text just under the limit is kept" {
+    for unit in ["x", "\u{E9}"] {
+        let text = unit.repeat(FIELD_TEXT_LIMIT - 1)
+        assert captured(Canned { text: FocusedText { value: .Some(text.clone()) } }, .None, .Some(1)).field_text == .Some(text)
+    }
+}
+
+test "an empty selection becomes none" {
+    let context = captured(Canned { text: FocusedText { selection: .Some(""), value: .Some("v") } }, .None, .Some(1))
+    assert context.selection is .None
+    assert context.field_text == .Some("v")
+}
+
+test "no frontmost app leaves the app fields empty" {
+    let context = captured(Canned { app: .None, titles: [(42, "Ideas")] }, .Some(text_area()), .Some(1))
+    assert context.app_bundle_id is .None
+    assert context.app_name is .None
+    assert context.window_title is .None
+    assert context.focus == .Some(text_area())
+}
+
+test "the window title comes from the frontmost process" {
+    assert captured(Canned { titles: [(43, "Wrong window")] }, .None, .Some(1)).window_title is .None
+}
+
+test "a mark is the current change count" {
+    provide { FakeReads(Canned { change_count: 7, clipboard: .Some("a") }) } { assert clipboard_mark() == 7 }
+}
+
+test "a moved count yields the text, or nothing without one" {
+    provide { FakeReads(Canned { change_count: 8, clipboard: .Some("a") }) } { assert clipboard_changed(7) == .Some("a") }
+    provide { FakeReads(Canned { change_count: 8 }) } { assert clipboard_changed(7) is .None }
+}

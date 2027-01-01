@@ -1,0 +1,110 @@
+/// The Privacy page: what is kept, where, and how to take it along or delete it.
+namespace awaaz.screens
+
+pub struct PrivacyPage {
+    /// The data folder, with the home folder as "~".
+    pub store_path: str = "~/Library/Application Support/Awaaz"
+    /// This run was started so that recordings show the pill.
+    pub pill_is_capturable: bool = false
+    /// Asks before everything is deleted.
+    pub is_deleting: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum PrivacyMsg { ShowInFinder, ExportAll, DeleteAll, DeleteAsked, DeleteCancelled }
+
+/// What the app has to do for the page.
+@derive(Copy, Eq, Show)
+pub enum PrivacyWish { None, ShowInFinder, ExportAll }
+
+fn can_manage(s: awaaz.app.AppState) -> bool { s.history.has_stored_history && !s.history.is_exporting_all && !s.history.is_deleting_all }
+
+/// Deleting itself is in `s.wants`.
+pub fn privacy_update(mut page: PrivacyPage, mut s: awaaz.app.AppState, msg: PrivacyMsg) -> PrivacyWish {
+    match msg {
+        .ShowInFinder => { return .ShowInFinder }
+        .ExportAll => if can_manage(s) { return .ExportAll }
+        .DeleteAll => page.is_deleting = can_manage(s) && !s.delete_waits_for_the_call()
+        .DeleteAsked => {
+            if page.is_deleting { s.delete_everything() }
+            page.is_deleting = false
+        }
+        .DeleteCancelled => page.is_deleting = false
+    }
+    .None
+}
+
+const FIXES: str = "After a paste, awaaz reads that text in that field until you send it. Only the swapped words, the app and the take are kept, encrypted with the rest. Off in Settings."
+
+pub fn encryption_detail(store: awaaz.app.StoreState) -> str {
+    let place = match store {
+        .Open { custody } => match custody {
+            .Enclave => "the Secure Enclave"
+            .Keychain => "the keychain"
+            .File => "a file only your account can read"
+            .Ephemeral => "a throwaway file (an end-to-end test run)"
+        }
+        _ => "the Secure Enclave or the keychain"
+    }
+    "Your takes, audio, meetings and fixes, with a key in $place."
+}
+
+// ADR 0011 D217
+pub fn screen_detail(is_pill_capturable: bool) -> str {
+    let detail = "Nothing is captured until you hold the screen key. Not built yet."
+    if is_pill_capturable { detail.push(" Show Pill in Screenshots is on, so screenshots and recordings can see the live preview until you turn it off.") }
+    detail
+}
+
+pub fn privacy_page(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>, page: PrivacyPage, s: awaaz.app.AppState) {
+    v.scroll("privacy", ui.Box { h: .Fill }) { mut v =>
+        l.page_header(mut v, "header", "Nothing you say leaves this Mac", "What awaaz holds, where, and how to take it with you or get rid of it.") { _ => }
+        let margin = awaaz.look.Window.PAGE_MARGIN
+        v.col("body", ui.Box { gap: awaaz.look.Window.CARD_GAP, pad: ui.Insets { left: margin, top: awaaz.look.Window.CARD_GAP, right: margin, bottom: margin } }) { mut v =>
+            l.card_rows(mut v, "facts", "Facts", "") { mut v => facts(l, mut v, page, s) }
+            l.card_rows(mut v, "leaving", "Leaving", "") { mut v => leaving(l, mut v, s) }
+        }
+        if s.history.error is .Some(error) {
+            // The gap to the error is smaller than the page's bottom margin, which stands above it here.
+            v.row("error", ui.Box { pad: ui.Insets { left: margin, right: margin, bottom: margin } }) { mut v => settings_wrapped(mut v, "text", error, awaaz.look.Font.HISTORY_META, l.danger()) }
+        }
+    }
+}
+
+fn facts(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>, page: PrivacyPage, s: awaaz.app.AppState) {
+    fact(l, mut v, "Network", "None. The app has no network entitlement and makes no connections.")
+    l.card_divider(mut v, "line")
+    spec_row(l, mut v, "Data", RowSpec { title: "Data", detail: page.store_path.clone(), mono: true, is_fact: true }) { mut v =>
+        l.button(mut v, "finder", "Show in Finder", awaaz.look.ButtonSpec { small: true }, .ShowInFinder)
+    }
+    l.card_divider(mut v, "line2")
+    fact(l, mut v, "Encryption", encryption_detail(s.store))
+    l.card_divider(mut v, "line3")
+    fact(l, mut v, "Kept", "${awaaz.models.retention_summary(s.stored.main.keep_takes)} Change it in Settings, History.")
+    l.card_divider(mut v, "line4")
+    fact(l, mut v, "Your fixes", FIXES)
+    l.card_divider(mut v, "line5")
+    fact(l, mut v, "Screen", screen_detail(page.pill_is_capturable || s.stored.pill_in_screenshots))
+}
+
+fn fact(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>, title: str, detail: str) {
+    plain_row(l, mut v, title, RowSpec { title: title.clone(), detail: detail.clone(), is_fact: true })
+}
+
+fn leaving(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>, s: awaaz.app.AppState) {
+    let can = can_manage(s)
+    l.setting_row(mut v, "export", "Export everything", "Your takes, audio, meeting transcripts, dictionary and fixes in a folder.") { mut v =>
+        l.button(mut v, "button", "Export All...", awaaz.look.ButtonSpec { symbol: awaaz.look.Symbol.EXPORT, enabled: can }, .ExportAll)
+    }
+    l.card_divider(mut v, "line")
+    // ADR 0011 D358
+    let waits = s.delete_waits_for_the_call()
+    l.setting_row(mut v, "delete", "Delete everything", "Every take, its audio and every meeting. ${if waits { "Available once the call stops." } else { "Cannot be undone." }}") { mut v =>
+        l.button(mut v, "button", "Delete All...", awaaz.look.ButtonSpec { kind: .Destructive, symbol: awaaz.look.Symbol.DELETE, enabled: can && !waits }, .DeleteAll)
+    }
+}
+
+/// The question of `PrivacyPage.is_deleting`.
+pub fn delete_all_sheet(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>) {
+    l.sheet(mut v, "privacy.deleteAll.sheet", "Delete all takes and meetings?", "Take text, audio and meeting transcripts will be removed. This cannot be undone.", awaaz.look.Sheet.WIDTH, awaaz.look.SheetAction { title: "Delete All", kind: .DestructiveProminent }, .DeleteCancelled, .DeleteAsked) { _ => }
+}

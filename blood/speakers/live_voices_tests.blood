@@ -1,0 +1,106 @@
+/// ADR 0016 D22
+namespace awaaz.speakers
+
+fn ana() -> Vec<f32> { [1.0f32, 0.0, 0.0] }
+fn ana_again() -> Vec<f32> { [0.9f32, 0.3, 0.0] }
+fn bo() -> Vec<f32> { [0.0f32, 1.0, 0.0] }
+fn cy() -> Vec<f32> { [0.0f32, 0.0, 1.0] }
+fn near_ana() -> Vec<f32> { [0.65f32, 0.76, 0.0] }
+fn far_from_ana() -> Vec<f32> { [0.55f32, 0.835, 0.0] }
+
+struct WindowVoice { embedding: Vec<f32>, from: u64, to: u64 }
+
+fn said(move embedding: Vec<f32>, from: u64, to: u64) -> WindowVoice { WindowVoice { embedding, from, to } }
+
+fn live_window(offset: f64, voices: Vec<WindowVoice>) -> WindowAnalysis {
+    let weights: Vec<f32> = []
+    for frame in 0u64..4 {
+        for s in 0u64..3 { weights.push(if s < voices.len() && voices[s].from <= frame && frame < voices[s].to { 1.0 } else { 0.0 }) }
+    }
+    let embeddings: Vec<TimedEmbedding> = []
+    for s in 0..voices.len() {
+        embeddings.push(TimedEmbedding {
+            chunk_index: 0, speaker_index: s, start_frame: voices[s].from, end_frame: voices[s].to, frame_weights: [],
+            start_time: 0.0, end_time: 0.0, embedding256: voices[s].embedding.clone(), rho128: []
+        })
+    }
+    WindowAnalysis.of_segmentation(SegmentationOutput {
+        speaker_weights: weights, num_chunks: 1, num_frames: 4, num_speakers: 3, chunk_offsets: [offset], frame_duration: 0.5
+    }, move embeddings)
+}
+
+test "a window's voice joins the voice it sounds like or starts its own" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(2.0, [said(ana_again(), 0, 2), said(bo(), 2, 4)]))
+    assert live.voices.len() == 2
+    assert live.windows == 2
+    assert live.voice(0.0, 2.0) == .Some(0)
+    assert live.voice(3.0, 4.0) == .Some(1)
+    assert live.voice(10.0, 12.0) == .None
+}
+
+test "a voice joins within point four and starts its own beyond" {
+    let near = VoiceprintMatch.distance(near_ana(), ana()) ?? 9.0
+    let far = VoiceprintMatch.distance(far_from_ana(), ana()) ?? 9.0
+    assert (near - 0.35).abs() < 0.01 && (far - 0.45).abs() < 0.01
+    let joins = LiveVoices.new()
+    joins.take(live_window(0.0, [said(ana(), 0, 4)]))
+    joins.take(live_window(2.0, [said(near_ana(), 0, 4)]))
+    assert joins.voices.len() == 1
+    let starts = LiveVoices.new()
+    starts.take(live_window(0.0, [said(ana(), 0, 4)]))
+    starts.take(live_window(2.0, [said(far_from_ana(), 0, 4)]))
+    assert starts.voices.len() == 2
+}
+
+test "a window's longest voice is placed first" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(2.0, [said(ana_again(), 0, 2), said(near_ana(), 1, 4)]))
+    assert live.voices.len() == 2
+    assert live.voice(3.5, 4.0) == .Some(0)
+    assert live.voice(2.0, 2.5) == .Some(1)
+}
+
+test "a voice far from every voice starts its own and keeps its number" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(2.0, [said(cy(), 0, 4)]))
+    live.take(live_window(4.0, [said(ana_again(), 0, 4)]))
+    assert live.voices.len() == 2
+    assert live.voice(4.5, 5.5) == .Some(0)
+    assert live.voice(2.5, 3.5) == .Some(1)
+}
+
+test "a moment covered by two windows is speech once" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(1.0, [said(ana(), 0, 4)]))
+    assert live.voices.len() == 1
+    assert live.voices[0].speech == 3.0
+}
+
+test "a voice too short to start its own is left out" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4), said(cy(), 0, 1)]))
+    assert live.voices.len() == 1
+}
+
+test "two voices in one window never join one voice" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(2.0, [said(ana(), 0, 2), said(ana_again(), 2, 4)]))
+    assert live.voices.len() == 2
+}
+
+test "who spoke when is kept for five minutes" {
+    let live = LiveVoices.new()
+    live.take(live_window(0.0, [said(ana(), 0, 4)]))
+    live.take(live_window(200.0, [said(bo(), 0, 4)]))
+    assert live.voice(0.0, 2.0) == .Some(0)
+    live.take(live_window(400.0, [said(bo(), 0, 4)]))
+    assert live.voice(0.0, 2.0) == .None
+    assert live.voice(200.0, 202.0) == .Some(1)
+    assert live.voices.len() == 2
+}

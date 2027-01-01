@@ -1,0 +1,298 @@
+namespace awaaz.models
+
+// ADR 0010 D102
+/// An app a call may be in.
+@derive(Eq, Hash, Show)
+pub struct CallApp {
+    pub bundle_id: str
+    pub name: str
+    /// What the call is called: "Zoom Call", "Slack Huddle".
+    pub title: str
+}
+
+pub fn CallApp.new(bundle_id: str, name: str) -> CallApp { CallApp { bundle_id: bundle_id.clone(), name: name.clone(), title: "${name} Call" } }
+
+// ADR 0017 D33
+pub fn CallApp.of_call(call: awaaz.meetings.CallWatch.Call) -> CallApp { CallApp { bundle_id: call.bundle_id.clone(), name: call.app_name.clone(), title: call.name() } }
+
+/// Whether an app shows itself: in the Dock, in the menu bar only, or not at all.
+@derive(Copy, Eq, Show)
+pub enum CallApp.Policy { Regular, Accessory, Prohibited }
+
+@derive(Eq, Show)
+pub struct OpenApp { pub pid: i32, pub bundle_id: str, pub policy: CallApp.Policy }
+
+pub fn OpenApp.can_hold_a_call(a: OpenApp) -> bool { a.policy != .Prohibited }
+
+/// An app that is on the microphone, with the name the Mac gives it.
+@derive(Eq, Show)
+pub struct CallApp.User { pub app: OpenApp, pub name: str }
+
+// ADR 0017 D24
+/// Recorders and assistants, which use the microphone and are never in a call.
+pub const NEVER_CALL_IDS: [str; 22] = [
+    "com.apple.voicememos", "com.apple.quicktimeplayerx", "com.granola.app", "notion.id", "com.otterai.desktop", "video.fathom.electron", "com.loom.desktop", "ai.krisp.krispmac",
+    "com.rogueamoeba.audiohijack", "com.rogueamoeba.piezo", "com.electron.wispr-flow", "com.superduper.superwhisper", "com.goodsnooze.macwhisper", "com.obsproject.obs-studio",
+    "pl.maketheweb.cleanshotx", "com.timpler.screenstudio", "com.apple.garageband10", "com.apple.logic10", "com.apple.mainstage3", "com.apple.siri", "com.apple.inputmethod.ironwood",
+    "com.apple.speech.speechrecognitionserver",
+]
+
+pub fn CallApp.is_never_in_a_call(bundle_id: str) -> bool {
+    for id in NEVER_CALL_IDS { if std.text.eq_ignore_ascii_case(id, bundle_id) { return true } }
+    false
+}
+
+// ADR 0017 D24
+/// The open apps among `apps` that can hold a call, in the order of their ids; only those are named.
+pub fn CallApp.users(apps: Set<str>, open: [OpenApp], name: (OpenApp) -> Option<str>) -> Vec<CallApp.User> {
+    let ids: Vec<str> = []
+    for id in apps.items_view() { ids.push(id.clone()) }
+    ids.sort()
+    let out: Vec<CallApp.User> = []
+    for id in ids {
+        for app in open {
+            if app.bundle_id != id || !app.can_hold_a_call() { continue }
+            if name(app) is .Some(given) { out.push(CallApp.User { app: app.clone(), name: given.clone() }) }
+            break
+        }
+    }
+    out
+}
+
+/// The call being recorded.
+@derive(Eq, Show)
+pub struct MeetingRecording {
+    pub id: std.Uuid
+    // ADR 0017 D50
+    /// The call app; `.None` when every app's sound is recorded.
+    pub app_bundle_id: Option<str>
+    pub app_name: Option<str>
+    pub started_at_ms: i64
+}
+
+/// "Zoom call", or "meeting" inside a sentence.
+pub fn MeetingRecording.call_name(r: MeetingRecording) -> str { if r.app_name is .Some(app) { "${app} call" } else { "meeting" } }
+pub fn MeetingRecording.call_title(r: MeetingRecording) -> str { if r.app_name is .Some(app) { "${app} call" } else { "Meeting" } }
+
+// ADR 0017 D50
+/// What a start records.
+@derive(Eq, Show)
+pub enum MeetingSource {
+    /// A call the watcher found.
+    Found { app: str, name: str }
+    /// The app the person had in front.
+    Chosen { app: str, name: str }
+    EveryApp
+}
+
+pub fn MeetingSource.app(s: MeetingSource) -> Option<str> { match s { .Found { app, .. } => .Some(app.clone()), .Chosen { app, .. } => .Some(app.clone()), .EveryApp => .None } }
+pub fn MeetingSource.name(s: MeetingSource) -> Option<str> { match s { .Found { name, .. } => .Some(name.clone()), .Chosen { name, .. } => .Some(name.clone()), .EveryApp => .None } }
+
+// ADR 0017 D52
+@derive(Copy, Eq, Show)
+pub enum StartFailure { Microphone, Tracks, Store }
+
+pub fn StartFailure.message(f: StartFailure) -> str {
+    match f { .Microphone => "Awaaz can't use the microphone.", .Tracks => "Could not record the call.", .Store => "Could not save the call." }
+}
+
+// ADR 0011 D398
+/// A start that failed, and what it was to record.
+@derive(Eq, Show)
+pub struct FailedStart { pub failure: StartFailure, pub source: MeetingSource }
+
+@derive(Eq, Show)
+pub enum MeetingPhase {
+    Idle
+    Starting { app_name: Option<str> }
+    Recording(MeetingRecording)
+    Stopping(MeetingRecording)
+    /// The call is over and its voices are being sorted.
+    Sorting(MeetingRecording)
+}
+
+pub fn MeetingPhase.recording(p: MeetingPhase) -> Option<MeetingRecording> {
+    match p { .Idle => .None, .Starting { .. } => .None, .Recording(r) => .Some(r.clone()), .Stopping(r) => .Some(r.clone()), .Sorting(r) => .Some(r.clone()) }
+}
+
+// ADR 0017 D50
+/// What a start by hand records: the app in front when it can hold a call, else every app.
+@derive(Eq, Hash, Show)
+pub enum ManualStart {
+    App(CallApp)
+    EveryApp
+}
+
+pub fn ManualStart.source(s: ManualStart) -> MeetingSource { match s { .App(app) => .Chosen { app: app.bundle_id.clone(), name: app.name.clone() }, .EveryApp => .EveryApp } }
+
+/// Whether it would record a call that was found, which has a start of its own.
+pub fn ManualStart.duplicates(s: ManualStart, found: [CallApp]) -> bool {
+    if s is .App(app) { for one in found { if one.bundle_id == app.bundle_id { return true } } }
+    false
+}
+
+// ADR 0011 D359
+/// The menu's lines about meetings.
+@derive(Eq, Show)
+pub enum MeetingMenu.Item {
+    Line(str)
+    Record(CallApp)
+    // ADR 0017 D50
+    RecordByHand(ManualStart)
+    // ADR 0017 D46
+    AudioSettings
+    // ADR 0017 D52
+    MicrophoneSettings
+    Stop
+    UseCalendar
+}
+
+/// What the menu is made from.
+pub struct MeetingMenu {
+    pub phase: MeetingPhase
+    pub call_apps: Vec<CallApp> = []
+    pub by_hand: ManualStart = .EveryApp
+    pub failure: Option<StartFailure> = .None
+    pub calendar: CalendarAccess
+    pub has_meetings: bool = false
+    pub now_ms: i64
+    // ADR 0011 D423
+    /// The title the calendar gave the call.
+    pub title: Option<str> = .None
+    pub call_unheard: bool = false
+}
+
+pub const MeetingMenu.STOP_TITLE: str = "Stop Recording"
+pub const MeetingMenu.UNHEARD_LINE: str = "Awaaz can't hear the call."
+pub const MeetingMenu.AUDIO_SETTINGS_TITLE: str = "Turn On System Audio Recording..."
+// ADR 0017 D52
+pub const MeetingMenu.MICROPHONE_SETTINGS_TITLE: str = "Turn On Microphone Access..."
+pub const MeetingMenu.CALENDAR_TITLE: str = "Name Meetings from Calendar..."
+
+/// The lines, a calendar title shortened by `cut` to what the menu has room for.
+pub fn MeetingMenu.items(m: MeetingMenu, cut: (str) -> str) -> Vec<MeetingMenu.Item> {
+    let out: Vec<MeetingMenu.Item> = []
+    match m.phase {
+        .Idle => {
+            // ADR 0017 D52
+            if m.failure is .Some(failure) {
+                out.push(.Line(failure.message()))
+                if failure == .Microphone { out.push(.MicrophoneSettings) }
+            }
+            for app in m.call_apps { out.push(.Record(app.clone())) }
+            // ADR 0017 D50
+            if !m.by_hand.duplicates(m.call_apps) { out.push(.RecordByHand(m.by_hand.clone())) }
+        }
+        .Starting { app_name } => out.push(.Line(starting_line(app_name)))
+        .Recording(recording) => {
+            out.push(.Line("Recording ${m.name(recording, cut)}, ${MeetingMenu.elapsed((m.now_ms - recording.started_at_ms).to_f64() / 1000.0)}"))
+            if m.call_unheard {
+                out.push(.Line(MeetingMenu.UNHEARD_LINE))
+                out.push(.AudioSettings)
+            }
+            out.push(.Stop)
+        }
+        .Stopping(recording) => out.push(.Line("Finishing ${m.name(recording, cut)}"))
+        .Sorting(recording) => out.push(.Line("Finishing ${m.name(recording, cut)}"))
+    }
+    // ADR 0011 D383
+    if m.calendar == .Undecided && (m.phase != .Idle || !m.call_apps.is_empty() || m.has_meetings) { out.push(.UseCalendar) }
+    out
+}
+
+fn starting_line(app_name: Option<str>) -> str { if app_name is .Some(app) { "Starting to record ${app}" } else { "Starting to record" } }
+
+// ADR 0011 D423
+priv fn MeetingMenu.name(m: MeetingMenu, recording: MeetingRecording, cut: (str) -> str) -> str { if m.title is .Some(title) { cut(title) } else { recording.call_name() } }
+
+pub fn CallApp.record_title(app: CallApp) -> str { "Record ${app.title}" }
+
+// ADR 0017 D50
+pub fn ManualStart.record_title(s: ManualStart) -> str { match s { .App(app) => "Record Meeting in ${app.name}", .EveryApp => "Record Meeting, All Sound" } }
+
+/// "4:05", "1:04:05".
+pub fn MeetingMenu.elapsed(seconds: f64) -> str { MeetingConversation.clock(seconds) }
+
+// ADR 0011 D398
+/// The Meetings page's start button, its line, and the start by hand beside a found call.
+@derive(Eq, Show)
+pub struct MeetingStartControl {
+    pub main: MeetingStart
+    // ADR 0017 D50
+    pub by_hand: Option<MeetingStart>
+    pub line: str
+    pub opens_microphone_settings: bool
+}
+
+@derive(Eq, Show)
+pub enum MeetingPress {
+    Record(CallApp)
+    RecordByHand(ManualStart)
+    Stop
+}
+
+@derive(Eq, Show)
+pub struct MeetingStart {
+    pub title: str
+    /// What a press does; `.None` when it cannot be pressed.
+    pub press: Option<MeetingPress> = .None
+    pub hint: Option<str> = .None
+    // ADR 0017 D52
+    /// What went wrong with this start, said below it.
+    pub failure: Option<str> = .None
+}
+
+pub fn MeetingStartControl.new(phase: MeetingPhase, call_apps: [CallApp], by_hand: ManualStart, failed: Option<FailedStart>, minute: u64) -> MeetingStartControl {
+    match phase {
+        .Idle => MeetingStartControl.idle(call_apps, by_hand, failed)
+        .Starting { app_name } => busy("Starting...", starting_line(app_name))
+        .Recording(recording) => {
+            let line = "Recording ${recording.call_name()}"
+            if minute > 0 { line.push(", ${minute} min") }
+            MeetingStartControl {
+                main: MeetingStart { title: MeetingMenu.STOP_TITLE, press: .Some(.Stop), hint: .Some("Stops recording and saves the meeting") },
+                by_hand: .None, line, opens_microphone_settings: false,
+            }
+        }
+        .Stopping(recording) => busy("Finishing...", "Finishing ${recording.call_name()}")
+        .Sorting(recording) => busy("Finishing...", "Finishing ${recording.call_name()}")
+    }
+}
+
+priv fn busy(title: str, line: str) -> MeetingStartControl {
+    MeetingStartControl { main: MeetingStart { title: title.clone() }, by_hand: .None, line: line.clone(), opens_microphone_settings: false }
+}
+
+priv fn MeetingStartControl.idle(call_apps: [CallApp], by_hand: ManualStart, failed: Option<FailedStart>) -> MeetingStartControl {
+    let start = MeetingStart { title: by_hand.record_title(), press: .Some(.RecordByHand(by_hand.clone())), hint: .Some(by_hand.records()) }
+    let out = MeetingStartControl { main: start.clone(), by_hand: .None, line: by_hand.records(), opens_microphone_settings: false }
+    if found_call(call_apps, by_hand) is .Some(at) {
+        let found: view CallApp = call_apps[at]
+        out.main = MeetingStart { title: found.record_title(), press: .Some(.Record(found.to_owned())), hint: .Some(records(found.name)) }
+        if !by_hand.duplicates(call_apps) { out.by_hand = .Some(start) }
+        out.line = records(found.name)
+    }
+    let .Some(shown) = failed else { return out }
+    out.opens_microphone_settings = shown.failure == .Microphone
+    let failure: Option<str> = .Some(shown.failure.message())
+    if out.by_hand is .Some(beside) {
+        if !(shown.source is .Found { .. }) {
+            let marked = beside.clone()
+            marked.failure = failure
+            out.by_hand = .Some(marked)
+            return out
+        }
+    }
+    out.main.failure = failure
+    out
+}
+
+/// The found call the main button records: the one of the app in front, or the first.
+priv fn found_call(call_apps: [CallApp], by_hand: ManualStart) -> Option<u64> {
+    if by_hand is .App(front) { for i in 0..call_apps.len() { if call_apps[i].bundle_id == front.bundle_id { return .Some(i) } } }
+    if call_apps.is_empty() { .None } else { .Some(0) }
+}
+
+priv fn ManualStart.records(s: ManualStart) -> str { match s { .App(app) => records(app.name), .EveryApp => "Records all sound on this Mac and your microphone" } }
+
+priv fn records(name: str) -> str { "Records ${name} and your microphone" }

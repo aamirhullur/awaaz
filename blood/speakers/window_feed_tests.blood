@@ -1,0 +1,259 @@
+/// ADR 0016 D5
+namespace awaaz.speakers
+
+/// The windows left to run are used up, as when a model fails or the task is cancelled.
+struct Stop {}
+
+struct Drive {
+    feed: WindowFeed,
+    run: Vec<u64> = [],
+    /// What each window read, in the order they ran.
+    read: Vec<Vec<f32>> = [],
+    runs_left: u64 = std.u64.MAX,
+}
+
+fn Drive.new(window: u64, step: u64) -> Drive { Drive { feed: WindowFeed.new(window, step) } }
+
+fn Drive.add(mut d: Drive, samples: Vec<f32>, start: u64) fails { Stop, OfflineDiarizationError } {
+    let at = start.to_i64()
+    for slice in d.feed.slices(samples, at) {
+        d.settle(false, at, samples.len() == 0)?
+        d.feed.append(slice, samples)
+    }
+    d.settle(false, at, samples.len() == 0)?
+}
+
+fn Drive.settle(mut d: Drive, final: bool, silent_until: i64 = 0, silence_goes_on: bool = false) fails { Stop, OfflineDiarizationError } {
+    let ready = d.feed.ready(final, silent_until, silence_goes_on)
+    if ready.run.len() > 0 {
+        if d.runs_left == 0 { fail Stop {} }
+        d.runs_left -= 1
+        for offset in ready.run {
+            let window: Vec<f32> = Vec.filled(d.feed.window.to_u64(), 0.0f32)
+            d.feed.tail.copy_samples(offset, mut window)?
+            d.read.push(move window)
+            d.run.push(offset)
+        }
+    }
+    d.feed.advance(ready)
+}
+
+/// Whether `d` ran every window of `track` but those in `left`, each once and in order, and read
+/// from each what the whole track holds there.
+fn reads_the_track(d: Drive, track: Vec<f32>, left: Vec<u64>) -> bool {
+    let turn: u64 = 0
+    let offset: u64 = 0
+    while offset < track.len() {
+        if !has(left, offset) {
+            if turn >= d.run.len() || d.run[turn] != offset { return false }
+            for i in 0..d.read[turn].len() {
+                let want: f32 = if offset + i < track.len() { track[offset + i] } else { 0.0 }
+                if d.read[turn][i] != want { return false }
+            }
+            turn += 1
+        }
+        offset += d.feed.step.to_u64()
+    }
+    turn == d.run.len()
+}
+
+/// The windows of a track of `count` samples that `d` never ran.
+fn never_ran(d: Drive, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let offset: u64 = 0
+    while offset < count {
+        if !has(d.run, offset) { out.push(offset) }
+        offset += d.feed.step.to_u64()
+    }
+    out
+}
+
+fn ramp(count: u64, start: u64 = 0) -> Vec<f32> { Vec.from_fn(count, { i => (start + i + 1).to_f32() }) }
+
+fn part(track: Vec<f32>, from: u64, to: u64) -> Vec<f32> { track.view_of()[from..to].to_vec() }
+
+fn silence(count: u64) -> Vec<f32> { Vec.filled(count, 0.0f32) }
+
+fn app_drive() -> Drive {
+    let config = OfflineDiarizerConfig {}
+    Drive.new(config.samples_per_window(), config.samples_per_step())
+}
+
+test "time rounds to the nearest sample" {
+    assert WindowFeed.sample_at(0.0) == 0
+    assert WindowFeed.sample_at(1.0) == 16_000
+    assert WindowFeed.sample_at(0.000_03) == 0
+    assert WindowFeed.sample_at(0.000_04) == 1
+    assert WindowFeed.sample_at(2.5) == 40_000
+}
+
+test "a gap before a piece is silence in window-sized slices" {
+    let feed = WindowFeed.new(10, 2)
+    assert feed.slices([1.0f32, 2.0, 3.0], 25) == [
+        Slice.Gap { count: 10 }, Slice.Gap { count: 10 }, Slice.Gap { count: 5 }, Slice.Audio { from: 0, to: 3 }]
+}
+
+test "a long piece is cut into window-sized slices" {
+    let feed = WindowFeed.new(10, 2)
+    assert feed.slices(ramp(25), 0) == [
+        Slice.Audio { from: 0, to: 10 }, Slice.Audio { from: 10, to: 20 }, Slice.Audio { from: 20, to: 25 }]
+}
+
+test "a piece that overlaps what came keeps only its new end" {
+    let feed = WindowFeed.new(10, 2)
+    feed.append(Slice.Audio { from: 0, to: 8 }, ramp(8))
+    assert feed.slices([9.0f32, 9.0, 9.0, 7.0, 8.0, 9.0], 5) == [Slice.Audio { from: 3, to: 6 }]
+    assert feed.slices([1.0f32, 2.0], 3).len() == 0
+    assert feed.slices([], 8).len() == 0
+}
+
+test "a piece that starts before the call keeps only its part after" {
+    let feed = WindowFeed.new(10, 2)
+    assert WindowFeed.sample_at(-0.000_125) == -2
+    assert feed.slices(ramp(5), -2) == [Slice.Audio { from: 2, to: 5 }]
+    assert feed.slices(ramp(5), -5).len() == 0
+}
+
+fn windows_read_the_whole_track(window: u64, step: u64) fails { Stop, OfflineDiarizationError } {
+    let drive = Drive.new(window, step)
+    let track: Vec<f32> = []
+    let pieces: Vec<u64> = [3, 7, 1, 10, 4, 4, 9, 2, 6, 5, 8, 1, 1, 10, 3]
+    for index in 0..pieces.len() {
+        let start = if index == 6 { track.len() + window - 1 } else { track.len() }
+        while track.len() < start { track.push(0.0) }
+        let piece = ramp(pieces[index], start)
+        track.append_copy(piece)
+        drive.add(piece, start)?
+    }
+    drive.settle(true)?
+    assert reads_the_track(drive, track, [])
+    assert drive.feed.received == track.len().to_i64()
+    assert drive.feed.skipped == 0
+}
+
+test "windows of 10 every 2 read what the whole track would give" { windows_read_the_whole_track(10, 2)? }
+
+test "windows of 10 every 10 read what the whole track would give" { windows_read_the_whole_track(10, 10)? }
+
+test "windows of 7 every 3 read what the whole track would give" { windows_read_the_whole_track(7, 3)? }
+
+test "pieces out of line are trimmed, not repeated" {
+    let drive = Drive.new(10, 2)
+    let track = ramp(40)
+    drive.add(part(track, 0, 12), 0)?
+    drive.add(part(track, 8, 20), 8)?
+    drive.add(part(track, 15, 18), 15)?
+    drive.add(part(track, 20, 40), 20)?
+    drive.settle(true)?
+    assert reads_the_track(drive, track, [])
+}
+
+test "a piece retried after a stop lands once" {
+    let track = ramp(60)
+    let whole = Drive.new(10, 2)
+    let stopped = Drive.new(10, 2)
+    whole.add(part(track, 0, 9), 0)?
+    whole.add(part(track, 9, 31), 9)?
+    whole.add(part(track, 31, 60), 31)?
+    whole.settle(true)?
+    stopped.add(part(track, 0, 9), 0)?
+    stopped.runs_left = 0
+    let refused = try { stopped.add(part(track, 9, 31), 9)?; false } catch { Stop {} => true, _ => ? }
+    assert refused
+    assert stopped.feed.received == 19
+    stopped.runs_left = std.u64.MAX
+    stopped.add(part(track, 9, 31), 9)?
+    stopped.add(part(track, 31, 60), 31)?
+    stopped.settle(true)?
+    assert stopped.run == whole.run
+    assert stopped.read == whole.read
+}
+
+test "the feed holds under two windows" {
+    let config = OfflineDiarizerConfig {}
+    let drive = app_drive()
+    let start: u64 = 0
+    for seconds in [1.3f64, 7.9, 4.2, 10.0, 2.6, 5.5, 9.1, 0.4, 10.0, 10.0, 3.3, 6.8] {
+        let count = (seconds * 16_000.0).to_u64()
+        drive.add(Vec.filled(count, 0.1f32), start)?
+        start += count
+    }
+    drive.settle(true)?
+    assert drive.feed.most_held < 2 * config.samples_per_window()
+    assert drive.feed.most_held <= 320_000
+    assert drive.feed.tail.samples.len() < config.samples_per_window()
+}
+
+/// ADR 0016 D6
+test "only windows deep in a long gap are skipped" {
+    for want in [(25u64, 0u64), (26u64, 1u64), (40u64, 8u64)] {
+        let (gap, skipped) = want
+        let drive = app_drive()
+        let speech = ramp(160_000)
+        drive.add(speech, 0)?
+        drive.add(speech, (10 + gap) * 16_000)?
+        drive.settle(true)?
+        let track = speech.clone()
+        track.append_copy(silence(gap * 16_000))
+        track.append_copy(speech)
+        let left = never_ran(drive, track.len())
+        assert drive.feed.skipped == skipped
+        assert left.len() == skipped
+        for offset in left { for i in offset..offset + 160_000 { assert track[i] == 0.0 } }
+        assert reads_the_track(drive, track, left)
+    }
+}
+
+/// ADR 0016 D25
+test "silence given in half-second pieces skips what one gap skips" {
+    let config = OfflineDiarizerConfig {}
+    let speech = ramp(160_000)
+    let at_once = app_drive()
+    at_once.add(speech, 0)?
+    at_once.add(speech, 1_600_000)?
+    at_once.settle(true)?
+    let halves = app_drive()
+    halves.add(speech, 0)?
+    for half in 21u64..201 { halves.add([], half * 8_000)? }
+    halves.add(speech, 1_600_000)?
+    halves.settle(true)?
+    assert at_once.feed.skipped == 33
+    assert halves.feed.skipped == at_once.feed.skipped
+    assert halves.run == at_once.run
+    assert halves.read == at_once.read
+    assert halves.feed.most_held < 2 * config.samples_per_window()
+}
+
+test "a leading gap can skip the first window" {
+    for want in [(17u64, 0u64), (18u64, 1u64)] {
+        let (gap, skipped) = want
+        let drive = Drive.new(10, 2)
+        drive.add([1.0f32], gap)?
+        drive.settle(true)?
+        assert drive.feed.skipped == skipped
+        assert has(drive.run, 0) == (skipped == 0)
+    }
+}
+
+test "a gap left open by a stop is not taken for silence" {
+    let drive = app_drive()
+    drive.add(ramp(160_000), 0)?
+    drive.runs_left = 1
+    let refused = try { drive.add(ramp(16_000), 800_000)?; false } catch { Stop {} => true, _ => ? }
+    assert refused
+    drive.runs_left = std.u64.MAX
+    drive.add(ramp(480_000), 320_000)?
+    drive.settle(true)?
+    assert drive.feed.skipped == 0
+}
+
+test "the kept audio copies only what it holds" {
+    let audio = FeedAudio { start: 4, samples: [1.0f32, 2.0, 3.0] }
+    assert audio.sample_count() == 7
+    let window: Vec<f32> = Vec.filled(5, 9.0f32)
+    audio.copy_samples(5, mut window)?
+    assert window == [2.0f32, 3.0, 9.0, 9.0, 9.0]
+    let two: Vec<f32> = Vec.filled(2, 9.0f32)
+    let refused = try { audio.copy_samples(3, mut two)?; false } catch { OfflineDiarizationError.ProcessingFailed { .. } => true, _ => ? }
+    assert refused
+}

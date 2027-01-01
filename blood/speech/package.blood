@@ -1,0 +1,4 @@
+Package {
+    name: "awaaz.speech"
+    deps: [Dep { name: "awaaz.audio" }, Dep { name: "awaaz.core" }]
+}

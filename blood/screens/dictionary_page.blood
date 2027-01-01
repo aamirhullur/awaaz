@@ -1,0 +1,299 @@
+/// The Dictionary page: the words and replacements, the snippets, and the pairs never learned.
+namespace awaaz.screens
+
+@derive(Copy, Eq, Show)
+pub enum WordField { Heard, Written }
+
+/// What the page itself remembers; the words are the `VocabularyModel`'s.
+pub struct DictionaryPage {
+    /// The row picked in the list, by its key.
+    pub selected: Option<str> = .None
+    /// The sheet that adds or edits a row, while it is open.
+    pub draft: Option<awaaz.models.DictionaryDraft> = .None
+    pub draft_field: WordField = .Heard
+    /// Asks before removing this many learned words.
+    pub removing_learned: Option<u64> = .None
+    pub search_focused: bool = false
+    pub rows: RowsWindow = RowsWindow {}
+    /// The row that has the keys, which is drawn wherever the list is: the keys of a row that is not there go nowhere.
+    held: Option<u64> = .None
+    held_by: ui.Id = ui.Id.none()
+}
+
+/// What the person did. Rows go by their keys.
+@derive(Eq, Show)
+pub enum DictionaryMsg {
+    Tab(awaaz.models.DictionaryTab)
+    Query(str)
+    FocusSearch
+    FilterMenu
+    SortMenu
+    /// Chosen in a menu the app showed.
+    Filter(awaaz.models.DictionaryFilter)
+    Sort(awaaz.models.DictionarySort)
+    Add
+    Select(str)
+    SelectNext
+    SelectPrevious
+    Edit(str)
+    EditSelected
+    Remove(str)
+    RemoveSelected
+    RowMenu(str)
+    UndoLatest
+    RemoveLearned
+    RemoveLearnedAsked
+    RemoveLearnedCancelled
+    Heard(str)
+    Written(str)
+    SheetDone
+    SheetCancelled
+}
+
+/// What the app has to do for the page.
+@derive(Eq, Show)
+pub enum DictionaryWish {
+    None
+    OpenFilterMenu
+    OpenSortMenu
+    /// The right-click menu of a row.
+    OpenRowMenu(str)
+    SaveSort(awaaz.models.DictionarySort)
+    FocusSearch
+    /// Puts the caret in the sheet's first field.
+    FocusHeard
+    /// A learned rule was undone: whoever learns from fixes reads the rules again.
+    LearningChanged
+}
+
+const EXPLANATION: str = "A word the recogniser should simply know, like a product name, is a replacement whose two sides match. Learned words come from your fixes: one to three words swapped, in text awaaz just pasted, for words that sound alike. An unusual word is added after one fix, anything else after the same fix in two takes. An everyday heard word is never swapped; the word you typed is added as a word instead. A learned word also catches other spellings that sound like it, until you change it back. Terminals, code editors and password fields are skipped."
+
+// ADR 0011 D210
+/// The page over `m`, `width` wide. The open sheet is `dictionary_sheet`'s.
+pub fn dictionary_page(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, calendar: awaaz.models.Calendar, now_ms: i64, width: f32) {
+    let margin = awaaz.look.Window.PAGE_MARGIN
+    let inner = width - 2.0 * margin
+    if !has_sheet(page) {
+        v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
+        if !m.shown.query.is_empty() { v.key(ui.KeyIn.Escape, ui.Mods {}, .Query("")) }
+    }
+    v.scroll("dictionary", ui.Box { h: .Fill, pad: ui.Insets { left: margin, top: awaaz.look.PageHeader.TOP, right: margin, bottom: margin } }) { mut v =>
+        dictionary_header(l, mut v, page, m, inner)
+        v.col("sections", ui.Box { gap: awaaz.look.Window.CARD_GAP }) { mut v =>
+            learn_strip(l, mut v, m, calendar, now_ms, inner)
+            page_tab_bar(l, mut v, m, inner)
+            word_list(l, mut v, page, m, calendar, now_ms, inner)
+            if m.shown.tab.shows_replacements() {
+                if awaaz.models.health_lead(m.health, now_ms, calendar) is .Some(lead) { health_line(l, mut v, m, lead, inner) }
+                small_print(l, mut v, "explanation", EXPLANATION, l.text_tertiary(), inner)
+            }
+            if m.error is .Some(error) { small_print(l, mut v, "error", error, l.danger(), inner) }
+        }
+    }
+}
+
+pub fn has_sheet(page: DictionaryPage) -> bool { page.draft is .Some(_) || page.removing_learned is .Some(_) }
+
+fn small_print(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, key: str, text: str, ink: ui.Color, width: f32) {
+    let t = awaaz.look.Font.HISTORY_META
+    let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
+    let words = awaaz.look.broken(mut v, text, t, 0.0, width - awaaz.look.Spacing.XXS, 40)
+    v.col(key, ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v => awaaz.look.wrapped(mut v, "text", words, .Fill, style) }
+}
+
+/// Where the parts of the header go.
+@derive(Copy, Eq, Show)
+pub struct DictionaryFit {
+    /// The menus, the search and the button are on a line of their own, under the title.
+    pub is_stacked: bool
+    pub search_width: f32
+}
+
+// ADR 0011 D203
+pub fn DictionaryFit.of(width: f32, title: f32, menus: f32, add: f32) -> DictionaryFit {
+    let gap = awaaz.look.Spacing.SM
+    let fixed = title + awaaz.look.Spacing.LG + menus + 2.0 * gap + add
+    if width >= fixed + awaaz.look.Window.SEARCH_FIELD_WIDTH { return DictionaryFit { is_stacked: false, search_width: awaaz.look.Window.SEARCH_FIELD_WIDTH } }
+    if width >= fixed + awaaz.look.Window.SEARCH_FIELD_NARROW_WIDTH { return DictionaryFit { is_stacked: false, search_width: awaaz.look.Window.SEARCH_FIELD_NARROW_WIDTH } }
+    let stacked = std.num.max(width, std.num.max(title, menus + 2.0 * gap + add))
+    DictionaryFit { is_stacked: true, search_width: stacked - menus - 2.0 * gap - add }
+}
+
+fn filter_in_force(m: awaaz.models.VocabularyModel) -> awaaz.models.DictionaryFilter { if m.shown.tab.shows_replacements() { m.shown.filter } else { .All } }
+
+fn add_title(m: awaaz.models.VocabularyModel) -> str { if m.shown.tab == .Snippets { "Add a snippet" } else { "Add a word" } }
+
+fn menu_width(mut v: ui.View<DictionaryMsg>, title: str) -> f32 {
+    v.measure_text(title, awaaz.look.Control.FONT.font(0.0)) + 2.0 * awaaz.look.Control.PADDING + awaaz.look.Spacing.SM + awaaz.look.symbol_box(awaaz.look.Journal.CHEVRON.size)
+}
+
+fn add_width(mut v: ui.View<DictionaryMsg>, title: str) -> f32 {
+    v.measure_text(title, awaaz.look.Control.FONT.font(0.0)) + 2.0 * awaaz.look.Control.PADDING + awaaz.look.Control.SYMBOL_GAP + awaaz.look.symbol_box(awaaz.look.Control.FONT.size * awaaz.look.SMALL_SYMBOL)
+}
+
+// ADR 0011 D202
+fn dictionary_header(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, width: f32) {
+    let title = Page.Dictionary.title()
+    let subtitle = m.subtitle()
+    let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
+    let title_width = std.num.max(awaaz.look.tracked_width(mut v, title, awaaz.look.PageHeader.TITLE, awaaz.look.PageHeader.TITLE_TRACKING), v.measure_text(subtitle, figures.font(0.0)))
+    let menus = menu_width(mut v, filter_in_force(m).title()) + awaaz.look.PageHeader.ACTIONS_GAP + menu_width(mut v, m.shown.tab.sort(m.shown.sort).title())
+    let fit = DictionaryFit.of(width, title_width, menus, add_width(mut v, add_title(m)))
+    v.col("header", ui.Box { gap: awaaz.look.Spacing.MD, pad: ui.Insets { bottom: awaaz.look.PageHeader.BOTTOM } }) { mut v =>
+        v.row("line", ui.Box { align: .End }) { mut v =>
+            v.col("title", ui.Box { gap: awaaz.look.PageHeader.SUBTITLE_GAP }) { mut v =>
+                l.tracked(mut v, "text", title, awaaz.look.PageHeader.TITLE, awaaz.look.PageHeader.TITLE_TRACKING, l.text_primary())
+                l.text(mut v, "subtitle", subtitle, figures, l.text_secondary())
+            }
+            if !fit.is_stacked { v.row("tools", ui.Box { w: .Hug, gap: awaaz.look.Spacing.SM }) { mut v => dictionary_tools(l, mut v, page, m, fit) } }
+        }
+        if fit.is_stacked { v.row("tools", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v => dictionary_tools(l, mut v, page, m, fit) } }
+    }
+}
+
+fn dictionary_tools(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, fit: DictionaryFit) {
+    let tab = m.shown.tab
+    l.button(mut v, "filter", filter_in_force(m).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.shows_replacements(), on: .Some(l.page()) }, .FilterMenu)
+    l.button(mut v, "sort", tab.sort(m.shown.sort).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.sorts().len() >= 2, on: .Some(l.page()) }, .SortMenu)
+    l.field(mut v, "dictionary.search", "Search", m.shown.query, fit.search_width, awaaz.look.FieldLook { symbol: awaaz.look.Symbol.SEARCH, focused: page.search_focused }, l.page()) { move text => .Query(move text) }
+    // ADR 0009 D52
+    l.button(mut v, "add", add_title(m), awaaz.look.ButtonSpec { symbol: awaaz.look.Symbol.ADD, enabled: tab != .NeverLearn, on: .Some(l.page()) }, .Add)
+}
+
+/// What was learned, or how to teach a word.
+fn learn_strip(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, calendar: awaaz.models.Calendar, now_ms: i64, width: f32) {
+    let side = awaaz.look.Spacing.MD + awaaz.look.Spacing.XXS
+    let room = width - 2.0 * side
+    let t = awaaz.look.Font.SETTINGS_BODY
+    let font = t.font(0.0)
+    let small = awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS
+    let mark = PageMarkLook.of(t, l.well())
+    let style = v.style(ui.Style { bg: .Some(l.well()), radius: awaaz.look.Radius.MD, squircle: true })
+    let pad = ui.Insets.xy(side, awaaz.look.Spacing.MD)
+    let .Some(phrases) = m.learn_summary.count_phrases() else {
+        let (heard, written) = (awaaz.models.DictionaryLearnSummary.HOW_TO_HEARD, awaaz.models.DictionaryLearnSummary.HOW_TO_WRITTEN)
+        let pair = v.measure_text(heard, font) + v.measure_text(written, font) + 4.0 * mark.pad + 2.0 * small + awaaz.look.symbol_box(awaaz.look.Window.PAIR_ARROW_SIZE)
+        let words = awaaz.look.broken(mut v, awaaz.models.DictionaryLearnSummary.HOW_TO_LINE, t, 0.0, room - side - pair, 8)
+        let ink = v.style(ui.Style { font, color: .Some(l.text_secondary()) })
+        v.row("strip", ui.Box { gap: side, align: .Center, pad, style }) { mut v =>
+            word_pair(l, mut v, "example", heard, written, mark, small, pair)
+            awaaz.look.wrapped(mut v, "how", words, .Fill, ink)
+        }
+        return
+    }
+    let parts: [(str, bool); 4] = [(phrases.0.clone(), true), ("from your fixes,", false), (phrases.1.clone(), true), ("by you", false)]
+    let strong = t.weighing(.Semibold).font(0.0)
+    let space = v.measure_text(" ", font)
+    let counts = v.measure_text(parts[0].0, strong) + v.measure_text(parts[1].0, font) + v.measure_text(parts[2].0, strong) + v.measure_text(parts[3].0, font) + 3.0 * space
+    let line = m.learn_summary.counts_line() ?? ""
+    let .Some(latest) = m.learn_summary.latest() else {
+        v.row("strip", ui.Box { pad, style }) { mut v => strong_words(l, mut v, "counts", parts, t, l.text_primary(), l.text_primary()) }
+        v.describe_label(line)
+        return
+    }
+    let when = awaaz.models.how_long_ago(latest.at_ms, now_ms, calendar)
+    let undo = v.measure_text("Undo", awaaz.look.Control.SMALL_FONT.font(0.0)) + 2.0 * awaaz.look.Control.SMALL_PADDING
+    let around = v.measure_text("Latest:", font) + v.measure_text(",", font) + v.measure_text(when, font) + undo + 4.0 * small + awaaz.look.Spacing.SM
+    let pair = v.measure_text(latest.heard, font) + v.measure_text(latest.written, font) + 4.0 * mark.pad + 2.0 * small + awaaz.look.symbol_box(awaaz.look.Window.PAIR_ARROW_SIZE)
+    let is_one_line = counts + side + around + pair <= room
+    let pair_room = std.num.min(pair, room - around)
+    if is_one_line {
+        v.row("strip", ui.Box { gap: side, align: .Center, pad, style }) { mut v =>
+            strong_words(l, mut v, "counts", parts, t, l.text_primary(), l.text_primary())
+            latest_line(l, mut v, latest, when, mark, small, pair_room)
+        }
+    } else {
+        v.col("strip", ui.Box { gap: awaaz.look.Spacing.SM, pad, style }) { mut v =>
+            strong_words(l, mut v, "counts", parts, t, l.text_primary(), l.text_primary())
+            latest_line(l, mut v, latest, when, mark, small, pair_room)
+        }
+    }
+}
+
+fn latest_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, latest: awaaz.models.DictionaryLearnSummary.Latest, when: str, mark: PageMarkLook, gap: f32, room: f32) {
+    let t = awaaz.look.Font.SETTINGS_BODY
+    v.row("latest", ui.Box { gap, align: .Center }) { mut v =>
+        l.text(mut v, "label", "Latest:", t, l.text_secondary())
+        v.row("words", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            word_pair(l, mut v, "pair", latest.heard, latest.written, mark, gap, room)
+            v.describe_label("${latest.heard}, written as ${latest.written}")
+            l.text(mut v, "comma", ",", t, l.text_secondary())
+        }
+        l.text(mut v, "when", when, t, l.text_tertiary())
+        v.spacer("space", .Fill, .Fixed(1.0))
+        l.button(mut v, "undo", "Undo", awaaz.look.ButtonSpec { small: true }, .UndoLatest)
+    }
+}
+
+/// How far the small count sits below the top of its larger title, for one baseline.
+const COUNT_DROP: f32 = 1.0
+
+fn page_tab_bar(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, width: f32) {
+    let has_button = m.shown.tab.shows_replacements()
+    let edge = awaaz.look.Panel.EDGE_WIDTH
+    let below = awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS
+    let height = std.num.max(awaaz.look.Font.SETTINGS_BODY.line() + below, if has_button { awaaz.look.Control.SMALL_HEIGHT + awaaz.look.Spacing.XS } else { 0.0 })
+    v.stack("tabs", ui.Box { h: .Fixed(height) }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(l.separator()) })
+        v.col("base", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { h: .Fixed(edge), style: line }) }
+        v.row("row", ui.Box { h: .Fill, align: .End, gap: awaaz.look.Window.TAB_GAP }) { mut v =>
+            for tab in awaaz.models.DictionaryTab.EVERY {
+                v.col(tab.accessibility_key(), ui.Box { w: .Hug }) { mut v => tab_button(l, mut v, m, tab) }
+                v.describe_radio(tab == m.shown.tab)
+                v.describe_label("${tab.title()}, ${m.listing.count(tab)}")
+                v.on_click(.Tab(tab))
+            }
+            v.spacer("space", .Fill, .Fixed(1.0))
+            if has_button {
+                // ADR 0011 D212
+                let is_short = width < awaaz.look.Window.DICTIONARY_REMOVE_ALL_FULL_MIN_WIDTH
+                v.row("remove", ui.Box { w: .Hug, pad: ui.Insets { bottom: awaaz.look.Spacing.XS } }) { mut v =>
+                    l.button(mut v, "all", if is_short { "Remove All..." } else { "Remove All Learned Words..." }, awaaz.look.ButtonSpec { kind: .Destructive, small: true, enabled: m.learned_count > 0, on: .Some(l.page()) }, .RemoveLearned)
+                }
+            }
+        }
+    }
+}
+
+fn tab_button(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, tab: awaaz.models.DictionaryTab) {
+    let is_on = tab == m.shown.tab
+    let t = if is_on { awaaz.look.Font.SETTINGS_EMPHASIS } else { awaaz.look.Font.SETTINGS_BODY }
+    let count = "${m.listing.count(tab)}"
+    let bar = awaaz.look.Window.TAB_UNDERLINE_HEIGHT
+    let wide = v.measure_text(tab.title(), t.font(0.0)) + awaaz.look.Spacing.XS + v.measure_text(count, awaaz.look.Font.MONO_META.font(0.0))
+    v.row("label", ui.Box { w: .Hug, gap: awaaz.look.Spacing.XS, pad: ui.Insets { bottom: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS - bar } }) { mut v =>
+        l.text(mut v, "title", tab.title(), t, if is_on { l.text_primary() } else { l.text_secondary() })
+        v.row("count", ui.Box { w: .Hug, pad: ui.Insets { top: COUNT_DROP } }) { mut v => l.text(mut v, "text", count, awaaz.look.Font.MONO_META, l.text_tertiary()) }
+    }
+    let style = v.style(ui.Style { bg: if is_on { .Some(l.text_primary()) } else { .None }, corners: .Capsule })
+    v.rect("underline", ui.Box { style, ..ui.Box.fixed(wide, bar) })
+}
+
+// ADR 0009 D60
+fn health_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, lead: str, width: f32) {
+    let t = awaaz.look.Font.HISTORY_META
+    let counts = awaaz.models.other_counts(m.health)
+    let gap = awaaz.look.Spacing.LG
+    let used = v.measure_text(lead, t.font(0.0)) + awaaz.look.Spacing.XXS
+    for one in counts { used += gap + v.measure_text("${one.0}", awaaz.look.Font.HEALTH_COUNT.font(0.0)) + v.measure_text(" ${one.1}", t.font(0.0)) }
+    let pad = ui.Insets { left: awaaz.look.Spacing.XXS }
+    if used <= width {
+        v.row("health", ui.Box { gap, align: .End, pad }) { mut v => health_parts(l, mut v, lead, counts) }
+    } else {
+        v.col("health", ui.Box { gap: awaaz.look.Spacing.XS, pad }) { mut v => health_parts(l, mut v, lead, counts) }
+    }
+}
+
+fn health_parts(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, lead: str, counts: [(i64, str)]) {
+    let t = awaaz.look.Font.HISTORY_META
+    l.text(mut v, "lead", lead, t, l.text_tertiary())
+    v.row("counts", ui.Box { w: .Hug, gap: awaaz.look.Spacing.LG }) { mut v =>
+        for i in 0..counts.len {
+            let space = v.measure_text(" ", t.font(0.0))
+            v.row_ix(i, ui.Box { w: .Hug, gap: space, align: .End }) { mut v =>
+                l.text(mut v, "count", "${counts[i].0}", awaaz.look.Font.HEALTH_COUNT, l.text_primary())
+                l.text(mut v, "label", counts[i].1, t, l.text_tertiary())
+            }
+        }
+    }
+}

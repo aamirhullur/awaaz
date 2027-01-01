@@ -1,0 +1,215 @@
+/// The two threads that help the takes: one watches the fields they were pasted into, the other cuts the words a speaker took back.
+namespace awaaz.desk
+
+/// A watch wants the person's keys, or no longer does: the key's tap has to know.
+pub const EVENT_PASTE_WATCH: u32 = 910
+/// The channel of the field watcher holds a result.
+pub const EVENT_WATCHED: u32 = 911
+pub const EVENT_CUT: u32 = 912
+
+pub linear struct Aids {
+    pub watch: FixWatch
+    pub cutter: Cutter
+}
+
+pub fn Aids.new(wake_fd: i32) -> Aids needs { awaaz.appkit.PipeSys } { Aids { watch: FixWatch.new(wake_fd), cutter: Cutter.new(wake_fd) } }
+
+/// Ends both threads.
+pub fn Aids.close(a: Aids) needs { awaaz.appkit.PipeSys } {
+    a.watch.close()
+    a.cutter.requests.close()
+}
+
+pub fn Aids.release(move a: Aids) needs { awaaz.appkit.PipeSys } {
+    let Aids { watch, cutter } = move a
+    watch.release()
+    cutter.release()
+}
+
+// The field watcher.
+
+pub enum WatchAsk {
+    Tell(awaaz.insert.WatchMessage)
+    /// Ends every watch without a result.
+    Stop
+}
+
+/// The loop's end. The thread waits on `pipe`, where the notifications of the watched fields come too.
+pub linear struct FixWatch {
+    pub pipe: awaaz.appkit.EventPipe
+    asks: std.sync.Sink<WatchAsk>
+    results: std.sync.Channel<awaaz.insert.FieldWatchResult>
+    /// Here until a thread takes it: on a Mac that is once the fields can be read.
+    seat: std.sync.Mutex<Option<FixWatchSeat>>
+}
+
+pub linear struct FixWatchSeat {
+    asks: std.sync.Channel<WatchAsk>
+    results: std.sync.Sink<awaaz.insert.FieldWatchResult>
+    pipe: awaaz.appkit.EventPipe
+    wake_fd: i32
+}
+
+/// Without a pipe the thread still looks at the fields, only later.
+priv const NO_PIPE: awaaz.appkit.EventPipe = awaaz.appkit.EventPipe { read_fd: -1, write_fd: -1 }
+
+pub fn FixWatch.new(wake_fd: i32) -> FixWatch needs { awaaz.appkit.PipeSys } {
+    let pipe = (try awaaz.appkit.EventPipe.open()).ok() ?? NO_PIPE
+    let asks = std.sync.Channel.unbounded<WatchAsk>()
+    let results = std.sync.Channel.unbounded<awaaz.insert.FieldWatchResult>()
+    let sink = asks.sink()
+    let result_sink = results.sink()
+    FixWatch { pipe, asks: sink, results, seat: std.sync.Mutex.new(Option.Some(FixWatchSeat { asks, results: result_sink, pipe, wake_fd })) }
+}
+
+/// The thread's end, once.
+pub fn FixWatch.take_seat(w: FixWatch) -> Option<FixWatchSeat> { w.seat.with({ mut s => std.mem.replace(mut s, Option<FixWatchSeat>.None) }) }
+
+pub fn FixWatch.tell(w: FixWatch, move message: awaaz.insert.WatchMessage) needs { awaaz.appkit.PipeSys } { w.ask(.Tell(move message)) }
+
+fn FixWatch.ask(w: FixWatch, move ask: WatchAsk) needs { awaaz.appkit.PipeSys } {
+    let _ = w.asks.send(move ask)
+    w.nudge()
+}
+
+priv fn FixWatch.nudge(w: FixWatch) needs { awaaz.appkit.PipeSys } { let _ = awaaz.appkit.post_event(w.pipe.write_fd, awaaz.appkit.Event { kind: 0, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }) }
+
+pub fn FixWatch.close(w: FixWatch) needs { awaaz.appkit.PipeSys } {
+    w.asks.close()
+    w.nudge()
+}
+
+fn FixWatch.release(move w: FixWatch) needs { awaaz.appkit.PipeSys } {
+    let FixWatch { pipe, asks, results, seat } = move w
+    if move std.sync.Mutex.into_inner(move seat) is .Some(s) { s.release() }
+    std.sync.Sink.release(move asks)
+    std.sync.Channel.release(move results)
+    pipe.close()
+}
+
+pub fn FixWatchSeat.release(move s: FixWatchSeat) {
+    let FixWatchSeat { asks, results, .. } = move s
+    std.sync.Channel.release(move asks)
+    std.sync.Sink.release(move results)
+}
+
+/// What a field's notification in the watcher's pipe says.
+pub service FieldNotes { fn read(event: awaaz.appkit.Event) -> Option<awaaz.insert.FieldEvent> }
+
+pub bundle WatchHost = { awaaz.insert.WatchedFields, awaaz.insert.InputClock, FieldNotes, awaaz.speech.Waking, awaaz.appkit.PipeSys, std.sys.Clock, std.sys.Random, std.Log }
+
+const LONGEST_LOOK_NS: u64 = 3_600_000_000_000
+
+/// Runs the watcher until the asks close.
+pub fn run_watch(seat: FixWatchSeat) needs { WatchHost } {
+    let w = awaaz.insert.FieldWatcher.new(awaaz.insert.POLL_INTERVAL_NS)
+    let events: Vec<awaaz.appkit.Event> = []
+    let is_open = true
+    while is_open {
+        let now = std.sys.Clock.now()
+        let wait_ms = if w.due_ns is .Some(due) { (std.num.min(due.saturating_sub(now), LONGEST_LOOK_NS) / 1_000_000 + 1).to_u32() } else if seat.pipe.read_fd < 0 { 1000 } else { awaaz.appkit.NO_TIMEOUT }
+        let _ = seat.pipe.wait(wait_ms)
+        events.clear()
+        let _ = seat.pipe.drain(mut events)
+        // What Awaaz said it would write comes before the change that writing made.
+        loop {
+            match move seat.asks.try_recv() {
+                .Ok(.Tell(message)) => w.handle(move message, std.sys.Clock.now())
+                .Ok(.Stop) => w.stop()
+                .Err(.Empty) => break
+                .Err(.Closed) => {
+                    is_open = false
+                    break
+                }
+            }
+        }
+        for e in events { if FieldNotes.read(e) is .Some(told) { w.handle(.Field(told), std.sys.Clock.now()) } }
+        w.tick(std.sys.Clock.now())
+        let results = w.engine.take_results()
+        if results.is_empty() { continue }
+        for one in move results { let _ = seat.results.send(move one) }
+        awaaz.speech.Waking.wake()
+    }
+    w.stop()
+}
+
+/// Seconds on the clock the watcher keeps: the Mac's uptime.
+pub fn watch_clock() -> f64 needs { awaaz.appkit.PipeSys, std.sys.Clock } { (if std.os.target() is .MacOs { awaaz.appkit.uptime_ns() } else { std.sys.Clock.now() }).to_f64() / 1e9 }
+
+/// Tells the watcher what Awaaz is about to write, so that it is not taken for the person's fix.
+pub layer WatchedWrites(watch: view FixWatch): awaaz.insert.OwnWrites needs { awaaz.appkit.PipeSys, std.sys.Clock } {
+    fn awaaz_will_write(pid: Option<i32>) { watch.tell(.OwnWrite { pid, at: watch_clock() }) }
+}
+
+// The cutter.
+
+pub enum CutAsk {
+    // ADR 0019 D13
+    /// Loads the model in this folder ahead of the take's end.
+    Prepare(str)
+    Cut { take: std.Uuid, text: awaaz.core.ShapedText, folder: Option<str>, deadline_ns: u64 }
+}
+
+pub struct CutAnswer { take: std.Uuid, cut: awaaz.words.CutText }
+
+pub linear struct Cutter {
+    requests: std.sync.Sink<CutAsk>
+    answers: std.sync.Channel<CutAnswer>
+    seat: std.sync.Mutex<Option<CutterSeat>>
+}
+
+pub linear struct CutterSeat {
+    requests: std.sync.Channel<CutAsk>
+    answers: std.sync.Sink<CutAnswer>
+    wake_fd: i32
+}
+
+pub fn Cutter.new(wake_fd: i32) -> Cutter {
+    let requests = std.sync.Channel.unbounded<CutAsk>()
+    let answers = std.sync.Channel.unbounded<CutAnswer>()
+    let sink = requests.sink()
+    let answer_sink = answers.sink()
+    Cutter { requests: sink, answers, seat: std.sync.Mutex.new(Option.Some(CutterSeat { requests, answers: answer_sink, wake_fd })) }
+}
+
+pub fn Cutter.take_seat(c: Cutter) -> Option<CutterSeat> { c.seat.with({ mut s => std.mem.replace(mut s, Option<CutterSeat>.None) }) }
+
+/// Whether something was asked that has no thread yet.
+pub fn Cutter.waits(c: Cutter) -> bool { c.seat.with({ s => if s is .Some(seat) { seat.requests.len() > 0 } else { false } }) }
+
+fn Cutter.release(move c: Cutter) {
+    let Cutter { requests, answers, seat } = move c
+    if move std.sync.Mutex.into_inner(move seat) is .Some(s) { s.release() }
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+}
+
+pub fn CutterSeat.release(move s: CutterSeat) {
+    let CutterSeat { requests, answers, .. } = move s
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move answers)
+}
+
+/// Owns the cut model until the requests close, and lets it go when no take used it for its time.
+// ADR 0019 D8
+pub fn run_cutter(seat: CutterSeat) needs { awaaz.cuts.CutScoring, awaaz.speech.Waking, std.sys.Clock, std.sys.Fs } {
+    let tagger = awaaz.cuts.CutTagger.new()
+    loop {
+        let asked: Result<CutAsk, std.sync.RecvTimeoutError> = if tagger.due_ns() is .Some(due) {
+            move seat.requests.recv_timeout(due.saturating_sub(std.sys.Clock.now()))
+        } else {
+            match move try seat.requests.recv() { .Ok(ask) => .Ok(move ask), .Err(_) => .Err(.Closed) }
+        }
+        match move asked {
+            .Ok(.Prepare(folder)) => tagger.prepare(folder)
+            .Ok(.Cut { take, text, folder, deadline_ns }) => {
+                let cut = tagger.cut(text, folder, deadline_ns)
+                let _ = seat.answers.send(CutAnswer { take, cut })
+                awaaz.speech.Waking.wake()
+            }
+            .Err(.Timeout) => tagger.expire()
+            .Err(.Closed) => break
+        }
+    }
+    if tagger.is_loaded() { awaaz.cuts.CutScoring.unload() }
+}

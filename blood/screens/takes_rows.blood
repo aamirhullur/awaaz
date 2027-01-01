@@ -1,0 +1,160 @@
+/// Which rows of the Takes page are drawn, and where the list is scrolled to.
+namespace awaaz.screens
+
+/// What was seen of the list after its last frame. Before that every row is drawn.
+pub struct TakesRows {
+    /// How tall each row was when it was last drawn; one that never was is always drawn.
+    heights: Map<std.Uuid, f32> = Map.new()
+    pub scrolled: f32 = 0.0
+    pub view: f32 = 0.0
+    /// The page brought the list where it is, so the day in the header stays until the person scrolls: Swift's DayTracker.
+    is_led: bool = false
+    /// The take asked for came by an arrow: the list moves as little as shows it.
+    is_stepped: bool = false
+    led_to: f32 = 0.0
+    /// Where the list was at the last look.
+    seen: f32 = 0.0
+    /// How many takes there were when older ones were last asked for.
+    asked_at: Option<u64> = .None
+}
+
+/// Drawn above and below what shows, so that a turn of the wheel meets rows that are there.
+const BEYOND: f32 = 900.0
+/// The list is drawn anew after it moved this far.
+const REDRAWN_EVERY: f32 = 300.0
+
+const HEADING_HEIGHT: f32 = awaaz.look.Spacing.MD + awaaz.look.Spacing.XXS
+
+/// What a take's row is known by in the list.
+fn row_key(id: std.Uuid) -> u64 { id.hi ^ id.lo }
+
+fn heading_height() -> f32 { HEADING_HEIGHT + awaaz.look.Journal.DAY_HEADING.line() }
+
+/// The height of an entry where it is known.
+fn TakesRows.height(r: TakesRows, m: awaaz.models.HistoryModel, entry: awaaz.models.HistoryEntry) -> Option<f32> {
+    match entry {
+        .Take(place) => r.heights.get_cloned(m.at(place).id)
+        .Quiet(_) => .Some(awaaz.look.Journal.QUIET_HEIGHT)
+    }
+}
+
+/// Whether what is from `top` to `bottom` in the list has to be there.
+fn TakesRows.is_near(r: TakesRows, top: f32, bottom: f32) -> bool { r.view <= 0.0 || bottom >= r.scrolled - BEYOND && top <= r.scrolled + r.view + BEYOND }
+
+/// Where a take or a day begins in the list, and how tall it is.
+fn TakesRows.place_of(r: TakesRows, m: awaaz.models.HistoryModel, wanted: awaaz.models.HistoryScrollRequest) -> Option<(f32, f32)> {
+    let top: f32 = 0.0
+    for s in 0..m.sections.len() {
+        let section = m.sections[s]
+        if wanted is .Day(day) && day == section.day_ms { return .Some((top, 0.0)) }
+        if s > 0 { top += heading_height() }
+        if section.rows.is_empty() { top += EMPTY_DAY_HEIGHT }
+        for entry in section.entries {
+            let height = r.height(m, entry) ?? return .None
+            if wanted is .Take(id) && entry is .Take(place) && m.at(place).id == id { return .Some((top, height)) }
+            top += height
+        }
+    }
+    .None
+}
+
+/// The day of the first take that shows.
+fn TakesRows.day_on_top(r: TakesRows, m: awaaz.models.HistoryModel) -> Option<i64> {
+    let top: f32 = 0.0
+    for s in 0..m.sections.len() {
+        if s > 0 { top += heading_height() }
+        if m.sections[s].rows.is_empty() {
+            top += EMPTY_DAY_HEIGHT
+            if top > r.seen { return .Some(m.sections[s].day_ms) }
+        }
+        for entry in m.sections[s].entries {
+            top += r.height(m, entry) ?? return .None
+            if entry is .Take(_) && top > r.seen { return .Some(m.sections[s].day_ms) }
+        }
+    }
+    .None
+}
+
+/// How far the list has to move to show what was asked for, and the most it can be scrolled.
+@derive(Copy, Eq)
+pub struct ListTurn { pub list: ui.Id, pub by: f32, pub most: f32 }
+
+/// What the page asks after a look at its list.
+pub struct ListLook {
+    pub is_stale: bool = false
+    pub turn: Option<ListTurn> = .None
+    /// The end of the list is near.
+    pub wants_older: bool = false
+}
+
+/// Looks at the frame that shows: how tall its rows are and how far it is scrolled. The day in the header follows the list, and what the model asked to be scrolled to is answered with how far to move it.
+pub fn takes_list_seen<Msg>(mut page: TakesPage, mut m: awaaz.models.HistoryModel, scene: view ui.Scene<Msg>) -> ListLook {
+    let out = ListLook {}
+    let list: Option<ui.Id> = .None
+    for i in 0..scene.slab.v.decl.id.len() { if scene.slab.v.decl.kind[i] is .Scroll { list = .Some(scene.slab.v.decl.id[i]) } }
+    let .Some(list) = list else { return out }
+    let .Some(frame) = scene.rect_of(list) else { return out }
+    for section in m.sections {
+        for entry in section.entries {
+            let .Take(place) = entry else { continue }
+            let id = m.at(place).id
+            let .Some(rect) = scene.rect_of(list.child("take").index(row_key(id))) else { continue }
+            if page.rows.heights.get_cloned(id) == .Some(rect.h) { continue }
+            page.rows.heights.insert(id, rect.h)
+        }
+    }
+    let scrolled = scene.scroll_of(list)
+    if page.rows.view != frame.h {
+        page.rows.view = frame.h
+        out.is_stale = true
+    }
+    if scrolled != page.rows.seen {
+        // The bar and the popover go with the words.
+        page.fix.place.y -= (scrolled - page.rows.seen).to_f64()
+        if page.fix.shows_bar || page.fix.popover is .Some(_) { out.is_stale = true }
+        page.rows.seen = scrolled
+        if (scrolled - page.rows.scrolled).abs() >= REDRAWN_EVERY {
+            page.rows.scrolled = scrolled
+            out.is_stale = true
+        }
+        if !page.rows.is_led || (scrolled - page.rows.led_to).abs() > 1.0 {
+            page.rows.is_led = false
+            if page.rows.day_on_top(m) is .Some(day) && day != m.shown_day_ms {
+                m.follow(day)
+                out.is_stale = true
+            }
+        }
+    }
+    let total = page.rows.total(m)
+    if m.scroll_request is .Some(wanted) {
+        if page.rows.place_of(m, wanted) is .Some((top, height)) {
+            let first = m.sections.len() > 0 && wanted == .Day(m.sections[0].day_ms)
+            let asked = if first { 0.0 } else if height > 0.0 && page.rows.is_stepped { if top < scrolled { top } else { std.num.max(scrolled, top + height - frame.h) } } else if height > 0.0 { top - (frame.h - height) / 2.0 } else { top }
+            let most = std.num.max((total ?? top + frame.h) - frame.h, 0.0)
+            let to = std.num.max(std.num.min(asked, most), 0.0)
+            page.rows.is_led = true
+            page.rows.led_to = to
+            page.rows.is_stepped = false
+            // The rows there are drawn before it shows.
+            page.rows.scrolled = to
+            m.scroll_request = .None
+            if (to - scrolled).abs() >= 1.0 { out.turn = .Some(ListTurn { list, by: to - scrolled, most }) }
+        } else if total is .Some(_) { m.scroll_request = .None } else { out.is_stale = true }
+    }
+    if total is .Some(all) && scrolled + frame.h + BEYOND >= all && page.rows.asked_at != .Some(m.count()) {
+        page.rows.asked_at = .Some(m.count())
+        out.wants_older = true
+    }
+    out
+}
+
+/// How tall the whole list is, once every row was drawn.
+fn TakesRows.total(r: TakesRows, m: awaaz.models.HistoryModel) -> Option<f32> {
+    let all: f32 = awaaz.look.Spacing.SM
+    for s in 0..m.sections.len() {
+        if s > 0 { all += heading_height() }
+        if m.sections[s].rows.is_empty() { all += EMPTY_DAY_HEIGHT }
+        for entry in m.sections[s].entries { all += r.height(m, entry) ?? return .None }
+    }
+    .Some(all)
+}

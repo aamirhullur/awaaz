@@ -1,0 +1,211 @@
+namespace awaaz.audio
+
+// ADR 0003 D163
+/// The one way a take's audio leaves capture: as `CAPTURE_FORMAT`, on one continuous timeline, whatever microphone it came from. One task owns it; what Swift's version yields into a stream it appends to a list the caller sends on.
+pub struct CaptureStream {
+    priv handover: Option<BridgeHandover>
+    priv microphone: Track
+    priv bridge: Track
+    priv is_meeting_track: bool
+    priv sent_frames: i64 = 0
+    // ADR 0003 D39
+    // ADR 0003 D43
+    pub sent_through: u64 = 0
+    // ADR 0003 D40
+    // ADR 0003 D44
+    pub voice_through: u64 = 0
+    priv noise: NoiseFloor = NoiseFloor { }
+    priv is_finished: bool = false
+}
+
+/// What every buffer out is: Float32, deinterleaved, mono, 16 kHz.
+pub const CAPTURE_FORMAT: AudioFormat = AudioFormat {
+    common_format: .Float32, sample_rate: 16_000.0, channel_count: 1, is_interleaved: false,
+}
+
+@derive(Copy, Eq, Show)
+pub enum CaptureSource {
+    Microphone
+    // ADR 0003 D38
+    Bridge
+}
+
+/// One microphone's resampler and, for a meeting, its clock.
+priv struct Track {
+    converter: Option<FormatConverter> = .None
+    clock: Option<TrackClock> = .None
+}
+
+@derive(Copy)
+priv struct TrackClock {
+    first_output_frame: i64
+    input_rate: f64
+    input_frames: i64 = 0
+    input_end: u64 = 0
+}
+
+priv fn TrackClock.has_gap(c: TrackClock, start: u64) -> bool {
+    let frame = host_time(1.0 / std.f64.min(c.input_rate, CAPTURE_FORMAT.sample_rate))
+    std.num.max(start, c.input_end) - std.num.min(start, c.input_end) > frame
+}
+
+priv fn TrackClock.time_at(c: TrackClock, output_frame: i64) -> u64 {
+    let input = host_time(c.input_frames.to_f64() / c.input_rate)
+    let output = host_time((output_frame - c.first_output_frame).to_f64() / CAPTURE_FORMAT.sample_rate)
+    if input >= output {
+        c.input_end - std.num.min(c.input_end, input - output)
+    } else {
+        c.input_end + (output - input)
+    }
+}
+
+pub fn CaptureStream.new(is_bridged: bool, is_meeting_track: bool) -> CaptureStream {
+    CaptureStream {
+        handover: if is_bridged { .Some(BridgeHandover.new()) } else { .None },
+        microphone: Track { }, bridge: Track { }, is_meeting_track,
+    }
+}
+
+pub fn CaptureStream.is_bridged(s: CaptureStream) -> bool { s.handover.is_some() }
+
+pub fn CaptureStream.bridged_seconds(s: CaptureStream) -> f64 {
+    match s.handover {
+        .Some(h) => h.bridged_seconds
+        .None => 0.0
+    }
+}
+
+/// Takes one buffer from a microphone, appends what the take makes of it to `out`, and says whether the bridge can stop now.
+pub fn CaptureStream.receive(
+    mut s: CaptureStream, move captured: CapturedBuffer, source: CaptureSource, mut out: Vec<CapturedBuffer>
+) -> bool {
+    if s.is_finished { return false }
+    match move std.mem.replace(mut s.handover, .None) {
+        .None => {
+            s.send(captured, source, mut out)
+            false
+        }
+        .Some(found) => {
+            let handover = found
+            let sent: Vec<Sent> = []
+            let from = if source == .Bridge { BridgeSource.Bridge } else { BridgeSource.Headset }
+            let ends_bridge = handover.receive(move captured, from, mut sent)
+            s.handover = .Some(move handover)
+            s.send_all(sent, mut out)
+            // ADR 0003 D45
+            if ends_bridge { s.flush(.Bridge, mut out) }
+            ends_bridge
+        }
+    }
+}
+
+// ADR 0003 D46
+/// Ends the take: appends what the handover and the resamplers still hold. Buffers after it are dropped.
+pub fn CaptureStream.finish(mut s: CaptureStream, mut out: Vec<CapturedBuffer>) {
+    if s.is_finished { return }
+    match move std.mem.replace(mut s.handover, .None) {
+        .None => {}
+        .Some(found) => {
+            let handover = found
+            let sent: Vec<Sent> = []
+            handover.finish(mut sent)
+            s.handover = .Some(move handover)
+            s.send_all(sent, mut out)
+        }
+    }
+    s.flush(.Bridge, mut out)
+    s.flush(.Microphone, mut out)
+    s.is_finished = true
+}
+
+priv fn CaptureStream.send_all(mut s: CaptureStream, sent: [Sent], mut out: Vec<CapturedBuffer>) {
+    for one in sent {
+        s.send(one.buffer, if one.source == .Bridge { CaptureSource.Bridge } else { CaptureSource.Microphone }, mut out)
+    }
+}
+
+priv fn CaptureStream.take_track(mut s: CaptureStream, source: CaptureSource) -> Track {
+    match source {
+        .Microphone => std.mem.replace(mut s.microphone, Track { })
+        .Bridge => std.mem.replace(mut s.bridge, Track { })
+    }
+}
+
+priv fn CaptureStream.put_track(mut s: CaptureStream, source: CaptureSource, move track: Track) {
+    match source {
+        .Microphone => { s.microphone = track }
+        .Bridge => { s.bridge = track }
+    }
+}
+
+priv fn CaptureStream.send(mut s: CaptureStream, captured: CapturedBuffer, source: CaptureSource, mut out: Vec<CapturedBuffer>) {
+    // ADR 0003 D48
+    if s.is_meeting_track && captured.time.host_time.is_none() {
+        s.flush(source, mut out)
+        return
+    }
+    let track = s.take_track(source)
+    let format = captured.buffer.format
+    let has_gap = match track.clock {
+        .Some(clock) => clock.has_gap(captured.time.host_time ?? 0)
+        .None => false
+    }
+    let is_stale = match track.converter {
+        .Some(converter) => converter.source != format || has_gap
+        .None => false
+    }
+    if is_stale {
+        s.end_track(move track, if s.is_meeting_track { .None } else { captured.time.host_time }, mut out)
+        track = Track { }
+    }
+    // A format no converter reads drops its buffer, and the next buffer tries again.
+    let converter = match move std.mem.replace(mut track.converter, .None) {
+        .Some(found) => found
+        .None => (FormatConverter.between(format, CAPTURE_FORMAT)) ?? return
+    }
+    let converted = (converter.convert(captured.buffer)) ?? return
+    let at = captured.time.host_time
+    if s.is_meeting_track {
+        let clock = track.clock ?? TrackClock { first_output_frame: s.sent_frames, input_rate: format.sample_rate }
+        clock.input_frames += captured.buffer.frame_length.to_i64()
+        clock.input_end = captured.end()
+        track.clock = .Some(clock)
+        at = .Some(clock.time_at(s.sent_frames))
+    }
+    track.converter = .Some(move converter)
+    s.put_track(source, move track)
+    s.emit(move converted, at, mut out)
+}
+
+priv fn CaptureStream.flush(mut s: CaptureStream, source: CaptureSource, mut out: Vec<CapturedBuffer>) {
+    s.end_track(s.take_track(source), .None, mut out)
+}
+
+/// Sends what the track's resampler holds, at its clock's time or else at `at`.
+priv fn CaptureStream.end_track(mut s: CaptureStream, move track: Track, at: Option<u64>, mut out: Vec<CapturedBuffer>) {
+    let time: Option<u64> = match track.clock {
+        .Some(clock) => .Some(clock.time_at(s.sent_frames))
+        .None => at
+    }
+    match move track.converter {
+        .None => {}
+        .Some(found) => {
+            let converter = found
+            s.emit(converter.flush(), time, mut out)
+        }
+    }
+}
+
+priv fn CaptureStream.emit(mut s: CaptureStream, move pcm: PcmBuffer, at: Option<u64>, mut out: Vec<CapturedBuffer>) {
+    let frames = pcm.frame_length
+    if frames == 0 { return }
+    let level = AudioLevel.measuring(pcm)
+    if at is .Some(start) {
+        let end = start + host_time(pcm.seconds())
+        s.sent_through = std.num.max(s.sent_through, end)
+        s.noise.add(level.decibels())
+        if level.decibels() >= s.noise.voice_threshold() { s.voice_through = std.num.max(s.voice_through, end) }
+    }
+    out.push(CapturedBuffer { buffer: pcm, time: AudioTime { host_time: at, sample_time: s.sent_frames }, level })
+    s.sent_frames += frames.to_i64()
+}

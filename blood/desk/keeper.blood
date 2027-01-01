@@ -1,0 +1,181 @@
+/// The thread that waits for the disk and the keychain: it opens the store, and saves, exports and tidies in it. The loop shares the open store for what it reads.
+namespace awaaz.desk
+
+pub enum KeepRequest {
+    /// `legacy_swept` is the setting that says the first builds' leftovers are gone.
+    Open { place: awaaz.app.StorePlace, legacy_swept: bool }
+    Save { record: awaaz.store.TakeRecord, recording: Option<str> }
+    /// Behind the saves asked before it.
+    Receipt { take: std.Uuid, receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing> }
+    /// What a meeting reads and writes, answered by `MeetingKept`.
+    Meeting { ticket: u64, job: awaaz.record.StoreJob }
+    /// The dictionary's rules that wrote into a take.
+    Firings { spoken: Vec<str>, at_ms: i64 }
+    KeepHouse
+    ExportAll { key: awaaz.store.DataKey, folder: str }
+    /// Behind the saves asked before it.
+    PruneAtQuit { pruner: awaaz.take.TakePruner }
+    /// The audio that a deletion of everything left behind.
+    RemoveAudio
+}
+
+pub enum KeepAnswer {
+    /// `Keeper.lend` has it from now on.
+    Opened { custody: awaaz.app.Custody, key: awaaz.store.DataKey }
+    NotOpened(awaaz.store.TakeStoreError)
+    Saved { take: std.Uuid, result: Result<(), str> }
+    KeptHouse(u64)
+    Fired(Vec<str>)
+    ExportedAll(Result<str, awaaz.store.TakeStoreError>)
+    MeetingKept { ticket: u64, answer: awaaz.record.StoreAnswer }
+    AudioRemoved(Result<(), awaaz.store.TakeStoreError>)
+}
+
+/// The app's end.
+pub linear struct Keeper {
+    requests: std.sync.Sink<KeepRequest>
+    answers: std.sync.Channel<KeepAnswer>
+    /// The open store. It is here and not in the desk because the desk is the runner's state, which may hold nothing linear.
+    slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>
+}
+
+pub linear struct KeepSeat {
+    requests: std.sync.Channel<KeepRequest>
+    answers: std.sync.Sink<KeepAnswer>
+    slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>
+    wake_fd: i32
+}
+
+pub fn Keeper.new(wake_fd: i32) -> (Keeper, KeepSeat) {
+    let requests = std.sync.Channel.unbounded<KeepRequest>()
+    let answers = std.sync.Channel.unbounded<KeepAnswer>()
+    let sink = requests.sink()
+    let answer_sink = answers.sink()
+    let slot = std.sync.Shared.new_mutex(Option<std.sync.Shared<awaaz.store.TakeStore>>.None)
+    let shared = slot.share()
+    (Keeper { requests: sink, answers, slot }, KeepSeat { requests, answers: answer_sink, slot: shared, wake_fd })
+}
+
+pub fn Keeper.send(k: Keeper, move request: KeepRequest) -> bool { k.requests.send(move request).is_ok() }
+pub fn Keeper.drain(k: Keeper, mut out: Vec<KeepAnswer>) -> u64 { k.answers.drain(mut out) }
+
+/// Lends the open store to `work`, or nothing when none is open. The lock is not held meanwhile, so that what `work` calls may borrow it again: it finds none then.
+fn Keeper.lend(k: Keeper, work: |Option<view awaaz.store.TakeStore>| -> ()) needs { awaaz.db.Db } {
+    let taken = std.sync.Shared.with_mutex(k.slot, { mut held => std.mem.replace(mut held, Option<std.sync.Shared<awaaz.store.TakeStore>>.None) })
+    let .Some(s) = move taken else {
+        work(.None)
+        return
+    }
+    s.with({ open => work(.Some(open)) })
+    put_store(k.slot, move s, false)
+}
+
+/// Leaves the store for the loop. Another that came while the loop had this one stays, unless `is_newer`.
+fn put_store(slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>, move s: std.sync.Shared<awaaz.store.TakeStore>, is_newer: bool) needs { awaaz.db.Db } {
+    let left = std.sync.Shared.with_mutex(slot, { mut held =>
+        if held is .Some(_) && !is_newer { Option<std.sync.Shared<awaaz.store.TakeStore>>.Some(move s) } else { std.mem.replace(mut held, .Some(move s)) }
+    })
+    if move left is .Some(old) { release_store(move old) }
+}
+
+/// Ends the thread once it has done what it was asked.
+pub fn Keeper.close(k: Keeper) { k.requests.close() }
+
+pub fn Keeper.release(move k: Keeper) needs { awaaz.db.Db } {
+    let Keeper { requests, answers, slot } = move k
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+    release_slot(move slot)
+}
+
+fn KeepSeat.release(move s: KeepSeat) needs { awaaz.db.Db } {
+    let KeepSeat { requests, answers, slot, .. } = move s
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move answers)
+    release_slot(move slot)
+}
+
+fn release_slot(move slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>) needs { awaaz.db.Db } { std.sync.Shared.release_mutex_with(move slot, { move held => if move held is .Some(s) { release_store(move s) } }) }
+
+/// Closes the store with the last hold on it.
+pub fn release_store(move s: std.sync.Shared<awaaz.store.TakeStore>) needs { awaaz.db.Db } { std.sync.Shared.release_with(move s, { move store => store.release() }) }
+
+/// What the thread calls; all of it may be called from any thread.
+pub bundle KeepHost = { awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.appkit.PipeSys }
+
+fn keep(move seat: KeepSeat) needs { KeepHost } {
+    let store: Option<std.sync.Shared<awaaz.store.TakeStore>> = .None
+    provide { std.Log.Null, PipeWaking(seat.wake_fd, EVENT_KEPT) } {
+        while (try seat.requests.recv()) is .Ok(request) {
+            let answer: Option<KeepAnswer> = .None
+            if request is .Open { place, legacy_swept } {
+                let known = awaaz.core.DefaultsStore {}
+                if legacy_swept { known.json.insert(awaaz.app.SettingsKey.LEGACY_RECORDINGS_SWEPT.clone(), "true") }
+                let result = provide { awaaz.core.Defaults.Memory(move known) } { move try place.open(true) }
+                match move result {
+                    .Ok(opened) => {
+                        let awaaz.app.Opened { store: fresh, custody, key } = move opened
+                        let ours = std.sync.Shared.new(move fresh)
+                        let theirs = ours.share()
+                        put_store(seat.slot, move theirs, true)
+                        if move std.mem.replace(mut store, .Some(move ours)) is .Some(old) { release_store(move old) }
+                        answer = .Some(.Opened { custody, key })
+                    }
+                    .Err(why) => answer = .Some(.NotOpened(why))
+                }
+            } else {
+                // Taken out for the call: a match on it would keep it.
+                if move std.mem.replace(mut store, .None) is .Some(open) {
+                    answer = open.with({ s => done(s, request) })
+                    if move std.mem.replace(mut store, .Some(move open)) is .Some(old) { release_store(move old) }
+                } else { answer = refused(request) }
+            }
+            if answer is .Some(said) {
+                let _ = seat.answers.send(said.clone())
+                awaaz.speech.Waking.wake()
+            }
+        }
+    }
+    if move store is .Some(s) { release_store(move s) }
+    seat.release()
+}
+
+fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> needs { awaaz.store.StoreHost, std.Log } {
+    match request {
+        .Open { .. } => .None
+        .Save { record, recording } => {
+            let result: Result<(), str> = match try s.save_file(record, recording) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.in_words()) }
+            .Some(.Saved { take: record.id, result })
+        }
+        .Receipt { take, receipt, landing } => {
+            let _ = try s.update_receipt(take, receipt, landing)
+            .None
+        }
+        .Meeting { ticket, job } => .Some(.MeetingKept { ticket, answer: job.run(s) })
+        .Firings { spoken, at_ms } => if (try s.record_firings(spoken, at_ms)) is .Ok(_) { .Some(.Fired(spoken.clone())) } else { .None }
+        .KeepHouse => .Some(.KeptHouse(s.keep_house({ _ => })))
+        .PruneAtQuit { pruner } => {
+            pruner.prune_at_quit(s, wall_ms())
+            .None
+        }
+        .ExportAll { key, folder } => .Some(.ExportedAll(try s.export_all(key, folder)))
+        .RemoveAudio => .Some(.AudioRemoved(try s.remove_deleted_audio({ => })))
+    }
+}
+
+fn refused(request: KeepRequest) -> Option<KeepAnswer> {
+    match request {
+        .Save { record, .. } => .Some(.Saved { take: record.id, result: .Err("the store is not open") })
+        .Meeting { ticket, .. } => .Some(.MeetingKept { ticket, answer: .Failed { reason: "the store is not open" } })
+        .ExportAll { .. } => .Some(.ExportedAll(.Err(.Closed)))
+        .RemoveAudio => .Some(.AudioRemoved(.Err(.Closed)))
+        _ => .None
+    }
+}
+
+pub fn start_keeper(move seat: KeepSeat) -> Option<std.sys.Thread<()>> needs { KeepHost, std.sys.Threads } {
+    spawned(std.sys.Thread.spawn(move seat, { move s => keep(move s) }), { move s => s.release() })
+}
+
+/// The last of a run: "Don't keep" removes the take that was still there.
+fn Desk.prune_at_quit(d: Desk, hands: Hands) { let _ = hands.keeper.send(.PruneAtQuit { pruner: d.app.pruner.clone() }) }

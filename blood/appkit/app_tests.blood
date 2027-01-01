@@ -1,0 +1,55 @@
+namespace awaaz.appkit
+
+test "stored value maps" {
+    let cases: Vec<(Option<i64>, GlobeKeyUsage)> = [
+        (.Some(0), .DoNothing), (.Some(1), .ChangeInputSource), (.Some(2), .ShowEmojiAndSymbols),
+        (.Some(3), .StartDictation), (.None, .SystemDefault), (.Some(4), .SystemDefault),
+        (.Some(-1), .SystemDefault),
+    ]
+    for c in cases { assert GlobeKeyUsage.from_stored(c.0) == c.1 }
+}
+
+test "globe key done follows the hotkey" {
+    assert GlobeKeyUsage.is_done(.Some(.DoNothing), true)
+    assert !GlobeKeyUsage.is_done(.Some(.ShowEmojiAndSymbols), true)
+    assert !GlobeKeyUsage.is_done(.Some(.SystemDefault), true)
+    assert !GlobeKeyUsage.is_done(.None, true)
+    let others: Vec<Option<GlobeKeyUsage>> = [.Some(.DoNothing), .Some(.StartDictation), .Some(.SystemDefault), .None]
+    for u in others { assert GlobeKeyUsage.is_done(u, false) }
+}
+
+test "permission states map as the system numbers them" {
+    assert PermissionStatus.from_capture(0) == .NotDetermined
+    assert PermissionStatus.from_capture(1) == .Denied
+    assert PermissionStatus.from_capture(2) == .Denied
+    assert PermissionStatus.from_capture(3) == .Granted
+    assert PermissionStatus.from_capture(9) == .Unknown
+    assert CalendarPermission.from_event_kit(0) == .Undecided
+    assert CalendarPermission.from_event_kit(1) == .Denied
+    assert CalendarPermission.from_event_kit(2) == .Denied
+    assert CalendarPermission.from_event_kit(3) == .Granted
+    assert CalendarPermission.from_event_kit(4) == .AddOnly
+}
+
+test "key equivalents carry AppKit's flags" {
+    let plain = MenuAction { id: 1, title: "Quit awaaz", key: "q" }
+    assert plain.mods.flags() == 0x10_0000
+    let all = KeyMods { command: true, option: true, control: true, shift: true }
+    assert all.flags() == 0x1E_0000
+}
+
+test "a rect holds its low edges only" {
+    let r = Rect.new(10.0, 20.0, 5.0, 5.0)
+    assert r.contains(Point { x: 10.0, y: 20.0 })
+    assert r.contains(Point { x: 14.9, y: 24.9 })
+    assert !r.contains(Point { x: 15.0, y: 20.0 })
+    assert !r.contains(Point { x: 10.0, y: 25.0 })
+}
+
+test "the menu bar images are whole PNG files" {
+    for png in [ICON_IDLE.to_vec(), ICON_IDLE_2X.to_vec(), ICON_LISTENING.to_vec(), ICON_LISTENING_2X.to_vec(), ICON_WRITING.to_vec(), ICON_WRITING_2X.to_vec(), ICON_PAUSED.to_vec(), ICON_PAUSED_2X.to_vec()] {
+        assert png[1] == 80 && png[2] == 78 && png[3] == 71
+        let end = png.len()
+        assert png[end - 8] == 73 && png[end - 7] == 69 && png[end - 6] == 78 && png[end - 5] == 68
+    }
+}

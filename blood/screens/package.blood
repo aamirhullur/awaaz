@@ -1,0 +1,24 @@
+/// `awaaz.screens`: the main window and its pages, and what awaaz.snap draws into PNGs. STATUS.txt of awaaz.look says how to add one.
+Package {
+    name: "awaaz.screens"
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    test_caps: [.Env, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "awaaz.look", allow_ffi: true }
+        Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.appkit", allow_ffi: true }
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.meetings" }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.fixes" }
+        Dep { name: "awaaz.speakers", caps: [.Scheduler, .Fs] }
+        Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.db.plain", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

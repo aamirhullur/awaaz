@@ -1,0 +1,213 @@
+namespace awaaz.app
+
+/// What a choice in the menu asks for.
+@derive(Eq, Show)
+pub enum MenuChoice {
+    ShowPermissions
+    Pause { on: bool }
+    Record(awaaz.models.CallApp)
+    RecordByHand(awaaz.models.ManualStart)
+    OpenAudioSettings
+    OpenMicrophoneSettings
+    StopRecording
+    UseCalendar
+    CopyLastTake
+    UndoLastTake
+    FixWord { take: std.Uuid }
+    OpenTakes
+    OpenSettings
+    PasteTakes { on: bool }
+    ShowPillInScreenshots { on: bool }
+    NextPreview
+    Quit
+}
+
+/// What the state cannot do itself; the host does it with the part it names.
+@derive(Eq, Show)
+pub enum MenuWish {
+    /// `TakeCoordinator.copy_last_take`.
+    CopyLastTake
+    /// `TakeCoordinator.undo_last_take`.
+    UndoLastTake
+    /// `HistoryModel.focus_text`, before the Takes window opens.
+    FocusText { take: std.Uuid }
+    OpenAudioSettings
+    OpenMicrophoneSettings
+}
+
+/// The keys an entry shows, which work everywhere and not only in the menu.
+@derive(Eq, Show)
+pub struct MenuShortcut {
+    pub key: str
+    pub mods: awaaz.appkit.KeyMods
+}
+
+/// What the menu shows of the parts that `AppState` does not hold.
+@derive(Eq, Show)
+pub struct MenuFacts {
+    // ADR 0001 D76
+    pub recognizer_stuck: bool = false
+    pub can_undo: bool = false
+    pub copy_shortcut: Option<MenuShortcut> = .None
+    pub undo_shortcut: Option<MenuShortcut> = .None
+}
+
+/// Control Option C and Z, and Shift with them in Awaaz Dev.
+pub fn MenuFacts.initial(flavor: AppFlavor) -> MenuFacts {
+    let mods = awaaz.appkit.KeyMods { control: true, option: true, shift: flavor == .Dev }
+    MenuFacts { copy_shortcut: .Some(MenuShortcut { key: "c", mods }), undo_shortcut: .Some(MenuShortcut { key: "z", mods }) }
+}
+
+// ADR 0011 D172
+/// The menu as `StatusItem.set_menu` takes it. An entry's id is good for this content only.
+@derive(Eq, Show)
+pub struct MenuContent {
+    pub entries: Vec<awaaz.appkit.MenuEntry> = []
+    pub choices: Vec<MenuChoice> = []
+}
+
+/// `width` measures a line in the menu's font.
+pub fn MenuContent.of(s: AppState, facts: MenuFacts, width: (str) -> f64) -> MenuContent {
+    let m = MenuContent {}
+    m.line(s.status_line(facts.recognizer_stuck))
+    if s.permissions_missing {
+        m.add("Grant Permissions...", .ShowPermissions)
+    } else if s.is_paused {
+        m.add("Resume Listening", .Pause { on: false })
+    } else {
+        m.add("Pause Listening", .Pause { on: true })
+    }
+    m.add_meeting(s, width)
+    if !s.history.rows.is_empty() {
+        m.divide()
+        m.add_last_take(s.history.rows[0], s.history.calendar, facts, width)
+    }
+    m.divide()
+    m.add("Takes...", .OpenTakes)
+    m.add_with("Settings...", .OpenSettings, |mut a| { a.key = "," })
+    m.divide()
+    // ADR 0010 D58
+    if s.flavor.has_lab() {
+        m.toggle("Paste Takes", s.stored.pastes, .PasteTakes { on: !s.stored.pastes })
+        m.divide()
+    }
+    if s.flavor != .Dev {
+        m.toggle("Show Pill in Screenshots", s.stored.pill_in_screenshots, .ShowPillInScreenshots { on: !s.stored.pill_in_screenshots })
+        m.divide()
+    }
+    // ADR 0010 D59
+    if s.option_held_at_menu_open {
+        m.add("Preview: Next State (debug)", .NextPreview)
+        m.divide()
+    }
+    m.add_with(if s.flavor == .Dev { "Quit Awaaz-Blood" } else { "Quit awaaz" }, .Quit, |mut a| { a.key = "q" })
+    m
+}
+
+/// What the entry with this id asks for.
+pub fn MenuContent.choice(m: MenuContent, id: i32) -> Option<MenuChoice> {
+    if id < 1 || id.to_u64() > m.choices.len() { return .None }
+    .Some(m.choices[id.to_u64() - 1].clone())
+}
+
+/// The menu's first line: what is in the way of dictating, else how to dictate.
+pub fn AppState.status_line(s: AppState, recognizer_stuck: bool) -> str {
+    if s.permissions_missing { return "Permissions needed" }
+    // ADR 0001 D76
+    if recognizer_stuck { return "Speech engine stuck. Quit and reopen Awaaz." }
+    if s.error_message() is .Some(error) { return error.clone() }
+    if s.english_model is .Some(model) {
+        match model {
+            .Preparing => return "Preparing English model"
+            .Failed { .. } => return "English model failed to load"
+            .Ready => ()
+        }
+    }
+    awaaz.models.menu_status(s.stored.main.hotkey, s.stored.main.taps_to_toggle)
+}
+
+/// Does what a choice asks for, or says what the host has to do.
+pub fn AppState.menu_chose(mut s: AppState, choice: MenuChoice, now_ms: i64) -> Option<MenuWish> {
+    match choice {
+        .ShowPermissions => s.show_permissions()
+        .Pause { on } => s.set_paused(on)
+        .Record(app) => s.record(app)
+        .RecordByHand(start) => s.record_by_hand(start)
+        .OpenAudioSettings => return .Some(.OpenAudioSettings)
+        .OpenMicrophoneSettings => return .Some(.OpenMicrophoneSettings)
+        .StopRecording => s.stop_recording()
+        .UseCalendar => {
+            s.ask_for_calendar()
+            // ADR 0017 D68
+            s.open_calendar_settings()
+        }
+        .CopyLastTake => return .Some(.CopyLastTake)
+        .UndoLastTake => return .Some(.UndoLastTake)
+        .FixWord { take } => {
+            s.open_window(.Takes)
+            return .Some(.FocusText { take })
+        }
+        .OpenTakes => s.open_window(.Takes)
+        .OpenSettings => s.open_window(.Settings)
+        .PasteTakes { on } => s.set_pastes(on)
+        .ShowPillInScreenshots { on } => s.set_pill_in_screenshots(on)
+        .NextPreview => s.cycle_preview_demo(now_ms)
+        .Quit => s.wants.push(.Terminate)
+    }
+    .None
+}
+
+// ADR 0011 D359
+priv fn MenuContent.add_meeting(mut m: MenuContent, s: AppState, width: (str) -> f64) {
+    let failure: Option<awaaz.models.StartFailure> = if s.meetings.failed is .Some(failed) { .Some(failed.failure) } else { .None }
+    let menu = awaaz.models.MeetingMenu {
+        phase: s.meetings.phase.clone(), call_apps: s.call_apps(), by_hand: s.front_app.start(), failure, calendar: s.calendar_access
+        has_meetings: s.transcripts.has_meetings(), now_ms: s.menu_opened_at_ms, title: s.meetings.event_title.clone(), call_unheard: s.meetings.call_unheard()
+    }
+    let items = menu.items(|title: str| awaaz.models.LastTakeSummary.first_line(title, awaaz.models.TAKE_LINE_WIDTH, width))
+    if items.is_empty() { return }
+    m.divide()
+    for item in items {
+        match item {
+            .Line(text) => m.line(text)
+            .Record(app) => m.add(app.record_title(), .Record(app.clone()))
+            .RecordByHand(start) => m.add(start.record_title(), .RecordByHand(start.clone()))
+            .AudioSettings => m.add(awaaz.models.MeetingMenu.AUDIO_SETTINGS_TITLE, .OpenAudioSettings)
+            .MicrophoneSettings => m.add(awaaz.models.MeetingMenu.MICROPHONE_SETTINGS_TITLE, .OpenMicrophoneSettings)
+            .Stop => m.add(awaaz.models.MeetingMenu.STOP_TITLE, .StopRecording)
+            .UseCalendar => m.add(awaaz.models.MeetingMenu.CALENDAR_TITLE, .UseCalendar)
+        }
+    }
+}
+
+priv fn MenuContent.add_last_take(mut m: MenuContent, row: awaaz.models.HistoryRow, calendar: awaaz.models.Calendar, facts: MenuFacts, width: (str) -> f64) {
+    let summary = awaaz.models.LastTakeSummary.of(row, calendar, width)
+    m.entries.push(.Header(summary.header.clone()))
+    m.line(summary.first_line)
+    m.add_with("Copy", .CopyLastTake, |mut a| { show_keys(mut a, facts.copy_shortcut) })
+    // ADR 0010 D98
+    m.add_with("Undo Last Take", .UndoLastTake, |mut a| {
+        show_keys(mut a, facts.undo_shortcut)
+        a.enabled = facts.can_undo
+    })
+    m.add("Fix a Word...", .FixWord { take: row.id })
+}
+
+priv fn show_keys(mut a: awaaz.appkit.MenuAction, keys: Option<MenuShortcut>) {
+    if keys is .Some(shown) {
+        a.key = shown.key.clone()
+        a.mods = shown.mods
+    }
+}
+
+priv fn MenuContent.line(mut m: MenuContent, text: str) { m.entries.push(.Line(text.clone())) }
+priv fn MenuContent.divide(mut m: MenuContent) { m.entries.push(.Separator) }
+priv fn MenuContent.add(mut m: MenuContent, title: str, move choice: MenuChoice) { m.add_with(title, move choice, |mut _| {}) }
+priv fn MenuContent.toggle(mut m: MenuContent, title: str, on: bool, move choice: MenuChoice) { m.add_with(title, move choice, |mut a| { a.checked = on }) }
+
+priv fn MenuContent.add_with(mut m: MenuContent, title: str, move choice: MenuChoice, change: |mut awaaz.appkit.MenuAction| -> ()) {
+    m.choices.push(choice)
+    let action = awaaz.appkit.MenuAction { id: m.choices.len().to_i32(), title: title.clone() }
+    change(mut action)
+    m.entries.push(.Action(action))
+}

@@ -1,0 +1,59 @@
+namespace awaaz.words
+
+/// Whether `word`, lowercase, is one of the 29,665 common English words.
+// ADR 0008 D16
+@inline
+pub fn CommonWords.contains(word: [u8]) -> bool {
+    if word.len() <= 8 { in_short_table(packed_word(word)) } else { in_word_table(COMMON_TABLE, COMMON_LIST, word) }
+}
+
+/// Whether `word`, lowercase, is one of the most frequent English words, which a word read from a
+/// call's window never writes over.
+// ADR 0017 D25
+@inline
+pub fn EverydayWords.contains(word: [u8]) -> bool {
+    in_word_table(EVERYDAY_TABLE, EVERYDAY_LIST, word)
+}
+
+/// Whether every word of `text`, in any case, is an everyday one: "to do" as much as "today".
+// ADR 0008 D157
+pub fn EverydayWords.make_up(text: str) -> bool {
+    let low = std.bytes.Bytes.with_capacity(32)
+    let at: u64 = 0
+    while at < text.len() {
+        let g = glyph_at(text, at)
+        if is_letter_or_number(g.c) || (g.c == 39 && g.single) {
+            push_lowercased(mut low, text[at..g.end])
+        } else if low.len() > 0 {
+            if !EverydayWords.contains(low) { return false }
+            low.clear()
+        }
+        at = g.end
+    }
+    low.len() == 0 || EverydayWords.contains(low)
+}
+
+/// The words that hold a sentence together and say nothing alone. One of these said twice in a row
+/// is a slip.
+// ADR 0008 D144
+priv const SMALL_LIST: str = "a an the and or but if then so of to in on at by for with from as is are was were be been it its this that these those i you he she we they me him her us them my your his our their do does did have has had will would can could should may might there"
+priv const SMALL_TABLE: [u32; 256] = build_small_table()
+
+priv fn build_small_table() -> [u32; 256] {
+    let out: [u32; 256] = [0; 256]
+    fill_word_table(mut out, SMALL_LIST)
+    out
+}
+
+/// Every small word.
+pub fn SmallWords.all() -> Vec<str> { list_words(SMALL_LIST) }
+
+/// Whether `word`, lowercase, is a small word or a contraction that opens with one.
+// ADR 0008 D144
+@inline
+pub fn SmallWords.contains(word: [u8]) -> bool {
+    if word.eq("let's") { return true }
+    let end: u64 = 0
+    while end < word.len() && word[end] != 39 { end += 1 }
+    in_word_table(SMALL_TABLE, SMALL_LIST, word[0..end])
+}

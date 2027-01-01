@@ -1,0 +1,145 @@
+namespace awaaz.core
+
+priv fn composer_print() -> BoxPrint {
+    BoxPrint.new(BoxPrint {
+        role: "AXTextArea"
+        placeholder: .Some("Write a message. @ people, # topics, / actions")
+        dom_classes: ["tiptap", "ProseMirror", "composer-tiptap"]
+    })
+}
+
+priv fn named(role: str, placeholder: str) -> BoxPrint {
+    BoxPrint.new(BoxPrint { role: role.clone(), placeholder: .Some(placeholder.clone()) })
+}
+
+test "a composer showing a suggested prompt is still the composer" {
+    // ADR 0013 D106
+    let suggesting = composer_print()
+    suggesting.placeholder = .Some("draft the reply to Maela")
+    suggesting.label = .Some("Message Larkspur Room Availability")
+    assert composer_print().matches(suggesting)
+}
+
+test "a box alike by name wins over one that only shares classes" {
+    let other = composer_print()
+    other.placeholder = .Some("Search threads")
+    assert composer_print().closest([other, composer_print()]) == .Some(1u64)
+}
+
+test "a renamed box alone is found" {
+    let search = BoxPrint.new(BoxPrint { role: "AXComboBox", placeholder: .Some("Search"), dom_classes: ["h-8.5"] })
+    let renamed = composer_print()
+    renamed.placeholder = .Some("draft the reply to Maela")
+    assert composer_print().closest([search, renamed]) == .Some(1u64)
+}
+
+test "two boxes alike at the best rank are no answer" {
+    let renamed = composer_print()
+    renamed.placeholder = .Some("draft the reply to Maela")
+    assert composer_print().closest([composer_print(), renamed, composer_print()]) == .None
+}
+
+test "no box alike is no answer" {
+    assert composer_print().closest([named("AXTextArea", "Search threads")]) == .None
+}
+
+test "a class added while focused still matches a box with no name" {
+    let editor = BoxPrint.new(BoxPrint { role: "AXTextArea", dom_classes: ["tiptap", "ProseMirror", "composer-tiptap", "block", "min-h-19"] })
+    let focused = editor.clone()
+    focused.dom_classes.push("ProseMirror-focused")
+    assert editor.matches(focused)
+}
+
+test "boxes with few classes in common do not match" {
+    let one = BoxPrint.new(BoxPrint { role: "AXTextArea", dom_classes: ["search", "input"] })
+    let other = BoxPrint.new(BoxPrint { role: "AXTextArea", dom_classes: ["composer", "input"] })
+    assert !one.matches(other)
+}
+
+test "a placeholder that names the channel still matches" {
+    assert named("AXTextArea", "Message #accounts").matches(named("AXTextArea", "Message #general"))
+}
+
+test "another box does not match" {
+    assert !named("AXTextArea", "Search threads").matches(named("AXTextArea", "Message #general"))
+}
+
+test "another role does not match" {
+    let field = composer_print()
+    field.role = "AXTextField"
+    assert !composer_print().matches(field)
+}
+
+test "a box with nothing to say is not distinctive" {
+    assert !named("AXTextArea", "  ").is_distinctive()
+    assert BoxPrint.new(BoxPrint { role: "AXTextArea", dom_id: .Some("prompt") }).is_distinctive()
+}
+
+test "a print sorts its classes and keeps each once" {
+    let print = BoxPrint.new(BoxPrint { role: "AXTextArea", subrole: .Some(" \n"), label: .Some(" Name "), dom_classes: ["b", "", "a", "b"] })
+    assert print == BoxPrint { role: "AXTextArea", label: .Some("Name"), dom_classes: ["a", "b"] }
+}
+
+const APP: str = "com.example.ternpad"
+const NOW_MS: i64 = 1_800_000_000_000
+
+priv fn message_box() -> BoxPrint { named("AXTextArea", "Write a message") }
+priv fn search_box() -> BoxPrint { named("AXTextField", "Search") }
+
+test "a box is trusted after three pastes" {
+    let memory = BoxMemory.new()
+    memory.record(message_box(), APP, .Some("Tern Pad"), NOW_MS)
+    memory.record(message_box(), APP, .Some("Tern Pad"), NOW_MS)
+    assert memory.trusted(APP).is_empty()
+    memory.record(message_box(), APP, .Some("Tern Pad"), NOW_MS)
+    assert memory.trusted(APP) == [message_box()]
+    let apps = memory.trusted_apps()
+    assert apps.len() == 1 && apps[0].name == "Tern Pad"
+}
+
+test "the most used box comes first" {
+    let memory = BoxMemory.new()
+    for _ in 0..3 { memory.record(search_box(), APP, .None, NOW_MS) }
+    for _ in 0..4 { memory.record(message_box(), APP, .None, NOW_MS) }
+    assert memory.trusted(APP) == [message_box(), search_box()]
+}
+
+test "an app keeps three boxes" {
+    let memory = BoxMemory.new()
+    for i in 0..5 {
+        memory.record(BoxPrint.new(BoxPrint { role: "AXTextField", dom_id: .Some("field$i") }), APP, .None, NOW_MS)
+    }
+    assert memory.boxes.get(APP)?.len() == BoxMemory.PER_APP
+}
+
+test "a box that changed its placeholder counts as the same box" {
+    let memory = BoxMemory.new()
+    for placeholder in ["Write a message", "draft the reply", "run the tests again"] {
+        let print = BoxPrint { role: "AXTextArea", placeholder: .Some(placeholder.clone()), dom_classes: ["tiptap", "ProseMirror", "composer-tiptap"] }
+        memory.record(BoxPrint.new(print), APP, .None, NOW_MS)
+    }
+    let boxes = memory.boxes.get(APP)?
+    assert boxes.len() == 1 && boxes[0].pastes == 3
+}
+
+test "a box with nothing to say is not recorded" {
+    let memory = BoxMemory.new()
+    memory.record(BoxPrint { role: "AXTextArea" }, APP, .None, NOW_MS)
+    assert !memory.boxes.contains(APP)
+}
+
+test "forget clears the app" {
+    let memory = BoxMemory.new()
+    for _ in 0..3 { memory.record(message_box(), APP, .Some("Tern Pad"), NOW_MS) }
+    memory.forget(APP)
+    assert memory.trusted(APP).is_empty()
+    assert memory.trusted_apps().is_empty()
+}
+
+test "a memory writes the JSON Swift writes" {
+    let memory = BoxMemory.new()
+    memory.record(BoxPrint { role: "AXTextArea", dom_id: .Some("prompt") }, APP, .Some("Tern Pad"), NOW_MS)
+    let text = std.json.encode(memory)
+    assert text == "{\"boxes\":{\"com.example.ternpad\":[{\"print\":{\"role\":\"AXTextArea\",\"domID\":\"prompt\",\"domClasses\":[]},\"pastes\":1,\"lastUsed\":821692800}]},\"names\":{\"com.example.ternpad\":\"Tern Pad\"}}"
+    assert std.json.decode<BoxMemory>(text)? == memory
+}

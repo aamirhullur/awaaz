@@ -1,0 +1,70 @@
+namespace awaaz.screens
+
+/// Where the pictures of apps come from.
+pub struct AppIcons {
+    /// Bundle identifiers to what `ui.IconKind.File` draws: the app's own path. The app looks them up.
+    pub paths: Map<str, str>
+    /// Draws the made-up icons the Swift pictures use, which look the same on every machine.
+    pub are_drawn: bool = false
+}
+
+pub fn AppIcons.drawn() -> AppIcons { AppIcons { paths: Map.new(), are_drawn: true } }
+
+/// An app's icon at 16 points.
+pub fn app_icon<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, icons: AppIcons, bundle_id: Option<str>) {
+    let .Some(id) = bundle_id else {
+        l.app_icon(mut v, key, "")
+        return
+    }
+    if !icons.are_drawn {
+        l.app_icon(mut v, key, if (try icons.paths.get(id)) is .Ok(path) { path } else { "" })
+        return
+    }
+    let tile: Option<ui.Color> = match id {
+        "com.apple.mail" => .Some(srgb(0.27, 0.35, 0.80))
+        "com.apple.MobileSMS" => .Some(srgb(0.10, 0.60, 0.58))
+        "com.apple.TextEdit" => .Some(srgb(0.42, 0.46, 0.52))
+        "com.apple.Notes" => .Some(srgb(0.86, 0.58, 0.12))
+        "com.apple.Safari" => .Some(srgb(0.88, 0.38, 0.32))
+        "com.apple.FaceTime" => .Some(srgb(0.30, 0.62, 0.28))
+        _ => .None
+    }
+    if tile is .None {
+        l.app_icon(mut v, key, "")
+        return
+    }
+    let face = v.style(ui.Style { bg: tile, radius: 3.5 })
+    v.stack(key, ui.Box { pad: ui.Insets.all(1.0), ..ui.Box.fixed(16.0, 16.0) }) { mut v =>
+        v.stack("tile", ui.Box { style: face, ..ui.Box.fixed(14.0, 14.0) }) { mut v =>
+            v.canvas_static("mark", ui.Size { w: 14.0, h: 14.0 }) { mut c => mark(mut c, id) }
+        }
+    }
+    v.decorative()
+}
+
+fn srgb(r: f32, g: f32, b: f32) -> ui.Color { ui.Color.srgb((r * 255.0).round().to_u8(), (g * 255.0).round().to_u8(), (b * 255.0).round().to_u8(), 1.0) }
+
+/// Swift draws these on a square of 16 with a tile a point in.
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x - 1.0, y - 1.0) }
+
+fn mark(mut c: ui.canvas.Ctx, id: str) {
+    let ink = ui.Color.from_rgb(0xFFFFFF, 1.0)
+    let pen = ui.canvas.StrokeStyle { width: 1.25, ink }
+    match id {
+        "com.apple.mail" => {
+            c.line(pt(4.0, 5.375), pt(12.0, 5.375), pen)
+            c.line(pt(4.0, 7.875), pt(12.0, 7.875), pen)
+            c.line(pt(4.0, 10.375), pt(9.0, 10.375), pen)
+        }
+        "com.apple.MobileSMS" => awaaz.look.disc(mut c, pt(8.0, 8.0), 3.0, ink)
+        "com.apple.TextEdit" => awaaz.look.frame(mut c, pt(4.75, 4.75), 6.5, 6.5, 0.0, pen)
+        "com.apple.Notes" => {
+            let thick = ui.canvas.StrokeStyle { width: 1.5, ink }
+            c.line(pt(8.0, 4.0), pt(8.0, 12.0), thick)
+            c.line(pt(4.0, 8.0), pt(12.0, 8.0), thick)
+        }
+        "com.apple.Safari" => c.arc(pt(8.0, 8.0), 3.5, 0.0, std.f32.TAU, pen)
+        "com.apple.FaceTime" => c.tri_solid(pt(5.75, 4.5), pt(5.75, 11.5), pt(11.5, 8.0), ink, 0)
+        _ => {}
+    }
+}

@@ -1,0 +1,62 @@
+namespace awaaz.fixes
+
+priv const NOTE: str = "It has a lot of tech tips, and I don't know."
+
+priv fn part_of(text: str, part: str) -> awaaz.core.Range {
+    let lo = text.find(part) ?? 0
+    awaaz.core.Range { lo, hi: lo + part.len() }
+}
+
+priv fn snapped(text: str, part: str) -> str {
+    let r = WordSnap.range(part_of(text, part), text)
+    text[r.lo..r.hi].clone()
+}
+
+test "aDragFromMidWordToMidWordSelectsBothWholeWords" {
+    std.test.assert_eq("ch ti", snapped(NOTE, "ch ti"), "tech tips")
+}
+
+test "wholeWordsStayAsTheyAre" {
+    let selection = part_of(NOTE, "tech tips")
+    assert WordSnap.range(selection, NOTE) == selection
+}
+
+test "whitespaceAtEitherEndIsDropped" { std.test.assert_eq("and I", snapped(NOTE, " and I "), "and I") }
+
+test "punctuationBesideTheWordsIsLeftAsSelected" {
+    std.test.assert_eq("ech tips,", snapped(NOTE, "ech tips,"), "tech tips,")
+    std.test.assert_eq("ips", snapped(NOTE, "ips"), "tips")
+}
+
+test "anApostropheInsideAWordKeepsTheWordWhole" {
+    std.test.assert_eq("'t", snapped(NOTE, "'t"), "don't")
+    std.test.assert_eq("do", snapped(NOTE, "do"), "don't")
+}
+
+test "aTypographicApostropheCountsToo" {
+    std.test.assert_eq("t k", snapped("I don\u{2019}t know", "t k"), "don\u{2019}t know")
+}
+
+test "aQuoteAtAWordsEdgeIsNotPartOfIt" {
+    std.test.assert_eq("ch ti", snapped("say 'tech tips' again", "ch ti"), "tech tips")
+}
+
+test "unitsBeyondASCIIAreCountedInBytes" {
+    let text = "caf\u{E9} au lait, na\u{EF}ve \u{1F600} words"
+    std.test.assert_eq("f\u{E9} a", snapped(text, "f\u{E9} a"), "caf\u{E9} au")
+    std.test.assert_eq("ords", snapped(text, "ords"), "words")
+}
+
+test "aSelectionOfOnlyWhitespaceBecomesEmpty" {
+    assert WordSnap.range(part_of(NOTE, " "), NOTE) == awaaz.core.Range { lo: 2, hi: 2 }
+}
+
+test "anEmptyOrOutOfRangeSelectionIsUnchanged" {
+    for r in [awaaz.core.Range { lo: 3, hi: 3 }, awaaz.core.Range { lo: 200, hi: 204 }] {
+        assert WordSnap.range(r, NOTE) == r
+    }
+}
+
+test "theTextsEndsAreReached" {
+    assert WordSnap.range(awaaz.core.Range { lo: 1, hi: 7 }, "tech tips") == awaaz.core.Range { lo: 0, hi: 9 }
+}

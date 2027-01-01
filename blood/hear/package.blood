@@ -1,0 +1,11 @@
+/// `awaaz.hear`: recorded audio to text as the app runs it: which engine hears a take, the engine behind the services the app asks for, a file fed to it, and the thread that owns it all.
+Package {
+    name: "awaaz.hear"
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.speech" }
+        Dep { name: "awaaz.parakeet" }
+        Dep { name: "awaaz.remote", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
+    ]
+}

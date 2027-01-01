@@ -1,0 +1,102 @@
+namespace awaaz.fixes
+
+priv const TIPS: str = "It has a lot of tech tips, and the tech tips are everywhere."
+
+/// The bytes of the `occurrence`th place `words` is in `text`, counted from 0.
+priv fn selection(words: str, occurrence: u64, text: str) -> awaaz.core.Range {
+    let from: u64 = 0
+    for n in 0..occurrence + 1 {
+        let at = from + (text[from..].find(words) ?? break)
+        if n == occurrence { return awaaz.core.Range { lo: at, hi: at + words.len() } }
+        from = at + words.len()
+    }
+    awaaz.core.Range { lo: 0, hi: 0 }
+}
+
+priv fn fix_a_word(words: str, occurrence: u64, written: str) -> FixAWord {
+    let fix = FixAWord.from_selection(TIPS, selection(words, occurrence, TIPS)) ?? FixAWord {
+        text: "", range: awaaz.core.Range { lo: 0, hi: 0 }, written: ""
+    }
+    fix.written = written.clone()
+    fix
+}
+
+test "onceFixesTheSelectedOccurrenceOnly" {
+    let fix = FixAWord.from_selection(TIPS, selection("tech tips", 1, TIPS)).get()?
+    std.test.assert_eq("heard", fix.heard(), "tech tips")
+    std.test.assert_eq("written", fix.written, "tech tips")
+    fix.written = "tech debt"
+    std.test.assert_eq("fixed", fix.fixed_text(), "It has a lot of tech tips, and the tech debt are everywhere.")
+}
+
+test "alwaysSavesWhatWasHeardAsTheSpokenForm" {
+    let fix = fix_a_word("tech tips", 0, " tech debt ")
+    assert fix.can_always()
+    assert fix.replacement() == .Some(awaaz.core.Replacement { spoken: "tech tips", written: "tech debt" })
+}
+
+test "whitespaceAroundTheSelectionStaysInTheText" {
+    let fix = fix_a_word(" tech tips, ", 0, "tech debt,")
+    std.test.assert_eq("heard", fix.heard(), "tech tips,")
+    std.test.assert_eq("fixed", fix.fixed_text(), "It has a lot of tech debt, and the tech tips are everywhere.")
+}
+
+test "anEmptyOrOutOfRangeSelectionAllowsNothing" {
+    for c in [(3u64, 0u64), (2, 1), (200, 4)] {
+        if selected(TIPS, c.0, c.1) is .Some(range) { assert FixAWord.from_selection(TIPS, range) is .None }
+        assert FixAWord.from_selection(TIPS, awaaz.core.Range { lo: c.0, hi: c.0 + c.1 }) is .None
+    }
+    assert selected(TIPS, 200, 4) is .None
+}
+
+test "aSelectionAcrossALineBreakAllowsNothing" {
+    let text = "First line ends\nsecond line starts"
+    assert FixAWord.from_selection(text, selection("ends\nsecond", 0, text)) is .None
+}
+
+test "theHeardWordsUnchangedAllowNeitherButton" {
+    for written in ["tech tips", " tech tips "] {
+        let fix = fix_a_word("tech tips", 0, written)
+        assert !fix.can_always() && fix.replacement() is .None
+        std.test.assert_eq("fixed", fix.fixed_text(), TIPS)
+    }
+}
+
+test "theFixedRangeCoversTheWrittenWordsInTheFixedText" {
+    let fix = fix_a_word("tech tips", 1, " technical debt ")
+    assert fix.fixed_range() == .Some(awaaz.core.Range { lo: 35, hi: 49 })
+    std.test.assert_eq("marked", fix.fixed_text()[35..49], "technical debt")
+}
+
+test "noFixMarksNothing" {
+    assert fix_a_word("tech tips", 0, "tech tips").fixed_range() is .None
+    assert fix_a_word("tech tips", 0, "  ").fixed_range() is .None
+}
+
+test "blankWrittenWordsAllowNeitherButton" {
+    let fix = fix_a_word("tech tips", 0, "   ")
+    assert !fix.can_always() && fix.replacement() is .None
+    std.test.assert_eq("fixed", fix.fixed_text(), TIPS)
+}
+
+/// AppKit's units, which Swift's own cases use, against bytes.
+test "aSelectionInUnitsIsTheSameWordsInBytes" {
+    let text = "na\u{EF}ve \u{1F600} words"
+    assert selected(text, 9, 5) == .Some(selection("words", 0, text))
+    // Half of a surrogate pair.
+    assert selected(text, 7, 2) is .None
+}
+
+test "a zero width space around the written words goes, as Foundation's white space" {
+    let fix = fix_a_word("tech tips", 0, "\u{200B} tech debt\u{200B}")
+    std.test.assert_eq("written", fix.replacement().get()?.written, "tech debt")
+    fix.written = "\u{200B}"
+    assert !fix.can_always()
+}
+
+test "the same letters composed otherwise are not a change" {
+    let text = "ask caf\u{E9}"
+    let fix = FixAWord.from_selection(text, awaaz.core.Range { lo: 4, hi: text.len() }).get()?
+    fix.written = "cafe\u{301}"
+    assert !fix.can_always()
+}

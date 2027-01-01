@@ -1,0 +1,221 @@
+/// The Dock icon and the activation policy, following the open windows, and which app gets the
+/// focus back. `PresenceHost` is what it asks of the system: `LivePresence` on macOS.
+namespace awaaz.appkit
+
+@derive(Copy, Eq, Show)
+pub enum ActivationPolicy { Regular, Accessory, Prohibited }
+
+// ADR 0010 D45
+@derive(Copy)
+pub struct PresencePolicy {}
+
+// ADR 0010 D46
+pub fn PresencePolicy.activation_policy(shows_in_dock: bool) -> ActivationPolicy {
+    if shows_in_dock { .Regular } else { .Accessory }
+}
+
+@derive(Copy)
+pub struct WindowState { is_titled: bool, is_panel: bool, is_visible: bool, is_miniaturized: bool }
+
+// ADR 0010 D47
+pub fn PresencePolicy.counts_as_open(w: WindowState) -> bool {
+    w.is_titled && !w.is_panel && (w.is_visible || w.is_miniaturized)
+}
+
+@derive(Copy)
+pub struct Places { shows_in_dock: bool, shows_in_menu_bar: bool }
+
+// ADR 0010 D48
+pub fn PresencePolicy.holds_menu_bar(p: Places) -> bool { p.shows_in_menu_bar && !p.shows_in_dock }
+
+pub fn PresencePolicy.holds_dock(p: Places) -> bool { p.shows_in_dock && !p.shows_in_menu_bar }
+
+// ADR 0010 D49
+pub fn PresencePolicy.launch_shows_in_menu_bar(p: Places) -> bool {
+    p.shows_in_menu_bar || !p.shows_in_dock
+}
+
+pub const SHOWS_IN_MENU_BAR: str = "showsInMenuBar"
+pub const SHOWS_IN_DOCK: str = "showsInDock"
+
+/// Main thread only.
+pub service PresenceHost {
+    fn is_hidden() -> bool;
+    /// Whether a window that `PresencePolicy.counts_as_open` is there, other than the one at address `closing`.
+    fn has_open_window(closing: u64) -> bool;
+    fn is_active() -> bool;
+    fn policy() -> ActivationPolicy;
+    fn set_policy(p: ActivationPolicy);
+    /// The app in front, none when it is this one.
+    fn front_other() -> Option<i32>;
+    fn is_running(pid: i32) -> bool;
+    fn activate();
+    /// Takes the turn from another app.
+    fn activate_from(pid: i32);
+    fn activate_dock();
+    fn deactivate();
+    /// Yields this app's turn to another and activates it.
+    fn give_front(pid: i32);
+    /// Orders the titled windows to the front and makes them key: all, or the ones `name` names.
+    fn raise_windows(name: Option<str>);
+}
+
+/// The main loop owns it. It hears of windows through `event` and of time through `tick`.
+// ADR 0010 D31
+pub struct Presence {
+    pub shows_in_menu_bar: bool
+    // ADR 0010 D32
+    pub shows_in_dock: bool
+    // ADR 0010 D33
+    pub has_open_window: bool = false
+    // ADR 0013 D20
+    priv applies_policy: bool = true
+    // ADR 0013 D21
+    priv stays_in_background: bool = false
+    // ADR 0010 D34
+    priv previous_app: Option<i32> = .None
+    // ADR 0010 D35
+    priv has_activated_as_regular: bool = false
+    priv hop_due_ns: Option<u64> = .None
+    /// The windows `open_window` still has to bring forward.
+    priv opened: Vec<str> = []
+}
+
+@derive(Copy)
+pub struct PresenceMode {
+    applies_policy: bool = true
+    /// An end-to-end run never takes the focus.
+    stays_in_background: bool = false
+}
+
+// ADR 0010 D44
+priv const DOCK_HOP_NS: u64 = 200_000_000
+
+priv fn stored(key: str) -> Option<bool> needs { awaaz.core.Defaults } {
+    match awaaz.core.Defaults.json(key) ?? "" { "true" | "1" => .Some(true), "false" | "0" => .Some(false), _ => .None }
+}
+
+pub fn Presence.load(mode: PresenceMode) -> Presence needs { awaaz.core.Defaults, std.Log } {
+    let menu_bar = stored(SHOWS_IN_MENU_BAR) ?? true
+    let shows_in_dock = stored(SHOWS_IN_DOCK) ?? true
+    let shows_in_menu_bar = PresencePolicy.launch_shows_in_menu_bar(Places { shows_in_dock, shows_in_menu_bar: menu_bar })
+    if shows_in_menu_bar != menu_bar {
+        std.Log.info("presence: menu bar icon back on, the Dock icon was off too")
+        awaaz.core.Defaults.set_json(SHOWS_IN_MENU_BAR, "true")
+    }
+    Presence { shows_in_menu_bar, shows_in_dock, applies_policy: mode.applies_policy, stays_in_background: mode.stays_in_background }
+}
+
+pub fn Presence.set_shows_in_menu_bar(mut p: Presence, on: bool) needs { awaaz.core.Defaults } {
+    p.shows_in_menu_bar = on
+    awaaz.core.Defaults.set_json(SHOWS_IN_MENU_BAR, "$on")
+}
+
+pub fn Presence.set_shows_in_dock(mut p: Presence, on: bool, now_ns: u64) needs { awaaz.core.Defaults, PresenceHost, std.Log } {
+    p.shows_in_dock = on
+    awaaz.core.Defaults.set_json(SHOWS_IN_DOCK, "$on")
+    p.apply_policy(now_ns)
+}
+
+/// Call it once the first windows are up and `watch_windows` listens.
+pub fn Presence.start(mut p: Presence, now_ns: u64) needs { PresenceHost, std.Log } {
+    p.windows_changed(0)
+    p.apply_policy(now_ns)
+}
+
+/// Takes a drained event; false when it is about something else.
+pub fn Presence.event(mut p: Presence, e: Event) -> bool needs { PresenceHost, std.Log } {
+    match e.kind {
+        EVENT_WINDOW_CHANGED => p.windows_changed(0)
+        EVENT_WINDOW_CLOSES => p.windows_changed(e.extra)
+        _ => return false
+    }
+    true
+}
+
+/// When to call `tick`; 0 is as soon as the loop has turned once.
+pub fn Presence.next_due(p: Presence) -> Option<u64> { if p.opened.is_empty() { p.hop_due_ns } else { .Some(0) } }
+
+pub fn Presence.tick(mut p: Presence, now_ns: u64) needs { PresenceHost, std.Log } {
+    for name in move std.mem.take(mut p.opened) { p.bring_forward(.Some(move name)) }
+    if p.hop_due_ns is .Some(due) && now_ns >= due {
+        p.hop_due_ns = .None
+        p.activate_as_regular(now_ns)
+    }
+}
+
+// ADR 0010 D36
+pub fn Presence.remember_front_app(mut p: Presence) needs { PresenceHost } {
+    if PresenceHost.front_other() is .Some(pid) { p.previous_app = .Some(pid) }
+}
+
+// ADR 0010 D51
+/// `WindowFront.open`: call it before the window shows, and `tick` once the loop has shown it.
+pub fn Presence.open_window(mut p: Presence, name: str) needs { PresenceHost } {
+    // ADR 0013 D24
+    if p.stays_in_background { return }
+    p.remember_front_app()
+    PresenceHost.activate()
+    p.opened.push(name.clone())
+}
+
+pub fn Presence.bring_forward(mut p: Presence, name: Option<str>) needs { PresenceHost, std.Log } {
+    if !p.stays_in_background {
+        PresenceHost.activate()
+        PresenceHost.raise_windows(name)
+    }
+    // ADR 0010 D37
+    p.windows_changed(0)
+}
+
+// ADR 0010 D38
+priv fn Presence.windows_changed(mut p: Presence, closing: u64) needs { PresenceHost, std.Log } {
+    if PresenceHost.is_hidden() { return }
+    let open = PresenceHost.has_open_window(closing)
+    if open == p.has_open_window { return }
+    p.has_open_window = open
+    std.Log.info("presence: window open $open")
+    if !open { p.hand_focus_back() }
+}
+
+priv fn Presence.apply_policy(mut p: Presence, now_ns: u64) needs { PresenceHost, std.Log } {
+    if !p.applies_policy { return }
+    let target = PresencePolicy.activation_policy(p.shows_in_dock)
+    if target == PresenceHost.policy() { return }
+    std.Log.info(if target is .Regular { "presence: policy regular" } else { "presence: policy accessory" })
+    if target is .Regular {
+        // ADR 0010 D39
+        if PresenceHost.is_active() || p.has_open_window { p.activate_as_regular(now_ns) } else { PresenceHost.set_policy(.Regular) }
+        return
+    }
+    PresenceHost.set_policy(.Accessory)
+    // ADR 0010 D40
+    if p.has_open_window { p.bring_forward(.None) }
+}
+
+// ADR 0010 D41
+priv fn Presence.activate_as_regular(mut p: Presence, now_ns: u64) needs { PresenceHost, std.Log } {
+    // ADR 0013 D22
+    if p.stays_in_background {
+        PresenceHost.set_policy(.Regular)
+        return
+    }
+    if !p.has_activated_as_regular {
+        p.has_activated_as_regular = true
+        PresenceHost.activate_dock()
+        p.hop_due_ns = .Some(now_ns + DOCK_HOP_NS)
+        return
+    }
+    if PresenceHost.front_other() is .Some(front) { PresenceHost.activate_from(front) } else { PresenceHost.activate() }
+    // ADR 0010 D42
+    if !(PresencePolicy.activation_policy(p.shows_in_dock) is .Regular) { return }
+    PresenceHost.set_policy(.Regular)
+    p.bring_forward(.None)
+}
+
+// ADR 0010 D43
+priv fn Presence.hand_focus_back(mut p: Presence) needs { PresenceHost } {
+    if !PresenceHost.is_active() || p.stays_in_background { return }
+    if p.previous_app is .Some(pid) && PresenceHost.is_running(pid) { PresenceHost.give_front(pid) } else { PresenceHost.deactivate() }
+    p.previous_app = .None
+}

@@ -1,0 +1,14 @@
+/// A program that reaches every layer here, so that a build for macOS compiles them. It writes no key: it looks for the item and makes an enclave key it forgets.
+namespace awaaz.store.mac
+
+pub fn main() -> u8 {
+    provide { awaaz.appkit.Objc, SecuritySys, SystemKeychain, SecureEnclave } {
+        let found = awaaz.store.KeychainItems.copy_data(awaaz.store.KeychainItem {})
+        if !awaaz.store.Enclave.is_available() { return 1 }
+        let form = awaaz.store.Enclave.create_key() ?? return 2
+        let one = awaaz.store.Enclave.secret_with_itself(form) ?? return 3
+        let two = awaaz.store.Enclave.secret_with_itself(form) ?? return 3
+        if one != two || one.len() != 32 { return 4 }
+        if found.status == awaaz.store.ERR_SEC_SUCCESS || found.status == awaaz.store.ERR_SEC_ITEM_NOT_FOUND { 0 } else { 5 }
+    }
+}

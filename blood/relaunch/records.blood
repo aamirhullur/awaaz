@@ -1,0 +1,82 @@
+/// What the helper remembers in the app's preferences: times in seconds since 1970, as the Swift app keeps them.
+namespace awaaz.relaunch
+
+pub const CRASHES_KEY: str = "crashes"
+pub const RELAUNCHES_KEY: str = "crashRelaunches"
+pub const CRASH_LIMIT: u64 = 20
+
+@derive(Eq, Show)
+pub struct Crash { pub at_ms: i64, pub reason: str }
+
+priv fn stored(key: str) -> std.json.Value needs { awaaz.core.Defaults } {
+    match awaaz.core.Defaults.json(key) {
+        .Some(json) => std.json.Value.parse(json) ?? std.json.Value.Null
+        .None => .Null
+    }
+}
+
+priv fn put_seconds(mut out: std.bytes.Bytes, ms: i64) {
+    let digits: [u8; 64] = [0; 64]
+    let at: u64 = 0
+    awaaz.core.put_swift_f64(mut digits, mut at, ms.to_f64() / 1000.0)
+    out.push_bytes(digits[0..at])
+}
+
+priv fn ms_of(seconds: f64) -> i64 { (seconds * 1000.0 + 0.5).floor().to_i64() }
+
+// ADR 0012 D30
+/// Adds a crash and keeps the newest twenty.
+pub fn record_crash(at_ms: i64, reason: str) needs { awaaz.core.Defaults } {
+    let all = crashes()
+    all.push(Crash { at_ms, reason: reason.clone() })
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    let first = if all.len() > CRASH_LIMIT { all.len() - CRASH_LIMIT } else { 0 }
+    for i in first..all.len() {
+        if i > first { out.push_byte(',') }
+        out.push_str("{\"at\":")
+        put_seconds(mut out, all[i].at_ms)
+        out.push_str(",\"reason\":")
+        std.json.push_str_with(mut out, all[i].reason, .{})
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+    awaaz.core.Defaults.set_json(CRASHES_KEY, std.text.from_utf8_lossy(out))
+}
+
+pub fn crashes() -> Vec<Crash> needs { awaaz.core.Defaults } {
+    let list = stored(CRASHES_KEY)
+    let out: Vec<Crash> = []
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(entry) && entry.get_view("at") is .Some(at) && entry.get_view("reason") is .Some(reason)
+            && at.as_f64() is .Some(seconds) && reason.as_str() is .Some(text) { out.push(Crash { at_ms: ms_of(seconds), reason: text.clone() }) }
+    }
+    out
+}
+
+// ADR 0012 D34
+/// When the helper opened the app again; none when the list holds anything but numbers.
+pub fn relaunches() -> Vec<i64> needs { awaaz.core.Defaults } {
+    let list = stored(RELAUNCHES_KEY)
+    let out: Vec<i64> = []
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        match list.at_view(i) {
+            .Some(v) => match v.as_f64() { .Some(seconds) => out.push(ms_of(seconds)), .None => return [] }
+            .None => ()
+        }
+    }
+    out
+}
+
+pub fn save_relaunches(all: [i64]) needs { awaaz.core.Defaults } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..all.len() {
+        if i > 0 { out.push_byte(',') }
+        put_seconds(mut out, all[i])
+    }
+    out.push_byte(']')
+    awaaz.core.Defaults.set_json(RELAUNCHES_KEY, std.text.from_utf8_lossy(out))
+}

@@ -1,0 +1,57 @@
+namespace awaaz.store
+
+/// A take of 40 words with ten seconds of levels.
+priv fn sample_take() -> TakeRecord {
+    let words: Vec<awaaz.core.HeardWord> = []
+    for i in 0..40u64 { words.push(awaaz.core.HeardWord { text: "hello", start: i.to_f64() * 0.25, end: i.to_f64() * 0.25 + 0.2, confidence: 0.75, alternatives: [] }) }
+    TakeRecord {
+        id: std.Uuid.nil(), started_at_ms: 1_758_307_200_125, duration_ms: 10_000, raw_text: "hello ".repeat(40), final_text: "Hello ".repeat(40), mode: .Dictate
+        app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Untitled"), levels: Vec.filled(125, 90), words: .Some(words)
+    }
+}
+
+/// A take as the export writes it.
+pub fn bench_write_take(mut b: std.perf.Bencher) -> u64 {
+    let take = sample_take()
+    take.words = .None
+    let w = JsonWriter.exporting()
+    let sum: u64 = 0
+    while b.step() {
+        w.out.clear()
+        write_take(mut w, take)
+        sum += w.out.len()
+    }
+    sum
+}
+
+/// A take's 40 words as their column keeps them.
+pub fn bench_store_words(mut b: std.perf.Bencher) -> u64 {
+    let words = sample_take().words ?? []
+    let sum: u64 = 0
+    while b.step() { if (try stored_heard_words(words)) is .Ok(out) { sum += out.len() } }
+    sum
+}
+
+pub fn bench_read_words(mut b: std.perf.Bencher) -> u64 {
+    let column: Vec<u8> = []
+    if (try stored_heard_words(sample_take().words ?? [])) is .Ok(out) { column.push_bytes(out.view_of()) }
+    let sum: u64 = 0
+    while b.step() { if (try heard_words_of(column)) is .Ok(words) { sum += words.len() } }
+    sum
+}
+
+/// The words of a 40-word take, as the statistics count them.
+pub fn bench_word_count(mut b: std.perf.Bencher) -> u64 {
+    let text = sample_take().final_text
+    let sum: u64 = 0
+    while b.step() { sum += TakeStats.word_count(text).to_u64() }
+    sum
+}
+
+/// The list of 100 ids one statement looks up.
+pub fn bench_id_list(mut b: std.perf.Bencher) -> u64 {
+    let ids: Vec<std.Uuid> = Vec.filled(100, std.Uuid.nil())
+    let sum: u64 = 0
+    while b.step() { sum += id_list(ids).len() }
+    sum
+}

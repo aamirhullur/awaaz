@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.speakers.bench"
+    entry: "awaaz.speakers.bench.main"
+    deps: [Dep { name: "awaaz.speakers", caps: [.Fs, .Scheduler] }]
+}

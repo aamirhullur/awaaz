@@ -1,0 +1,322 @@
+/// Boxes, vocabulary, voiceprints, stats, encryption and custody.
+namespace awaaz.store
+
+fn remember(mut m: awaaz.core.BoxMemory, app: str, name: str) {
+    m.record(awaaz.core.BoxPrint { role: "AXTextArea", placeholder: .Some("Write a message") }, app, .Some(name.clone()), 1_000_000)
+}
+
+test "boxes are saved, read and forgotten" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert desk.store.box_memory()? == awaaz.core.BoxMemory.new()
+        let memory = awaaz.core.BoxMemory.new()
+        remember(mut memory, "com.example.ternpad", "Tern Pad")
+        remember(mut memory, "arc#slack.com", "slack.com")
+        desk.store.save_boxes("com.example.ternpad", memory)?
+        desk.store.save_boxes("arc#slack.com", memory)?
+        assert desk.store.box_memory()? == memory
+        memory.forget("arc#slack.com")
+        desk.store.save_boxes("arc#slack.com", memory)?
+        desk.store.forget_boxes("never there")?
+        assert desk.store.box_memory()? == memory
+    }
+}
+
+// ADR 0007 D116
+test "boxes from preferences come in once" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let legacy = awaaz.core.BoxMemory.new()
+        remember(mut legacy, "com.example.quill", "Quill")
+        desk.store.import_legacy_boxes(.Some(legacy.clone()))?
+        assert desk.store.box_memory()? == legacy
+        desk.store.forget_boxes("com.example.quill")?
+        desk.store.import_legacy_boxes(.Some(legacy))?
+        assert desk.store.box_memory()? == awaaz.core.BoxMemory.new()
+    }
+}
+
+// ADR 0007 D116
+test "a store that found no boxes in preferences takes none later" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.import_legacy_boxes(.None)?
+        let legacy = awaaz.core.BoxMemory.new()
+        remember(mut legacy, "com.example.quill", "Quill")
+        desk.store.import_legacy_boxes(.Some(legacy))?
+        assert desk.store.box_memory()? == awaaz.core.BoxMemory.new()
+    }
+}
+
+test "the database file is not readable as plain SQLite" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.add_word("razah", START)?
+        let path = desk.path("store/awaaz.sqlite")
+        let bytes = std.sys.Fs.read(path)?
+        assert !std.bytes.starts_with(bytes, b"SQLite format 3\0")
+        assert std.bytes.find(bytes, 0, bytes.len(), b"razah") == bytes.len()
+        assert std.bytes.find(bytes, 0, bytes.len(), b"vocabulary_words") == bytes.len()
+        // An empty key is SQLCipher's word for plain SQLite.
+        match try awaaz.db.Db.open(path, [], .ReadOnly) {
+            .Ok(conn) => {
+                awaaz.db.Db.close(mut conn)?
+                assert false
+            }
+            .Err(e) => assert e.code == awaaz.db.NOTADB
+        }
+    }
+}
+
+test "words are added sorted and duplicates ignored" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.add_word("razah", START)?
+        desk.store.add_word("awaaz", START)?
+        desk.store.add_word("razah", START)?
+        assert desk.store.vocabulary()?.words == ["awaaz", "razah"]
+        desk.store.remove_word("razah")?
+        desk.store.remove_word("never there")?
+        assert desk.store.vocabulary()?.words == ["awaaz"]
+    }
+}
+
+test "replacements are set by spoken form" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(rule("sequel", "SQL"), START)?
+        desk.store.set_replacement(rule("a wax", "awaaz"), START)?
+        desk.store.set_replacement(rule("sequel", "SQLite"), START)?
+        assert desk.store.vocabulary()?.replacements == [rule("a wax", "awaaz"), rule("sequel", "SQLite")]
+        desk.store.remove_replacement("a wax")?
+        desk.store.remove_replacement("never there")?
+        assert desk.store.vocabulary()?.replacements == [rule("sequel", "SQLite")]
+    }
+}
+
+fn snippet(trigger: str, text: str) -> awaaz.core.Snippet { awaaz.core.Snippet { trigger: trigger.clone(), text: text.clone() } }
+
+test "snippets are set by trigger" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_snippet(snippet("my email", "a@example.com"))?
+        desk.store.set_snippet(snippet("calendar link", "https://cal.example.com"))?
+        desk.store.set_snippet(snippet("my email", "b@example.com"))?
+        assert desk.store.vocabulary()?.snippets == [snippet("calendar link", "https://cal.example.com"), snippet("my email", "b@example.com")]
+        desk.store.remove_snippet("calendar link")?
+        assert desk.store.vocabulary()?.snippets == [snippet("my email", "b@example.com")]
+    }
+}
+
+fn a_voice(label: i64, name: Option<str>, source: Option<MeetingSpeakerRecord.NameSource>, move voice: Vec<f32>, speech: f64) -> MeetingSpeakerRecord needs { std.sys.Random } fails { std.os.Errno } {
+    MeetingSpeakerRecord { id: std.Uuid.v4()?, label, name: name.clone(), name_source: source, voice: .Some(voice), speech: .Some(speech) }
+}
+
+fn held_meeting(s: TakeStore, minutes: i64, speakers: [MeetingSpeakerRecord]) -> std.Uuid needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let id = std.Uuid.v4()?
+    s.create_meeting(MeetingRecord { id, started_at_ms: START + minutes * 60_000, app_bundle_id: .Some("com.example.browser"), app_name: .Some("Example Browser"), state: .Ready, locale: "en-US" }, speakers)?
+    id
+}
+
+test "a speaker's voice reads back to the bit and an older speaker has none" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let voice: Vec<f32> = [0.25, -1.5, std.f32.from_bits(1), 3e30]
+        let id = held_meeting(desk.store, 0, [a_voice(1, .Some("Tamsin"), .Some(.Meet), voice.clone(), 42.0)?, MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2 }])?
+        let speakers = desk.store.meeting(id, true)?.get()?.speakers
+        assert speakers.len() == 2
+        assert speakers[0].voice == Option.Some(voice)
+        assert speakers[0].speech == Option.Some(42.0)
+        assert speakers[1].voice is .None
+        assert speakers[1].speech is .None
+    }
+}
+
+test "a voiceprint is the voices named by Meet or the person averaged by speech" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = held_meeting(desk.store, 0, [
+            a_voice(1, .Some("Tamsin"), .Some(.Meet), [2.0, 0.0], 30.0)?
+            a_voice(2, .Some("Odile"), .Some(.Person), [0.0, 1.0], 40.0)?
+            a_voice(3, .Some("Bram"), .Some(.Voiceprint), [1.0, 1.0], 90.0)?
+            a_voice(4, .None, .None, [1.0, 0.0], 90.0)?
+        ])?
+        let _ = held_meeting(desk.store, 60, [a_voice(1, .Some("Tamsin"), .Some(.Meet), [0.0, 3.0], 30.0)?])?
+        let prints = desk.store.voiceprints()?
+        assert prints.len() == 2
+        assert prints[0].name == "Odile"
+        assert prints[0].speech == 40.0
+        assert prints[1].name == "Tamsin"
+        assert prints[1].speech == 60.0
+        let t = prints[1].embedding
+        assert (t[0] - t[1]).abs() < 1e-6
+        assert (t[0] * t[0] + t[1] * t[1] - 1.0).abs() < 1e-5
+    }
+}
+
+test "a name the person gave is learned from their voices alone once they are enough" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = held_meeting(desk.store, 0, [a_voice(1, .Some("Wren"), .Some(.Person), [1.0, 0.0], 20.0)?, a_voice(2, .Some("Wren"), .Some(.Meet), [0.0, 1.0], 20.0)?])?
+        assert desk.store.voiceprints()?[0].speech == 40.0
+        let _ = held_meeting(desk.store, 60, [a_voice(1, .Some("Wren"), .Some(.Person), [1.0, 0.0], 15.0)?, a_voice(2, .Some("Wren"), .Some(.Meet), [0.0, 1.0], 200.0)?])?
+        let wren = desk.store.voiceprints()?[0].clone()
+        assert wren.speech == 35.0
+        assert wren.embedding == [1.0, 0.0]
+    }
+}
+
+test "a name with too little speech has no voiceprint" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = held_meeting(desk.store, 0, [a_voice(1, .Some("Juno"), .Some(.Meet), [1.0, 0.0], 29.0)?])?
+        assert desk.store.voiceprints()?.len() == 0
+    }
+}
+
+test "renaming a voice teaches its new name and undoing takes it back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speaker = a_voice(1, .None, .None, [1.0, 0.0], 45.0)?
+        let id = held_meeting(desk.store, 0, [speaker.clone()])?
+        assert desk.store.voiceprints()?.len() == 0
+        desk.store.rename_speaker(speaker.id, .Some("Wren"), .Person)?
+        let prints = desk.store.voiceprints()?
+        assert prints.len() == 1
+        assert prints[0].name == "Wren"
+        desk.store.replace_speakers(id, [speaker], Map.new())?
+        assert desk.store.voiceprints()?.len() == 0
+    }
+}
+
+test "deleting the meeting forgets what it taught" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = held_meeting(desk.store, 0, [a_voice(1, .Some("Bram"), .Some(.Meet), [1.0, 0.0], 60.0)?])?
+        assert desk.store.voiceprints()?.len() == 1
+        let stored = desk.store.stored_meeting(id)?.get()?
+        desk.store.delete_meeting(id)?
+        assert desk.store.voiceprints()?.len() == 0
+        desk.store.restore_meeting(stored)?
+        assert desk.store.voiceprints()?[0].name == "Bram"
+    }
+}
+
+test "the export leaves voices out" {
+    let w = JsonWriter.exporting()
+    write_speaker(mut w, MeetingSpeakerRecord { id: std.Uuid.nil(), label: 1, name: .Some("Bram"), name_source: .Some(.Meet), voice: .Some([0.5, 0.25]), speech: .Some(60.0) })
+    let json = w.finish()
+    assert !json.contains("voice\"")
+    assert !json.contains("speech")
+    assert !json.contains("0.25")
+    let back = MeetingSpeakerRecord.from_json(std.json.Cursor.new(json))?
+    assert back.name == Option.Some("Bram")
+    assert back.voice is .None
+    assert back.speech is .None
+}
+
+/// Monday 29 September 2025 at midnight UTC, and the Monday after it.
+const MONDAY: i64 = 1_759_104_000_000
+const NEXT_MONDAY: i64 = MONDAY + 7 * 86_400_000
+
+fn at(day: i64, hour: i64, minute: i64) -> i64 { MONDAY + ((day * 24 + hour) * 60 + minute) * 60_000 }
+
+fn utc_hour(ms: i64) -> u64 { (ms / 3_600_000 % 24).to_u64() }
+
+fn said(text: str, at_ms: i64, duration_ms: i64, landed: bool) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let receipt: Option<awaaz.core.Receipt> = if landed { .Some(awaaz.core.Receipt { app_name: .Some("Notes"), text: text.clone(), inserted_at_ms: at_ms }) } else { .None }
+    TakeRecord { id: std.Uuid.v4()?, started_at_ms: at_ms, duration_ms, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate, app_name: .Some("Notes"), receipt }
+}
+
+test "an empty span counts nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let stats = desk.store.stats(MONDAY, NEXT_MONDAY, utc_hour)?
+        assert stats == TakeStats.new(MONDAY, NEXT_MONDAY)
+        assert stats.covers(MONDAY)
+        assert !stats.covers(NEXT_MONDAY)
+    }
+}
+
+test "the week runs from Monday midnight up to the next Monday" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(said("first of the week", MONDAY, 2000, true)?, .None)?
+        desk.store.save(said("one two", at(3, 9, 30), 3000, true)?, .None)?
+        desk.store.save(said("last moment", NEXT_MONDAY - 1000, 4000, true)?, .None)?
+        desk.store.save(said("the Sunday before", MONDAY - 1000, 1000, true)?, .None)?
+        desk.store.save(said("the next Monday", NEXT_MONDAY, 1000, true)?, .None)?
+        let stats = desk.store.stats(MONDAY, NEXT_MONDAY, utc_hour)?
+        assert stats.takes == 3
+        assert stats.words == 8
+        assert stats.duration_ms == 9000
+        for hour in 0..24u64 { assert stats.takes_by_hour[hour] == (if hour == 0 || hour == 9 || hour == 23 { 1i64 } else { 0 }) }
+        assert stats.not_landed == 0
+    }
+}
+
+test "words split on any whitespace" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(said("  one\ttwo\nthree\u{00A0}four  ", at(1, 10, 0), 1000, true)?, .None)?
+        assert desk.store.stats(MONDAY, NEXT_MONDAY, utc_hour)?.words == 4
+    }
+}
+
+test "only a take with text and no receipt did not land" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pasted_again = said("pasted later", at(2, 14, 0), 1000, false)?
+        desk.store.save(said("never pasted", at(2, 11, 0), 1000, false)?, .None)?
+        desk.store.save(said(" \n\u{00A0}", at(2, 12, 0), 1000, false)?, .None)?
+        desk.store.save(said("pasted", at(2, 13, 0), 1000, true)?, .None)?
+        desk.store.save(pasted_again, .None)?
+        desk.store.update_receipt(pasted_again.id, awaaz.core.Receipt { app_name: .Some("Notes"), text: "x", inserted_at_ms: START }, .None)?
+        let stats = desk.store.stats(MONDAY, NEXT_MONDAY, utc_hour)?
+        assert stats.takes == 4
+        assert stats.not_landed == 1
+        assert !TakeStats.did_not_land(" \n", false)
+        assert TakeStats.did_not_land("a", false)
+        assert !TakeStats.did_not_land("a", true)
+    }
+}
+
+test "every take of the span is counted, not only the newest" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for i in 0..250i64 { desk.store.save(said("a b", at(4, 8, i), 1000, true)?, .None)? }
+        let stats = desk.store.stats(at(4, 0, 0), at(5, 0, 0), utc_hour)?
+        assert stats.takes == 250
+        assert stats.words == 500
+        assert stats.takes_by_hour[8] == 60
+        assert stats.takes_by_hour[12] == 10
+    }
+}
+
+test "hours follow the time zone given" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(said("a", at(1, 10, 0), 1000, true)?, .None)?
+        // Kolkata is five and a half hours ahead of UTC.
+        assert desk.store.stats(MONDAY, NEXT_MONDAY, { ms => utc_hour(ms + 19_800_000) })?.takes_by_hour[15] == 1
+    }
+}

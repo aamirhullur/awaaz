@@ -1,0 +1,232 @@
+/// The Dictionary page's card: one row for each word, snippet or pair of the tab.
+namespace awaaz.screens
+
+/// The words over and under a tab's rows.
+struct ListWords {
+    title: str
+    note: str
+    heard: str
+    written: str
+    /// Empty where the rows have nothing at their right end.
+    trailing: str
+    empty_title: str
+    empty_message: str
+}
+
+fn list_words(m: awaaz.models.VocabularyModel) -> ListWords {
+    let searching = m.is_searching()
+    match m.shown.tab {
+        .All | .Learned => {
+            let learned = m.shown.tab == .Learned
+            let filtered = m.shown.filter != .All
+            ListWords {
+                title: "Replacements", heard: "HEARD", written: "WRITTEN AS", trailing: "SOURCE"
+                note: if m.learned_count > 0 { "Remove a learned row and its pair goes on Never learn." } else { "Also added from a take: select the heard words, choose Always write as." }
+                empty_title: if searching || filtered { "No matches" } else if learned { "Nothing learned yet" } else { "No words yet" }
+                empty_message: if searching { "Nothing heard or written matches." } else if filtered { "No row fits the filter." }
+                    else if learned { "Fix a misheard word where awaaz pasted it, and it is learned here." } else { "Add a name or a product awaaz should spell your way." }
+            }
+        }
+        .Snippets => ListWords {
+            title: "Snippets", heard: "SAY", written: "EXPANDS TO", trailing: "", note: ""
+            empty_title: if searching { "No matches" } else { "No snippets yet" }
+            empty_message: if searching { "Nothing said or expanded matches." } else { "Say a few words and awaaz types a longer text in their place." }
+        }
+        .NeverLearn => ListWords {
+            title: "Never learn", heard: "HEARD", written: "NEVER CHANGE TO", trailing: "WHY"
+            note: "Adding the pair yourself, here or with Always write as, takes it off."
+            empty_title: "Nothing on Never learn", empty_message: "A learned word you remove, or undo twice, waits here."
+        }
+    }
+}
+
+/// The keys of the tab's rows, in order.
+pub fn row_keys(m: awaaz.models.VocabularyModel) -> Vec<str> {
+    match m.shown.tab {
+        .All | .Learned => m.listing.replacements.map { place => m.replacement_rows[place].id() }
+        .Snippets => m.listing.snippets.map { place => m.snippet_rows[place].id() }
+        .NeverLearn => m.listing.never_learn.map { place => pair_key(m.never_learn[place]) }
+    }
+}
+
+fn key_at(m: awaaz.models.VocabularyModel, at: u64) -> str {
+    match m.shown.tab {
+        .All | .Learned => m.replacement_rows[m.listing.replacements[at]].id()
+        .Snippets => m.snippet_rows[m.listing.snippets[at]].id()
+        .NeverLearn => pair_key(m.never_learn[m.listing.never_learn[at]])
+    }
+}
+
+fn pair_key(pair: awaaz.core.NeverLearnPair) -> str { "${pair.heard}.${pair.written}" }
+
+/// One row, as it is drawn.
+struct ListRow {
+    key: str
+    /// `.None` for any spelling.
+    heard: Option<str>
+    written: str
+    trailing: str
+    emphasized: bool = false
+    removal: str
+    can_edit: bool = true
+}
+
+fn list_row(m: awaaz.models.VocabularyModel, at: u64, calendar: awaaz.models.Calendar, now_ms: i64) -> ListRow {
+    match m.shown.tab {
+        .All | .Learned => {
+            let row = m.replacement_rows[m.listing.replacements[at]]
+            let learned = row.is_learned()
+            ListRow {
+                key: row.id(), heard: if row.is_word() { .None } else { .Some(row.heard.clone()) }, written: row.written.clone(), trailing: row.source(now_ms, calendar) ?? ""
+                emphasized: learned, removal: if learned { "Remove and Never Learn" } else { "Remove" }
+            }
+        }
+        .Snippets => {
+            let row = m.snippet_rows[m.listing.snippets[at]]
+            ListRow { key: row.id(), heard: .Some(row.heard.clone()), written: row.written.clone(), trailing: "", removal: "Remove" }
+        }
+        .NeverLearn => {
+            let pair = m.never_learn[m.listing.never_learn[at]]
+            ListRow { key: pair_key(pair), heard: .Some(pair.heard.clone()), written: pair.written.clone(), trailing: awaaz.models.why(pair, now_ms, calendar), removal: "Remove", can_edit: false }
+        }
+    }
+}
+
+/// How wide the columns are.
+@derive(Copy)
+struct Columns { word: f32, trailing: bool }
+
+fn Columns.of(width: f32, has_trailing: bool) -> Columns {
+    let trailing = has_trailing && width >= awaaz.look.Window.DICTIONARY_TRAILING_MIN_LIST_WIDTH
+    let fixed = 2.0 * awaaz.look.Card.ROW_PADDING + awaaz.look.Window.TABLE_ARROW_COLUMN_WIDTH + awaaz.look.Window.DICTIONARY_ACTIONS_WIDTH + 3.0 * CELL_GAP
+    Columns { trailing, word: std.num.max((width - fixed - if trailing { awaaz.look.Window.DICTIONARY_TRAILING_WIDTH + CELL_GAP } else { 0.0 }) / 2.0, 0.0) }
+}
+
+const CELL_GAP: f32 = awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS
+
+// ADR 0011 D204
+fn word_list(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, calendar: awaaz.models.Calendar, now_ms: i64, width: f32) {
+    let words = list_words(m)
+    let rows = row_count(m)
+    let columns = Columns.of(width, !words.trailing.is_empty())
+    v.col("list", ui.Box { gap: awaaz.look.Window.CARD_HEADING_GAP }) { mut v =>
+        v.row("heading", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v =>
+            l.text(mut v, "title", words.title, awaaz.look.Card.HEADING, l.text_secondary())
+            v.row("count", ui.Box { w: .Hug, pad: ui.Insets { top: COUNT_DROP } }) { mut v => l.text(mut v, "text", "$rows", awaaz.look.Font.MONO_META, l.text_tertiary()) }
+        }
+        let surface = v.style(l.card_surface())
+        v.col("card", ui.Box { style: surface }) { mut v =>
+            if rows == 0 { l.empty_state(mut v, "empty", words.empty_title, words.empty_message, awaaz.look.Symbol.EMPTY_LIST) } else {
+                list_head(l, mut v, words, columns)
+                let tops = page.rows.tops(rows, { i => word_guess(i) })
+                let (lo, hi) = page.rows.span(tops)
+                let first = if page.held is .Some(held) && held < lo { held } else { lo }
+                let end = if page.held is .Some(held) && held >= hi && held < rows { held + 1 } else { hi }
+                v.col("rows", ui.Box {}) { mut v =>
+                    word_gap(mut v, 0, tops[first])
+                    let i = first
+                    while i < end {
+                        let row = list_row(m, i, calendar, now_ms)
+                        let is_selected = (if page.selected is .Some(key) { key == row.key } else { false })
+                        v.col(row.key, ui.Box {}) { mut v => list_line(l, mut v, row, is_selected, columns) }
+                        let next = if i < lo { lo } else if i + 1 == hi && end > hi { end - 1 } else { i + 1 }
+                        word_gap(mut v, next, tops[next] - tops[i + 1])
+                        i = next
+                    }
+                    word_gap(mut v, rows, tops[rows] - tops[end])
+                }
+            }
+        }
+        if !words.note.is_empty() {
+            let t = awaaz.look.Card.NOTE
+            let style = v.style(ui.Style { font: t.font(0.0), color: .Some(l.text_tertiary()) })
+            let note = awaaz.look.broken(mut v, words.note, t, 0.0, width - 2.0 * awaaz.look.Spacing.XXS, 8)
+            v.col("note", ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS, top: awaaz.look.Spacing.XXS } }) { mut v => awaaz.look.wrapped(mut v, "text", note, .Fill, style) }
+        }
+    }
+}
+
+const WORD_HEIGHT: f32 = awaaz.look.Window.DICTIONARY_ROW_HEIGHT + awaaz.look.Panel.EDGE_WIDTH / 2.0
+
+fn word_guess(at: u64) -> RowGuess { RowGuess { key: at, height: WORD_HEIGHT } }
+
+fn word_gap(mut v: ui.View<DictionaryMsg>, before: u64, height: f32) { if height > 0.0 { v.row_at("gap", before, ui.Box { h: .Fixed(height) }) { _ => } } }
+
+/// Looks at the frame that shows, as `takes_list_seen` does for Takes. No key moves the list, as in Swift.
+pub fn dictionary_list_seen<Msg>(mut page: DictionaryPage, m: awaaz.models.VocabularyModel, scene: view ui.Scene<Msg>) -> ListLook {
+    let .Some(list) = list_in(scene) else { return ListLook {} }
+    let rows = list.child("sections").child("list").child("card").child("rows")
+    let count = row_count(m)
+    let focused = scene.focused()
+    let is_held = page.held is .Some(at) && at < count && rows.child(key_at(m, at)).child("row") == focused
+    if focused != page.held_by || page.held is .Some(_) && !is_held {
+        page.held_by = focused
+        page.held = .None
+        if !focused.is_none() {
+            let keys = row_keys(m)
+            for i in 0..keys.len() { if rows.child(keys[i]).child("row") == focused { page.held = .Some(i) } }
+        }
+    }
+    page.rows.look(scene, list, rows, count, { i => word_guess(i) }, { _ => Option<ui.Id>.None })
+}
+
+fn row_count(m: awaaz.models.VocabularyModel) -> u64 { match m.shown.tab { .All | .Learned => m.listing.replacements.len(), .Snippets => m.listing.snippets.len(), .NeverLearn => m.listing.never_learn.len() } }
+
+fn list_head(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, words: ListWords, columns: Columns) {
+    v.row("head", ui.Box { gap: CELL_GAP, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Spacing.SM) }) { mut v =>
+        v.row("heard", ui.Box { w: .Fixed(columns.word) }) { mut v => column_head(l, mut v, words.heard) }
+        v.spacer("arrow", .Fixed(awaaz.look.Window.TABLE_ARROW_COLUMN_WIDTH), .Fixed(1.0))
+        v.row("written", ui.Box { w: .Fixed(columns.word) }) { mut v => column_head(l, mut v, words.written) }
+        if columns.trailing { v.row("trailing", ui.Box { w: .Fixed(awaaz.look.Window.DICTIONARY_TRAILING_WIDTH) }) { mut v => column_head(l, mut v, words.trailing) } }
+    }
+    v.decorative()
+}
+
+fn column_head(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, text: str) { l.tracked(mut v, "text", text, awaaz.look.Card.COLUMN_HEAD, awaaz.look.Card.COLUMN_HEAD_TRACKING, l.text_tertiary()) }
+
+// ADR 0011 D207
+fn list_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, row: ListRow, is_selected: bool, columns: Columns) {
+    // It takes the half point Swift gives it, and draws a whole one in half its color, as `card_divider` does.
+    v.row("divider", ui.Box { h: .Fixed(awaaz.look.Panel.EDGE_WIDTH / 2.0) }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(awaaz.look.wash(l.separator(), 0.5, l.card())) })
+        v.rect("line", ui.Box { h: .Fixed(awaaz.look.Panel.EDGE_WIDTH), style: line })
+    }
+    let ground = if is_selected { l.selection(l.card()) } else { l.card() }
+    let style = v.style(ui.Style { bg: if is_selected { .Some(ground) } else { .None }, hover_bg: .Some(if is_selected { ground } else { l.hover(l.card()) }) })
+    let t = awaaz.look.Font.SETTINGS_BODY
+    let here = v.scope_id().child("row")
+    let is_hovered = v.hover_within(here)
+    let on = if is_hovered && !is_selected { l.hover(l.card()) } else { ground }
+    let mark = PageMarkLook.of(t, on)
+    v.row("row", ui.Box { h: .Fixed(awaaz.look.Window.DICTIONARY_ROW_HEIGHT), align: .Center, gap: CELL_GAP, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, 0.0), style }) { mut v =>
+        v.row("heard", ui.Box { w: .Fixed(columns.word) }) { mut v =>
+            if row.heard is .Some(heard) { word_mark(l, mut v, "mark", heard, true, mark, columns.word) } else { l.text(mut v, "any", "Any spelling", t, l.text_tertiary()) }
+        }
+        v.row("arrow", ui.Box { w: .Fixed(awaaz.look.Window.TABLE_ARROW_COLUMN_WIDTH), justify: .Center }) { mut v => pair_arrow(l, mut v, "symbol") }
+        v.row("written", ui.Box { w: .Fixed(columns.word) }) { mut v => word_mark(l, mut v, "mark", row.written, false, mark, columns.word) }
+        if columns.trailing {
+            let wide = awaaz.look.Window.DICTIONARY_TRAILING_WIDTH
+            let source = awaaz.look.fitted(mut v, row.trailing, awaaz.look.Font.HISTORY_META, wide)
+            v.row("trailing", ui.Box { w: .Fixed(wide) }) { mut v => l.text(mut v, "text", source, awaaz.look.Font.HISTORY_META, if row.emphasized { l.text_secondary() } else { l.text_tertiary() }) }
+        }
+        // ADR 0011 D208
+        if is_selected || is_hovered {
+            v.row("actions", ui.Box { w: .Fixed(awaaz.look.Window.DICTIONARY_ACTIONS_WIDTH), justify: .End }) { mut v =>
+                if row.can_edit { l.icon_button(mut v, "edit", "Edit", awaaz.look.Symbol.EDIT, t, awaaz.look.Control.ICON_SIZE, true, on, .Edit(row.key.clone())) }
+                l.icon_button(mut v, "remove", row.removal, awaaz.look.Symbol.REMOVE_ROW, t, awaaz.look.Control.ICON_SIZE, true, on, .Remove(row.key.clone()))
+            }
+        }
+    }
+    let said = "${row.heard ?? "Any spelling"}, written as ${row.written}"
+    v.describe_label(if columns.trailing && !row.trailing.is_empty() { "$said. ${row.trailing}" } else { said })
+    v.on_click(.Select(row.key.clone()))
+    v.on_right_click(.RowMenu(row.key.clone()))
+    v.on_key(ui.KeyIn.Up, ui.Mods {}, .SelectPrevious)
+    v.on_key(ui.KeyIn.Down, ui.Mods {}, .SelectNext)
+    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .EditSelected)
+    v.on_key(ui.KeyIn.Backspace, ui.Mods {}, .RemoveSelected)
+    v.on_key(ui.KeyIn.Delete, ui.Mods {}, .RemoveSelected)
+    if row.can_edit {
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e => match e.kind { .Down { button: .Left, clicks } if clicks == 2 => .Send(.Edit(row.key.clone())), _ => .Pass } }
+    }
+}

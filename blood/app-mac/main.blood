@@ -1,0 +1,14 @@
+/// Shows a few of the settings an awaaz build has stored, to compare with the app: `main [bundle id]`. It changes none.
+namespace awaaz.app.mac
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, std.Log.Null } {
+        let words = std.os.args()
+        let id = if words.is_empty() { awaaz.app.PROD_BUNDLE_ID } else { words[0].clone() }
+        let domain = awaaz.defaults.mac.Domain.open(.Some(id.clone())) ?? return 64
+        let s = read_settings(domain, awaaz.app.AppFlavor.from_bundle_id(.Some(id)))
+        let shown = "page ${s.page.raw_value()}\nhotkey ${s.main.hotkey}\nkeepTakes ${s.main.keep_takes}\nshowsInMenuBar ${s.shows_in_menu_bar}\nshowsInDock ${s.shows_in_dock}\nonboardingCompleted ${s.onboarding_completed}\n"
+        if (try std.sys.Stdio.write_out(shown)) is .Err(_) { return 1 }
+        0
+    }
+}

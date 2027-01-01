@@ -1,0 +1,360 @@
+namespace awaaz.models
+
+fn call_line(id: i64, start: f64) -> awaaz.store.MeetingLineRecord { awaaz.store.MeetingLineRecord { id, track: .Call, start, end: start + 2.0, heard: "", text: "" } }
+
+fn call_lines_of(count: u64) -> Vec<awaaz.store.MeetingLineRecord> { [call_line(i.to_i64() + 1, i.to_f64() * 3.0) for i in 0..count] }
+
+/// The voice at a cosine distance from [1, 0].
+fn voice_at(distance: f64) -> Vec<f32> {
+    let cosine = 1.0 - distance
+    [cosine.to_f32(), std.f64.sqrt(1.0 - cosine * cosine).to_f32()]
+}
+
+fn a_print(name: str, embedding: Vec<f32>) -> awaaz.store.Voiceprint { awaaz.store.Voiceprint { name: name.clone(), embedding: embedding.clone(), speech: 60.0 } }
+
+/// One line of two seconds each three, said by the voice given for it.
+fn a_sorting(speakers: [Option<u64>], centroids: Vec<Vec<f32>>) -> awaaz.speakers.SpeakerSorting {
+    let voices: u64 = 0
+    let out = awaaz.speakers.SpeakerSorting {}
+    for i in 0..speakers.len() {
+        if speakers[i] is .Some(speaker) {
+            voices = std.num.max(voices, speaker + 1)
+            out.spans.push(awaaz.speakers.SpeakerSpan { start: i.to_f64() * 3.0, end: i.to_f64() * 3.0 + 2.0, speaker })
+        }
+    }
+    for voice in 0..voices {
+        out.speech.push(40.0)
+        out.centroids.push(if voice < centroids.len() { centroids[voice].clone() } else { [] })
+    }
+    out
+}
+
+fn assigned_names(a: SpeakerAssignment) -> Vec<str> { [one.name.clone() ?? "-" for one in a.speakers] }
+fn assigned_sources(a: SpeakerAssignment) -> Vec<Option<awaaz.store.MeetingSpeakerRecord.NameSource>> { [one.name_source for one in a.speakers] }
+
+/// What each line reads as, "-" for a line of no speaker.
+fn line_speakers(a: SpeakerAssignment, lines: [awaaz.store.MeetingLineRecord]) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines {
+        let name = "-"
+        if a.lines.get_view(line.id) is .Some(id) { for one in a.speakers { if id == one.id { name = speaker_name(one) } } }
+        out.push(name)
+    }
+    out
+}
+
+fn from_invite(name: str) -> NameSources { NameSources { invited: .Some(name.clone()) } }
+
+// ADR 0016 D23
+test "a voiceprint names only the nearest of the voices near it" {
+    provide { Machine } {
+        let a = SpeakerAssignment.new(call_lines_of(3), .Some(a_sorting([.Some(0), .Some(1), .Some(2)], [voice_at(0.15), voice_at(0.05), voice_at(0.1)])), NameSources { prints: KnownVoices.new([a_print("Cy", [1.0f32, 0.0])]) })?
+        assert assigned_names(a) == ["-", "Cy", "-"]
+        assert assigned_sources(a) == [.None, .Some(.Voiceprint), .None]
+        assert set_of(a.lines.values_view()).len() == 3
+    }
+}
+
+test "a voice that owns no line never takes the name from one that does" {
+    provide { Machine } {
+        let sorting = awaaz.speakers.SpeakerSorting {
+            spans: [awaaz.speakers.SpeakerSpan { start: 0.0, end: 2.0, speaker: 0 }, awaaz.speakers.SpeakerSpan { start: 10.0, end: 12.0, speaker: 1 }],
+            speech: [40.0, 40.0], centroids: [voice_at(0.1), voice_at(0.05)],
+        }
+        let a = SpeakerAssignment.new([call_line(1, 0.0)], .Some(sorting), NameSources { prints: KnownVoices.new([a_print("Cy", [1.0f32, 0.0])]) })?
+        assert assigned_names(a) == ["Cy"]
+        assert assigned_sources(a) == [.Some(.Voiceprint)]
+    }
+}
+
+// ADR 0017 D55
+test "the one other invitee names the call's one voice" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .Some(0), .Some(0)], [])), from_invite("Tamsin Hale"))?
+        assert assigned_names(a) == ["Tamsin Hale"]
+        assert assigned_sources(a) == [.Some(.Calendar)]
+        assert line_speakers(a, lines) == ["Tamsin Hale", "Tamsin Hale", "Tamsin Hale"]
+    }
+}
+
+test "of two voices the one with most lines takes the name and the other stays numbered" {
+    provide { Machine } {
+        let lines = call_lines_of(4)
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(1), .Some(0), .Some(1), .Some(1)], [])), from_invite("Tamsin Hale"))?
+        assert line_speakers(a, lines) == ["Tamsin Hale", "Speaker 2", "Tamsin Hale", "Tamsin Hale"]
+        assert assigned_sources(a) == [.Some(.Calendar), .None]
+    }
+}
+
+test "a line no voice covers is the invitee too" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .None, .Some(0)], [])), from_invite("Tamsin Hale"))?
+        assert line_speakers(a, lines) == ["Tamsin Hale", "Tamsin Hale", "Tamsin Hale"]
+        assert a.speakers.len() == 1
+    }
+}
+
+test "with no sorting every call line is the invitee" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        lines[1].track = .You
+        let a = SpeakerAssignment.new(lines, .None, from_invite("Tamsin Hale"))?
+        assert line_speakers(a, lines) == ["Tamsin Hale", "-", "Tamsin Hale"]
+        assert assigned_sources(a) == [.Some(.Calendar)]
+    }
+}
+
+test "a voiceprint comes before the calendar which names only a voice nothing named" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        let sources = NameSources { invited: .Some("Tamsin Hale"), prints: KnownVoices.new([a_print("Cy Lindqvist", [1.0f32, 0.0])]) }
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .Some(0), .Some(1)], [[1.0f32, 0.0], [0.0f32, 1.0]])), sources)?
+        // The voice with the most lines is the voiceprint's, so the invitee is the other.
+        assert line_speakers(a, lines) == ["Cy Lindqvist", "Cy Lindqvist", "Tamsin Hale"]
+        assert assigned_sources(a) == [.Some(.Voiceprint), .Some(.Calendar)]
+        let alone = SpeakerAssignment.new(call_lines_of(2), .Some(a_sorting([.Some(0), .Some(0)], [[1.0f32, 0.0]])), sources)?
+        // No voice is left to the invitee.
+        assert assigned_names(alone) == ["Cy Lindqvist"]
+    }
+}
+
+test "a voiceprint of the invitee names its voice and the calendar names no other" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        let sources = NameSources { invited: .Some("Tamsin Hale"), prints: KnownVoices.new([a_print("Tamsin Hale", [1.0f32, 0.0])]) }
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .Some(1), .Some(0)], [[0.0f32, 1.0], [1.0f32, 0.0]])), sources)?
+        assert line_speakers(a, lines) == ["Speaker 1", "Tamsin Hale", "Speaker 1"]
+        assert assigned_sources(a) == [.None, .Some(.Voiceprint)]
+    }
+}
+
+test "Meet comes before a voiceprint" {
+    provide { Machine } {
+        let sources = NameSources { marks: .Some(marks_of([a_mark("Odile Brun", 0.0, 2.0), a_mark("Odile Brun", 3.0, 5.0)])), prints: KnownVoices.new([a_print("Cy Lindqvist", [1.0f32, 0.0])]) }
+        let a = SpeakerAssignment.new(call_lines_of(2), .Some(a_sorting([.Some(0), .Some(0)], [[1.0f32, 0.0]])), sources)?
+        assert assigned_names(a) == ["Odile Brun"]
+        assert assigned_sources(a) == [.Some(.Meet)]
+    }
+}
+
+test "once Meet names a voice the calendar names no other" {
+    provide { Machine } {
+        let lines = call_lines_of(3)
+        let sources = NameSources { marks: .Some(marks_of([a_mark("Tam Hale", 0.0, 2.0), a_mark("Tam Hale", 6.0, 8.0)])), invited: .Some("Tamsin Hale") }
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .Some(1), .Some(0)], [])), sources)?
+        // One person is never stored as both Tam Hale and Tamsin Hale.
+        assert line_speakers(a, lines) == ["Tam Hale", "Speaker 2", "Tam Hale"]
+        assert assigned_sources(a) == [.Some(.Meet), .None]
+    }
+}
+
+test "a line no voice covers takes Meet's name before the invitee's" {
+    provide { Machine } {
+        let lines = call_lines_of(2)
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.None, .None], [])), NameSources { marks: .Some(marks_of([a_mark("Tam Hale", 0.0, 2.0)])), invited: .Some("Tamsin Hale") })?
+        assert line_speakers(a, lines) == ["Tam Hale", "-"]
+        assert assigned_sources(a) == [.Some(.Meet)]
+    }
+}
+
+// ADR 0016 D15
+test "voices are labelled in the order their lines begin" {
+    provide { Machine } {
+        let lines: Vec<awaaz.store.MeetingLineRecord> = []
+        for (id, start, end) in [(1i64, 0.0f64, 2.0f64), (2, 2.0, 3.0), (3, 3.0, 5.0), (4, 6.0, 7.0), (5, 8.0, 9.0)] {
+            lines.push(awaaz.store.MeetingLineRecord { id, track: if id == 2 { .You } else { .Call }, start, end, heard: "", text: "" })
+        }
+        let sorting = awaaz.speakers.SpeakerSorting { speech: [3.5, 1.0, 2.0, 2.0], centroids: [[], [], [], []] }
+        for (start, end, speaker) in [(0.0f64, 2.5f64, 0u64), (2.0, 3.0, 1), (3.0, 5.0, 2), (8.0, 9.0, 0), (10.0, 12.0, 3)] { sorting.spans.push(awaaz.speakers.SpeakerSpan { start, end, speaker }) }
+        let a = SpeakerAssignment.new(lines, .Some(sorting), NameSources {})?
+        assert [one.label for one in a.speakers] == [1i64, 2]
+        assert a.speakers[0].id != a.speakers[1].id
+        assert line_speakers(a, lines) == ["Speaker 1", "-", "Speaker 2", "-", "Speaker 1"]
+    }
+}
+
+fn the_invites() -> awaaz.meetings.InviteList {
+    awaaz.meetings.InviteList { you: .Some("Ines Okafor"), people: [awaaz.meetings.InviteList.Person { name: name.clone() } for name in ["Tom Becker", "Siobhan Keane", "Raj Patel"]] }
+}
+
+fn talk_line(id: i64, track: awaaz.store.MeetingLineRecord.Track, text: str) -> awaaz.store.MeetingLineRecord {
+    let line = call_line(id, (id - 1).to_f64() * 3.0)
+    line.track = track
+    line.text = text.clone()
+    line
+}
+
+fn names_for(a: SpeakerAssignment, offered: Map<std.Uuid, Vec<awaaz.meetings.NameSuggestion>>, line: i64) -> Vec<awaaz.meetings.NameSuggestion> {
+    let .Some(id) = a.lines.get_view(line) else { return [] }
+    if offered.get_view(id) is .Some(names) { return names.to_owned() }
+    []
+}
+
+// ADR 0017 D72
+test "the sorted voices take the names the talk gives them" {
+    provide { Machine } {
+        let lines = [talk_line(1, .Call, "The build is green."), talk_line(2, .You, "Thanks, Tom. Shivon, can you go next?"), talk_line(3, .Call, "Sure, support is quiet.")]
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .None, .Some(1)], [])), NameSources {})?
+        let offered = a.suggested_names(lines, the_invites(), [a_rule("Shivon", "Siobhan")])
+        let first = names_for(a, offered, 1)
+        let second = names_for(a, offered, 3)
+        assert first.len() == 1 && first[0].name == "Tom Becker" && first[0].clue.line == 2 && first[0].clue.speaker == .You
+        assert second.len() == 1 && second[0].name == "Siobhan Keane"
+    }
+}
+
+test "a name a voice already has is offered to no other" {
+    provide { Machine } {
+        let lines = [talk_line(1, .Call, "The build is green."), talk_line(2, .You, "Thanks, Tom."), talk_line(3, .Call, "Support is quiet.")]
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .None, .Some(1)], [[1.0f32, 0.0], [0.0f32, 1.0]])), NameSources { prints: KnownVoices.new([a_print("Tom Becker", [0.0f32, 1.0])]) })?
+        assert assigned_names(a) == ["-", "Tom Becker"]
+        assert a.suggested_names(lines, the_invites(), []).is_empty()
+    }
+}
+
+test "a call line no voice covers is no voice's turn" {
+    provide { Machine } {
+        let lines = [talk_line(1, .Call, "The build is green."), talk_line(2, .Call, "Mine too."), talk_line(3, .You, "Thanks, Tom.")]
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .None, .None], [])), NameSources {})?
+        assert !a.lines.contains(2)
+        assert a.suggested_names(lines, the_invites(), []).is_empty()
+    }
+}
+
+const TWO_NAMES: [(bool, str); 3] = [(false, "The build is green."), (true, "Thanks, Tom. Shivon, can you go next?"), (false, "Sure, support is quiet.")]
+
+const CALL_STARTED: i64 = REFERENCE_DATE + 800_000_000_000
+
+fn Desk.sorted(d: Desk, invites: Option<view awaaz.meetings.InviteList>) -> awaaz.store.MeetingTranscript needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno, std.Malformed } {
+    let meeting = awaaz.store.MeetingRecord { id: std.Uuid.v4()?, started_at_ms: CALL_STARTED, ended_at_ms: .Some(CALL_STARTED + 60_000), app_name: .Some("Zoom"), state: .Sorting, locale: "en-US" }
+    d.store.create_meeting(meeting, [])?
+    let _ = d.append_two_names(meeting.id)?
+    complete_sorting(d.store, meeting.id, .Some(a_sorting([.Some(0), .None, .Some(1)], [])), NameSources {}, invites)?
+    d.transcript(meeting.id)?
+}
+
+fn Desk.append_two_names(d: Desk, meeting: std.Uuid) -> Vec<i64> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let out: Vec<i64> = []
+    for i in 0u64..3 {
+        let (is_yours, text) = TWO_NAMES[i]
+        out.push(d.store.append_line(meeting, awaaz.store.NewLine { track: if is_yours { .You } else { .Call }, start: i.to_f64() * 3.0, end: i.to_f64() * 3.0 + 2.0, heard: "", text: text.clone() })?)
+    }
+    out
+}
+
+fn Desk.transcript(d: Desk, meeting: std.Uuid) -> awaaz.store.MeetingTranscript needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let read = d.store.meeting(meeting, true)?
+    match move read {
+        .Some(transcript) => transcript
+        .None => fail awaaz.store.TakeStoreError.MeetingNotFound { id: meeting }
+    }
+}
+
+test "the end sort keeps each clear name with its voice and names nobody" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(a_rule("Shivon", "Siobhan"), CALL_STARTED)?
+        let transcript = desk.sorted(.Some(the_invites()))?
+        let said = transcript.lines[1].id
+        assert transcript.meeting.state is .Ready
+        assert transcript.speakers.len() == 2 && transcript.speakers[0].name is .None && transcript.speakers[1].name is .None
+        // Raj Patel was only invited, so nothing is kept of them.
+        assert transcript.speakers[0].clue == .Some(awaaz.store.SpeakerClue { name: "Tom Becker", kind: .Thanked, line: said, words: "Thanks, Tom" })
+        assert transcript.speakers[1].clue == .Some(awaaz.store.SpeakerClue { name: "Siobhan Keane", kind: .Asked, line: said, words: "Shivon, can you go next" })
+        assert transcript.lines[0].speaker_id == .Some(transcript.speakers[0].id)
+    }
+}
+
+test "a voice that may be either of two people keeps nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let toms = awaaz.meetings.InviteList { people: [awaaz.meetings.InviteList.Person { name: name.clone() } for name in ["Tom Becker", "Tom Archer", "Raj Patel"]] }
+        let lines: Vec<awaaz.store.MeetingLineRecord> = []
+        for i in 0u64..3 {
+            let (is_yours, text) = TWO_NAMES[i]
+            lines.push(talk_line(i.to_i64() + 1, if is_yours { .You } else { .Call }, text))
+        }
+        let a = SpeakerAssignment.new(lines, .Some(a_sorting([.Some(0), .None, .Some(1)], [])), NameSources {})?
+        assert names_for(a, a.suggested_names(lines, toms, []), 1).len() == 2
+        let transcript = desk.sorted(.Some(toms))?
+        assert transcript.meeting.state is .Ready
+        assert transcript.speakers.len() == 2 && transcript.speakers[0].clue is .None && transcript.speakers[1].clue is .None
+    }
+}
+
+/// A call that ended with the panel's own speakers on its lines and no sorting.
+fn Desk.panel_call(d: Desk, title: Option<str>) -> std.Uuid needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let meeting = awaaz.store.MeetingRecord { id: std.Uuid.v4()?, started_at_ms: CALL_STARTED, title: title.clone(), app_name: .Some("Zoom"), state: .Recording, locale: "en-US" }
+    d.store.create_meeting(meeting, [])?
+    meeting.id
+}
+
+// ADR 0016 D18
+test "with no end sort the talk is read over the voices the panel showed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = desk.panel_call(.None)?
+        let lines = desk.append_two_names(meeting)?
+        let one = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1 }
+        let two = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2 }
+        let owners: Map<i64, std.Uuid> = Map.new()
+        owners.insert(lines[0], one.id)
+        owners.insert(lines[2], two.id)
+        desk.store.keep_live_speakers(meeting, 1, [one.clone(), two.clone()], owners)?
+        desk.store.end_meeting(meeting, CALL_STARTED + 20_000, .Sorting, .None)?
+        complete_sorting(desk.store, meeting, .None, NameSources {}, .Some(the_invites()))?
+        let transcript = desk.transcript(meeting)?
+        assert transcript.meeting.state is .Ready
+        assert [line.speaker_id for line in transcript.lines] == [Option.Some(one.id), .None, .Some(two.id)]
+        assert transcript.speakers.len() == 2
+        assert transcript.speakers[0].name is .None && transcript.speakers[1].name is .None && transcript.speakers[1].clue is .None
+        let .Some(clue) = transcript.speakers[0].clue else { assert false; return }
+        assert clue.name == "Tom Becker"
+    }
+}
+
+test "with no calendar event nothing is kept" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let transcript = desk.sorted(.None)?
+        assert transcript.meeting.state is .Ready
+        assert transcript.speakers.len() == 2 && transcript.speakers[0].clue is .None && transcript.speakers[1].clue is .None
+    }
+}
+
+test "Meet marks with no end sort name their lines and the others keep the panel's speakers" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = desk.panel_call(.Some("Standup"))?
+        let lines: Vec<i64> = []
+        for i in 0u64..4 { lines.push(desk.store.append_line(meeting, awaaz.store.NewLine { track: .Call, start: i.to_f64() * 3.0, end: i.to_f64() * 3.0 + 2.0, heard: "x", text: "X" })?) }
+        let one = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1 }
+        let two = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2 }
+        let odile = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 3, name: .Some("Odile Brun"), name_source: .Some(.Voiceprint) }
+        let owners: Map<i64, std.Uuid> = Map.new()
+        owners.insert(lines[0], one.id)
+        owners.insert(lines[1], two.id)
+        owners.insert(lines[2], odile.id)
+        desk.store.keep_live_speakers(meeting, 1, [one, two, odile], owners)?
+        desk.store.end_meeting(meeting, CALL_STARTED + 20_000, .Sorting, .None)?
+        complete_sorting(desk.store, meeting, .None, NameSources { marks: .Some(marks_of([a_mark("Bram Kessler", 3.0, 5.0)])) }, .None)?
+        let transcript = desk.transcript(meeting)?
+        assert transcript.meeting.state is .Ready
+        let read: Vec<str> = []
+        for line in transcript.lines {
+            let name = "-"
+            for speaker in transcript.speakers { if line.speaker_id == .Some(speaker.id) { name = speaker_name(speaker) } }
+            read.push(name)
+        }
+        // Meet names the line it marked; every other line reads as the panel last showed it.
+        assert read == ["Speaker 1", "Bram Kessler", "Odile Brun", "-"]
+        for speaker in transcript.speakers { if speaker.name == .Some("Bram Kessler") { assert speaker.name_source == .Some(.Meet) } }
+    }
+}

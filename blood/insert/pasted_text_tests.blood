@@ -1,0 +1,63 @@
+namespace awaaz.insert
+
+priv struct Spaced { side: Option<str>, expected: str }
+
+priv fn on_each_side(before: Option<str>, after: Option<str>) -> Option<CaretSurroundings> {
+    .Some(CaretSurroundings { before: before.clone(), after: after.clone() })
+}
+
+test "a take pastes with one space after it, unless it already ends in whitespace" {
+    let cases: Vec<(str, str)> = [
+        ("Hello there.", "Hello there. "), ("hello", "hello "), ("Hello there. ", "Hello there. ")
+        ("First line\n", "First line\n"), ("tabbed\t", "tabbed\t"), ("", "")
+    ]
+    for c in cases {
+        assert pasted_text(c.0, .Dictate, .None, false) == c.1
+        assert pasted_text(c.0, .Raw, .None, false) == c.1
+    }
+}
+
+test "a rewrite replaces the selection exactly" {
+    assert pasted_text("Better words.", .Rewrite("words"), .None, false) == "Better words."
+    assert pasted_text("Better words.", .Rewrite("words"), on_each_side(.Some("a"), .Some("b")), false) == "Better words."
+}
+
+test "a space goes in front when the caret sits right after a word or closing punctuation" {
+    let cases: Vec<(str, str)> = [
+        ("g", " tomorrow at five "), ("7", " tomorrow at five "), (".", " tomorrow at five ")
+        (",", " tomorrow at five "), (")", " tomorrow at five "), (" ", "tomorrow at five ")
+        ("\u{A0}", "tomorrow at five "), ("\n", "tomorrow at five "), ("(", "tomorrow at five ")
+        ("\"", "tomorrow at five ")
+    ]
+    for c in cases { std.test.assert_eq(c.0, pasted_text("tomorrow at five", .Dictate, on_each_side(.Some(c.0.clone()), .None), false), c.1) }
+}
+
+test "nothing goes in front at the start of a field, or of text that brings its own break" {
+    assert pasted_text("hello", .Dictate, on_each_side(.None, .None), false) == "hello "
+    assert pasted_text("\nhello", .Dictate, on_each_side(.Some("g"), .None), false) == "\nhello "
+    assert pasted_text(", and so on", .Dictate, on_each_side(.Some("g"), .None), false) == ", and so on "
+}
+
+// ADR 0008 D154
+test "text that opens a line starts a new one unless the caret is at the start of one" {
+    let cases: Vec<Spaced> = [
+        Spaced { side: .None, expected: "1. Milk " }, Spaced { side: .Some("\n"), expected: "1. Milk " }
+        Spaced { side: .Some("g"), expected: "\n1. Milk " }, Spaced { side: .Some("."), expected: "\n1. Milk " }
+        Spaced { side: .Some(" "), expected: "\n1. Milk " }
+    ]
+    for c in cases { assert pasted_text("1. Milk", .Dictate, on_each_side(c.side, .None), true) == c.expected }
+}
+
+test "the space after is left out when a space or closing punctuation already follows" {
+    let cases: Vec<(str, str)> = [
+        (" ", "hello"), ("\u{A0}", "hello"), (".", "hello"), (",", "hello"), (")", "hello")
+        ("w", "hello "), ("(", "hello "), ("\n", "hello ")
+    ]
+    for c in cases { std.test.assert_eq(c.0, pasted_text("hello", .Dictate, on_each_side(.None, .Some(c.0.clone())), false), c.1) }
+}
+
+test "a character that is a letter or a number to Swift ends a word" {
+    for before in ["\u{BD}", "\u{B2}", "\u{24D0}", "\u{2167}", "\u{4E94}", "\u{E9}", "e\u{301}"] {
+        std.test.assert_eq(before, pasted_text("cups", .Dictate, on_each_side(.Some(before.clone()), .None), false), " cups ")
+    }
+}

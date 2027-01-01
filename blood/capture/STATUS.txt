@@ -1,0 +1,20 @@
+awaaz.capture: the Core Audio half of Sources/AwaazAudio, through the C HAL.
+
+It has not been run on a Mac, only compiled for macos-arm64 to LLVM IR on Linux. The ring and the format rules are
+tested on Linux. awaaz.capture_check tries the rest by hand.
+
+Ported: AudioDevices, AudioProperty, DeviceInput and its CycleRing, ProcessTap, the live halves of InputUse,
+MicrophoneCapture, TrackMicrophone and CallTap (as the layers LiveHalLayer and LiveInputLayer), OtherAudioMuter,
+TakeRecorder's m4a file
+
+Not ported:
+- OtherAudioMuter.playingApps, which the Never mute list's menu reads
+- SystemAudioGrant's tone and tap on awaaz's own process, and SystemAudioProbe
+- Reading the microphone grant: callers pass MicrophoneAuthorization in, and nothing here asks AVCaptureDevice for it
+- AudioDevices.changes as a stream: LiveHal.next says when a listened property changed
+
+Differences:
+- The I/O callback copies a cycle into a lock-free ring and signals a semaphore. It does not allocate or wait.
+- Threads that open inputs start from one opener thread, because Blood lets no thread started inside a layer use the
+  layer's services.
+- Muting runs on one thread that takes its orders in turn.

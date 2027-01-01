@@ -1,0 +1,35 @@
+namespace awaaz.screens
+
+/// What the app has to do for the welcome window besides the model's own `wants`, which it empties after every message.
+@derive(Copy, Eq, Show)
+pub enum OnboardingWish {
+    None
+    /// Starts the recording of a new key, or stops it.
+    SwitchKey
+    StopRecorder
+    /// Asks macOS for a permission, or opens the pane of System Settings for it. The app then reads the permissions again and calls `refreshed`.
+    Permission(awaaz.models.PermissionAction)
+}
+
+/// Does what `msg` asks. `newest` is the history's newest take, and `keeps_history` false when no store is open.
+pub fn onboarding_update(page: OnboardingPage, mut m: awaaz.models.OnboardingModel, newest: Option<std.Uuid>, keeps_history: bool, move msg: OnboardingMsg, now_ms: i64) -> OnboardingWish {
+    let step = m.flow.step
+    match move msg {
+        .Continue => m.advance(newest, now_ms)
+        .Back => m.back(newest, now_ms)
+        .Skip => m.skip()
+        .Done => m.finish()
+        .OpenTakes => m.open_takes()
+        .SwitchKey => { return .SwitchKey }
+        .Row(action) => {
+            m.pressed(action)
+            match action {
+                .DownloadSpeech | .DownloadEnglish => {}
+                _ => { return .Permission(action) }
+            }
+        }
+        .Text(text) => m.text_changed(move text, keeps_history)
+        .FocusField => {}
+    }
+    if step == .Key && m.flow.step != .Key && page.recorder.is_recording { .StopRecorder } else { .None }
+}

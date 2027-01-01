@@ -1,0 +1,72 @@
+namespace awaaz.audio
+
+// TakeRecorderTests.swift, without the AAC encoder: what reaches the file, and when.
+
+priv struct FakeDisk {
+    samples: u64 = 0
+    creates: u64 = 0
+    closes: u64 = 0
+}
+
+priv layer FakeTakeFile(state: std.sync.Shared<std.sync.Mutex<FakeDisk>>): TakeFile {
+    fn create(path: str) -> u64 fails { TakeFileError } {
+        if path.starts_with("/nonexistent") { fail TakeFileError { reason: "ExtAudioFileCreateWithURL 2" } }
+        std.sync.Shared.with_mutex<FakeDisk, u64>(state, |mut s: FakeDisk| -> u64 {
+            s.creates += 1
+            s.creates
+        })
+    }
+    fn write(file: u64, samples: [i16]) fails { TakeFileError } {
+        let _ = std.sync.Shared.with_mutex<FakeDisk, bool>(state, |mut s: FakeDisk| -> bool {
+            s.samples += samples.len()
+            true
+        })
+    }
+    fn close(file: u64) {
+        let _ = std.sync.Shared.with_mutex<FakeDisk, bool>(state, |mut s: FakeDisk| -> bool {
+            s.closes += 1
+            true
+        })
+    }
+}
+
+priv fn disk_of(state: std.sync.Shared<std.sync.Mutex<FakeDisk>>) -> (u64, u64) {
+    std.sync.Shared.with_mutex<FakeDisk, (u64, u64)>(state, |mut s: FakeDisk| -> (u64, u64) { (s.samples, s.closes) })
+}
+
+test "two seconds reach the recorder's file at 16 kHz" {
+    let state = std.sync.Shared.new_mutex<FakeDisk>(FakeDisk { })
+    defer std.sync.Shared.release_mutex<FakeDisk>(move state)
+    provide { FakeTakeFile(state) } {
+        let chunk = sine(48_000.0, 4800, [0.3, 0.3], false)
+        let recorder = TakeRecorder.create("/tmp/take.m4a", chunk.format)?
+        for _ in 0..20u64 { recorder.append(chunk)? }
+        recorder.finish()?
+        assert (recorder.duration() - 2.0).abs() < 0.01
+        assert disk_of(state) == (recorder.frames, 1u64)
+    }
+}
+
+test "a finished recorder refuses more" {
+    let state = std.sync.Shared.new_mutex<FakeDisk>(FakeDisk { })
+    defer std.sync.Shared.release_mutex<FakeDisk>(move state)
+    provide { FakeTakeFile(state) } {
+        let chunk = mono_sine(48_000.0, 4800, 0.3)
+        let recorder = TakeRecorder.create("/tmp/take.m4a", chunk.format)?
+        recorder.append(chunk)?
+        recorder.finish()?
+        let finished: Result<(), RecordingError> = .Err(RecordingError.Finished { path: "/tmp/take.m4a" })
+        assert (try recorder.finish()) == finished
+        assert (try recorder.append(chunk)) == finished
+        assert disk_of(state).1 == 1
+    }
+}
+
+test "an unwritable location fails" {
+    let state = std.sync.Shared.new_mutex<FakeDisk>(FakeDisk { })
+    defer std.sync.Shared.release_mutex<FakeDisk>(move state)
+    provide { FakeTakeFile(state) } {
+        let made = try TakeRecorder.create("/nonexistent-awaaz-dir/take.m4a", AudioFormat { sample_rate: 48_000.0 })
+        assert made is .Err(.CannotCreate { .. })
+    }
+}

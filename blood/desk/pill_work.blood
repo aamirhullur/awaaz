@@ -1,0 +1,45 @@
+/// The pill: its window follows the take's preview, and its button and drags come back here.
+namespace awaaz.desk
+
+/// Where the pointer is and the screen it is on, both with `y` up from the bottom left of the first screen.
+@derive(Eq, Show)
+pub struct Around {
+    pub screen: awaaz.screens.PillScreen
+    pub pointer: awaaz.core.Point
+}
+
+/// Brings the pill to now. Call it once in each turn, before the windows are declared; the answer is whether clicks go through its window.
+pub fn Desk.step_pill(mut d: Desk, around: Around, now_ms: i64) -> bool needs { awaaz.screens.TextWidth } {
+    d.pointer = around.pointer
+    d.tick_preview(now_ms)
+    if !d.panel.is_visible && !d.takes.preview.is_shown && d.pill.is_hidden() { return false }
+    d.panel.step(d.pill, mut d.takes.preview, around.screen, now_ms)
+    d.pill.follow(mut d.takes.preview, now_ms)
+    d.panel.point(d.pill, mut d.takes.preview, around.pointer, now_ms)
+}
+
+/// When the pill or the line of sound beside the pages moves again.
+pub fn Desk.next_frame_ms(d: Desk) -> Option<i64> {
+    if d.panel.flies() { return .Some(d.drawn_ms) }
+    d.pill.next_frame_ms(d.takes.preview)
+}
+
+fn Desk.pill_did(mut d: Desk, hands: Hands, told: awaaz.screens.PillMsg) needs { DeskHost } {
+    let now = wall_ms()
+    match told {
+        .CarryDone => d.carry_out(hands, d.takes.carry_escape(now))
+        .NoticeAction => d.notice_tapped(hands, now)
+        .Drag { kind } => match kind {
+            .Start => d.panel.grab(d.pointer)
+            .Move => d.panel.drag(d.takes.preview, d.pointer)
+            .End | .Cancel => {
+                d.panel.drop()
+                if d.app.stored.preview_placement != d.panel.placement {
+                    d.app.stored.preview_placement = d.panel.placement.clone()
+                    d.app.stored.save(.PreviewOffsets)
+                }
+            }
+        }
+    }
+    d.settle(hands)
+}

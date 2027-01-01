@@ -1,0 +1,70 @@
+/// Core Audio process taps: what other apps play, read through a private aggregate device.
+namespace awaaz.capture
+
+/// A tap and the aggregate device that reads it, as HAL objects; zero for one not made.
+@derive(Copy)
+pub struct Tapped {
+    pub tap: u32
+    pub device: u32
+}
+
+/// What a tap takes, and whether the apps stay audible.
+pub enum TapSource {
+    // ADR 0003 D186
+    /// What these processes play, mixed to one channel, and heard as before.
+    // ADR 0003 D187
+    MonoOf { processes: Vec<u32> }
+    /// What every process but these plays, silenced when `mutes`.
+    AllBut { processes: Vec<u32>, mutes: bool }
+}
+
+const UNMUTED: i64 = 0
+const MUTED: i64 = 1
+
+/// Makes a private tap and its device, called `name`, with a unique id that starts with `prefix`.
+pub fn Tapped.make(source: TapSource, name: str, prefix: str) -> std.Result<Tapped, str> needs { CoreAudio, Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let uuid = Objc.autorelease(Objc.new(Objc.ns_uuid()))
+    let blank = Objc.alloc(Objc.tap_description())
+    let description = Objc.autorelease(match source {
+        .MonoOf { processes } => Objc.mono_mixdown(blank, numbers(processes))
+        .AllBut { processes, .. } => Objc.stereo_global(blank, numbers(processes))
+    })
+    Objc.set_uuid(description, uuid)
+    Objc.set_private(description, true)
+    Objc.set_mute(description, if source is .AllBut { mutes: true, .. } { MUTED } else { UNMUTED })
+    let tap: u32 = 0
+    let status = CoreAudio.create_tap(description, mut tap)
+    if status != 0 { return .Err("tap not made ($status)") }
+    let sub_tap = dictionary()
+    Objc.put(sub_tap, Objc.uuid_text(uuid), ns("uid"))
+    let taps = Objc.autorelease(Objc.new(Objc.ns_array()))
+    Objc.add(taps, sub_tap)
+    let aggregate = dictionary()
+    Objc.put(aggregate, ns(name), ns("name"))
+    Objc.put(aggregate, ns("$prefix${text_from(Objc.uuid_text(Objc.autorelease(Objc.new(Objc.ns_uuid()))))}"), ns("uid"))
+    Objc.put(aggregate, Objc.boolean(Objc.ns_number(), true), ns("private"))
+    Objc.put(aggregate, Objc.boolean(Objc.ns_number(), true), ns("tapautostart"))
+    Objc.put(aggregate, taps, ns("taps"))
+    let device: u32 = 0
+    let made = CoreAudio.create_aggregate(aggregate, mut device)
+    if made != 0 {
+        let _ = CoreAudio.destroy_tap(tap)
+        return .Err("the tap's device not made ($made)")
+    }
+    .Ok(Tapped { tap, device })
+}
+
+pub fn Tapped.close(t: Tapped) needs { CoreAudio } {
+    let _ = CoreAudio.destroy_aggregate(t.device)
+    let _ = CoreAudio.destroy_tap(t.tap)
+}
+
+priv fn dictionary() -> Obj needs { Objc } { Objc.autorelease(Objc.new(Objc.ns_dictionary())) }
+
+priv fn numbers(values: [u32]) -> Obj needs { Objc } {
+    let out = Objc.autorelease(Objc.new(Objc.ns_array()))
+    for v in values { Objc.add(out, Objc.number(Objc.ns_number(), v)) }
+    out
+}

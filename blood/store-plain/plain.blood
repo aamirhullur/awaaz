@@ -1,0 +1,165 @@
+/// Pure Blood, and unencrypted: it holds a history in the clear, so it is for tests and benchmarks and the app never provides it.
+namespace awaaz.db.plain
+
+priv const KEPT_STATEMENTS: u64 = 96
+
+priv fn failure(handle: u64, code: i32) -> awaaz.db.DbError {
+    let needed: u64 = 0
+    let text: Vec<u8> = Vec.filled(512, 0)
+    let _ = bsqlite.c_bs_errmsg(handle, mut text, mut needed)
+    text.truncate(std.num.min(needed, 512))
+    let kind: i32 = if code == bsqlite.ABI_BUSY || code == bsqlite.ABI_FILE_BUSY {
+        awaaz.db.BUSY
+    } else if code == bsqlite.ABI_CONSTRAINT {
+        awaaz.db.CONSTRAINT
+    } else if code == bsqlite.ABI_NOTADB {
+        awaaz.db.NOTADB
+    } else if code == bsqlite.ABI_UNSUPPORTED {
+        awaaz.db.UNSUPPORTED
+    } else if code > -100 && code < 0 {
+        0 - code
+    } else {
+        awaaz.db.MISUSE
+    }
+    awaaz.db.DbError { code: kind, message: text.into_str_lossy() }
+}
+
+priv fn statement(mut conn: awaaz.db.Conn, sql: str) -> u64 needs { std.sys.Fs } fails { awaaz.db.DbError } {
+    if conn.statements.get_view(sql) is .Some(kept) { return kept }
+    if conn.statements.len() >= KEPT_STATEMENTS { forget(mut conn) }
+    let stmt: u64 = 0
+    let code = bsqlite.c_bs_prepare(conn.raw, sql, mut stmt)
+    if code != bsqlite.ABI_OK { fail failure(conn.raw, code) }
+    conn.statements.insert(sql.clone(), stmt)
+    stmt
+}
+
+priv fn forget(mut conn: awaaz.db.Conn) needs { std.sys.Fs } {
+    for stmt in conn.statements.values_view() { let _ = bsqlite.c_bs_finalize(stmt) }
+    conn.statements.clear()
+}
+
+priv fn bind(stmt: u64, params: [awaaz.db.Param]) fails { awaaz.db.DbError } {
+    let at: u32 = 0
+    for param in params {
+        at += 1
+        let code: i32 = match param {
+            .Null => bsqlite.c_bs_bind_null(stmt, at)
+            .Int(value) => bsqlite.c_bs_bind_int64(stmt, at, value)
+            .Real(value) => bsqlite.c_bs_bind_double(stmt, at, value)
+            .Text(text) => bsqlite.c_bs_bind_text(stmt, at, awaaz.db.until_nul(text))
+            .Blob(data) => bsqlite.c_bs_bind_blob(stmt, at, data)
+        }
+        if code != bsqlite.ABI_OK { fail failure(stmt, code) }
+    }
+}
+
+priv fn rest(stmt: u64) needs { std.sys.Fs } {
+    let _ = bsqlite.c_bs_reset(stmt)
+    let _ = bsqlite.c_bs_clear_bindings(stmt)
+}
+
+priv fn read_row(stmt: u64, mut rows: awaaz.db.Rows) fails { awaaz.db.DbError } {
+    for i in 0..rows.width.to_u32() {
+        let kind: u32 = 0
+        let code = bsqlite.c_bs_column_type(stmt, i, mut kind)
+        if code != bsqlite.ABI_OK { fail failure(stmt, code) }
+        let cell: awaaz.db.Cell = if kind == bsqlite.ABI_INTEGER {
+            let value: i64 = 0
+            let _ = bsqlite.c_bs_column_int64(stmt, i, mut value)
+            .Int(value)
+        } else if kind == bsqlite.ABI_FLOAT {
+            let value: f64 = 0.0
+            let _ = bsqlite.c_bs_column_double(stmt, i, mut value)
+            .Real(value)
+        } else if kind == bsqlite.ABI_TEXT || kind == bsqlite.ABI_BLOB {
+            let at = rows.used
+            let needed: u64 = 0
+            let _ = bsqlite.c_bs_column_blob(stmt, i, mut rows.bytes.items.slice_mut(at, rows.bytes.len()), mut needed)
+            if needed > rows.bytes.len() - at {
+                let _ = rows.room(needed)
+                let _ = bsqlite.c_bs_column_blob(stmt, i, mut rows.bytes.items.slice_mut(at, at + needed), mut needed)
+            }
+            rows.used = at + needed
+            if kind == bsqlite.ABI_TEXT { .Text { at, len: needed } } else { .Blob { at, len: needed } }
+        } else {
+            .Null
+        }
+        rows.cells.push(cell)
+    }
+}
+
+/// bsqlite. A key is refused, so nothing meant to be secret is written by mistake.
+pub layer Live: awaaz.db.Db needs { std.sys.Fs, std.sys.Clock } {
+    fn open(path: str, key: [u8], mode: awaaz.db.OpenMode) -> awaaz.db.Conn fails { awaaz.db.DbError } {
+        if key.len() > 0 { fail awaaz.db.DbError { code: awaaz.db.UNSUPPORTED, message: "bsqlite cannot encrypt" } }
+        let db: u64 = 0
+        let name: view str = if path.len() == 0 { ":memory:" } else { path }
+        let flags = if mode is .ReadOnly { bsqlite.ABI_READER } else { bsqlite.ABI_WRITER }
+        let code = bsqlite.c_bs_open(name, flags, mut db)
+        if code != bsqlite.ABI_OK { fail failure(db, code) }
+        let _ = bsqlite.c_bs_set_real_clock(db, 1)
+        let on = bsqlite.c_bs_exec(db, "PRAGMA foreign_keys = ON")
+        if on != bsqlite.ABI_OK {
+            let error = failure(db, on)
+            let _ = bsqlite.c_bs_close(db)
+            fail error
+        }
+        awaaz.db.Conn { raw: db, statements: Map.new() }
+    }
+
+    fn close(mut conn: awaaz.db.Conn) fails { awaaz.db.DbError } {
+        forget(mut conn)
+        let code = bsqlite.c_bs_close(conn.raw)
+        if code != bsqlite.ABI_OK { fail failure(conn.raw, code) }
+        conn.raw = 0
+    }
+
+    fn exec(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param]) -> i64 fails { awaaz.db.DbError } {
+        let stmt = statement(mut conn, sql)?
+        defer rest(stmt)
+        bind(stmt, params)?
+        let code = bsqlite.c_bs_step(stmt)
+        while code == bsqlite.ABI_ROW { code = bsqlite.c_bs_step(stmt) }
+        if code != bsqlite.ABI_DONE { fail failure(stmt, code) }
+        let changes: i64 = 0
+        let _ = bsqlite.c_bs_changes(conn.raw, mut changes)
+        changes
+    }
+
+    fn script(mut conn: awaaz.db.Conn, sql: str) fails { awaaz.db.DbError } {
+        let code = bsqlite.c_bs_exec(conn.raw, sql)
+        if code != bsqlite.ABI_OK { fail failure(conn.raw, code) }
+    }
+
+    fn query(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param], mut rows: awaaz.db.Rows) fails { awaaz.db.DbError } {
+        let stmt = statement(mut conn, sql)?
+        defer rest(stmt)
+        bind(stmt, params)?
+        rows.clear()
+        let width: u32 = 0
+        let _ = bsqlite.c_bs_column_count(stmt, mut width)
+        rows.width = width.to_u64()
+        loop {
+            let code = bsqlite.c_bs_step(stmt)
+            if code == bsqlite.ABI_DONE { break }
+            if code != bsqlite.ABI_ROW { fail failure(stmt, code) }
+            read_row(stmt, mut rows)?
+        }
+    }
+
+    fn last_insert_rowid(conn: awaaz.db.Conn) -> i64 {
+        let id: i64 = 0
+        let _ = bsqlite.c_bs_last_insert_rowid(conn.raw, mut id)
+        id
+    }
+
+    /// Only into memory: bsqlite has no way to put an image into an open file.
+    fn backup(mut from: awaaz.db.Conn, mut to: awaaz.db.Conn) fails { awaaz.db.DbError } {
+        fail awaaz.db.DbError { code: awaaz.db.UNSUPPORTED, message: "bsqlite has no backup" }
+    }
+
+    fn encrypts() -> bool { false }
+    fn watches() -> bool { false }
+    fn reads_unnamed() -> bool { false }
+}

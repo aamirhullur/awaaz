@@ -1,0 +1,74 @@
+namespace awaaz.screens
+
+const USAGE: str = "usage: snap <screen> <light|dark> <width> <height> <out.png>\nThe screens are in table.blood.\n"
+
+/// Enough frames for every measured word to be known.
+const FRAMES: u64 = 6
+
+/// What `snap` does with the words after its name; the program itself is awaaz.snap, as only a program holds the machine.
+pub fn snap_run(words: [str]) -> u8 needs { awaaz.store.StoreHost, ui.WindowHost, std.sys.Stdio } {
+    if words.len() != 5 || (words[1] != "light" && words[1] != "dark") {
+        say(USAGE)
+        return 64
+    }
+    let width: Option<u64> = try std.num.parse_u64(words[2])
+    let height: Option<u64> = try std.num.parse_u64(words[3])
+    let (.Some(width), .Some(height)) = (width, height) else {
+        say(USAGE)
+        return 64
+    }
+    match snap(words[0], words[1] == "dark", width, height, words[4]) {
+        .None => 0
+        .Some(why) => {
+            say("snap: $why\n")
+            1
+        }
+    }
+}
+
+fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(text) }
+
+/// Draws it over a new store of the sample data, or says why not.
+fn snap(name: str, dark: bool, width: u64, height: u64, out: str) -> Option<str> needs { awaaz.store.StoreHost, ui.WindowHost } {
+    if is_pill_picture(name) { return snap_pill(name, dark, width, height, out) }
+    let folder = "$out.store"
+    let _ = try std.sys.Fs.remove_tree(folder)
+    let store = match try awaaz.store.TakeStore.open_with(folder, awaaz.store.DataKey { bytes: [7; 32] }, true) {
+        .Ok(store) => store
+        .Err(e) => return .Some("no store in $folder: $e")
+    }
+    let why: Option<str> = .None
+    if (try Sample.fill(store)) is .Err(e) { why = .Some("no sample data: $e") } else {
+        let w = World.of(store, awaaz.look.Look { dark }, width.to_f32(), height.to_f32())
+        why = if prepare(name, mut w, store) { render(name, w, width, height, out) } else { Option<str>.Some("no screen is called $name") }
+    }
+    store.release()
+    let _ = try std.sys.Fs.remove_tree(folder)
+    why
+}
+
+fn render(name: str, w: World, width: u64, height: u64, out: str) -> Option<str> needs { std.sys.Fs, ui.WindowHost } {
+    let window = ui.Window.open(width.to_f32(), height.to_f32(), "snap", w.look.theme(), ui.SurfaceMode.Headless { scale: .Scale1x })
+    awaaz.look.register_faces(mut window, { path => (try std.sys.Fs.exists(path)).ok() ?? false })
+    let scene = ui.Scene.open<SnapMsg>(256, width.to_f32(), height.to_f32())
+    for _ in 0..FRAMES {
+        scene.invalidate()
+        let kind = scene.step_host_with(w, mut window) { w, mut v => draw_screen(name, w, mut v) }
+        let _ = window.present_offscreen(mut scene, kind, scene.wants_frame())
+    }
+    let size = window.pixel_size()
+    let (pw, ph) = (size.w.to_u64(), size.h.to_u64())
+    let pixels: Vec<u8> = Vec.filled(pw * ph * 4, 0)
+    let _ = window.read_pixels(mut pixels)
+    let at: u64 = 0
+    while at < pixels.len() {
+        let blue = pixels[at]
+        pixels[at] = pixels[at + 2]
+        pixels[at + 2] = blue
+        at += 4
+    }
+    let png: Option<Vec<u8>> = try image.png_encode(image.Image { w: size.w, h: size.h, pixels })
+    let .Some(png) = png else { return .Some("cannot encode the picture") }
+    if (try std.sys.Fs.write(out, png)) is .Err(e) { return .Some("cannot write $out: $e") }
+    .None
+}

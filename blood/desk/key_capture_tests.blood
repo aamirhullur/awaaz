@@ -1,0 +1,71 @@
+/// Swift's HotkeyCaptureTests, and the recorder of a shortcut.
+namespace awaaz.desk
+
+// ADR 0004 D58
+const LEFT_COMMAND: u64 = 0x100008
+const FN_DOWN: u64 = 0x800000
+
+fn mods(all: [awaaz.core.Hotkey.Modifier]) -> awaaz.core.Hotkey.ModifierSet { awaaz.core.Hotkey.ModifierSet.of(all) }
+fn combo(key_code: i64, key: str, modifiers: [awaaz.core.Hotkey.Modifier]) -> HotkeyCapture.Outcome { .Recorded(.KeyCombo { key_code, key: key.clone(), modifiers: mods(modifiers) }) }
+
+test "every modifier down at once counts, even after some come up first" {
+    let c = HotkeyCapture {}
+    let _ = c.flags_changed(FN_DOWN)
+    let _ = c.flags_changed(FN_DOWN | LEFT_COMMAND)
+    assert c.flags_changed(LEFT_COMMAND) == .Recording
+    assert c.held == awaaz.core.Hotkey.ModifierKeySet.of([.LeftCommand])
+    assert c.flags_changed(0) == .Recorded(.ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.Fn, .LeftCommand])))
+}
+
+test "a key pressed with modifiers becomes a combo, and the modifiers' release adds nothing" {
+    let c = HotkeyCapture {}
+    let _ = c.flags_changed(LEFT_COMMAND)
+    assert c.key_down(2, "D", mods([.Command, .Shift])) == combo(2, "D", [.Command, .Shift])
+    assert c.flags_changed(0) == .Recording
+}
+
+test "Escape alone cancels; with a modifier it is a combo like any other" {
+    let c = HotkeyCapture {}
+    assert c.key_down(53, "Escape", mods([])) == .Cancelled
+    assert c.key_down(53, "Escape", mods([.Control])) == combo(53, "Escape", [.Control])
+}
+
+test "a key that types needs a modifier; a function key does not" {
+    let c = HotkeyCapture {}
+    let outcome = c.key_down(2, "D", mods([]))
+    let is_rejected = false
+    if outcome is .Rejected(reason) {
+        is_rejected = true
+        for b in std.bytes.of_str(reason) { assert b < 128 }
+    }
+    assert is_rejected
+    assert c.key_down(96, "F5", mods([])) == combo(96, "F5", [])
+}
+
+test "keys whose character says nothing get their printed name" {
+    assert special_name(49) == .Some("Space")
+    assert special_name(122) == .Some("F1")
+    assert special_name(90) == .Some("F20")
+    assert special_name(2) == .None
+}
+
+test "a shortcut needs Command, Option or Control unless it is a function key; Delete clears it" {
+    let shift = awaaz.hotkey.FLAG_SHIFT
+    let control = awaaz.hotkey.FLAG_CONTROL
+    assert shortcut_key(6, control | shift | 0x1) == .Recorded(awaaz.hotkey.Shortcut { key_code: 6, flags: control | shift })
+    assert shortcut_key(6, shift) == .Refused
+    assert shortcut_key(6, 0) == .Refused
+    assert shortcut_key(96, shift) == .Recorded(awaaz.hotkey.Shortcut { key_code: 96, flags: shift })
+    assert shortcut_key(53, 0) == .Cancelled
+    assert shortcut_key(48, 0) == .Cancelled
+    assert shortcut_key(51, 0) == .Cleared
+    // The system says that Fn is held with these, so the package beeps.
+    assert shortcut_key(117, FN_DOWN) == .Refused
+    assert shortcut_key(123, FN_DOWN) == .Refused
+    assert shortcut_key(53, FN_DOWN) == .Refused
+    assert shortcut_key(96, FN_DOWN) == .Recorded(awaaz.hotkey.Shortcut { key_code: 96, flags: 0 })
+    assert shortcut_key(123, FN_DOWN | 0x20_0000 | control) == .Recorded(awaaz.hotkey.Shortcut { key_code: 123, flags: control })
+    // Caps Lock counts for nothing.
+    assert shortcut_key(51, 0x1_0000) == .Cleared
+    assert shortcut_key(53, control) == .Recorded(awaaz.hotkey.Shortcut { key_code: 53, flags: control })
+}

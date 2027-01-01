@@ -1,0 +1,216 @@
+namespace awaaz.insert
+
+// ADR 0005 D218
+/// Hears the clicks, the Escape and the Command V that end a carried take, in any app. What it hears goes to the carrier's `click`, `escape` and `pasted_by_hand`.
+pub service CarryEvents {
+    fn start();
+    fn stop();
+}
+
+/// How a carry ended without a drop.
+@derive(Copy, Eq, Show)
+pub enum CarryEnding {
+    Escape
+    /// The person pasted with Command V; the words went wherever they pasted.
+    PastedByHand
+    TimedOut
+}
+
+/// One look at a click: whether a field there takes the text.
+@derive(Copy, Eq, Show)
+pub struct CarryAttempt { pub point: awaaz.core.Point, priv generation: u64, priv click: u64 }
+
+/// What the carrier's owner does next.
+@derive(Copy, Eq, Show)
+pub enum CarryStep {
+    /// Nothing until `next_due`, or an event.
+    Wait
+    /// Try the paste at the attempt's point, then say how it went with `attempted`.
+    Attempt(CarryAttempt)
+    /// The click put no focus in a text field; the carry goes on.
+    Missed
+    Ended(CarryEnding)
+}
+
+@derive(Copy)
+priv struct ClickCheck { point: awaaz.core.Point, click: u64, wait: u64, due_ns: Option<u64> }
+
+// ADR 0005 D217
+/// A take carried on the clipboard until the next click puts the focus in a text field. Its owner calls `poll` when `next_due` says and after each click.
+pub struct Carrier {
+    priv duration_ns: u64
+    priv is_carried: bool = false
+    priv is_paused: bool = false
+    priv deadline_ns: Option<u64> = .None
+    // ADR 0005 D66
+    priv retries: [u64; 4] = [0; 4]
+    priv pending: Option<awaaz.core.Point> = .None
+    // ADR 0005 D67
+    priv clicks: u64 = 0
+    priv checking: Option<ClickCheck> = .None
+    // ADR 0005 D68
+    priv generation: u64 = 0
+}
+
+pub fn Carrier.new(duration_ns: u64) -> Carrier { Carrier { duration_ns } }
+
+/// Whether a take is carried now.
+pub fn Carrier.is_carrying(c: Carrier) -> bool { c.is_carried }
+
+/// Whether the clicks heard so far are being checked; ends once they dropped, missed or went stale.
+pub fn Carrier.is_checking(c: Carrier) -> bool { c.checking is .Some(_) }
+
+// ADR 0005 D216
+/// The waits before each look at a click: settle, then again, then twice and four times it.
+pub fn carry_retries(settle_ns: u64) -> [u64; 4] { [settle_ns, settle_ns, settle_ns * 2, settle_ns * 4] }
+
+// ADR 0005 D215
+/// Carries a take, trying the paste at each click's point until one lands.
+pub fn Carrier.start(mut c: Carrier, settle_ns: u64, now_ns: u64) needs { CarryEvents } {
+    c.cancel()
+    c.is_carried = true
+    c.retries = carry_retries(settle_ns)
+    CarryEvents.start()
+    c.deadline_ns = .Some(now_ns + c.duration_ns)
+}
+
+/// The person clicked at `point`.
+pub fn Carrier.click(mut c: Carrier, point: awaaz.core.Point, now_ns: u64) {
+    if !c.is_carried { return }
+    c.pending = .Some(point)
+    c.clicks += 1
+    if c.checking is .None { c.check_pending(now_ns) }
+}
+
+/// The person pressed Escape, or pressed the card's Done.
+pub fn Carrier.escape(mut c: Carrier) -> CarryStep needs { CarryEvents } { c.finish(.Escape) }
+
+/// The person pressed Command V.
+pub fn Carrier.pasted_by_hand(mut c: Carrier) -> CarryStep needs { CarryEvents } { c.finish(.PastedByHand) }
+
+/// When `poll` has something to do; `.None` until the next event.
+pub fn Carrier.next_due(c: Carrier) -> Option<u64> {
+    let check: Option<u64> = if c.checking is .Some(k) { k.due_ns } else { .None }
+    match (check, c.deadline_ns) {
+        (.Some(a), .Some(b)) => .Some(std.num.min(a, b))
+        (.Some(a), .None) => .Some(a)
+        (.None, b) => b
+    }
+}
+
+/// What is due at `now_ns`.
+pub fn Carrier.poll(mut c: Carrier, now_ns: u64) -> CarryStep needs { CarryEvents } {
+    let .Some(due) = c.next_due() else { return .Wait }
+    if due > now_ns { return .Wait }
+    if c.checking is .Some(k) && k.due_ns == .Some(due) {
+        if c.pending is .Some(_) {
+            c.check_pending(now_ns)
+            return .Wait
+        }
+        c.checking = .Some(ClickCheck { due_ns: .None, ..k })
+        return .Attempt(CarryAttempt { point: k.point, generation: c.generation, click: k.click })
+    }
+    c.finish(.TimedOut)
+}
+
+/// Whether the attempt is still the one that counts: no later click, and the same carry. Asked again just before the paste.
+pub fn Carrier.is_current(c: Carrier, a: CarryAttempt) -> bool { c.generation == a.generation && c.clicks == a.click }
+
+/// How an attempt went. A text that landed ends the carry with no step.
+pub fn Carrier.attempted(mut c: Carrier, a: CarryAttempt, landed: bool, now_ns: u64) -> CarryStep needs { CarryEvents } {
+    if c.generation != a.generation { return .Wait }
+    let .Some(k) = c.checking else { return .Wait }
+    if landed {
+        c.cancel()
+        return .Wait
+    }
+    if c.pending is .Some(_) {
+        c.check_pending(now_ns)
+        return .Wait
+    }
+    let wait = k.wait + 1
+    if wait < c.retries.len() {
+        c.checking = .Some(ClickCheck { wait, due_ns: .Some(now_ns + c.retries[wait]), ..k })
+        return .Wait
+    }
+    c.checking = .None
+    if !c.is_paused { c.deadline_ns = .Some(now_ns + c.duration_ns) }
+    .Missed
+}
+
+/// Stops the clock while a new take is said, so the carry outlasts it; clicks still drop.
+pub fn Carrier.pause(mut c: Carrier) {
+    if !c.is_carried { return }
+    c.is_paused = true
+    c.deadline_ns = .None
+}
+
+/// Starts the clock again, from the full duration, after a pause; true when it did.
+pub fn Carrier.resume(mut c: Carrier, now_ns: u64) -> bool {
+    if !c.is_carried || !c.is_paused { return false }
+    c.is_paused = false
+    c.deadline_ns = .Some(now_ns + c.duration_ns)
+    true
+}
+
+/// Ends the carry quietly; the text stays on the clipboard.
+pub fn Carrier.cancel(mut c: Carrier) needs { CarryEvents } {
+    c.generation += 1
+    c.is_carried = false
+    c.is_paused = false
+    CarryEvents.stop()
+    c.deadline_ns = .None
+    c.pending = .None
+    c.checking = .None
+}
+
+priv fn Carrier.finish(mut c: Carrier, ending: CarryEnding) -> CarryStep needs { CarryEvents } {
+    if !c.is_carried { return .Wait }
+    c.cancel()
+    .Ended(ending)
+}
+
+/// Starts over with the last click, from the first wait.
+priv fn Carrier.check_pending(mut c: Carrier, now_ns: u64) {
+    let .Some(point) = c.pending else { return }
+    c.pending = .None
+    c.checking = .Some(ClickCheck { point, click: c.clicks, wait: 0, due_ns: .Some(now_ns + c.retries[0]) })
+}
+
+// ADR 0005 D64
+priv const DRAG_DISTANCE: f64 = 4.0
+
+/// Tells clicks from drags: a button that comes up more than four points from where it went down was a drag.
+@derive(Copy)
+pub struct ClickTracker {
+    // ADR 0005 D62
+    priv pressed: Option<awaaz.core.Point> = .None
+}
+
+pub fn ClickTracker.new() -> ClickTracker { ClickTracker {} }
+
+pub fn ClickTracker.down(mut t: ClickTracker, point: awaaz.core.Point) { t.pressed = .Some(point) }
+
+/// The click a button coming up makes, or `.None` for a drag.
+pub fn ClickTracker.up(mut t: ClickTracker, point: awaaz.core.Point) -> Option<awaaz.core.Point> {
+    let .Some(from) = std.mem.take(mut t.pressed) else { return .None }
+    let dx = point.x - from.x
+    let dy = point.y - from.y
+    if dx * dx + dy * dy <= DRAG_DISTANCE * DRAG_DISTANCE { .Some(point) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CarryKey { Escape, Paste }
+
+priv const HELD_MASK: u64 = 0x1E_0000
+
+/// What a key means to a carry, by its code and AppKit's modifier flags; Caps Lock and Fn do not count as held.
+pub fn CarryKey.of(code: u16, flags: u64, paste_code: u16) -> Option<CarryKey> {
+    if code == 53 { return .Some(.Escape) }
+    if code == paste_code && flags & HELD_MASK == MASK_COMMAND { return .Some(.Paste) }
+    .None
+}
+
+// ADR 0005 D65
+/// The key that pastes in the current layout.
+pub fn paste_key_code() -> u16 needs { KeyLayout } { KeyStroke.command_v().key_code_in_layout() }

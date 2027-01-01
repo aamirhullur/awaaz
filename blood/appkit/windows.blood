@@ -1,0 +1,177 @@
+/// This app's own windows, as AppKit lists them. Main thread only. `ui.app.Runner` gives a window
+/// its title and no identifier, so a window is named by either.
+namespace awaaz.appkit
+
+pub extern service WindowSys {
+    @objc_class("NSPanel") priv fn ns_panel() -> Class
+    @objc("windows") priv fn windows(app: Obj) -> Obj
+    @objc("isHidden") priv fn is_hidden(app: Obj) -> bool
+    @objc("styleMask") priv fn style_mask(w: Obj) -> u64
+    @objc("isVisible") priv fn is_visible(w: Obj) -> bool
+    @objc("isMiniaturized") priv fn is_miniaturized(w: Obj) -> bool
+    @objc("isOnActiveSpace") priv fn is_on_active_space(w: Obj) -> bool
+    @objc("ignoresMouseEvents") priv fn ignores_mouse(w: Obj) -> bool
+    @objc("frame") priv fn frame(w: Obj) -> Rect
+    @objc("contentLayoutRect") priv fn content_layout(w: Obj) -> Rect
+    @objc("title") priv fn title(w: Obj) -> Option<Obj>
+    @objc("identifier") priv fn identifier(w: Obj) -> Option<Obj>
+    @objc("makeKeyAndOrderFront:") priv fn make_key(w: Obj, sender: Option<Obj>)
+    @objc("orderFrontRegardless") priv fn order_front(w: Obj)
+    priv fn main_display() -> u32 = "CGMainDisplayID"
+    priv fn display_bounds(id: u32) -> Rect = "CGDisplayBounds"
+}
+
+priv const STYLE_TITLED: u64 = 1
+
+priv fn own_windows() -> Vec<Obj> needs { Objc, AppSys, WindowSys } {
+    let all = WindowSys.windows(app())
+    [Objc.at(all, i) for i in 0..Objc.count(all)]
+}
+
+priv fn window_state(w: Obj) -> WindowState needs { Objc, WindowSys } {
+    WindowState {
+        is_titled: WindowSys.style_mask(w) & STYLE_TITLED != 0, is_panel: Objc.is_kind(w, WindowSys.ns_panel()),
+        is_visible: WindowSys.is_visible(w), is_miniaturized: WindowSys.is_miniaturized(w),
+    }
+}
+
+/// Titled and no panel, so the pill and the cards never count.
+priv fn is_real_window(w: Obj) -> bool needs { Objc, WindowSys } {
+    WindowSys.style_mask(w) & STYLE_TITLED != 0 && !Objc.is_kind(w, WindowSys.ns_panel())
+}
+
+priv fn is_named(w: Obj, name: str) -> bool needs { Objc, WindowSys } {
+    (text_or_none(WindowSys.identifier(w)) ?? "").starts_with(name) || (text_or_none(WindowSys.title(w)) ?? "") == name
+}
+
+/// Has `target` post `EVENT_WINDOW_CHANGED` and `EVENT_WINDOW_CLOSES`; `unwatch_system` ends it.
+pub fn watch_windows(target: EventTarget) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let center = AppSys.default_center(AppSys.ns_notification_center())
+    for name in ["NSWindowDidBecomeKeyNotification", "NSWindowDidChangeOcclusionStateNotification", "NSWindowDidMiniaturizeNotification"] {
+        observe(center, target.object(), c"awaazWindow:", name)
+    }
+    observe(center, target.object(), c"awaazWindowCloses:", "NSWindowWillCloseNotification")
+}
+
+pub layer LivePresence: PresenceHost needs { Objc, AppSys, WindowSys } {
+    fn is_hidden() -> bool { WindowSys.is_hidden(app()) }
+    fn has_open_window(closing: u64) -> bool {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        for w in own_windows() {
+            if w.address() != closing && PresencePolicy.counts_as_open(window_state(w)) { return true }
+        }
+        false
+    }
+    fn is_active() -> bool { app_is_active() }
+    fn policy() -> ActivationPolicy { activation_policy() }
+    fn set_policy(p: ActivationPolicy) { let _ = set_activation_policy(p) }
+    fn front_other() -> Option<i32> {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let .Some(front) = AppSys.frontmost(workspace()) else { return .None }
+        let pid = AppSys.pid(front)
+        if pid == AppSys.pid(AppSys.current_app(AppSys.ns_running_application())) { .None } else { .Some(pid) }
+    }
+    fn is_running(pid: i32) -> bool {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let .Some(o) = AppSys.app_with_pid(AppSys.ns_running_application(), pid) else { return false }
+        !AppSys.is_terminated(o)
+    }
+    fn activate() { activate_app() }
+    fn activate_from(pid: i32) {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let class = AppSys.ns_running_application()
+        let .Some(front) = AppSys.app_with_pid(class, pid) else { return activate_app() }
+        let _ = AppSys.activate_from(AppSys.current_app(class), front, 0)
+    }
+    fn activate_dock() {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let docks = AppSys.apps_with_bundle(AppSys.ns_running_application(), ns("com.apple.dock"))
+        if Objc.count(docks) > 0 { let _ = AppSys.activate_with(Objc.at(docks, 0), 0) }
+    }
+    fn deactivate() { deactivate_app() }
+    fn give_front(pid: i32) { let _ = activate_other(pid) }
+    fn raise_windows(name: Option<str>) {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        for w in own_windows() {
+            if !is_real_window(w) { continue }
+            if name is .Some(n) && !is_named(w, n) { continue }
+            WindowSys.make_key(w, .None)
+            WindowSys.order_front(w)
+        }
+    }
+}
+
+/// How much of the window of that title its title and tool bar cover, for one whose content runs under them; none while there is no such window.
+pub fn covered_top(title: str) -> Option<f64> needs { Objc, AppSys, WindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    for w in own_windows() {
+        if !is_real_window(w) || !is_named(w, title) { continue }
+        let clear = WindowSys.content_layout(w)
+        return .Some(std.num.max(WindowSys.frame(w).size.height - clear.origin.y - clear.size.height, 0.0))
+    }
+    .None
+}
+
+// ADR 0006 D46
+@derive(Copy, Eq, Show)
+pub enum KeyWindow { None, MeetingPanel, Other }
+
+// ADR 0006 D46
+/// Whether a press waits for the meeting panel to give the keys back before it reads the focus.
+pub fn press_gives_way(panel_open: bool, key_window: KeyWindow) -> bool {
+    match key_window { .MeetingPanel => true, .None => panel_open, .Other => false }
+}
+
+// ADR 0005 D6
+/// Whether one of `frames`, in AppKit's coordinates, holds `point`, in Accessibility's.
+pub fn frames_cover(point: Point, frames: [Rect], primary_height: f64) -> bool {
+    let flipped = Point { x: point.x, y: primary_height - point.y }
+    for f in frames { if f.contains(flipped) { return true } }
+    false
+}
+
+/// `meeting` names the meeting panel.
+pub fn key_window(meeting: str) -> KeyWindow needs { Objc, AppSys, WindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(w) = AppSys.key_window(app()) else { return .None }
+    if is_meeting_panel(w, meeting) { .MeetingPanel } else { .Other }
+}
+
+priv fn is_meeting_panel(w: Obj, meeting: str) -> bool needs { Objc, WindowSys } {
+    Objc.is_kind(w, WindowSys.ns_panel()) && is_named(w, meeting)
+}
+
+// ADR 0006 D46
+/// `press_gives_way` for the windows as they are now.
+pub fn press_gives_way_now(meeting: str) -> bool needs { Objc, AppSys, WindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let panel_open = false
+    for w in own_windows() { if WindowSys.is_visible(w) && is_meeting_panel(w, meeting) { panel_open = true } }
+    press_gives_way(panel_open, key_window(meeting))
+}
+
+// ADR 0005 D5
+/// Whether a window of this app that takes clicks is at `point`, in Accessibility's coordinates.
+pub fn own_windows_cover(point: Point) -> bool needs { Objc, AppSys, WindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let frames = Vec.new<Rect>()
+    for w in own_windows() {
+        if WindowSys.is_visible(w) && WindowSys.is_on_active_space(w) && !WindowSys.ignores_mouse(w) { frames.push(WindowSys.frame(w)) }
+    }
+    frames_cover(point, frames, primary_height())
+}
+
+/// The height of the display that holds the menu bar, over which Accessibility's coordinates flip.
+pub fn primary_height() -> f64 needs { WindowSys } { WindowSys.display_bounds(WindowSys.main_display()).size.height }

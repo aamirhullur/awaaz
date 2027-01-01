@@ -1,0 +1,196 @@
+/// The calendar over a pretend one: Swift's SystemCalendarTests, then an event that names a call, its card and its meeting on the app's own threads.
+namespace awaaz.desk
+
+test "an invitee's answer is read from their status" {
+    let cases: Vec<(i64, bool, awaaz.meetings.CalendarEvent.Response)> = [
+        (2, false, .Accepted), (4, false, .Tentative), (1, false, .Unanswered), (0, false, .Unanswered), (3, false, .Declined), (5, false, .Declined)
+        (6, false, .Accepted), (7, false, .Accepted), (0, true, .Accepted), (1, true, .Accepted), (4, true, .Accepted), (3, true, .Declined)
+    ]
+    for one in cases { assert response_of(one.0, one.1) == one.2 }
+}
+
+test "only full access reads the calendar" {
+    let cases: Vec<(i64, awaaz.models.CalendarAccess)> = [(3, .Granted), (0, .Undecided), (4, .AddOnly), (2, .Denied), (1, .Denied)]
+    for one in cases { assert access_of(awaaz.appkit.CalendarPermission.from_event_kit(one.0)) == one.1 }
+}
+
+test "a calendar with no color yet is listed in gray" {
+    let new = a_calendar("new", "New", "1")
+    assert listed_of(new).color == 0x8E8E93
+}
+
+test "an account is iCloud, on this Mac, or another" {
+    let cases: Vec<(i64, str, awaaz.models.CalendarAccount.Kind, str)> = [
+        (0, "Default", .OnMyMac, "On My Mac"), (2, "iCloud", .ICloud, "iCloud"), (3, "MobileMe", .ICloud, "MobileMe")
+        (2, "nora@fernwood.example", .Other, "nora@fernwood.example"), (1, "Fernwood", .Other, "Fernwood")
+    ]
+    for one in cases {
+        let account = account_of(awaaz.appkit.SourceFact { id: "1", kind: one.0, title: one.1.clone() }, [])
+        assert account.kind == one.2
+        assert account.name == one.3
+    }
+}
+
+fn an_account(id: str, name: str, kind: awaaz.models.CalendarAccount.Kind) -> awaaz.models.CalendarAccount { awaaz.models.CalendarAccount { id: id.clone(), name: name.clone(), kind, calendars: [] } }
+
+test "an account of another kind comes first and this Mac's own last" {
+    let accounts: Vec<awaaz.models.CalendarAccount> = [an_account("1", "On My Mac", .OnMyMac), an_account("2", "iCloud", .ICloud), an_account("3", "Fernwood 10", .Other), an_account("4", "Fernwood 9", .Other)]
+    awaaz.models.CalendarAccount.sort(mut accounts)
+    assert accounts.map({ a => a.id.clone() }) == ["4", "3", "2", "1"]
+}
+
+fn a_guest(name: Option<str>, email: str) -> awaaz.meetings.CalendarEvent.Attendee { awaaz.meetings.CalendarEvent.Attendee.new(name.clone(), .Some(email.clone()), awaaz.meetings.CalendarEvent.Part {}) }
+
+test "an event's guests read in one order however they are handed" {
+    let guests = [
+        a_guest(.Some("tom becker"), "tom@kestrel.example"), a_guest(.Some("Ines Okafor"), "ines@kestrel.example")
+        a_guest(.None, "lena@kestrel.example"), a_guest(.Some("Ines Okafor"), "ines@fernwood.example")
+    ]
+    for turn in 0..guests.len() {
+        let handed: Vec<awaaz.meetings.CalendarEvent.Attendee> = []
+        for i in 0..guests.len() { handed.push(guests[(turn + i) % guests.len()].clone()) }
+        order_guests(mut handed)
+        assert handed.map({ g => g.email.clone() ?? "" }) == ["ines@fernwood.example", "ines@kestrel.example", "lena@kestrel.example", "tom@kestrel.example"]
+    }
+}
+
+fn a_calendar(id: str, title: str, source: str) -> awaaz.appkit.CalendarFact {
+    awaaz.appkit.CalendarFact { id: id.clone(), kind: 1, title: title.clone(), source: .Some(source.clone()), allows_changes: true, color: .None }
+}
+
+test "an account lists its calendars that can name a call, and goes without one" {
+    let sources = [awaaz.appkit.SourceFact { id: "1", kind: 2, title: "Fernwood" }, awaaz.appkit.SourceFact { id: "2", kind: 4, title: "Subscribed" }]
+    let holidays = awaaz.appkit.CalendarFact { kind: 3, ..a_calendar("holidays", "Holidays", "2") }
+    let shared = awaaz.appkit.CalendarFact { allows_changes: false, ..a_calendar("shared", "Shared", "1") }
+    let accounts = accounts_of(sources, [a_calendar("work", "Work", "1"), a_calendar("choir", "Choir", "1"), shared, holidays])
+    assert accounts.len() == 1
+    assert accounts[0].calendars.map({ c => c.name.clone() }) == ["Choir", "Work"]
+}
+
+fn a_guest_fact(name: str, url: str, status: i64) -> awaaz.appkit.GuestFact { awaaz.appkit.GuestFact { name: .Some(name.clone()), url: url.clone(), kind: 1, status, is_you: false } }
+
+test "an event is read with who organizes it among its guests" {
+    let nora = a_guest_fact("Nora Lind", "mailto:nora%2Bwork@fernwood.example", 0)
+    let tom = a_guest_fact("Tom Becker", "mailto:tom@kestrel.example", 3)
+    let fact = awaaz.appkit.EventFact {
+        title: "Design review", start_ms: 1000, end_ms: 2000, is_all_day: false, status: 3, availability: 1, location: .None, url: .None, notes: .None
+        guests: [tom.clone()], organizer: .Some(nora.clone()), external_id: .Some("x"), calendar: .Some(a_calendar("work", "Work", "1"))
+    }
+    let event = event_of(fact, .Some("work"))
+    assert event.is_canceled && event.is_free && event.origin.is_default && event.calendar_id == .Some("work")
+    assert event.attendees.map({ a => a.email.clone() ?? "" }) == ["nora+work@fernwood.example", "tom@kestrel.example"]
+    assert event.attendees[0].response == .Accepted && event.attendees[1].response == .Declined
+    // One who is listed is not added again.
+    assert event_of(awaaz.appkit.EventFact { guests: [tom, nora.clone()], organizer: .Some(nora), ..fact }, .None).attendees.len() == 2
+}
+
+fn Rig.edit_calendar(r: Rig, edit: |mut PretendCalendar| -> ()) { std.sync.Shared.with_mutex(r.calendar, { mut b => edit(mut b) }) }
+fn Rig.reads(r: Rig) -> Vec<Vec<str>> { std.sync.Shared.with_mutex(r.calendar, { mut b => b.reads.clone() }) }
+
+fn an_event(title: str, now: i64, calendar: str) -> awaaz.meetings.CalendarEvent {
+    let you = awaaz.meetings.CalendarEvent.Attendee.new(.Some("Mira Castellanos"), .Some("mira@kestrel.example"), awaaz.meetings.CalendarEvent.Part { is_you: true, ..awaaz.meetings.CalendarEvent.Part {} })
+    awaaz.meetings.CalendarEvent {
+        title: title.clone(), start_ms: now - 120_000, end_ms: now + 1_680_000, origin: awaaz.meetings.CalendarEvent.Origin.OWN
+        attendees: [you, a_guest(.None, "jonah.abernathy@kestrel.example"), a_guest(.Some("Ines Okafor"), "ines@orbitlabs.example")], calendar_id: .Some(calendar.clone())
+        // Only an event with a link to the app's call names the card.
+        services: awaaz.meetings.CalendarEvent.services_in(.None, .Some("https://zoom.us/j/5550001234"), .None)
+    }
+}
+
+test "an event names the call's card and the meeting that is stored" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let call = std.path.join(root, "call.wav")
+        std.sys.Fs.write(call, tones_wav([(0.3, 0.0), (0.9, 30.0 * LEVEL), (1.2, 0.0)]))?
+        let rig = Rig.new(root)?
+        if rig.hands.meeting.files is .Some(files) { assert say_track(files, .Call, call) }
+        let now = wall_ms()
+        rig.edit_calendar({ mut b =>
+            b.access = .Granted
+            b.events = [an_event("Kestrel weekly sync", now, "work"), an_event("Choir practice", now, "choir")]
+        })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let stored = awaaz.app.Stored.load(.Dev)
+            stored.main.calendars_off.insert("choir")
+            stored.main.calendars_off.insert("attic")
+            let d = Desk.new(move stored, a_start(root))
+            d.launch(rig.hands, [])
+            assert run_cards(mut d, rig.hands, { d => d.app.store is .Open { .. } && d.app.calendar_access == .Granted })
+            d.on_microphone(rig.hands, [ZOOM])
+            assert run_cards(mut d, rig.hands, { d => is_asking(d) })
+            assert card_text(d).contains("Kestrel weekly sync")
+            assert rig.said()[0].contains("Kestrel weekly sync")
+            assert rig.reads()[0] == ["attic", "choir"]
+
+            d.did(rig.hands, .Card(.Keep))
+            assert run_cards(mut d, rig.hands, { d => d.app.meetings.lines_stored == 1 })
+            d.app.stop_recording()
+            d.settle(rig.hands)
+            assert run_cards(mut d, rig.hands, { d => is_saved(d) })
+            d.did(rig.hands, .Card(.Open))
+            assert run_cards(mut d, rig.hands, { d => d.window_open })
+            assert drawn(d).contains("Kestrel weekly sync")
+            assert !drawn(d).contains("Choir practice")
+            for names in rig.reads() { assert names == ["attic", "choir"] }
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "the person is asked for the calendar, and Settings follows it while it is shown" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        let work = awaaz.models.CalendarAccount { calendars: [listed_of(a_calendar("work", "Work", "1"))], ..an_account("1", "Fernwood", .Other) }
+        rig.edit_calendar({ mut b =>
+            b.access = .Undecided
+            b.accounts = [work.clone()]
+        })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert run_cards(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            assert d.app.calendar_access == .Undecided
+            d.app.ask_for_calendar()
+            d.settle(rig.hands)
+            assert std.sync.Shared.with_mutex(rig.mac, { mut m => m.asked.contains("ask calendar") })
+            assert rig.reads().is_empty()
+
+            // The person says yes, and macOS tells it.
+            rig.edit_calendar({ mut b => b.access = .Granted })
+            rig.hands.ask_calendar(.Access { was_asked: true })
+            assert run_cards(mut d, rig.hands, { d => d.app.calendar_access == .Granted })
+            d.app.stored.settings_tab = .Meetings
+            d.open_page(rig.hands, .Settings)
+            d.settle(rig.hands)
+            assert run_cards(mut d, rig.hands, { d => d.app.calendars.accounts.len() == 1 })
+            assert std.sync.Shared.with_mutex(rig.calendar, { mut b => b.is_followed })
+            assert drawn(d).contains("Fernwood")
+            assert d.calendar_due() is .Some(_)
+
+            // An account that is added in System Settings arrives, and is said.
+            let _ = d.app.calendars.open_accounts()
+            let choir = awaaz.models.CalendarAccount { calendars: [listed_of(a_calendar("choir", "Choir", "2"))], ..an_account("2", "Orchard", .Other) }
+            rig.edit_calendar({ mut b => b.accounts.push(choir.clone()) })
+            d.app.calendars.read_again()
+            d.settle(rig.hands)
+            assert run_cards(mut d, rig.hands, { d => d.app.calendars.accounts.len() == 2 })
+            assert d.app.calendars.arrived == ["2"]
+            assert rig.said() == [awaaz.models.CalendarList.arrival([choir.clone()])]
+
+            d.open_page(rig.hands, .Today)
+            d.settle(rig.hands)
+            assert d.calendar_due() is .None
+            d.release()
+        }
+        let book = rig.calendar.share()
+        rig.release()
+        assert !std.sync.Shared.with_mutex(book, { mut b => b.is_followed })
+        std.sync.Shared.release_mutex(move book)
+    }
+}

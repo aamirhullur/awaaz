@@ -1,0 +1,59 @@
+namespace awaaz.cuts
+
+/// The files of an installed cut model.
+pub const PACKAGE_NAME: str = "Tagger.mlpackage"
+pub const COMPILED_NAME: str = "Tagger.mlmodelc"
+pub const TOKENIZER_NAME: str = "tokenizer.json"
+pub const RUNTIME_NAME: str = "runtime.json"
+
+/// Why the model did not load or did not answer.
+@derive(Eq, Show)
+pub enum CutModelError {
+    /// A file of the model could not be read.
+    File { path: str, reason: str }
+    Tokenizer(TokenizerError)
+    /// CoreML refused the model or a prediction.
+    Model(str)
+    /// The model's answer is not one score a token.
+    Output(str)
+}
+
+@derive(Copy, Eq, Show)
+pub struct CutRuntime {
+    pub threshold: f32
+    pub max_tokens: i64
+}
+
+/// The parts of a loaded model that are not CoreML's.
+pub struct CutFiles {
+    pub tokenizer: CutTokenizer
+    pub runtime: CutRuntime
+}
+
+/// The model behind the tagger: CoreML on a Mac, a script in the tests. One task uses it.
+// ADR 0019 D8
+pub service CutScoring {
+    /// Loads the model in `directory`, in place of one loaded before.
+    fn load(directory: str) -> CutFiles fails { CutModelError };
+    /// Lets the model go.
+    fn unload();
+    /// How likely each token opens a word to cut.
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { CutModelError };
+}
+
+@derive(std.Json)
+priv struct RuntimeFile { threshold: f64, @std.Json(rename: "maxTokens") max_tokens: i64 }
+
+/// Reads the tokenizer and the runtime file of the model in `directory`.
+pub fn CutFiles.read(directory: str) -> CutFiles needs { std.sys.Fs } fails { CutModelError } {
+    let path = "$directory/$RUNTIME_NAME"
+    let settings = read_file(path)?
+    let runtime = try { std.json.decode_bytes<RuntimeFile>(settings)? } catch { bad => fail .File { path, reason: bad.format() } }
+    let bytes = read_file("$directory/$TOKENIZER_NAME")?
+    let tokenizer = try { CutTokenizer.from_json(bytes)? } catch { error => fail .Tokenizer(error) }
+    CutFiles { tokenizer, runtime: CutRuntime { threshold: runtime.threshold.to_f32(), max_tokens: runtime.max_tokens } }
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { CutModelError } {
+    try { std.sys.Fs.read(path)? } catch { error => fail .File { path: path.clone(), reason: error.kind.message() } }
+}

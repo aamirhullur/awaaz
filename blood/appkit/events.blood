@@ -1,0 +1,140 @@
+/// One pipe that carries every event the system raises (a menu choice, a status item click, a
+/// front app change, a hotkey edge, an Accessibility notification) to the loop that owns the app.
+///
+/// A callback may run on any thread and must not allocate or wait, so it writes one 32-byte record,
+/// which the kernel never splits, and returns. The loop watches `read_fd` (`sh.fd(...)` in
+/// `ui.app.Runner`) and drains it.
+namespace awaaz.appkit
+
+pub const EVENT_BYTES: u64 = 32
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Event {
+    /// One of the `EVENT_*` constants here or in `awaaz.input`.
+    kind: u32
+    /// Who or what: a menu item's id, a process id, a key code, a watch id.
+    tag: i32
+    /// When it happened, seconds of system uptime for a key, else 0.
+    at: f64
+    /// When it was seen, nanoseconds of system uptime.
+    seen_ns: u64
+    /// Anything more the kind carries.
+    extra: u64
+}
+
+/// `tag` is the chosen item's id.
+pub const EVENT_MENU: u32 = 1
+/// `tag` is 1 for a right click or a control click, which ask for the menu.
+pub const EVENT_STATUS_CLICK: u32 = 2
+pub const EVENT_MENU_OPENS: u32 = 3
+pub const EVENT_MENU_CLOSES: u32 = 4
+/// `tag` is the process id for the application events.
+pub const EVENT_APP_ACTIVATED: u32 = 5
+pub const EVENT_APP_LAUNCHED: u32 = 6
+pub const EVENT_APP_TERMINATED: u32 = 7
+pub const EVENT_WILL_SLEEP: u32 = 8
+pub const EVENT_DID_WAKE: u32 = 9
+pub const EVENT_SCREENS_CHANGED: u32 = 10
+pub const EVENT_MICROPHONE_ANSWERED: u32 = 11
+pub const EVENT_CALENDAR_ANSWERED: u32 = 12
+pub const EVENT_CALENDAR_CHANGED: u32 = 13
+/// A titled window of this app became key, or was covered, uncovered or put in the Dock.
+/// `Presence.event` reads it and the next.
+pub const EVENT_WINDOW_CHANGED: u32 = 14
+/// One is about to close. `extra` is its address, to compare and never to call.
+pub const EVENT_WINDOW_CLOSES: u32 = 15
+/// The pointer moved, dragged or scrolled while a `CarryOutline` follows it.
+pub const EVENT_POINTER_MOVED: u32 = 16
+/// `tag` is the `SystemPlayer`'s id.
+pub const EVENT_PLAYER_ENDED: u32 = 17
+/// Time to call `ExportPanel.choose`.
+pub const EVENT_FOLDER_ASKED: u32 = 18
+/// The first kind that belongs to `awaaz.input`.
+pub const EVENT_INPUT_FIRST: u32 = 100
+
+/// C's `struct pollfd`.
+@repr(C) @derive(Copy)
+priv struct PollFd { fd: i32, events: i16, revents: i16 }
+
+priv const POLLIN: i16 = 1
+
+pub shareable extern service PipeSys {
+    priv fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe"
+    priv fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 = "fcntl"
+    priv fn write(fd: i32, e: Event, len: u64) -> i64 = "write"
+    priv fn read(fd: i32, @ptr mut out: [Event], len: u64) -> i64 = "read"
+    priv fn close(fd: i32) -> i32 = "close"
+    priv fn poll(mut fd: PollFd, count: u64, timeout_ms: i32) -> i32 = "poll"
+    @target(os: "macos") priv fn uptime(clock: i32) -> u64 = "clock_gettime_nsec_np"
+}
+
+priv const F_SETFD: i32 = 2
+priv const F_GETFL: i32 = 3
+priv const F_SETFL: i32 = 4
+priv const FD_CLOEXEC: i32 = 1
+priv const O_NONBLOCK_MAC: i32 = 4
+priv const O_NONBLOCK_LINUX: i32 = 2048
+priv const CLOCK_UPTIME_RAW: i32 = 8
+
+@derive(Copy)
+pub struct EventPipe {
+    read_fd: i32
+    write_fd: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct NoPipe { code: i32 }
+
+pub fn EventPipe.open() -> EventPipe needs { PipeSys } fails { NoPipe } {
+    let fds: [i32; 2] = [-1, -1]
+    let rc = PipeSys.pipe(mut fds)
+    if rc != 0 { fail NoPipe { code: rc } }
+    let nonblock = if std.os.target() is .MacOs { O_NONBLOCK_MAC } else { O_NONBLOCK_LINUX }
+    for fd in fds {
+        let _ = PipeSys.fcntl(fd, F_SETFD, FD_CLOEXEC)
+        let flags = PipeSys.fcntl(fd, F_GETFL, 0)
+        let _ = PipeSys.fcntl(fd, F_SETFL, flags | nonblock)
+    }
+    EventPipe { read_fd: fds[0], write_fd: fds[1] }
+}
+
+/// Moves every waiting event to the end of `out`. Never waits.
+pub fn EventPipe.drain(p: EventPipe, mut out: Vec<Event>) -> u64 needs { PipeSys } {
+    let none = Event { kind: 0, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }
+    let batch: [Event; 32] = [none; 32]
+    let taken: u64 = 0
+    while true {
+        let n = PipeSys.read(p.read_fd, mut batch, EVENT_BYTES * 32)
+        if n <= 0 { break }
+        let got = n.to_u64() / EVENT_BYTES
+        for i in 0..got { out.push(batch[i]) }
+        taken = taken + got
+        if got < 32 { break }
+    }
+    taken
+}
+
+/// Writes one event. A full pipe (2,048 events nobody drained) drops it, and this is false.
+pub fn post_event(write_fd: i32, e: Event) -> bool needs { PipeSys } {
+    PipeSys.write(write_fd, e, EVENT_BYTES) == EVENT_BYTES.to_i64()
+}
+
+/// A `wait` that ends with an event only.
+pub const NO_TIMEOUT: u32 = 0xFFFF_FFFF
+
+/// Waits for an event, at most `timeout_ms`; true when one is there. For a worker that owns its pipe.
+pub fn EventPipe.wait(p: EventPipe, timeout_ms: u32) -> bool needs { PipeSys } {
+    let one = PollFd { fd: p.read_fd, events: POLLIN, revents: 0 }
+    PipeSys.poll(mut one, 1, timeout_ms.to_i32()) > 0
+}
+
+/// Close it only once nothing that writes to it is left.
+pub fn EventPipe.close(p: EventPipe) needs { PipeSys } {
+    let _ = PipeSys.close(p.write_fd)
+    let _ = PipeSys.close(p.read_fd)
+}
+
+/// `CLOCK_UPTIME_RAW`, the clock of `NSEvent.timestamp`, which stops while the Mac sleeps.
+pub fn uptime_ns() -> u64 needs { PipeSys } {
+    if std.os.target() is .MacOs { PipeSys.uptime(CLOCK_UPTIME_RAW) } else { 0 }
+}

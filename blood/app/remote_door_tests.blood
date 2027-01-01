@@ -1,0 +1,248 @@
+/// The socket as another app meets it, with the app's own answers behind it.
+namespace awaaz.app
+
+bundle OnSocket = { Machine, awaaz.remote.Messages, std.sys.SystemProcess, std.sys.Poll.Live, std.tasks.PoolTasks }
+bundle Ground = { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.Log }
+
+const PATIENCE_NS: u64 = 20_000_000_000
+
+/// The parts of the app behind the desk. With `holds`, hearing starts and never ends by itself.
+layer Parts(store: awaaz.store.TakeStore, holds: bool, started: std.sync.Atomic<bool>): HearingParts needs { awaaz.db.Db, std.sys.Clock } {
+    fn hear(audio: i32, locale: str, is_shaped: bool, server: awaaz.remote.RemoteServer, call: awaaz.remote.RemoteCall) -> HeardFile fails { awaaz.remote.TranscribeFailure } {
+        started.store(true, .Release)
+        while holds && !server.is_cancelled(call) { std.sys.Clock.sleep(std.time.nanos(100_000)) }
+        if holds { fail .Cancelled }
+        HeardFile { text: "heard", heard_ns: 1 }
+    }
+    fn read(request: awaaz.remote.MeetingsRequest) -> awaaz.remote.Reply fails { awaaz.remote.TranscribeFailure } { meeting_reply(request, store, awaaz.models.Calendar.utc())? }
+    fn wake() {}
+}
+
+/// An app whose socket is served, with the Parley call in its store.
+struct World { desk: Desk, folder: std.r#test.TempDir, door: RemoteDoor, hearing: HearingDesk, started: std.sync.Atomic<bool> }
+
+fn World.path(w: World) -> str { std.path.join(w.folder.path(), awaaz.remote.SOCKET_NAME) }
+
+/// Changes what other apps may do in the settings, and waits for the socket to follow.
+fn World.allow(w: World, mut state: AppState, may: [awaaz.core.Access]) needs { std.sys.Clock } {
+    let settings = state.stored.main.clone()
+    settings.other_apps_may = awaaz.core.Access.Set.of(may)
+    state.change_settings(move settings, NOON)
+    w.follow(mut state)
+}
+
+fn World.follow(w: World, mut state: AppState) needs { std.sys.Clock } {
+    let wants = std.mem.take(mut state.wants)
+    w.hearing.show(state.hearing_facts("1.0", true))
+    for want in wants { if want is .AllowOtherApps(may) { w.door.allow(may) } }
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    while !w.door.is_settled() {
+        assert std.sys.Clock.now() < end
+        std.sys.Clock.sleep(std.time.nanos(100_000))
+    }
+}
+
+fn World.noted(w: World, mut state: AppState) -> Vec<awaaz.models.RecentRequests.Entry> {
+    state.note_asks(w.hearing.take_asks())
+    state.recent_requests.entries.clone()
+}
+
+fn World.new() -> World needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let folder = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move folder)
+    let desk = Desk.new()?
+    errdefer desk.release()
+    desk.store.restore_meeting(parley())?
+    let door = RemoteDoor.new(folder.path())
+    World { desk, folder, door, hearing: HearingDesk.new(), started: std.sync.Atomic.new(false) }
+}
+
+fn World.release(move w: World) needs { Hands } {
+    let World { desk, folder, door, hearing, .. } = move w
+    door.release()
+    hearing.release()
+    std.r#test.TempDir.close_quiet(move folder)
+    desk.release()
+}
+
+/// Launches an app that lets others do `may`, and serves its socket while `body` runs.
+@inline
+fn World.run(w: World, may: [awaaz.core.Access], holds: bool, body: |mut AppState| -> () from { body }) needs { Hands, Ground, std.sys.Poll, std.tasks.Tasks } {
+    let start = AppStart { flavor: .Unbundled, is_offscreen: true, calendar: awaaz.models.Calendar.utc() }
+    let state = AppState.new(Stored { main: awaaz.core.Settings { other_apps_may: awaaz.core.Access.Set.of(may) } }, start, NOON)
+    state.launch([], NOON)
+    let door: view RemoteDoor = w.door
+    provide { Parts(w.desk.store, holds, w.started), AppHearing(w.hearing) } {
+        scope {
+            let serving = fork { door.serve() }
+            w.follow(mut state)
+            body(mut state)
+            w.door.end()
+            std.tasks.Task.join_ok(move serving)
+        }
+    }
+}
+
+fn no_file() -> i32 { -1 }
+
+/// The next event; a test that waits too long fails here.
+fn next_event(mut c: awaaz.remote.RemoteClient) -> Option<awaaz.remote.Event> needs { Ground } {
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    while !c.has_line() && !c.is_over() {
+        assert std.sys.Clock.now() < end
+        let _ = c.wait(no_file(), .Some(1_000_000_000))
+    }
+    if !c.has_line() { return .None }
+    (try c.take()).ok()
+}
+
+/// Asks and reads to the end of the answer: a status, or the event that ends the others.
+fn World.ask(w: World, request: awaaz.remote.Request, file: i32) -> Option<awaaz.remote.Event> needs { Ground } {
+    let c = connected(w.path())
+    c.send(request, file)
+    let last: Option<awaaz.remote.Event> = .None
+    while next_event(mut c) is .Some(event) {
+        let ends = event is .Done || event is .Failed(_) || event is .Rejected(_) || event is .Finished(_) || event is .Status(_)
+        last = .Some(event)
+        if ends { break }
+    }
+    c.close()
+    last
+}
+
+fn connected(path: str) -> awaaz.remote.RemoteClient needs { awaaz.remote.Sockets } {
+    match move (try awaaz.remote.RemoteClient.connect(path)) {
+        .Ok(client) => client
+        .Err(_) => {
+            assert false
+            awaaz.remote.RemoteClient.none()
+        }
+    }
+}
+
+fn World.nothing_listens(w: World) -> bool needs { awaaz.remote.Sockets } {
+    match move (try awaaz.remote.RemoteClient.connect(w.path())) {
+        .Ok(client) => {
+            client.close()
+            false
+        }
+        .Err(why) => why is .NotRunning
+    }
+}
+
+fn no_sound() -> i32 needs { std.os.Libc } fails { std.os.Errno } { std.os.into_raw(std.os.open("/dev/null", std.os.O_RDONLY | std.os.O_CLOEXEC, 0)?) }
+fn transcribe() -> awaaz.remote.Request { .Transcribe(awaaz.remote.TranscribeRequest {}) }
+const OFF: Option<awaaz.remote.Event> = .Some(.Failed(.Off))
+const DONE: Option<awaaz.remote.Event> = .Some(.Done)
+const LIST: awaaz.remote.Request = .Meetings(.List { limit: 5 })
+
+// ADR 0015 D20
+test "turning hearing off stops a running transcribe and keeps the socket for reads" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        let null = no_sound()?
+        w.run([.HearFiles, .ReadTakes], true, { mut state =>
+            let client = connected(w.path())
+            client.send(transcribe(), null)
+            wait_for(w.started)
+            w.allow(mut state, [.ReadTakes])
+            assert next_event(mut client) == OFF
+            client.send(.Status, no_file())
+            assert next_event(mut client) is .Some(.Status(_))
+            client.close()
+        })
+        awaaz.remote.close_files([null])
+    }
+}
+
+test "opening listens for the app and closing removes the socket" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        w.run([.HearFiles], false, { mut state =>
+            assert (try mode_bits(w.path())) is .Ok(0o600)
+            assert !is_there(std.path.join(w.folder.path(), "tmp"))
+            if w.ask(.Status, no_file()) is .Some(.Status(status)) { assert !status.take_running } else { assert false }
+            w.allow(mut state, [])
+            assert !is_there(w.path())
+            assert w.nothing_listens()
+        })
+    }
+}
+
+// ADR 0010 D99
+test "with every switch off there is no socket" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        w.run([], false, { mut state =>
+            assert !is_there(w.path())
+            assert w.nothing_listens()
+            w.allow(mut state, [.ReadTakes])
+            assert w.ask(LIST, no_file()) == DONE
+            w.allow(mut state, [])
+            assert !is_there(w.path())
+        })
+    }
+}
+
+// ADR 0015 D18
+test "each kind is served only behind its own switch" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        let null = no_sound()?
+        w.run([.HearFiles], false, { mut state =>
+            assert w.ask(LIST, no_file()) == OFF
+            assert w.ask(.Meetings(.Show { meeting: .Last, format: .Markdown }), no_file()) == OFF
+            w.allow(mut state, [.ReadTakes])
+            assert w.ask(LIST, no_file()) == DONE
+            assert w.ask(transcribe(), null) == OFF
+        })
+        awaaz.remote.close_files([null])
+    }
+}
+
+// ADR 0010 D105
+test "recent requests keep what was asked newest first" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        let null = no_sound()?
+        w.run([.ReadTakes], false, { mut state =>
+            assert w.noted(mut state).is_empty()
+            let _ = w.ask(LIST, no_file())
+            let _ = w.ask(.Meetings(.Show { meeting: .Id(PARLEY_CALL), format: .Markdown }), no_file())
+            let _ = w.ask(transcribe(), null)
+            let _ = w.ask(.Status, no_file())
+            let entries = w.noted(mut state)
+            assert [one.what for one in entries] == [awaaz.models.AskedFor.HearFile, .ReadMeeting, .ListMeetings]
+            assert [one.refused for one in entries] == [true, false, false]
+            for i in 1..entries.len() { assert entries[i - 1].at_ms >= entries[i].at_ms }
+            for one in entries { assert one.caller is .Some(_) }
+        })
+        awaaz.remote.close_files([null])
+    }
+}
+
+// ADR 0010 D105
+test "recent requests keep the newest twenty" {
+    provide { OnSocket } {
+        let w = World.new()?
+        defer w.release()
+        let null = no_sound()?
+        w.run([.ReadTakes], false, { mut state =>
+            for _ in 0..awaaz.models.RecentRequests.LIMIT + 5 { let _ = w.ask(.Meetings(.List { limit: 1 }), no_file()) }
+            let _ = w.ask(transcribe(), null)
+            let entries = w.noted(mut state)
+            assert entries.len() == awaaz.models.RecentRequests.LIMIT
+            assert entries[0].what == .HearFile && entries[0].refused
+            for i in 1..entries.len() {
+                assert entries[i].what == .ListMeetings && !entries[i].refused
+                assert entries[i - 1].id > entries[i].id
+            }
+        })
+        awaaz.remote.close_files([null])
+    }
+}

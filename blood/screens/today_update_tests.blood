@@ -1,0 +1,84 @@
+namespace awaaz.screens
+
+fn day_of(f: Filled) -> (awaaz.models.HistoryModel, awaaz.models.VocabularyModel) needs { Hands } {
+    let m = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
+    m.reload(.Some(f.store), Sample.NOW_MS)
+    let words = awaaz.models.VocabularyModel {}
+    words.reload(.Some(f.store))
+    (m, words)
+}
+
+test "the sample day reads as the Swift pictures do" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (m, words) = day_of(f)
+        let summary = today_summary(m, words, Sample.NOW_MS)
+        let head = summary.headline()
+        assert "${head.lead}${head.spoken ?? ""}${head.tail}" == "Today you said 52 words, the most to Mail"
+        assert summary.takes.len() == 6
+        let learned: Vec<str> = summary.learned.map { word => word.written.clone() }
+        assert learned == ["Flickr Pro", "Tidefield"]
+    }
+}
+
+test "a burst picks its take and a second click lets it go, but a row keeps it" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (m, words) = day_of(f)
+        let page = TodayPage {}
+        let id = Sample.take_id(3)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .Pick(id), Sample.NOW_MS) == .ScrollTo(id)
+        assert page.highlighted == .Some(id)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .Pick(id), Sample.NOW_MS) == .None
+        assert page.highlighted is .None
+        let _ = today_update(mut page, mut m, mut words, .Some(f.store), .Select(id), Sample.NOW_MS)
+        let _ = today_update(mut page, mut m, mut words, .Some(f.store), .Select(id), Sample.NOW_MS)
+        assert page.highlighted == .Some(id)
+    }
+}
+
+test "opening a take clears what hides it in Takes" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (m, words) = day_of(f)
+        let page = TodayPage {}
+        m.set_filter(.Missed)
+        m.set_query(.Some(f.store), "nothing says this", Sample.NOW_MS)
+        let id = Sample.take_id(2)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .Open(id), Sample.NOW_MS) == .ShowPage(.Takes)
+        assert m.query.is_empty() && m.filter is .All
+        assert m.selection.len() == 1 && m.selection.contains(id)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .AllTakes, Sample.NOW_MS) == .ShowPage(.Takes)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .Dictionary, Sample.NOW_MS) == .ShowPage(.Dictionary)
+    }
+}
+
+test "copying gives the text, and one take is pasted at a time" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (m, words) = day_of(f)
+        let page = TodayPage {}
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .Copy(Sample.take_id(5)), Sample.NOW_MS) == .CopyText("On my way, see you soon.")
+        assert page.copied == .Some(Sample.take_id(5))
+        let missed = Sample.take_id(Sample.MISSED_TODAY)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .PasteAgain(missed), Sample.NOW_MS) == .PasteAgain(missed)
+        assert today_update(mut page, mut m, mut words, .Some(f.store), .PasteAgain(missed), Sample.NOW_MS) == .None
+    }
+}
+
+test "Undo on a learned word removes it and never learns it again" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (m, words) = day_of(f)
+        let page = TodayPage {}
+        let _ = today_update(mut page, mut m, mut words, .Some(f.store), .UndoLearned("flicker pro"), Sample.NOW_MS)
+        let learned: Vec<str> = today_summary(m, words, Sample.NOW_MS).learned.map { word => word.heard.clone() }
+        assert learned == ["tide field"]
+        assert words.never_learn.len() == 2
+    }
+}

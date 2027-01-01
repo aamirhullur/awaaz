@@ -1,0 +1,126 @@
+namespace awaaz.audio
+
+// MuteDecisionTests.swift
+// ADR 0003 D145
+
+const OWN: i32 = 100
+
+priv fn own_app() -> AudioProcess {
+    AudioProcess { object: 1, pid: OWN, bundle_id: "com.razah.awaaz.dev", app: "com.razah.awaaz.dev", is_playing: true }
+}
+priv fn browser(is_playing: bool, is_recording: bool) -> AudioProcess {
+    AudioProcess { object: 2, pid: 200, bundle_id: "net.imput.helium.helper", app: "net.imput.helium", is_playing, is_recording }
+}
+priv fn voice_over() -> AudioProcess { AudioProcess { object: 3, pid: 300, bundle_id: "com.apple.VoiceOver" } }
+priv fn zoom_playing() -> AudioProcess { AudioProcess { object: 4, pid: 400, bundle_id: "us.zoom.xos", app: "us.zoom.xos", is_playing: true } }
+
+test "a video on the speakers is muted with everything but awaaz and VoiceOver" {
+    assert MuteDecision.decide(.Speakers, [own_app(), browser(true, false), voice_over(), zoom_playing()], OWN, [], [])
+        == MuteDecision.Mute { sparing: [1, 3] }
+}
+
+test "an excepted app keeps playing" {
+    assert MuteDecision.decide(.Speakers, [own_app(), browser(true, false), voice_over(), zoom_playing()], OWN, ["us.zoom.xos"], [])
+        == MuteDecision.Mute { sparing: [1, 3, 4] }
+}
+
+// ADR 0003 D223
+test "a video in headphones is muted like one on the speakers" {
+    assert MuteDecision.decide(.Headphones, [own_app(), browser(true, false), voice_over()], OWN, [], ["us.zoom.xos"])
+        == MuteDecision.Mute { sparing: [1, 3] }
+}
+
+// ADR 0003 D223
+test "a call in headphones keeps playing while a video goes quiet" {
+    let video = AudioProcess { object: 9, pid: 900, bundle_id: "com.example.player", app: "com.example.player", is_playing: true }
+    let microphone = AudioProcess { object: 10, pid: 201, bundle_id: "net.imput.helium.helper", app: "net.imput.helium", is_recording: true }
+    assert MuteDecision.decide(.Headphones, [own_app(), browser(true, false), microphone, zoom_playing(), video], OWN, [], ["us.zoom.xos"])
+        == MuteDecision.Mute { sparing: [1, 2, 10, 4] }
+}
+
+// ADR 0003 D223
+test "a never mute app keeps playing in headphones" {
+    let music = AudioProcess { object: 11, pid: 1100, bundle_id: "com.example.music", app: "com.example.music", is_playing: true }
+    assert MuteDecision.decide(.Headphones, [own_app(), music, browser(true, false)], OWN, ["com.example.music"], ["us.zoom.xos"])
+        == MuteDecision.Mute { sparing: [1, 11] }
+}
+
+// ADR 0003 D223
+test "a FaceTime call in headphones keeps playing with its microphone off" {
+    let face_time = AudioProcess { object: 12, pid: 1200, bundle_id: "com.apple.avconferenced", is_playing: true }
+    assert MuteDecision.decide(.Headphones, [own_app(), face_time, browser(true, false)], OWN, [], [])
+        == MuteDecision.Mute { sparing: [1, 12] }
+}
+
+// ADR 0003 D223
+test "a service listening outside any app keeps no player going" {
+    let listener = AudioProcess { object: 13, pid: 1300, bundle_id: "com.example.listener", is_recording: true }
+    let player = AudioProcess { object: 8, pid: 800, bundle_id: "com.apple.WebKit.GPU", is_playing: true }
+    assert MuteDecision.decide(.Headphones, [own_app(), listener, player], OWN, [], []) == MuteDecision.Mute { sparing: [1, 13] }
+}
+
+// ADR 0003 D146
+// ADR 0003 D223
+test "only a call in headphones mutes nothing" {
+    assert MuteDecision.decide(.Headphones, [own_app(), zoom_playing()], OWN, [], ["us.zoom.xos"]) == MuteDecision.OnlyKeptPlaying
+}
+
+// ADR 0003 D223
+test "a call on the speakers is muted so it is not typed" {
+    assert MuteDecision.decide(.Speakers, [own_app(), zoom_playing(), browser(true, true)], OWN, [], ["us.zoom.xos"])
+        == MuteDecision.Mute { sparing: [1] }
+}
+
+// ADR 0003 D223
+test "awaaz listening does not make its own take a call" {
+    let own = AudioProcess { object: 1, pid: OWN, bundle_id: "com.razah.awaaz.dev", app: "com.razah.awaaz.dev", is_recording: true }
+    assert MuteDecision.decide(.Headphones, [own, browser(true, false)], OWN, [], []) == MuteDecision.Mute { sparing: [1] }
+}
+
+test "nothing playing mutes nothing" {
+    assert MuteDecision.decide(.Speakers, [own_app(), browser(false, false)], OWN, [], []) == MuteDecision.NothingPlaying
+}
+
+// ADR 0003 D147
+test "a helper belongs to the app it runs from" {
+    let helper = AudioProcess {
+        object: 5, pid: 500, bundle_id: "company.thebrowser.browser.helper", app: "company.thebrowser.Browser", is_playing: true,
+    }
+    assert helper.belongs_to("company.thebrowser.Browser")
+}
+
+test "an id matches its own children but not a lookalike" {
+    let child = AudioProcess { object: 6, pid: 600, bundle_id: "us.zoom.xos.helper", is_playing: true }
+    let lookalike = AudioProcess { object: 7, pid: 700, bundle_id: "us.zoom.xosfake", is_playing: true }
+    assert child.belongs_to("us.zoom.xos")
+    assert !lookalike.belongs_to("us.zoom.xos")
+    assert !child.belongs_to("")
+}
+
+// ADR 0003 D148
+test "Safari covers WebKit's player" {
+    let web_kit = AudioProcess { object: 8, pid: 800, bundle_id: "com.apple.WebKit.GPU", is_playing: true }
+    assert web_kit.belongs_to("com.apple.Safari")
+    assert !web_kit.belongs_to("com.google.Chrome")
+}
+
+test "a nested helper app resolves to the outermost app" {
+    let helper = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+    assert app_path(helper) == .Some("/Applications/Google Chrome.app")
+    assert app_path("/usr/bin/afplay") == .None
+}
+
+test "the apps playing now are listed once each, WebKit's player as Safari, without Awaaz and what runs from no app" {
+    let music = "/Applications/Ember.app/Contents/MacOS/Ember"
+    let web = "/System/Library/Frameworks/WebKit.framework/com.apple.WebKit.GPU"
+    let all = [
+        AudioProcess { object: 1, pid: 10, bundle_id: "com.example.ember", executable: music, app: "com.example.ember", is_playing: true }
+        AudioProcess { object: 2, pid: 11, bundle_id: "com.example.ember.helper", executable: "/Applications/Ember.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper", app: "com.example.ember", is_playing: true }
+        AudioProcess { object: 3, pid: 12, bundle_id: "com.apple.WebKit.GPU", executable: web.clone(), is_playing: true }
+        AudioProcess { object: 4, pid: 13, bundle_id: "com.apple.WebKit.GPU", executable: web, is_playing: true }
+        AudioProcess { object: 5, pid: 14, bundle_id: "com.example.quiet", executable: "/Applications/Quiet.app/Contents/MacOS/Quiet", app: "com.example.quiet" }
+        AudioProcess { object: 6, pid: 15, bundle_id: "com.example.own", executable: "/Applications/Own.app/Contents/MacOS/Own", app: "com.example.own", is_playing: true }
+        AudioProcess { object: 7, pid: 16, bundle_id: "", executable: "/usr/bin/afplay", is_playing: true }
+    ]
+    assert PlayingApp.among(all, 15) == [PlayingApp { bundle_id: "com.example.ember", path: "/Applications/Ember.app" }, PlayingApp { bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" }]
+}

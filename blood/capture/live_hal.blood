@@ -1,0 +1,89 @@
+namespace awaaz.capture
+
+/// What the watch of `awaaz.audio.InputWatch` holds of the HAL. The task that owns the watch reads `next` and calls `look` with what it says.
+pub linear struct LiveHal {
+    priv changes: std.sync.Channel<Changed>
+    priv sink: std.sync.Sink<Changed>
+    priv held: std.sync.Mutex<HalState>
+}
+
+priv struct HalState {
+    listeners: Vec<Listener> = []
+    // ADR 0003 D221
+    ticks_every_ns: Option<u64> = .None
+    next_tick_ns: u64 = 0
+}
+
+pub fn LiveHal.new() -> LiveHal {
+    let changes = std.sync.Channel.unbounded<Changed>()
+    let sink = changes.sink()
+    LiveHal { changes, sink, held: std.sync.Mutex.new(HalState {}) }
+}
+
+/// The next reason to look, waiting at most `timeout_ns` for one.
+pub fn LiveHal.next(h: LiveHal, timeout_ns: u64) -> Option<awaaz.audio.LookCause> needs { CoreAudio } {
+    let until_tick = h.held.with({ mut s => match s.ticks_every_ns {
+        .Some(_) => {
+            let now = CoreAudio.uptime(CLOCK_UPTIME_RAW)
+            Option.Some(if s.next_tick_ns > now { s.next_tick_ns - now } else { 0u64 })
+        }
+        .None => Option<u64>.None
+    } })
+    let tick_wait = until_tick ?? 0xFFFF_FFFF_FFFFu64
+    if (h.changes.recv_timeout(if tick_wait < timeout_ns { tick_wait } else { timeout_ns })).ok() is .Some(change) {
+        return .Some(.Signalled { signal: change.signal })
+    }
+    if tick_wait > timeout_ns { return .None }
+    h.held.with({ mut s => { s.next_tick_ns = CoreAudio.uptime(CLOCK_UPTIME_RAW) + (s.ticks_every_ns ?? 0) } })
+    .Some(.Tick)
+}
+
+/// Tells the task that reads `next` something from another thread.
+pub fn LiveHal.sink(h: LiveHal) -> std.sync.Sink<Changed> { h.sink.share() }
+
+pub fn LiveHal.close(move h: LiveHal) needs { CoreAudio } {
+    let LiveHal { changes, sink, held } = move h
+    let state = std.sync.Mutex.into_inner(move held)
+    for l in state.listeners { l.close() }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move changes)
+}
+
+pub layer LiveHalLayer(h: view LiveHal): awaaz.audio.Hal needs { CoreAudio, Objc } {
+    fn processes() -> Vec<awaaz.audio.AudioProcess> { audio_processes() }
+    fn input_devices() -> Vec<awaaz.audio.HalDevice> {
+        let out: Vec<awaaz.audio.HalDevice> = []
+        for object in input_device_ids() {
+            let running = word_of(object, PropertyAddress { selector: awaaz.audio.DEVICE_IS_RUNNING_SOMEWHERE }) ?? 0
+            out.push(awaaz.audio.HalDevice { object, is_running: running != 0 })
+        }
+        out
+    }
+    fn uptime_ns() -> u64 { CoreAudio.uptime(CLOCK_UPTIME_RAW) }
+    fn listen(signal: awaaz.audio.Signal) -> i32 {
+        match Listener.add(signal, h.sink) {
+            .Ok(listener) => {
+                h.held.with({ mut s => s.listeners.push(listener) })
+                0
+            }
+            .Err(status) => status
+        }
+    }
+    fn unlisten(signal: awaaz.audio.Signal) {
+        let found = h.held.with({ mut s => take_listener(mut s, signal) })
+        if found is .Some(l) { l.close() }
+    }
+    fn set_ticking(every_ns: Option<u64>) {
+        let now = CoreAudio.uptime(CLOCK_UPTIME_RAW)
+        h.held.with({ mut s => {
+            if s.ticks_every_ns != every_ns { s.next_tick_ns = now + (every_ns ?? 0) }
+            s.ticks_every_ns = every_ns
+        } })
+    }
+    fn is_app_running(bundle_id: str) -> bool { is_app_open(bundle_id) }
+}
+
+priv fn take_listener(mut s: HalState, signal: awaaz.audio.Signal) -> Option<Listener> {
+    for i in 0..s.listeners.len() { if s.listeners[i].signal == signal { return (try s.listeners.swap_remove(i)).ok() } }
+    .None
+}

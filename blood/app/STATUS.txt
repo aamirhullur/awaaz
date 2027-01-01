@@ -1,0 +1,50 @@
+awaaz.app: Sources/Awaaz/App and the stored settings.
+Seen: `blood test app/` passes on Linux, over a real SQLCipher store and a real Unix socket.
+macOS: app-mac reads and writes the settings through NSUserDefaults (awaaz.defaults.mac.Preferences).
+  `blood build awaaz.app.mac.main --target macos-arm64 --emit ir` passes; NOT RUN on a Mac.
+
+PORTED
+  SettingsKey, the @AppStorage and UserDefaults uses   stored.blood; awaaz.core.Settings has the main dictionary
+  AppFlavor FlavorTitle WindowID Page AppStatus        flavor page status
+  StoreOpener HeadlessStore Quit                       store_opener quit
+  RemoteDoor AppHearing MeetingReply EnglishDownload   remote_door app_hearing meeting_reply english_download
+  E2EMode (folders, arguments, key)                    e2e
+  KeepTakesQuestion (its words)                        keep_takes
+  AppState                                             app_state (state and events), effect (what each asks of which part), launch (arguments)
+  MenuContent (every entry, its order and its state)    menu_content: `MenuContent.of` for StatusItem.set_menu, `menu_chose` for a choice
+
+PARTLY
+  MenuContent  What AppState does not hold comes in MenuFacts (a stuck recognizer, whether undo can work, the chosen shortcuts) and goes
+               out as a MenuWish. Option is read when the menu opens only, not while it is open. Swift waits for the answer about the
+               calendar before it opens the settings; here the host does the two wants in order. Swift has no test of MenuContent:
+               menu_content_tests is new. The menu itself was not shown on a Mac.
+  AppState     No host empties `wants` yet: the take coordinator, the meeting pipeline, the recognizer and the views are other
+               packages. The host also calls the models' own lists. replayTarget (an app's shown name) is the host's.
+  AppStatus    The image names only; awaaz.appkit.StatusItem draws them.
+  Presence     The two settings and the launch rule. The Dock icon's change of activation policy and the windows' watching are not here.
+  Page         Its sidebar symbol is not here.
+  E2EMode      Seeding (E2EFixture), noteStoredTakes and the fake microphone, calendar and call are not here.
+
+NOT PORTED
+  AwaazApp, AppDelegate, scenes and the app's main menu: the windows' part.
+  Clipboard, EnglishModels, LaunchAtLogin, OwnWindows, WindowFront, Signposts, Logger+Awaaz, AppClock, Browsers+Running,
+    Duration+Seconds: system calls and small helpers, not part of this work. RecentRequests is in awaaz.models, PresencePolicy in awaaz.appkit.
+
+TESTS LEFT OUT
+  AppStatusTests: theImageIsATemplateAtBothScales, aSymbolStatusIsATemplateToo (NSImage).
+  PresencePolicyTests: theHeldNotesAreAsciiAndCalm (the settings view's words); the rest is awaaz.appkit's.
+  DictionarySortTests: only the stored sort is here; the orders are awaaz.models'.
+  EnglishDownloadTests: theModelsFolderIsInTheDataFolderNotCaches (the Mac's Application Support).
+  QuitTests: quitWaitsForTheAudioThatDeleteAllRemoves, quitWaitsForThatAudioLongerThanForTheStoreToClose: the order and
+    the bound are tested on the Quit state, not with real audio, for want of a host.
+    aHeadlessJobEndsOnlyAfterItsStoreIsClosed, aHeadlessJobThatOpensNoStoreEndsWithItsOwnCode and
+    aQuitDuringAHeadlessJobWaitsForItsWriteAndClosesItsStore: the store's half only; the job's exit code is the host's.
+  OtherAppsTests: the spoken words of an entry (OtherAppsSettings, a view), the caller's name being the test's own, and the
+    Mirror check that no content is kept. An entry has no field that could hold any.
+  MeetingReadTests: withTheSwitchOffNoMeetingIsRead is in remote_door_tests (each kind is served only behind its own switch).
+    The others call `meeting_reply` itself, not through a socket.
+  AppStateLifetimeTests: anAppsCoordinatorsPrunerAndStoreAreGoneOnceItIs, and the Leftovers checks everywhere (no reference counting here).
+  E2EFixtureTests, TestSettingsTests, ProcessEndTests: they test fixtures and helpers of the Swift tests.
+
+BESIDE THE SWIFT
+  A door opened by a headless job or a demo is refused in AppState (has_door), as no RemoteDoor exists there in Swift.

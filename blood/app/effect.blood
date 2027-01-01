@@ -1,0 +1,99 @@
+namespace awaaz.app
+
+/// What a change of the app's state asks of a part of the app, in order. The host carries each out and empties the list; what an effect needs beyond its fields it reads from the state.
+@derive(Eq, Show)
+pub enum Effect {
+    /// Write the setting: `state.stored.save(which)`.
+    Save(Setting)
+
+    /// Take the settings, the pause and whether takes are pasted from the state.
+    TakesFollowSettings
+    /// Listen for the push-to-talk key; the host then tells the state whether it could, by `hotkey_active`.
+    StartHotkey
+    StartMicrophoneReadiness
+    StartMutingOtherAudio
+    StartUndoShortcut
+    StartCopyShortcut
+    /// Take the open store, for saving takes and the boxes they went into.
+    TakesUseStore
+
+    /// Load the models and hear one silent take, with the rolling pass on or off.
+    WarmUp { rolls: bool }
+    SetRollingPass { rolls: bool }
+    DownloadEnglish
+    /// Load the downloaded model and hear with it once it is ready; `english_loaded` answers.
+    LoadEnglish { path: str, rolls: bool }
+
+    /// Open the store on a task of its own; `store_opened` or `store_failed` answers.
+    OpenStore
+    /// Run `keep_house` behind everything else; `housekeeping_done` answers.
+    KeepHouse
+    /// Run `state.pruner.prune`; `pruned` answers.
+    Prune
+    /// Delete the takes, the meetings and their audio: `HistoryModel.delete_all`.
+    DeleteHistory
+
+    ReloadTakes
+    ReloadMeetings
+    ReloadDictionary
+
+    /// Take the settings from the state.
+    MeetingsFollowSettings
+    /// Take the open store and end what an earlier run left unfinished; `meetings_opened` answers.
+    MeetingsUseStore
+    StartMeeting(awaaz.models.MeetingSource)
+    StopMeeting
+    /// Forget what Google Meet's page said: `MeetCalls.end`.
+    EndMeetNames
+    /// Look again for the call's calendar event.
+    MatchCalendarAgain
+    /// Watch the apps on the microphone; `state.call_watcher` decides.
+    FollowCalls
+    /// Watch the app in front; `state.front_app` decides.
+    FollowFrontApp
+
+    /// Read whether the calendar may be read; `calendar_access_read` answers.
+    ReadCalendarAccess
+    /// Ask the person for it; `calendar_asked` answers.
+    AskForCalendar
+    /// Read what macOS allows; `permissions_read` answers.
+    ReadPermissions
+
+    OpenMainWindow
+    /// Open the welcome window.
+    ShowPermissions
+    /// Whether screenshots and recordings show the pill.
+    AllowPillCapture { on: bool }
+    /// Put the pill where `state.stored.preview_placement` says.
+    PlacePill
+    /// Play the sample take on the pill, then end the app.
+    PlayDemoTake
+
+    /// `RemoteDoor.allow`.
+    AllowOtherApps(awaaz.core.Access.Set)
+
+    /// Do the job, then quit by `Quit.headless`.
+    RunJob(HeadlessJob)
+    /// End the app as the menu's Quit does.
+    Terminate
+}
+
+/// The parts of the app that carry effects out.
+@derive(Copy, Eq, Hash, Show)
+pub enum Part { Defaults, Takes, Recognizer, Store, Pages, Meetings, Calendar, Permissions, Windows, OtherApps, Process }
+
+pub fn Effect.part(e: Effect) -> Part {
+    match e {
+        .Save(_) => .Defaults
+        .TakesFollowSettings | .StartHotkey | .StartMicrophoneReadiness | .StartMutingOtherAudio | .StartUndoShortcut | .StartCopyShortcut | .TakesUseStore => .Takes
+        .WarmUp { .. } | .SetRollingPass { .. } | .DownloadEnglish | .LoadEnglish { .. } => .Recognizer
+        .OpenStore | .KeepHouse | .Prune | .DeleteHistory => .Store
+        .ReloadTakes | .ReloadMeetings | .ReloadDictionary => .Pages
+        .MeetingsFollowSettings | .MeetingsUseStore | .StartMeeting(_) | .StopMeeting | .EndMeetNames | .MatchCalendarAgain | .FollowCalls | .FollowFrontApp => .Meetings
+        .ReadCalendarAccess | .AskForCalendar => .Calendar
+        .ReadPermissions => .Permissions
+        .OpenMainWindow | .ShowPermissions | .AllowPillCapture { .. } | .PlacePill | .PlayDemoTake => .Windows
+        .AllowOtherApps(_) => .OtherApps
+        .RunJob(_) | .Terminate => .Process
+    }
+}

@@ -1,0 +1,95 @@
+namespace awaaz.store
+
+// ADR 0007 D92
+/// What the takes that started in one span of time add up to, for the Today page's numbers and its This week list.
+@derive(Eq, Show)
+pub struct TakeStats {
+    /// The span's start, included.
+    pub from_ms: i64
+    /// The span's end, left out.
+    pub to_ms: i64
+    /// How many takes started in the span.
+    pub takes: i64 = 0
+    /// Words in their final texts, split on whitespace as the history counts them.
+    pub words: i64 = 0
+    /// Their recordings' length added up, in milliseconds.
+    pub duration_ms: i64 = 0
+    /// How many started in each hour of the day, 24 counts from midnight, in the time zone the stats were read with.
+    pub takes_by_hour: Vec<i64>
+    /// How many did not land: no paste receipt and a final text with something in it.
+    pub not_landed: i64 = 0
+}
+
+pub fn TakeStats.new(from_ms: i64, to_ms: i64) -> TakeStats {
+    let hours: Vec<i64> = []
+    for _ in 0..24 { hours.push(0) }
+    TakeStats { from_ms, to_ms, takes_by_hour: hours }
+}
+
+/// Whether `date_ms` falls in the span.
+pub fn TakeStats.covers(s: TakeStats, date_ms: i64) -> bool { s.from_ms <= date_ms && date_ms < s.to_ms }
+
+// ADR 0007 D91
+/// Whether a take with `final_text` and no receipt did not land, the rule the Takes page's marker uses.
+pub fn TakeStats.did_not_land(final_text: str, has_receipt: bool) -> bool { !has_receipt && TakeStats.word_count(final_text) > 0 }
+
+/// How many words `text` holds, split on whitespace.
+pub fn TakeStats.word_count(text: str) -> i64 { words_in(std.bytes.of_str(text)) }
+
+priv fn words_in(b: [u8]) -> i64 {
+    let words: i64 = 0
+    let inside = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c < 0x80 {
+            let letter = !(c == 32 || c.wrapping_sub(9) < 5)
+            words += if letter && !inside { 1 } else { 0 }
+            inside = letter
+            i += 1
+            continue
+        }
+        let (code, len) = scalar_at(b, i)
+        let letter = !std.text.is_whitespace(std.text.Char(code))
+        if letter && !inside { words += 1 }
+        inside = letter
+        i += len
+    }
+    words
+}
+
+/// The scalar at `i` of UTF-8 text and how many bytes it takes; bytes that are not UTF-8 are read as one each.
+priv fn scalar_at(b: [u8], i: u64) -> (u32, u64) {
+    let first = b[i].to_u32()
+    let len: u64 = if first >= 0xF0 { 4 } else if first >= 0xE0 { 3 } else if first >= 0xC0 { 2 } else { 1 }
+    if len == 1 || i + len > b.len() { return (0xFFFD, 1) }
+    let code = first & (0x7F >> len.to_u32())
+    for at in 1..len { code = (code << 6) | (b[i + at].to_u32() & 0x3F) }
+    (code, len)
+}
+
+// ADR 0007 D97
+/// What the takes that started from `from_ms` up to `to_ms` add up to, every stored take in the span counted; `hour` gives the hour of the day a time falls in.
+pub fn TakeStore.stats(s: TakeStore, from_ms: i64, to_ms: i64, hour: |i64| -> u64 from { hour }) -> TakeStats needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try {
+        tx.fetch("SELECT startedAt, finalText, receipt IS NOT NULL, durationMs FROM takes WHERE startedAt >= ? AND startedAt < ?", [.Real(reference_s(from_ms)), .Real(reference_s(to_ms))])?
+    } }?
+    let out = TakeStats.new(from_ms, to_ms)
+    out.takes = rows.len().to_i64()
+    for row in 0..rows.len() {
+        let words = words_in(rows.data(row, 1))
+        out.words += words
+        out.duration_ms += rows.int(row, 3)
+        out.takes_by_hour[std.num.min(hour(unix_ms(rows.real(row, 0))), 23)] += 1
+        if words > 0 && !rows.bool(row, 2) { out.not_landed += 1 }
+    }
+    out
+}
+
+/// The hour of the day at `ms` where the machine is, for `TakeStore.stats`.
+pub fn local_hour(ms: i64) -> u64 needs { std.sys.Clock } {
+    match try std.time.local(std.time.Timestamp { ns: ms * 1_000_000 }) {
+        .Ok(time) => time.time.hour.to_u64()
+        .Err(_) => ((ms % 86_400_000 + 86_400_000) % 86_400_000 / 3_600_000).to_u64()
+    }
+}

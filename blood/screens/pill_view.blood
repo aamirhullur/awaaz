@@ -1,0 +1,459 @@
+/// The pill a person sees while dictating, for a window of `window_size` with nothing behind it. `Pill.follow` has to come before every draw.
+namespace awaaz.screens
+
+@derive(Copy, Eq, Show)
+pub enum PillMsg {
+    /// Done, or esc: the text stays copied and the card goes.
+    CarryDone
+    /// The notice's button.
+    NoticeAction
+    /// The pointer took the card, moves it or let it go; the app asks the system where the pointer is.
+    Drag { kind: ui.DragKind }
+}
+
+@derive(Copy)
+priv struct Paint { look: awaaz.look.Look, contrast: bool }
+
+/// `ink` at `alpha` over `on`.
+priv fn Paint.over(_p: Paint, ink: ui.Color, alpha: f32, on: ui.Color) -> ui.Color { if alpha >= 1.0 { ink } else { awaaz.look.wash(ink, alpha, on) } }
+
+/// `ink` at `alpha` over the card.
+priv fn Paint.on_card(p: Paint, ink: ui.Color, alpha: f32) -> ui.Color { p.over(ink, alpha, p.look.surface_elevated()) }
+
+priv fn Paint.hint(p: Paint) -> ui.Color { if p.contrast { p.look.text_secondary() } else { p.look.text_tertiary() } }
+
+const RING: f32 = awaaz.look.Panel.EDGE_WIDTH
+/// Above the card, for the lock that stands on its edge.
+const HEADROOM: f32 = 12.0
+const BLACK: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+
+/// How much wider the engine's corner has to be to look like SwiftUI's continuous one of the same radius.
+const CORNER: f32 = 1.25
+
+/// Draws the card at the bottom of the window, `INSET` from its edges, and at full strength: the window itself takes `Pill.opacity`. The engine fades every
+/// layer of a card on its own on a Mac, and mixes them in linear light, which shows the card's shadow and its words wrong.
+pub fn pill_view(l: awaaz.look.Look, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel) { pill_view_in(l, mut v, p, m, INSET) }
+
+/// The same with another margin around the card.
+fn pill_view_in(l: awaaz.look.Look, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, margin: f32) {
+    if p.opacity(m) <= 0.001 { return }
+    let paint = Paint { look: l, contrast: p.increased_contrast }
+    let size = p.size()
+    v.col("pill", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: margin - RING } }) { mut v => card(paint, mut v, p, m, size) }
+}
+
+priv fn card(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, size: ui.Size) {
+    let total = HEADROOM + size.h + 2.0 * RING
+    let flies = m.dispatch.progress > 0.0
+    let shown = p.shown.at(p.now_ms).max(0.0).min(1.0).to_f32()
+    let scale: f32 = if flies { 1.0 - (1.0 - awaaz.look.Panel.DISPATCH_SCALE) * m.dispatch.progress.to_f32() }
+        else if p.calm { 1.0 } else { awaaz.look.Panel.SHOW_SCALE + (1.0 - awaaz.look.Panel.SHOW_SCALE) * shown }
+    let anchor_y = (HEADROOM + RING + (if flies { size.h / 2.0 } else { size.h })) / total
+    let group = v.style(ui.Style { scale, anchor_y })
+    v.stack("card", ui.Box { style: group, ..ui.Box.fixed(size.w + 2.0 * RING, total) }) { mut v =>
+        surface(paint, mut v, size)
+        pill_at(mut v, "content", RING, HEADROOM + RING) { mut v =>
+            v.stack("body", ui.Box.fixed(size.w, size.h)) { mut v =>
+                if m.shown_phase is .Notice(notice) { notice_body(paint, mut v, p, notice, size) } else { content(paint, mut v, p, m, size) }
+            }
+            v.on_drag { e => Option.Some(PillMsg.Drag { kind: e.kind }) }
+        }
+        let badge = p.badge.at(p.now_ms).max(0.0).min(1.0).to_f32()
+        if badge > 0.001 { lock_badge(paint, mut v, size, badge, p.calm) }
+    }
+}
+
+/// `body` at a place in the box around it, from its top left.
+@inline
+priv fn pill_at(mut v: ui.View<PillMsg>, key: str, x: f32, y: f32, body: |mut ui.View<PillMsg>| -> ()) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => body(mut v) }
+}
+
+priv fn surface(paint: Paint, mut v: ui.View<PillMsg>, size: ui.Size) {
+    let l = paint.look
+    let fill = paint.on_card(l.surface_elevated(), 1.0)
+    let radius = awaaz.look.Panel.CORNER_RADIUS * CORNER
+    let deep = v.style(ui.Style {
+        bg: .Some(fill), radius, squircle: true, shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR
+        shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
+    })
+    let contact = v.style(ui.Style {
+        bg: .Some(fill), radius, squircle: true, border_w: awaaz.look.Panel.EDGE_WIDTH
+        border: .Some(paint.on_card(l.panel_inner_edge(paint.contrast, l.surface_elevated()), 1.0))
+        shadow_blur: awaaz.look.Panel.CONTACT_SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.CONTACT_SHADOW_OFFSET
+        shadow_alpha: l.panel_contact_shadow()
+    })
+    let edge: f32 = if paint.contrast { if l.dark { 0.8 } else { 0.4 } } else if l.dark { awaaz.look.Panel.OUTER_EDGE_DARK } else { awaaz.look.Panel.OUTER_EDGE_LIGHT }
+    let ring = v.style(ui.Style { radius: radius + RING, squircle: true, border_w: RING, border: .Some(BLACK.with_alpha(edge)) })
+    pill_at(mut v, "deep", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: deep, ..ui.Box.fixed(size.w, size.h) }) }
+    pill_at(mut v, "edge", 0.0, HEADROOM) { mut v => v.rect("r", ui.Box { style: ring, ..ui.Box.fixed(size.w + 2.0 * RING, size.h + 2.0 * RING) }) }
+    pill_at(mut v, "face", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: contact, ..ui.Box.fixed(size.w, size.h) }) }
+}
+
+/// A box that shows only what is inside it of a child that begins `top` below its top, or above it when `top` is negative.
+@inline
+priv fn window_on(mut v: ui.View<PillMsg>, key: str, size: ui.Size, top: f32, body: |mut ui.View<PillMsg>| -> ()) {
+    v.list(key, ui.Box.fixed(size.w, size.h), ui.ListAt { first: 0, end: 1, anchor: 0, top, sticky: .None, count: 1 }) { mut v => body(mut v) }
+}
+
+// ADR 0011 D393
+priv fn content(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, size: ui.Size) {
+    let row = awaaz.look.Panel.CAPTION_ROW_HEIGHT
+    let block = p.block.at(p.now_ms).max(0.0).round().to_f32()
+    let full = m.card_width.to_f32()
+    let height = awaaz.look.Panel.TEXT_TOP + block + row
+    let kept = m.dispatch.content_opacity.to_f32()
+    // The words are above the row, and both keep to the card's bottom while it grows.
+    window_on(mut v, "clip", size, size.h - height) { mut v =>
+        v.col("rows", ui.Box { pad: ui.Insets { top: awaaz.look.Panel.TEXT_TOP }, ..ui.Box.fixed(full, height) }) { mut v =>
+            words(paint, mut v, p, ui.Size { w: full, h: block }, kept)
+            caption_row(paint, mut v, p, m, ui.Size { w: full, h: row }, if m.shown_phase.is_carrying() { size.w } else { full }, kept)
+        }
+    }
+}
+
+/// How much of the word shows.
+priv fn seen(w: awaaz.models.PreviewText.Word, calm: bool, now_ms: i64) -> f64 {
+    let part = word_progress(if calm { awaaz.models.WordMotion.REDUCED } else { awaaz.models.WordMotion.ARRIVE }, w.arrive_start_ms, now_ms)
+        * word_progress(if calm { awaaz.models.WordMotion.REDUCED } else { awaaz.models.WordMotion.SETTLE_IN }, w.appear_start_ms, now_ms)
+    if w.leave_start_ms.is_none() { part } else {
+        part * (1.0 - word_progress(if calm { awaaz.models.WordMotion.REDUCED } else { awaaz.models.WordMotion.SETTLE_OUT }, w.leave_start_ms, now_ms))
+    }
+}
+
+// ADR 0011 D288
+priv fn word_color(paint: Paint, w: awaaz.models.PreviewText.Word, calm: bool, now_ms: i64, kept: f32) -> ui.Color {
+    let l = paint.look
+    let open = if paint.contrast { l.text_secondary() } else { l.volatile_text() }
+    let ink = if w.is_volatile { open } else if w.firm_start_ms.is_none() { l.text_primary() } else {
+        awaaz.look.wash(l.text_primary(), word_progress(if calm { awaaz.models.WordMotion.REDUCED } else { awaaz.models.WordMotion.FIRM }, w.firm_start_ms, now_ms).to_f32(), open)
+    }
+    paint.on_card(ink, seen(w, calm, now_ms).to_f32() * kept)
+}
+
+// ADR 0011 D281
+priv fn words(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, size: ui.Size, kept: f32) {
+    let pitch = awaaz.look.Leading.PREVIEW_TEXT
+    let laid: view LaidText = if p.shows_leaving { p.leaving } else { p.words }
+    let share = p.words_in.at(p.now_ms).max(0.0).min(1.0).to_f32() * kept
+    let count = laid.ends.len()
+    let tall = count.to_f32() * pitch
+    // Twenty points to a line, of which the first one's top point is not the text's own. Lines long gone are not in `laid`.
+    let top = laid.height() - p.above.at(p.now_ms).to_f32() - tall
+    window_on(mut v, "words", size, top) { mut v =>
+        v.col("lines", ui.Box { pad: ui.Insets { left: awaaz.look.Panel.PADDING_HORIZONTAL }, ..ui.Box.fixed(size.w, tall) }) { mut v =>
+            if share > 0.001 && size.h > 0.0 { for i in 0..count { line(paint, mut v, laid, i, p.calm, p.now_ms, share) } }
+        }
+    }
+    if count > 0 { v.describe_label(p.spoken) }
+}
+
+/// Room past a run's measured end, so that rounding never cuts a letter.
+const SLACK: f32 = 8.0
+
+priv fn line(paint: Paint, mut v: ui.View<PillMsg>, t: LaidText, i: u64, calm: bool, now_ms: i64, kept: f32) {
+    let pitch = awaaz.look.Leading.PREVIEW_TEXT
+    let parts = t.line(i)
+    v.stack_ix(i, ui.Box.fixed(awaaz.look.Panel.CARD_WIDTH, pitch)) { mut v =>
+        let k: u64 = 0
+        while k < parts.len() {
+            let color = word_color(paint, t.words[parts[k].word], calm, now_ms, kept)
+            // Words that look alike are one run, so a line at rest is one piece of text.
+            let last = k
+            while last + 1 < parts.len() && word_color(paint, t.words[parts[last + 1].word], calm, now_ms, kept) == color { last += 1 }
+            let style = v.style(ui.Style { font: TEXT.font(pitch - TEXT.line()), color: .Some(color), skip_text_measure: true })
+            v.col_ix(k, ui.Box { h: .Fixed(pitch), pad: ui.Insets { left: parts[k].x } }) { mut v =>
+                v.text_box("t", t.text[parts[k].lo..parts[last].hi], .Fixed(awaaz.look.Panel.CARD_WIDTH + SLACK), .Fixed(pitch), style)
+            }
+            k = last + 1
+        }
+    }
+}
+
+// ADR 0011 D226
+priv fn caption_row(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, size: ui.Size, right_end: f32, kept: f32) {
+    let now = p.now_ms
+    let side = awaaz.look.Panel.PADDING_HORIZONTAL
+    let gap = awaaz.look.Panel.INDICATOR_GAP
+    let slot = p.slot.at(now).to_f32()
+    let line = awaaz.look.Font.PANEL_CAPTION.line()
+    let text_y = (size.h - line) / 2.0
+    v.stack("caption-row", ui.Box.fixed(size.w, size.h)) { mut v =>
+        let (new_mark, old_mark) = p.indicator.now(now)
+        if old_mark > 0.001 { pill_at(mut v, "mark-before", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.indicator_before, slot, old_mark * kept, 0.0) } }
+        pill_at(mut v, "mark", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.said.indicator, slot, new_mark * kept, p.indicator.rise(p.calm, now)) }
+
+        let (new_words, old_words) = p.caption.now(now)
+        if old_words > 0.001 && !p.said_before.text.is_empty() {
+            pill_at(mut v, "said-before", side + indicator_width(p.said_before.indicator, slot) + gap, text_y) { mut v => caption(paint, mut v, p.said_before, old_words * kept) }
+        }
+        pill_at(mut v, "said", side + indicator_width(p.said.indicator, slot) + gap, text_y + p.caption.rise(p.calm, now)) { mut v => caption(paint, mut v, p.said, new_words * kept) }
+
+        let (new_end, old_end) = p.trailing_swap.now(now)
+        let right = right_end - side
+        if old_end > 0.001 { trailing(paint, mut v, p, p.trailing_before, right, size.h, old_end * kept, 0.0) }
+        trailing(paint, mut v, p, p.trailing, right, size.h, new_end * kept, p.trailing_swap.rise(p.calm, now))
+    }
+}
+
+priv fn trailing(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, what: Trailing, right: f32, height: f32, shown: f32, rise: f32) {
+    match what {
+        .Done => {
+            pill_at(mut v, "done", right - p.done_width, (height - DONE_HEIGHT) / 2.0 + rise) { mut v => done_button(paint, mut v, p.done_width, shown, what == p.trailing) }
+        }
+        .Hint => {
+            let share = p.hint_in.at(p.now_ms).max(0.0).min(1.0).to_f32() * shown
+            if share <= 0.001 || p.hint.is_empty() { return }
+            let line = awaaz.look.Font.PANEL_HINT.line()
+            pill_at(mut v, "hint", right - p.hint_width, (height - line) / 2.0 + rise) { mut v =>
+                let color = paint.on_card(paint.hint(), share)
+                v.col_rev("text", stamp(color, p.hint.len()), ui.Box { w: .Hug }) { mut v =>
+                    paint.look.tracked(mut v, "letters", p.hint, awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION, color)
+                }
+            }
+        }
+    }
+}
+
+/// A number for a text and its color: letters set one by one are kept from frame to frame until it changes.
+priv fn stamp(c: ui.Color, text: u64) -> u64 {
+    let bits = std.f32.to_bits(c.r).to_u64() ^ (std.f32.to_bits(c.g).to_u64() << 21) ^ (std.f32.to_bits(c.b).to_u64() << 32)
+    bits ^ (text << 50)
+}
+
+priv fn caption(paint: Paint, mut v: ui.View<PillMsg>, said: Said, shown: f32) {
+    let l = paint.look
+    let ink = match said.ink {
+        .Danger => l.danger()
+        .Accent => l.accent()
+        .Quiet => paint.hint()
+        .Plain => l.text_secondary()
+    }
+    let color = paint.on_card(ink, shown)
+    v.col_rev("text", stamp(color, said.rev), ui.Box { w: .Hug }) { mut v =>
+        l.tracked(mut v, "letters", said.text, awaaz.look.Font.PANEL_CAPTION, awaaz.look.Tracking.PANEL_CAPTION, color)
+    }
+}
+
+/// What stands before the caption, in a box as tall as the row.
+priv fn indicator(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, what: awaaz.models.PreviewIndicator, slot: f32, shown: f32, rise: f32) {
+    let l = paint.look
+    let side = awaaz.look.Panel.INDICATOR_SYMBOL_SIZE
+    let row = awaaz.look.Panel.CAPTION_ROW_HEIGHT
+    let place = ui.Box { w: .Hug, pad: ui.Insets { top: (row - side) / 2.0 + rise } }
+    match what {
+        .Trace(style) => {
+            let ink = if style == .Live { l.listening() } else { paint.hint() }
+            let caret = if style == .Draining { l.writing() } else { l.text_primary() }
+            let is_on = is_caret_on(style, p.calm, p.now_ms)
+            v.col("trace", ui.Box { w: .Hug, pad: ui.Insets { top: (row - awaaz.look.Panel.TRACE_HEIGHT) / 2.0 + rise } }) { mut v =>
+                live_trace(mut v, p.points, slot, paint.on_card(ink, shown), if is_on { .Some(paint.on_card(caret, shown)) } else { .None })
+                v.describe_label("Microphone level")
+                v.describe_range(m.levels.level_percent().to_f32(), 0.0, 100.0)
+            }
+        }
+        .Inserted => v.col("inserted", place) { mut v => check_mark(mut v, side, paint.on_card(l.success(), shown), paint.on_card(l.on_accent(), shown)) }
+        .Error => v.col("error", place) { mut v => warning_mark(mut v, side, paint.on_card(l.danger(), shown), paint.on_card(l.on_accent(), shown)) }
+        .Clipboard => v.col("clipboard", place) { mut v =>
+            l.symbol_in(mut v, "s", awaaz.look.Symbol.CLIPBOARD, awaaz.look.Type { size: side }, side, paint.on_card(l.text_secondary(), shown))
+        }
+        .Countdown => {
+            let left = match m.carry_started_at_ms {
+                .Some(start) => (1.0 - (p.now_ms - start).to_f64() / awaaz.models.PreviewPhase.CARRY_DURATION.to_f64()).max(0.0).min(1.0)
+                .None => 1.0
+            }
+            v.col("countdown", place) { mut v => countdown(mut v, side, left.to_f32(), paint.on_card(l.separator(), shown), paint.on_card(l.text_secondary(), shown)) }
+        }
+    }
+}
+
+const QUARTER: f32 = std.f32.TAU / 4.0
+
+// ADR 0011 D233
+priv fn countdown(mut v: ui.View<PillMsg>, side: f32, left: f32, track: ui.Color, ink: ui.Color) {
+    let width: f32 = 1.5
+    let middle = ui.canvas.Pt.new(side / 2.0, side / 2.0)
+    let radius = (side - width) / 2.0
+    v.canvas_static("ring", ui.Size { w: side, h: side }) { mut c =>
+        if left < 1.0 { c.arc(middle, radius, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width, ink: track }) }
+        if left > 0.0 { c.arc(middle, radius, -QUARTER, std.f32.TAU * left - QUARTER, ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }) }
+        let stop = ui.canvas.StrokeStyle { width: 5.0, ink }
+        c.line(ui.canvas.Pt.new(side / 2.0, side / 2.0 - 3.0), ui.canvas.Pt.new(side / 2.0, side / 2.0 + 3.0), stop)
+    }
+    v.decorative()
+}
+
+/// The filled circle with a check in it, in two colors, which the engine's own symbols have not.
+priv fn check_mark(mut v: ui.View<PillMsg>, side: f32, disc: ui.Color, check: ui.Color) {
+    let unit = side / 14.0
+    v.canvas_static("check", ui.Size { w: side, h: side }) { mut c =>
+        awaaz.look.disc(mut c, ui.canvas.Pt.new(side / 2.0, side / 2.0), 6.9 * unit, disc)
+        let pen = ui.canvas.StrokeStyle { width: 1.25 * unit, ink: check, caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(4.4 * unit, 7.5 * unit), ui.canvas.Pt.new(6.2 * unit, 9.7 * unit), pen)
+        c.line(ui.canvas.Pt.new(6.2 * unit, 9.7 * unit), ui.canvas.Pt.new(9.6 * unit, 4.5 * unit), pen)
+    }
+    v.decorative()
+}
+
+priv fn warning_mark(mut v: ui.View<PillMsg>, side: f32, face: ui.Color, mark: ui.Color) {
+    let unit = side / 14.0
+    v.canvas_static("warning", ui.Size { w: side, h: side }) { mut c =>
+        let corner = ui.canvas.StrokeStyle { width: 2.0 * unit, ink: face, caps: ui.CAP_ROUND }
+        let (top, left, right) = (ui.canvas.Pt.new(7.0 * unit, 1.9 * unit), ui.canvas.Pt.new(1.3 * unit, 12.0 * unit), ui.canvas.Pt.new(12.7 * unit, 12.0 * unit))
+        c.tri_solid(top, right, left, face, 0)
+        c.line(top, right, corner)
+        c.line(right, left, corner)
+        c.line(left, top, corner)
+        let pen = ui.canvas.StrokeStyle { width: 1.4 * unit, ink: mark, caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(7.0 * unit, 5.0 * unit), ui.canvas.Pt.new(7.0 * unit, 8.2 * unit), pen)
+        awaaz.look.disc(mut c, ui.canvas.Pt.new(7.0 * unit, 10.6 * unit), 0.85 * unit, mark)
+    }
+    v.decorative()
+}
+
+// ADR 0011 D286
+priv fn done_button(paint: Paint, mut v: ui.View<PillMsg>, width: f32, shown: f32, answers: bool) {
+    let l = paint.look
+    let style = v.style(capsule(paint, shown))
+    let row = ui.Box { gap: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, align: .Center, pad: ui.Insets { left: DONE_LEADING, right: DONE_TRAILING }, style, ..ui.Box.fixed(width, DONE_HEIGHT) }
+    v.row("button", row) { mut v =>
+        l.text(mut v, "title", "Done", DONE_FONT, paint.over(l.text_primary(), shown, l.surface()))
+        pill_key_cap(paint, mut v, "esc", "esc", shown, l.surface())
+    }
+    v.describe_label("Done, keep it copied")
+    if answers { v.on_click(.CarryDone) }
+}
+
+priv fn capsule(paint: Paint, shown: f32) -> ui.Style {
+    let l = paint.look
+    ui.Style {
+        bg: .Some(paint.on_card(l.surface(), shown)), corners: .Capsule, border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(paint.on_card(l.separator(), shown))
+        shadow_blur: 0.5 * awaaz.look.SHADOW_BLUR, shadow_dy: 1.0, shadow_alpha: 0.05 * shown
+    }
+}
+
+/// A key's name in its outline, on what it stands on.
+priv fn pill_key_cap(paint: Paint, mut v: ui.View<PillMsg>, key: str, name: str, shown: f32, on: ui.Color) {
+    let style = v.style(ui.Style { radius: awaaz.look.Radius.XS, squircle: true, border_w: 1.0, border: .Some(paint.over(paint.look.separator(), shown, on)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(KEY_SIZE), min_w: KEY_SIZE, align: .Center, justify: .Center, pad: ui.Insets.xy(KEY_PADDING, 0.0), style }) { mut v =>
+        let ink = paint.over(paint.hint(), shown, on)
+        match name {
+            "control" | "option" => paint.look.symbol_in(mut v, "s", name, KEY_FONT, KEY_SIZE - 2.0 * KEY_PADDING, ink)
+            _ => paint.look.text(mut v, "t", name, KEY_FONT, ink)
+        }
+    }
+}
+
+// ADR 0011 D234
+priv fn lock_badge(paint: Paint, mut v: ui.View<PillMsg>, size: ui.Size, shown: f32, calm: bool) {
+    let l = paint.look
+    let (side, ring) = (awaaz.look.Panel.LOCK_BADGE_SIZE, awaaz.look.Panel.LOCK_BADGE_RING)
+    let whole = side + 2.0 * ring
+    let scale: f32 = if calm { 1.0 } else { awaaz.look.Panel.LOCK_BADGE_SCALE + (1.0 - awaaz.look.Panel.LOCK_BADGE_SCALE) * shown }
+    let group = v.style(ui.Style { opacity: shown, scale, group_opacity: shown < 1.0 })
+    let back = v.style(ui.Style {
+        bg: .Some(paint.on_card(l.surface_elevated(), 1.0)), corners: .Circle
+        shadow_blur: awaaz.look.Panel.CONTACT_SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.CONTACT_SHADOW_OFFSET, shadow_alpha: l.panel_contact_shadow()
+    })
+    let face = v.style(ui.Style { bg: .Some(paint.on_card(l.listening(), 1.0)), corners: .Circle })
+    let x = RING + size.w - awaaz.look.Panel.LOCK_BADGE_TRAILING - side - ring
+    let y = HEADROOM + RING - awaaz.look.Panel.LOCK_BADGE_OVERHANG - ring
+    pill_at(mut v, "badge", x, y) { mut v =>
+        v.stack("lock", ui.Box { style: group, ..ui.Box.fixed(whole, whole) }) { mut v =>
+            v.row("ring", ui.Box { pad: ui.Insets.all(ring), style: back, ..ui.Box.fixed(whole, whole) }) { mut v =>
+                v.row("face", ui.Box { style: face, align: .Center, justify: .Center, ..ui.Box.fixed(side, side) }) { mut v =>
+                    l.symbol_in(mut v, "lock", awaaz.look.Symbol.LOCK, awaaz.look.Type { size: awaaz.look.Panel.LOCK_BADGE_GLYPH_SIZE, weight: .Bold }, side, paint.on_card(l.on_accent(), 1.0))
+                }
+            }
+        }
+        v.describe_label("Locked")
+    }
+}
+
+// ADR 0011 D254
+priv fn notice_body(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, n: awaaz.models.PreviewNotice, size: ui.Size) {
+    let l = paint.look
+    let side = awaaz.look.Panel.PADDING_HORIZONTAL
+    let edges = ui.Insets { left: side, right: side }
+    v.col("notice", ui.Box.fixed(size.w, size.h)) { mut v =>
+        if notice_top(n) > 0.0 {
+            v.row("top", ui.Box { h: .Fixed(notice_top(n)), gap: awaaz.look.Spacing.MD, pad: ui.Insets { top: awaaz.look.Panel.TEXT_TOP, ..edges } }) { mut v =>
+                match n.question {
+                    .Some(question) => l.text(mut v, "question", question, TEXT, paint.on_card(l.text_primary(), 1.0))
+                    .None => {
+                        for i in 0..n.changes.len() {
+                            v.row_ix(i, ui.Box { w: .Hug, gap: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS }) { mut v =>
+                                v.stack("old", ui.Box { w: .Hug, h: .Fixed(TEXT.line()) }) { mut v =>
+                                    let quiet = paint.on_card(l.text_tertiary(), 1.0)
+                                    l.text(mut v, "text", n.changes[i].old, TEXT, quiet)
+                                    let through = v.style(ui.Style { bg: .Some(quiet) })
+                                    v.col("line", ui.Box { pad: ui.Insets { top: 10.0 } }) { mut v => v.rect("r", ui.Box { h: .Fixed(1.0), style: through }) }
+                                }
+                                l.text(mut v, "new", n.changes[i].new, TEXT, paint.on_card(l.text_primary(), 1.0))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.row("row", ui.Box { h: .Fixed(awaaz.look.Panel.CAPTION_ROW_HEIGHT), gap: awaaz.look.Panel.INDICATOR_GAP, align: .Center, pad: edges }) { mut v =>
+            let mark = awaaz.look.Panel.INDICATOR_SYMBOL_SIZE
+            match n.symbol {
+                .Dictionary => l.symbol_in(mut v, "symbol", "book.closed.fill", awaaz.look.Type { size: mark - 2.0 }, mark, paint.on_card(l.text_secondary(), 1.0))
+                .Done => check_mark(mut v, mark, paint.on_card(l.success(), 1.0), paint.on_card(l.on_accent(), 1.0))
+            }
+            caption(paint, mut v, p.said, 1.0)
+            v.spacer("space", .Fill, .Fixed(1.0))
+            if n.shows_keys {
+                v.row("keys", ui.Box { w: .Hug, gap: awaaz.look.Spacing.XXS }) { mut v =>
+                    let card = l.surface_elevated()
+                    pill_key_cap(paint, mut v, "control", "control", 1.0, card)
+                    pill_key_cap(paint, mut v, "option", "option", 1.0, card)
+                    pill_key_cap(paint, mut v, "z", "Z", 1.0, card)
+                }
+            }
+            if n.action is .Some(title) {
+                let style = v.style(capsule(paint, 1.0))
+                v.row("action", ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(p.action_width, DONE_HEIGHT) }) { mut v =>
+                    l.text(mut v, "title", title, DONE_FONT, paint.over(l.text_primary(), 1.0, l.surface()))
+                }
+                v.describe_label(title)
+                v.on_click(.NoticeAction)
+            }
+        }
+        if n.shows_first_time_lines {
+            v.col("lines", ui.Box { gap: awaaz.look.Spacing.XXS, pad: edges }) { mut v =>
+                let ink = paint.on_card(paint.hint(), 1.0)
+                l.text(mut v, "first", awaaz.models.PreviewNotice.FIRST_TIME_LINES[0], awaaz.look.Font.PANEL_HINT, ink)
+                l.text(mut v, "second", awaaz.models.PreviewNotice.FIRST_TIME_LINES[1], awaaz.look.Font.PANEL_HINT, ink)
+            }
+        }
+    }
+    v.describe_label(n.announcement)
+}
+
+// ADR 0011 D310
+/// The line of what is heard in a slot, its points counted back from the right end, and the caret after it while it shows.
+pub fn live_trace<Msg>(mut v: ui.View<Msg>, points: [awaaz.models.LevelHistory.Point], slot: f32, ink: ui.Color, caret: Option<ui.Color>) {
+    let height = awaaz.look.Panel.TRACE_HEIGHT
+    v.row("line-and-caret", ui.Box { w: .Hug, gap: awaaz.look.Panel.CARET_GAP }) { mut v =>
+        v.canvas_static("line", ui.Size { w: slot, h: height }) { mut c =>
+            c.set_clip(ui.Rect.new(0.0, -1.0, slot, height + 2.0))
+            let right = slot - awaaz.look.Panel.TRACE_STROKE / 2.0
+            let pen = ui.canvas.StrokeStyle { width: awaaz.look.Panel.TRACE_STROKE, ink, caps: ui.CAP_ROUND }
+            for i in 1..points.len() {
+                let (a, b) = (points[i - 1], points[i])
+                let end = right - b.distance.to_f32()
+                if end < -awaaz.look.Panel.TRACE_STROKE { continue }
+                c.line(ui.canvas.Pt.new(right - a.distance.to_f32(), awaaz.look.trace_y(a.height, height)), ui.canvas.Pt.new(end, awaaz.look.trace_y(b.height, height)), pen)
+            }
+        }
+        match caret {
+            .Some(color) => {
+                let bar = v.style(ui.Style { bg: .Some(color), radius: awaaz.look.Panel.CARET_RADIUS })
+                v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(awaaz.look.Panel.CARET_WIDTH, height) })
+            }
+            .None => v.spacer("caret", .Fixed(awaaz.look.Panel.CARET_WIDTH), .Fixed(height))
+        }
+    }
+}

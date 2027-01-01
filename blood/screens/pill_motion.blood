@@ -1,0 +1,123 @@
+/// How the pill's numbers move. They are worked out from the time alone, as SwiftUI's animations are, so a frame can be drawn for any moment.
+namespace awaaz.screens
+
+/// A number on its way to `to`.
+@derive(Copy, Eq)
+pub struct Lane {
+    pub to: f64
+    priv from: f64
+    priv velocity: f64 = 0.0
+    priv begins_ms: i64 = 0
+    priv how: Option<awaaz.look.Move> = .None
+}
+
+pub fn Lane.still(at: f64) -> Lane { Lane { to: at, from: at } }
+
+/// CSS's cubic curve through (x1, y1) and (x2, y2), which SwiftUI's named curves are.
+priv fn pill_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for _ in 0..30 {
+        let t = (lo + hi) / 2.0
+        if pill_along(x1, x2, t) < x { lo = t } else { hi = t }
+    }
+    pill_along(y1, y2, (lo + hi) / 2.0)
+}
+
+@inline
+priv fn pill_along(a: f64, b: f64, t: f64) -> f64 {
+    let u = 1.0 - t
+    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+}
+
+/// How far an eased curve is at `x` of its time.
+fn eased(curve: awaaz.look.Curve, x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    match curve {
+        .Settle => pill_bezier(0.23, 1.0, 0.32, 1.0, x)
+        .EaseOut => pill_bezier(0.0, 0.0, 0.58, 1.0, x)
+        .EaseInOut => pill_bezier(0.42, 0.0, 0.58, 1.0, x)
+        .Linear | .Spring { .. } => x
+    }
+}
+
+/// How long the move runs after its delay, in milliseconds; a spring has then come within a ten thousandth of its way.
+priv fn length_ms(m: awaaz.look.Move) -> f64 {
+    match m.curve {
+        .Spring { response, .. } => response.to_f64() * 2000.0
+        _ => m.seconds.to_f64() * 1000.0
+    }
+}
+
+pub fn Lane.at(l: Lane, now_ms: i64) -> f64 {
+    let .Some(how) = l.how else { return l.to }
+    let elapsed = (now_ms - l.begins_ms).to_f64()
+    if elapsed <= 0.0 { return l.from }
+    let length = length_ms(how)
+    if elapsed >= length { return l.to }
+    match how.curve {
+        .Spring { response, damping } => {
+            let spring = awaaz.models.Spring { response: response.to_f64(), damping: damping.to_f64() }
+            l.from + spring.at(l.to - l.from, l.velocity, elapsed / 1000.0).0
+        }
+        _ => l.from + (l.to - l.from) * eased(how.curve, elapsed / length)
+    }
+}
+
+pub fn Lane.rests(l: Lane, now_ms: i64) -> bool {
+    if l.how is .Some(how) { (now_ms - l.begins_ms).to_f64() >= length_ms(how) } else { true }
+}
+
+/// Turns it toward `to` from where it is, at the speed it has.
+pub fn Lane.go(mut l: Lane, to: f64, how: awaaz.look.Move, now_ms: i64) {
+    if to == l.to { return }
+    let from = l.at(now_ms)
+    let velocity = if l.rests(now_ms) { 0.0 } else { (from - l.at(now_ms - 1)) * 1000.0 }
+    l = Lane { to, from, velocity, begins_ms: now_ms + (how.delay * 1000.0).round().to_i64(), how: .Some(how) }
+}
+
+fn Lane.jump(mut l: Lane, to: f64) { l = Lane.still(to) }
+
+// ADR 0011 D94
+const SWAP_DELAY_MS: i64 = 60
+const SWAP_OUT: awaaz.look.Move = awaaz.look.Move { curve: .EaseOut, seconds: 0.09 }
+const SWAP_IN: awaaz.look.Move = awaaz.look.Move { curve: .Spring { response: 0.22, damping: 1.0 }, delay: 0.06 }
+const SWAP_IN_CALM: awaaz.look.Move = awaaz.look.Move { curve: .EaseInOut, seconds: 0.15, delay: 0.06 }
+
+// ADR 0011 D93
+/// One thing that takes another's place: the old one fades, then the new one comes.
+@derive(Copy)
+pub struct Swap {
+    priv shown: Lane
+    priv gone: Lane
+}
+
+fn Swap.done() -> Swap { Swap { shown: Lane.still(1.0), gone: Lane.still(0.0) } }
+
+fn Swap.start(mut s: Swap, calm: bool, now_ms: i64) {
+    let seen = s.shown.at(now_ms)
+    s.gone.jump(seen)
+    s.gone.go(0.0, SWAP_OUT, now_ms)
+    s.shown.jump(0.0)
+    s.shown.go(1.0, if calm { SWAP_IN_CALM } else { SWAP_IN }, now_ms)
+}
+
+/// How much of the new one shows, and of the old one.
+fn Swap.now(s: Swap, now_ms: i64) -> (f32, f32) {
+    (s.shown.at(now_ms).max(0.0).min(1.0).to_f32(), s.gone.at(now_ms).max(0.0).min(1.0).to_f32())
+}
+
+fn Swap.rests(s: Swap, now_ms: i64) -> bool { s.shown.rests(now_ms) && s.gone.rests(now_ms) }
+
+// ADR 0011 D95
+/// How far below its place the new one still is.
+fn Swap.rise(s: Swap, calm: bool, now_ms: i64) -> f32 {
+    if calm { 0.0 } else { (1.0 - s.now(now_ms).0) * awaaz.look.Spacing.XS }
+}
+
+/// How far a word is into its motion.
+fn word_progress(m: awaaz.models.WordMotion, since_ms: Option<i64>, now_ms: i64) -> f64 {
+    let .Some(since) = since_ms else { return 1.0 }
+    eased(if m.eases_in { .EaseInOut } else { .EaseOut }, (now_ms - since).to_f64() / m.duration_ms.to_f64())
+}

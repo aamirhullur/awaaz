@@ -1,0 +1,440 @@
+/// The app itself, its neighbours and the screens: activation policy, the front app and its
+/// changes, launch at login, opening URLs, sounds. Main thread only, except `open_url`,
+/// `front_app` and `running_app`.
+namespace awaaz.appkit
+
+pub extern service AppSys {
+    @objc_class("NSApplication") priv fn ns_application() -> Class
+    @objc_class("NSWorkspace") priv fn ns_workspace() -> Class
+    @objc_class("NSRunningApplication") priv fn ns_running_application() -> Class
+    @objc_class("NSNotificationCenter") priv fn ns_notification_center() -> Class
+    @objc_class("NSScreen") priv fn ns_screen() -> Class
+    @objc_class("NSEvent") priv fn ns_event() -> Class
+    @objc_class("NSSound") priv fn ns_sound() -> Class
+    @objc_class("NSBundle") priv fn ns_bundle() -> Class
+    @objc_class("SMAppService") priv fn sm_app_service() -> Class
+
+    @objc("sharedApplication") priv fn shared_application(c: Class) -> Obj
+    @objc("setActivationPolicy:") priv fn set_policy(app: Obj, policy: i64) -> bool
+    @objc("activationPolicy") priv fn policy(app: Obj) -> i64
+    @objc("activate") priv fn activate(app: Obj)
+    @objc("deactivate") priv fn deactivate(app: Obj)
+    @objc("isActive") priv fn is_active(app: Obj) -> bool
+    @objc("terminate:") priv fn terminate(app: Obj, sender: Option<Obj>)
+    @objc("yieldActivationToApplication:") priv fn yield_to(app: Obj, other: Obj)
+
+    @objc("sharedWorkspace") priv fn shared_workspace(c: Class) -> Obj
+    @objc("notificationCenter") priv fn workspace_center(w: Obj) -> Obj
+    @objc("defaultCenter") priv fn default_center(c: Class) -> Obj
+    @objc("addObserver:selector:name:object:") priv fn observe(center: Obj, observer: Obj, s: Sel, name: Obj, object: Option<Obj>)
+    @objc("removeObserver:") priv fn unobserve(center: Obj, observer: Obj)
+    @objc("frontmostApplication") priv fn frontmost(w: Obj) -> Option<Obj>
+    @objc("openURL:") priv fn open(w: Obj, url: Obj) -> bool
+    @objc("activateFileViewerSelectingURLs:") priv fn reveal(w: Obj, urls: Obj)
+    @objc("URLForApplicationWithBundleIdentifier:") priv fn app_url(w: Obj, id: Obj) -> Option<Obj>
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn reduce_motion(w: Obj) -> bool
+    @objc("accessibilityDisplayShouldIncreaseContrast") priv fn increase_contrast(w: Obj) -> bool
+    @objc("accessibilityDisplayShouldReduceTransparency") priv fn reduce_transparency(w: Obj) -> bool
+    @objc("isVoiceOverEnabled") priv fn voice_over(w: Obj) -> bool
+
+    @objc("currentApplication") priv fn current_app(c: Class) -> Obj
+    @objc("runningApplicationWithProcessIdentifier:") priv fn app_with_pid(c: Class, pid: i32) -> Option<Obj>
+    @objc("runningApplicationsWithBundleIdentifier:") priv fn apps_with_bundle(c: Class, id: Obj) -> Obj
+    @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
+    @objc("localizedName") priv fn localized_name(o: Obj) -> Option<Obj>
+    @objc("processIdentifier") priv fn pid(o: Obj) -> i32
+    @objc("terminate") priv fn terminate_other(o: Obj) -> bool
+    @objc("isTerminated") priv fn is_terminated(o: Obj) -> bool
+    @objc("activateFromApplication:options:") priv fn activate_from(o: Obj, from: Obj, options: u64) -> bool
+    @objc("activateWithOptions:") priv fn activate_with(o: Obj, options: u64) -> bool
+    @objc("path") priv fn path(url: Obj) -> Option<Obj>
+
+    @objc("screens") priv fn screens(c: Class) -> Obj
+    @objc("mainScreen") priv fn main_screen(c: Class) -> Option<Obj>
+    @objc("frame") priv fn frame(s: Obj) -> Rect
+    @objc("visibleFrame") priv fn visible_frame(s: Obj) -> Rect
+    @objc("backingScaleFactor") priv fn scale(s: Obj) -> f64
+    @objc("deviceDescription") priv fn device(s: Obj) -> Obj
+    @objc("mouseLocation") priv fn mouse(c: Class) -> Point
+    @objc("modifierFlags") priv fn modifiers(c: Class) -> u64
+
+    @objc("soundNamed:") priv fn sound(c: Class, name: Obj) -> Option<Obj>
+    @objc("play") priv fn play(s: Obj) -> bool
+    priv fn beep() = "NSBeep"
+
+    @objc("mainBundle") priv fn main_bundle(c: Class) -> Obj
+    @objc("bundlePath") priv fn bundle_path(b: Obj) -> Option<Obj>
+
+    @objc_class("NSDate") priv fn ns_date() -> Class
+    @objc("dateWithTimeIntervalSinceNow:") priv fn date_in(c: Class, seconds: f64) -> Obj
+    @objc("distantFuture") priv fn distant_future(c: Class) -> Obj
+    @objc("currentEvent") priv fn current_event(app: Obj) -> Option<Obj>
+    @objc("timestamp") priv fn event_time(e: Obj) -> f64
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
+    @objc("postEvent:atStart:") priv fn post_event(app: Obj, e: Obj, first: bool)
+    @objc("sendEvent:") priv fn send_event(app: Obj, e: Obj)
+    @objc("finishLaunching") priv fn finish_launching(app: Obj)
+    @objc_class("NSProcessInfo") priv fn ns_process_info() -> Class
+    @objc("processInfo") priv fn process_info(c: Class) -> Obj
+    @objc("isOperatingSystemAtLeastVersion:") priv fn os_at_least(o: Obj, move v: OsVersion) -> bool
+    @objc("operatingSystemVersion") priv fn os_version(o: Obj) -> OsVersion
+    @objc("keyWindow") priv fn key_window(app: Obj) -> Option<Obj>
+
+    @objc("mainAppService") priv fn main_app(c: Class) -> Obj
+    @objc("status") priv fn service_status(s: Obj) -> i64
+    @objc("registerAndReturnError:") priv fn register(s: Obj, mut error: u64) -> bool
+    @objc("unregisterAndReturnError:") priv fn unregister(s: Obj, mut error: u64) -> bool
+}
+
+priv fn app() -> Obj needs { AppSys } { AppSys.shared_application(AppSys.ns_application()) }
+priv fn workspace() -> Obj needs { AppSys } { AppSys.shared_workspace(AppSys.ns_workspace()) }
+
+/// Sets the policy, unless it is set already. `ui.app.Runner` sets Regular when its first window
+/// opens, so ask for Accessory after that.
+pub fn set_activation_policy(p: ActivationPolicy) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let wanted = policy_raw(p)
+    AppSys.policy(app()) == wanted || AppSys.set_policy(app(), wanted)
+}
+
+priv fn policy_raw(p: ActivationPolicy) -> i64 {
+    match p { .Regular => 0, .Accessory => 1, .Prohibited => 2 }
+}
+
+pub fn activation_policy() -> ActivationPolicy needs { AppSys } {
+    match AppSys.policy(app()) { 0 => .Regular, 1 => .Accessory, _ => .Prohibited }
+}
+
+/// Brings `NSApplication` up for a program that has no `ui.app.Runner`.
+pub fn launch_app(p: ActivationPolicy) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let _ = set_activation_policy(p)
+    AppSys.finish_launching(app())
+}
+
+/// Handles the application's events for up to `seconds`, for a program that has no
+/// `ui.app.Runner`. Returns after the first event, or when the time is up.
+pub fn pump_app(seconds: f64) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let until = AppSys.date_in(AppSys.ns_date(), seconds)
+    if AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), true) is .Some(e) {
+        AppSys.send_event(app(), e)
+    }
+}
+
+/// Waits until the application has an event, and leaves it for whoever takes it. `seconds` is the longest wait; none waits for the event alone.
+/// The run loop's own sources are served meanwhile.
+pub fn rest_app(seconds: Option<f64>) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let until = if seconds is .Some(s) { AppSys.date_in(AppSys.ns_date(), s) } else { AppSys.distant_future(AppSys.ns_date()) }
+    let _ = AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), false)
+}
+
+/// Takes the next waiting event of the kinds in `mask`, waiting for none, and keeps it from every window.
+pub fn take_event(mask: u64) -> Option<Obj> needs { Objc, AppSys } {
+    AppSys.next_event(app(), mask, AppSys.date_in(AppSys.ns_date(), 0.0), ns("kCFRunLoopDefaultMode"), true)
+}
+
+/// Gives an event taken with `take_event` to the windows after all, before every other.
+pub fn put_back_event(e: Obj) needs { AppSys } { AppSys.post_event(app(), e, true) }
+
+/// The event the application took last, to compare and never to call.
+@derive(Copy, Eq)
+pub struct EventMark { priv raw: u64, priv at: f64 }
+
+pub fn last_event() -> EventMark needs { AppSys } {
+    if AppSys.current_event(app()) is .Some(e) { EventMark { raw: e.raw, at: AppSys.event_time(e) } } else { EventMark { raw: 0, at: 0.0 } }
+}
+
+pub fn activate_app() needs { AppSys } { AppSys.activate(app()) }
+pub fn deactivate_app() needs { AppSys } { AppSys.deactivate(app()) }
+pub fn app_is_active() -> bool needs { AppSys } { AppSys.is_active(app()) }
+pub fn quit_app() needs { AppSys } { AppSys.terminate(app(), .None) }
+
+/// Whether one of this app's windows holds the keys.
+pub fn has_key_window() -> bool needs { AppSys } { AppSys.key_window(app()).is_some() }
+
+/// `NSOperatingSystemVersion`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct OsVersion { major: i64, minor: i64, patch: i64 }
+
+pub fn os_version() -> OsVersion needs { AppSys } {
+    AppSys.os_version(AppSys.process_info(AppSys.ns_process_info()))
+}
+
+pub fn os_at_least(major: i64, minor: i64) -> bool needs { AppSys } {
+    let info = AppSys.process_info(AppSys.ns_process_info())
+    AppSys.os_at_least(info, move OsVersion { major, minor, patch: 0 })
+}
+
+/// The identifier of this app's bundle; none when the program runs outside one.
+pub fn own_bundle_id() -> Option<str> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    text_or_none(AppSys.bundle_id(AppSys.main_bundle(AppSys.ns_bundle())))
+}
+
+@derive(Eq, Show)
+pub struct RunningApp { bundle_id: Option<str>, name: Option<str>, pid: i32 }
+
+priv fn running(o: Obj) -> RunningApp needs { Objc, AppSys } {
+    RunningApp {
+        bundle_id: text_or_none(AppSys.bundle_id(o)),
+        name: text_or_none(AppSys.localized_name(o)),
+        pid: AppSys.pid(o),
+    }
+}
+
+pub fn front_app() -> Option<RunningApp> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if AppSys.frontmost(workspace()) is .Some(o) { .Some(running(o)) } else { .None }
+}
+
+/// The front app for any thread: NSWorkspace answers this one off the main thread too.
+pub shareable extern service FrontSys {
+    @objc_class("NSWorkspace") priv fn ns_workspace() -> Class
+    @objc("sharedWorkspace") priv fn shared(c: Class) -> Obj
+    @objc("frontmostApplication") priv fn frontmost(w: Obj) -> Option<Obj>
+    @objc("processIdentifier") priv fn pid(o: Obj) -> i32
+    @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
+    @objc("localizedName") priv fn localized_name(o: Obj) -> Option<Obj>
+}
+
+/// `front_app` for a worker thread.
+pub fn front_running() -> Option<RunningApp> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    .Some(RunningApp { bundle_id: text_or_none(FrontSys.bundle_id(o)), name: text_or_none(FrontSys.localized_name(o)), pid: FrontSys.pid(o) })
+}
+
+pub fn front_pid() -> Option<i32> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    let pid = FrontSys.pid(o)
+    if pid > 0 { .Some(pid) } else { .None }
+}
+
+pub fn front_bundle_id() -> Option<str> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    text_or_none(FrontSys.bundle_id(o))
+}
+
+pub fn app_with_pid(pid: i32) -> Option<RunningApp> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if AppSys.app_with_pid(AppSys.ns_running_application(), pid) is .Some(o) { .Some(running(o)) } else { .None }
+}
+
+pub fn apps_with_bundle(id: str) -> Vec<RunningApp> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let found = AppSys.apps_with_bundle(AppSys.ns_running_application(), ns(id))
+    let out = Vec.new<RunningApp>()
+    for i in 0..Objc.count(found) { out.push(running(Objc.at(found, i))) }
+    out
+}
+
+/// The path of an installed app, none when it is not installed.
+pub fn app_path(bundle_id: str) -> Option<str> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(url) = AppSys.app_url(workspace(), ns(bundle_id)) else { return .None }
+    text_or_none(AppSys.path(url))
+}
+
+/// The path of this app when it runs from the bundle `bundle_id`, else of the installed one. A start asks this: to find an app by its identifier, macOS
+/// reads its register of apps from disk, and may name another copy.
+pub fn own_app_path(bundle_id: str) -> Option<str> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let own = AppSys.main_bundle(AppSys.ns_bundle())
+    if text_or_none(AppSys.bundle_id(own)) == .Some(bundle_id.clone()) { return text_or_none(AppSys.bundle_path(own)) }
+    app_path(bundle_id)
+}
+
+/// Asks another app to quit, as its own Quit does. False when it is gone or refuses.
+pub fn quit_other(pid: i32) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(other) = AppSys.app_with_pid(AppSys.ns_running_application(), pid) else { return false }
+    AppSys.terminate_other(other)
+}
+
+/// Brings another app to the front, handing it this app's turn when this app is active, as macOS
+/// 14 and later ask. False when it has quit or refuses.
+pub fn activate_other(pid: i32) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(other) = AppSys.app_with_pid(AppSys.ns_running_application(), pid) else { return false }
+    if AppSys.is_terminated(other) { return false }
+    if AppSys.is_active(app()) {
+        AppSys.yield_to(app(), other)
+        AppSys.activate_from(other, AppSys.current_app(AppSys.ns_running_application()), 0)
+    } else {
+        AppSys.activate_with(other, 0)
+    }
+}
+
+/// Which of the system's changes `watch_system` reports.
+@derive(Copy)
+pub struct SystemWatch {
+    activated: bool = true
+    launched: bool = false
+    terminated: bool = false
+    sleeps: bool = false
+    screens: bool = false
+    /// `EVENT_CALENDAR_CHANGED`, which comes only while a store is held: `hold_calendar`.
+    calendar: bool = false
+}
+
+/// Has `target` post `EVENT_APP_*`, `EVENT_WILL_SLEEP`, `EVENT_DID_WAKE` and
+/// `EVENT_SCREENS_CHANGED`. The notifications arrive in the main run loop.
+pub fn watch_system(target: EventTarget, w: SystemWatch) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let center = AppSys.workspace_center(workspace())
+    let me = target.object()
+    if w.activated { observe(center, me, c"awaazActivated:", "NSWorkspaceDidActivateApplicationNotification") }
+    if w.launched { observe(center, me, c"awaazLaunched:", "NSWorkspaceDidLaunchApplicationNotification") }
+    if w.terminated { observe(center, me, c"awaazTerminated:", "NSWorkspaceDidTerminateApplicationNotification") }
+    if w.sleeps {
+        observe(center, me, c"awaazSleeps:", "NSWorkspaceWillSleepNotification")
+        observe(center, me, c"awaazWakes:", "NSWorkspaceDidWakeNotification")
+    }
+    if w.calendar { observe(AppSys.default_center(AppSys.ns_notification_center()), me, c"awaazCalendar:", "EKEventStoreChangedNotification") }
+    if w.screens {
+        observe(AppSys.default_center(AppSys.ns_notification_center()), me, c"awaazScreens:", "NSApplicationDidChangeScreenParametersNotification")
+    }
+}
+
+priv fn observe(center: Obj, me: Obj, s: std.ffi.CStr, name: str) needs { Objc, AppSys } {
+    AppSys.observe(center, me, Objc.sel(s), ns(name), .None)
+}
+
+pub fn unwatch_system(target: EventTarget) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    AppSys.unobserve(AppSys.workspace_center(workspace()), target.object())
+    AppSys.unobserve(AppSys.default_center(AppSys.ns_notification_center()), target.object())
+}
+
+/// Opens a URL, a System Settings pane included. False when it is no URL or nothing opens it.
+pub fn open_url(url: str) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(at) = url_of(url) else { return false }
+    AppSys.open(workspace(), at)
+}
+
+pub fn open_file(path: str) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    AppSys.open(workspace(), file_url(path))
+}
+
+pub fn reveal_in_finder(path: str) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let urls = ns_array()
+    Objc.add(urls, file_url(path))
+    AppSys.reveal(workspace(), urls)
+}
+
+/// The Accessibility display settings the views follow.
+@derive(Copy, Eq, Show)
+pub struct DisplayNeeds {
+    reduces_motion: bool
+    increases_contrast: bool
+    reduces_transparency: bool
+    voice_over: bool
+}
+
+pub fn display_needs() -> DisplayNeeds needs { AppSys } {
+    let w = workspace()
+    DisplayNeeds {
+        reduces_motion: AppSys.reduce_motion(w), increases_contrast: AppSys.increase_contrast(w),
+        reduces_transparency: AppSys.reduce_transparency(w), voice_over: AppSys.voice_over(w),
+    }
+}
+
+/// A display in AppKit's coordinates: origin at the bottom left of the first screen, y up.
+@derive(Copy, Eq, Show)
+pub struct Screen { id: u32, frame: Rect, visible: Rect, scale: f64 }
+
+/// Every screen; the first one holds the menu bar and the origin.
+pub fn screens() -> Vec<Screen> needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let all = AppSys.screens(AppSys.ns_screen())
+    let out = Vec.new<Screen>()
+    for i in 0..Objc.count(all) { out.push(screen(Objc.at(all, i))) }
+    out
+}
+
+priv fn screen(o: Obj) -> Screen needs { Objc, AppSys } {
+    let number = Objc.get(AppSys.device(o), ns("NSScreenNumber"))
+    let id = if number is .Some(n) { Objc.i64_value(n).to_u32() } else { 0 }
+    Screen { id, frame: AppSys.frame(o), visible: AppSys.visible_frame(o), scale: AppSys.scale(o) }
+}
+
+pub fn mouse_location() -> Point needs { AppSys } { AppSys.mouse(AppSys.ns_event()) }
+
+/// The screen the pointer is on, else the one with the key window (`PreviewPanel.activeScreen`).
+pub fn active_screen() -> Option<Screen> needs { Objc, AppSys } {
+    let at = mouse_location()
+    for s in screens() { if s.frame.contains(at) { return .Some(s) } }
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if AppSys.main_screen(AppSys.ns_screen()) is .Some(o) { .Some(screen(o)) } else { .None }
+}
+
+/// Whether Option is held now, which shows the menu's debug items.
+pub fn option_held() -> bool needs { AppSys } { AppSys.modifiers(AppSys.ns_event()) & 0x8_0000 != 0 }
+
+pub fn beep() needs { AppSys } { AppSys.beep() }
+
+/// Plays a system sound such as "Tink". Returns at once; false when there is no such sound.
+pub fn play_sound(name: str) -> bool needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(sound) = AppSys.sound(AppSys.ns_sound(), ns(name)) else { return false }
+    AppSys.play(sound)
+}
+
+/// `SMAppService.Status`.
+@derive(Copy, Eq, Show)
+pub enum LoginItem { NotRegistered, Enabled, RequiresApproval, NotFound }
+
+pub fn login_item() -> LoginItem needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    match AppSys.service_status(AppSys.main_app(AppSys.sm_app_service())) {
+        0 => .NotRegistered, 1 => .Enabled, 2 => .RequiresApproval, _ => .NotFound,
+    }
+}
+
+pub fn launches_at_login() -> bool needs { Objc, AppSys } { login_item() is .Enabled }
+
+@derive(Eq, Show)
+pub struct SystemRefused { message: str }
+
+pub fn set_launch_at_login(on: bool) needs { Objc, AppSys, std.Unsafe } fails { SystemRefused } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let service = AppSys.main_app(AppSys.sm_app_service())
+    let error: u64 = 0
+    let done = if on { AppSys.register(service, mut error) } else { AppSys.unregister(service, mut error) }
+    if !done {
+        let why: Option<str> = if Obj.at(error) is .Some(e) { text_or_none(Objc.error_text(e)) } else { .None }
+        fail SystemRefused { message: why ?? "refused" }
+    }
+}
