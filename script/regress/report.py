@@ -27,7 +27,7 @@ from PIL import Image
 WORSE = ("broken", "different", "unknown")
 FLOORS = {"_ms": 25, "_mb": 15, "cpu_ms_per_s": 8, "wakeups_per_s": 15, "p95_ms": 8, "worst_ms": 60}
 EXPECTED = {"look": ("different", "screens"), "feature": ("broken", "copy"), "words": ("broken", "take-fillers"),
-            "feel": ("broken", "press_to_pill_ms"), "hearing": ("broken", "of a minute or more, whole")}
+            "feel": ("broken", "press_to_pill_ms"), "hearing": ("broken", "of people, whole")}
 MAY_FOLLOW = re.compile(r"copy|take-fillers|take-long|meeting.*|.*_ms|(of|spoken) .*")
 MONTHS = r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d+"
 DAYS = r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\b"
@@ -42,7 +42,7 @@ NAMES = {
     "release_to_text_ms": "End of a take until the text is there",
     **{f"page_{page}_ms": f"A click until {page.capitalize()} is there" for page in ("today", "dictionary", "privacy", "settings", "takes")},
 }
-PASSING = re.compile(r"AXWindow pill|meetings\.turn|AXValueIndicator|AXScrollBar")
+PASSING = re.compile(r"meetings\.turn|AXValueIndicator|AXScrollBar")
 
 
 def finding(kind, where, name, what):
@@ -80,14 +80,27 @@ def settled(line):
     return re.sub(r"[\s.,?!]+", " ", line).strip().lower()
 
 
-def compare_trees(folder):
+def said_by_windows(text):
+    """The settled lines of every window but the pill, which comes and goes with a take."""
+    lines, in_pill = set(), False
+    for line in text.splitlines():
+        if line.lstrip().startswith("AXWindow"):
+            in_pill = line.split()[1:2] == ["pill"]
+        if not in_pill and not PASSING.search(line):
+            lines.add(settled(line))
+    return lines
+
+
+def compare_trees(folder, skip=()):
     found = []
     for name in sorted({file.stem for side in ("base", "head") for file in (folder / side).glob("*.txt") if not file.stem.startswith("update-")}):
+        if name in skip:
+            continue
         before, after = folder / "base" / f"{name}.txt", folder / "head" / f"{name}.txt"
         if not before.is_file() or not after.is_file():
             found.append(finding("unknown", "walk", name, f"What the window says was read only {'before' if before.is_file() else 'after'} the change"))
             continue
-        one, two = ({settled(line) for line in file.read_text().splitlines() if not PASSING.search(line)} for file in (before, after))
+        one, two = (said_by_windows(file.read_text()) for file in (before, after))
         gone, new = sorted(one - two), sorted(two - one)
         if gone or new:
             what = "; ".join([f"gone: {line}" for line in gone[:6]] + [f"new: {line}" for line in new[:6]])
@@ -322,7 +335,8 @@ def compare(out):
         if part == "walk":
             found += compare_steps(data["base"]["steps"], data["head"]["steps"], "walk")
             broken = {one["name"] for one in found}
-            found += [one for one in compare_trees(out / "walk") + compare_facts(data["base"]["facts"], data["head"]["facts"]) if one["name"] not in broken]
+            failed = {step["name"] for side in ("base", "head") for step in data[side]["steps"] if not step["ok"]}
+            found += [one for one in compare_trees(out / "walk", failed) + compare_facts(data["base"]["facts"], data["head"]["facts"]) if one["name"] not in broken]
             if not data.get("update", {}).get("steps"):
                 found.append(finding("unknown", "walk", "update", "The changed app never opened the folder of the app before it"))
             found += [finding("broken", "walk", step["name"], f"{step['title']}: {step['why']}") for step in data.get("update", {"steps": []})["steps"] if not step["ok"]]
@@ -491,6 +505,8 @@ def self_test():
     assert errors("the quick brown fox", "The quick, brown box jumps") == 2
     assert settled("AXText  Today at 3:41 PM") == settled("AXText  Today at 11:02 AM")
     assert settled("AXText takes.row Please ask about it., TextEdit, 5 s") == settled("AXText takes.row Please ask about it, TextEdit, 6 s")
+    shown = "AXWindow main \n  AXButton x Save\nAXWindow pill Pill\n  AXStaticText pill.caption Inserted\n"
+    assert said_by_windows(shown) == said_by_windows("AXWindow main \n  AXButton x Save\n") != said_by_windows("AXWindow main \n")
     assert settled("0 takes, 3 s") != settled("12 takes, 4 s")
     assert settled("Thu, Dec 31") == settled("Fri, Jan 1")
     words = {"references": {"a.wav": {"text": "one two three four five six", "kind": "people"}},

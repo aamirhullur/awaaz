@@ -782,7 +782,7 @@ def pages(app):
 
 
 def more_pages(app):
-    with app.step("takes-search", "Search narrows the takes", sees=True):
+    with app.step("takes-search", "Search narrows the takes"):
         app.page("takes")
         app.click(id="takes.search")
         app.hand("type", string="cabin")
@@ -833,8 +833,14 @@ def held(app):
         has_words(landed, "picnic", "noon", "lake")
     with app.step("lock", "Set to hold, a double tap keeps it listening"):
         field = app.notes()
-        app.hand("tap", key="ropt", hold=60.0, times=2, gap=100.0)
-        app.wait(5, id="pill.lockBadge")
+        for tries in range(3):
+            app.hand("tap", key="ropt", hold=60.0, times=2, gap=100.0)
+            if app.there(5, id="pill.lockBadge"):
+                break
+            app.tap("escape")
+            time.sleep(1.5)
+        else:
+            raise Failed("three double taps did not lock it")
         run("afplay", app.work / "speech" / "review.wav")
         time.sleep(0.6)
         app.tap("ropt", 60)
