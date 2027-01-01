@@ -186,6 +186,23 @@ import Testing
         #expect(afterTheQuiet)
     }
 
+    // ADR 0012 D77
+    @Test func aBusyReportWaitsForTheTakeAndTheMeeting() {
+        var watch = BusyWatch()
+        watch.hears(.take, true)
+        watch.hears(.meeting, true)
+        let duringBoth = watch.allows(at: 1)
+        #expect(!duringBoth)
+        watch.hears(.take, false)
+        let duringTheMeeting = watch.allows(at: 2)
+        #expect(!duringTheMeeting)
+        watch.hears(.meeting, false)
+        let after = watch.allows(at: 3)
+        #expect(after)
+        let soonAgain = watch.allows(at: 4)
+        #expect(!soonAgain)
+    }
+
     @Test func theFootprintIsLoggedHourlyUnderTheCeiling() {
         var watch = MemoryWatch()
         let normal: UInt64 = 1_400 << 20

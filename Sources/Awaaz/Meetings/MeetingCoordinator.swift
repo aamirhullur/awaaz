@@ -248,7 +248,9 @@ final class MeetingCoordinator {
     static let microphoneSettings = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
 
-    private(set) var phase = Phase.idle
+    private(set) var phase = Phase.idle {
+        didSet { HangWatchdog.shared.hears(.meeting, phase != .idle) }
+    }
     // ADR 0017 D52
     private(set) var failed: Failed?
     var failure: StartFailure? { failed?.failure }

@@ -36,7 +36,7 @@ nonisolated final class HangWatchdog: Sendable {
         var started = false
         var stopped = false
         var answered = DispatchTime.now()
-        var busy = Quiet(every: busyQuiet)
+        var busy = BusyWatch()
         var hitches = Quiet(every: hitchQuiet)
         var memory = MemoryWatch()
         var excusedWake: UInt64?
@@ -75,6 +75,11 @@ nonisolated final class HangWatchdog: Sendable {
 
     func stop() {
         state.withLock { $0.stopped = true }
+    }
+
+    // ADR 0012 D77
+    func hears(_ work: BusyWatch.Work, _ isOn: Bool) {
+        state.withLock { $0.busy.hears(work, isOn) }
     }
 
     private func run() {
@@ -295,6 +300,24 @@ nonisolated struct Quiet {
         if let last, now - last < every.nanoseconds { return false }
         last = now
         return true
+    }
+}
+
+// ADR 0012 D77
+nonisolated struct BusyWatch {
+    enum Work {
+        case take, meeting
+    }
+
+    private var reports = Quiet(every: HangWatchdog.busyQuiet)
+    private var heard: Set<Work> = []
+
+    mutating func hears(_ work: Work, _ isOn: Bool) {
+        if isOn { heard.insert(work) } else { heard.remove(work) }
+    }
+
+    mutating func allows(at now: UInt64) -> Bool {
+        heard.isEmpty && reports.allows(at: now)
     }
 }
 

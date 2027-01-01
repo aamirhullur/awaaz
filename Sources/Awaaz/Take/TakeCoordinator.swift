@@ -292,7 +292,10 @@ final class TakeCoordinator {
     let learning: FixLearning
     // ADR 0001 D27
     @ObservationIgnored private var sessions: [Session] = [] {
-        didSet { line.takesHold = !sessions.isEmpty }
+        didSet {
+            line.takesHold = !sessions.isEmpty
+            HangWatchdog.shared.hears(.take, !sessions.isEmpty)
+        }
     }
     @ObservationIgnored private var current: Session?
     @ObservationIgnored private var tapTake: UUID?
