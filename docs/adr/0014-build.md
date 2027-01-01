@@ -830,11 +830,11 @@ Package.swift excluded `README.md` from the AwaazSpeech target after #75 deleted
 
 ### D133. A job no hosted Mac took is rerun on its own, and only that
 
-Where: `.github/workflows/runner-retry.yml`
+Where: `.github/workflows/runner-retry.yml`, `script/runner-retry.py` (superseded, was_dropped, to_rerun, self_test)
 
 GitHub sometimes never starts a Mac for a queued job and cancels it after about 15 minutes, with the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". In the week to 2026-12-14, 122 `xcode-27` jobs ended that way (median wait 21 minutes), most while Mac slots were free and other jobs started around them; the rate went from 0 to 19 percent a day with no link to how many jobs the repo ran. Other projects report the same on every macOS label (actions/runner#4833), and support called it a capacity incident. It is not the repo's concurrency groups, which cancel with a different annotation, and not `timeout-minutes`, which does not count the queue. Each one left a pull request red until someone reran it by hand.
 
-After every CI, E2E and Models run that did not succeed and was not started by hand, a short Ubuntu job reruns its failed jobs, but only when every failed or cancelled job in it never got a runner, ran no step and carries that annotation, and only when the run's commit is still the newest on its pull request or branch, since a rerun of an older commit joins its concurrency group again and cancels the newer run. A run with any job that ran and failed is left alone: a red test is a bug to find, never a rerun. It retries at most five times. It was twice, set when a retry failed the same way about a quarter of the time. From 2026-12-22 to 24 hosted Macs were shorter: 101 of 246 settled `xcode-27` jobs were never taken, and two runs used up all three attempts, one of them CI on main's newest commit (run 51466210169), which left main untested until someone reran it by hand. At that rate three attempts all fail about 7 times in 100 and six about 1 in 200, if attempts are independent. The cost of a retry is a queued job and a short Ubuntu job, and a newer commit still ends the retries.
+After every CI, E2E and Models run that did not succeed and was not started by hand (and every daily one, by a rule of its own, D148), a short Ubuntu job reruns its failed jobs, but only when every failed or cancelled job in it never got a runner, ran no step and carries that annotation, and only when the run's commit is still the newest on its pull request or branch, since a rerun of an older commit joins its concurrency group again and cancels the newer run. A run with any job that ran and failed is left alone: a red test is a bug to find, never a rerun. It retries at most five times. It was twice, set when a retry failed the same way about a quarter of the time. From 2026-12-22 to 24 hosted Macs were shorter: 101 of 246 settled `xcode-27` jobs were never taken, and two runs used up all three attempts, one of them CI on main's newest commit (run 51466210169), which left main untested until someone reran it by hand. At that rate three attempts all fail about 7 times in 100 and six about 1 in 200, if attempts are independent. The cost of a retry is a queued job and a short Ubuntu job, and a newer commit still ends the retries.
 
 A run started by hand (`workflow_dispatch`), such as a benchmark, is not retried. Each retry waits for the same few Macs as the checks on pull requests and on main: of the 68 runs created from 2026-12-27 to 28 that were on a second or later attempt, 50 were started by hand. Whoever starts one is there to rerun it with `gh run rerun <run-id> --failed`.
 
@@ -1000,3 +1000,25 @@ A merge without it must not reach the installed app, so `script/release.sh` stop
 Any label added to a pull request that already has `e2e` starts E2E again. A run that skipped its job for that label would show as the newest check and hide the real result.
 
 What this gives up: a mistake only E2E sees is found on main and not on its pull request, and since main runs only the newest of the merges that wait (ADR 0013 D350), it may take a look through several of them to find which one. A pull request without the label shows E2E as skipped, which GitHub counts as passed.
+
+### D148. A daily run's dropped job is rerun beside a red one, and after main moves on
+
+Where: `.github/workflows/runner-retry.yml` (on), `script/runner-retry.py` (superseded, to_rerun)
+
+The two sanitizers run once a day, on main. On 2026-12-28, 29 and 30 GitHub found no Mac for one of them, both, and one again, and nothing reran them, since the retry (D133) left the Sanitizers workflow out. Its rule would not have helped on the first and the last day either: the other sanitizer had run and failed, and a run with a job that failed is left alone. On a pull request that is right, as someone looks at the red test and pushes again. A daily run has no next push, so the check that never started was lost for the day.
+
+So for a run on a schedule the retry reruns the job no Mac took, by itself, and the red one stays red. It also goes on when main has a newer commit, since a daily check of this morning's code is still worth having, and stops only when a newer Sanitizers run has started, which a rerun would cancel. The five retries of D133 are the limit here too.
+
+The rule moved from shell in the workflow to a script, so its self-test covers each case. Given the three runs above as they stood on their day, it reruns address, both, and thread. Given 47 CI and E2E runs that had failed or been cancelled, it decides what the shell did.
+
+### D149. A screenshot test that takes over 30 seconds alone fails the check
+
+Where: `script/verify.py` (SLOW_BESIDE, SLOW_ALONE, SLOW_ALLOWED, too_slow, slow_self_test)
+
+On 2026-12-28 two new screenshot tests took 48 and 44 s, and with the split of that time the whole check waited for them (D145). The change that made AwaazTests and the screenshots faster was used up within hours and nobody was told. A limit says so on the pull request that adds the test.
+
+A test's seconds in a normal run cannot be that limit. Four bundles share the runner's three cores, and over 14 runs from 2026-12-29 to 31 one unchanged test took between 20 and 69 s. Alone it is steady: in run 53060147611 each of seven long tests ran three times with nothing beside it, and no time was more than 23 percent above the same test's lowest. So a test that took over 35 s is run once more by itself after the others have ended, and only that second time can fail the check. In 20 runs that second look would have been asked for about once every three runs, for about 14 s each.
+
+Alone, the old version of the voice trace test took 41 to 45 s, and every test on main 19 s or less but one. That one, `everyFrameIsTheWholeTextsLastLines`, took 27 to 33 s: it compares every frame of a long take in twelve kinds of writing. It may take 60 s, by name.
+
+What this gives up: only the screenshot suite is held to it, since it alone runs its tests one at a time, so that a test's seconds are its own (D145). A test that is long because it waits on something outside its process can be slow alone too, and is then named like any other. The sanitizers and a run off GitHub do not look.
