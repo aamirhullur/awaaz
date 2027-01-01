@@ -65,14 +65,15 @@ def to_rerun(repo, number, attempt, ask):
     ran = [job["name"] for job in bad if job not in dropped]
     if not dropped:
         return None, f"no job was dropped; failed on its own: {', '.join(ran) or 'none'}"
-    if not ran:
-        return (f"repos/{repo}/actions/runs/{number}/rerun-failed-jobs",
-                f"no Mac took {', '.join(job['name'] for job in dropped)}")
-    if run["event"] != "schedule":
+    daily = run["event"] == "schedule"
+    if ran and not daily:
         return None, f"{', '.join(ran)} ran and failed"
     # ADR 0014 D148
-    return (f"repos/{repo}/actions/jobs/{dropped[0]['id']}/rerun",
-            f"no Mac took {dropped[0]['name']}; {', '.join(ran)} ran and failed and stays so")
+    if daily and (ran or len(dropped) == 1):
+        return (f"repos/{repo}/actions/jobs/{dropped[0]['id']}/rerun",
+                f"no Mac took {dropped[0]['name']}; failed on its own: {', '.join(ran) or 'none'}")
+    return (f"repos/{repo}/actions/runs/{number}/rerun-failed-jobs",
+            f"no Mac took {', '.join(job['name'] for job in dropped)}")
 
 
 def self_test():
@@ -101,7 +102,9 @@ def self_test():
         ("a daily run, both dropped", "schedule", [good, lost, lost_too], {}, every),
         ("a daily run, one dropped and one red", "schedule", [good, red, lost], {}, one),
         ("a daily run, one red", "schedule", [good, red], {}, None),
-        ("a daily run after main moved on", "schedule", [lost], {"head": "new"}, every),
+        ("a daily run, one dropped again, an earlier red one not listed", "schedule", [lost], {},
+         one),
+        ("a daily run after main moved on", "schedule", [lost], {"head": "new"}, one),
         ("a daily run after a newer one", "schedule", [lost], {"newest": 8}, None),
     ]
     for label, event, jobs, given, wanted in cases:
