@@ -1281,7 +1281,7 @@ def main():
     verb.add_argument("work", type=Path)
     verb.add_argument("out", type=Path)
     verb.add_argument("--parts", default=",".join(PARTS))
-    verb.add_argument("--rounds", type=int, default=4)
+    verb.add_argument("--rounds", type=int, default=6)
     verb.add_argument("--clips", type=Path)
     arguments = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
